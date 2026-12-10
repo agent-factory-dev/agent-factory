@@ -12,15 +12,6 @@ Each thing has one name. A name goes in the glossary only once it is locked here
 
 Names are based on ISA-88, the standard for batch manufacturing, but the factory does not adopt it in full. We take its structure (one general recipe that each site adapts, and the levels below a site) and keep plain words where its words are heavy.
 
-## Open
-
-| Thing | Candidates | Leaning |
-| --- | --- | --- |
-| A walled unit | Tenant, Site, Enclave, Realm | Tenant |
-| The plugin | Core, Factory, Blueprint | none yet |
-| A unit's own adaptation | Site recipe, Profile, Extension | none yet |
-| One piece of work | Item, Run, Batch | none yet |
-
 ## ISA-88 reference
 
 Kept here so a later glossary, taxonomy or ontology can draw on it.
