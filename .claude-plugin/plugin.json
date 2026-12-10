@@ -1,5 +1,5 @@
 {
   "name": "agent-factory",
   "version": "0.0.1",
-  "description": "Takes work from a board, builds it, proves it and merges it. Knows no work area; adapters supply that."
+  "description": "Hand off work to agents in separate work areas that cannot see each other."
 }
