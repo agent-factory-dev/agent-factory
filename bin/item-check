@@ -146,10 +146,17 @@ def ask_agent(site_dir, site, prompt):
         data = json.loads(r.stdout)
     except ValueError:
         data = {}
-    result = data.get("result", "") if isinstance(data, dict) else ""
-    if "Not logged in" in out or "/login" in out:
-        return None, model
-    if r.returncode != 0 or not result:
+    if not isinstance(data, dict):
+        data = {}
+    result = data.get("result") or ""
+    # "Not logged in" is decided only on a failed turn, never from words inside a good answer.
+    if r.returncode != 0 or data.get("is_error") or not result:
+        if (
+            data.get("api_error") == "no_credential"
+            or "Not logged in" in out
+            or "/login" in out
+        ):
+            return None, model
         die(f"the agent gave no answer (exit {r.returncode}): {out.strip()[:300]}", 4)
     return result, model
 
@@ -195,7 +202,7 @@ def main(argv):
     passed = not questions
     runs = site_dir / "runs"
     runs.mkdir(parents=True, exist_ok=True)
-    record = runs / f"{item}-{now.strftime('%Y%m%dT%H%M%SZ')}.md"
+    record = runs / f"{item}-check-{now.strftime('%Y%m%dT%H%M%SZ')}.md"
     lines = [
         f"# Item check: {item}", "",
         f"- site: {site}",
