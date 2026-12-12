@@ -1,5 +1,7 @@
 {
   "name": "agent-factory",
-  "version": "0.0.1",
-  "description": "Hand off work to agents in separate work areas that cannot see each other."
+  "version": "0.1.0",
+  "description": "A factory that takes items from a requester, builds them, checks them and finishes them.",
+  "agents": ["./agents/builder.md", "./agents/checker.md"],
+  "skills": ["./skills/work-item"]
 }

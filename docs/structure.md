@@ -31,3 +31,16 @@ Terms: a **site** is one project the factory works on. An **item** is one piece 
 | Sites (`sites/`, `bin/factory-config`) | Holds each project's settings | In: `site.yaml` (overrides). Out: the value in force | Edit one site's `site.yaml` |
 
 Config rule: a site's `site.yaml` wins; anything it leaves out comes from `config/defaults.yaml`. A value outside its allowed range (for example `send_backs: 5`) is refused with a message.
+
+## How a person fills a role
+
+Roles are named like a human team: **requester** (asks for the work), **builder** (does it), **checker** (judges it), **finisher** (closes it). Each is filled by an `agent` (an AI) or a `person`, set under `roles:` in `config/defaults.yaml` or a site's `site.yaml`. The plugin never assumes a role is an AI.
+
+| Role | Default | When a person fills it |
+| --- | --- | --- |
+| requester | person | Writes the item (with "Done when" lines) and drops it in the item source |
+| builder | agent | The person does the work on the item's branch, commits, and writes the same report the skill asks for |
+| checker | agent | The person reads only the item and the diff, and answers PASS or SEND BACK with a reason per "Done when" line |
+| finisher | agent | The person does what the finish step does (default: merge on this Mac) |
+
+Set `roles.checker: person`, for example, and the factory waits for that person's verdict instead of starting the checker agent. The agent files are `agents/builder.md` and `agents/checker.md`; the steps a builder follows are in `skills/work-item/SKILL.md`.

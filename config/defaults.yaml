@@ -23,3 +23,11 @@ item_source: inbox-folder
 
 # What "done" does with finished work. Name of a folder under finish/.
 finish: local-merge
+
+# Who fills each role in the team: "agent" (an AI does it) or "person" (a human does it).
+# The plugin never assumes a role is an AI. See docs/structure.md.
+roles:
+  requester: person
+  builder: agent
+  checker: agent
+  finisher: agent

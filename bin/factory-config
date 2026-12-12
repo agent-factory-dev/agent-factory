@@ -13,6 +13,7 @@ from pathlib import Path
 
 DEFAULTS = Path(__file__).resolve().parent.parent / "config" / "defaults.yaml"
 ROLES = {"builder", "checker", "item_check"}
+TEAM_ROLES = ("requester", "builder", "checker", "finisher")
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -59,8 +60,11 @@ def check(cfg):
     for role in ROLES:
         if not NAME.fullmatch(cfg.get(f"models.{role}", "")):
             raise ConfigError(f"models.{role} is {cfg.get(f'models.{role}')!r}: must be a model name")
+    for role in TEAM_ROLES:
+        if cfg.get(f"roles.{role}") not in ("agent", "person"):
+            raise ConfigError(f"roles.{role} is {cfg.get(f'roles.{role}')!r}: must be agent or person")
     known = {"send_backs", "held_after_minutes", "item_source", "finish"}
-    known |= {f"models.{r}" for r in ROLES}
+    known |= {f"models.{r}" for r in ROLES} | {f"roles.{r}" for r in TEAM_ROLES}
     for key in cfg:
         if key not in known:
             raise ConfigError(f"unknown setting {key!r}")
