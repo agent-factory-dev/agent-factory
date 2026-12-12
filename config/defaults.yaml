@@ -1,0 +1,25 @@
+# Agent Factory defaults. A site's own site.yaml overrides any line here;
+# anything a site does not set comes from this file.
+# Format: simple YAML. "key: value" lines, and one level of nesting (indented lines under "models:").
+
+# How many times the checker may send finished work back to the builder before the item is Held.
+# Allowed: 1 to 4.
+send_backs: 2
+
+# Which model each role uses (sonnet, opus, haiku, or a full model name).
+models:
+  # builder: does the work in its own work area.
+  builder: sonnet
+  # checker: judges the finished work against the item's "Done when" lines.
+  checker: opus
+  # item_check: reads an item before work starts and says if it is clear enough to build.
+  item_check: sonnet
+
+# Minutes an item may sit without progress before it is marked Held. Allowed: 1 to 10080 (one week).
+held_after_minutes: 60
+
+# Where items come from. Name of a folder under item-sources/.
+item_source: inbox-folder
+
+# What "done" does with finished work. Name of a folder under finish/.
+finish: local-merge

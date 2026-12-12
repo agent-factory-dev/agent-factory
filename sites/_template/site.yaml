@@ -1,0 +1,7 @@
+# Copy this to $AGENT_FACTORY_HOME/sites/<your-site>/site.yaml.
+# Set only the lines you want to change; everything else comes from config/defaults.yaml.
+#
+# send_backs: 3
+# models:
+#   builder: opus
+# held_after_minutes: 120

@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Print the config value in force for a site: site.yaml override, else config/defaults.yaml.
+
+usage: factory-config <site> <key>      (key like send_backs or models.builder)
+Sites live at $AGENT_FACTORY_HOME/sites/<site>/site.yaml (default home ~/.agent-factory).
+Refuses a value that is out of range, with a message and exit status 2.
+"""
+
+import os
+import re
+import sys
+from pathlib import Path
+
+DEFAULTS = Path(__file__).resolve().parent.parent / "config" / "defaults.yaml"
+ROLES = {"builder", "checker", "item_check"}
+NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+class ConfigError(Exception):
+    pass
+
+
+def parse(text, where):
+    """Parse simple YAML: 'key: value' and one level of nesting. Returns a flat dict."""
+    out, parent = {}, None
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.split(" #")[0] if " #" in raw else raw
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        key, sep, value = line.strip().partition(":")
+        key, value = key.strip(), value.strip().strip("\"'")
+        if not sep or not key:
+            raise ConfigError(f"{where} line {n}: expected 'key: value'")
+        if indent == 0:
+            parent = key if value == "" else None
+            if value != "":
+                out[key] = value
+        elif parent is None:
+            raise ConfigError(f"{where} line {n}: indented line with no section above it")
+        else:
+            out[f"{parent}.{key}"] = value
+    return out
+
+
+def check(cfg):
+    """Refuse values outside their allowed range."""
+
+    def whole(key, lo, hi):
+        v = cfg.get(key)
+        if v is None or not re.fullmatch(r"\d+", v) or not lo <= int(v) <= hi:
+            raise ConfigError(f"{key} is {v!r}: must be a whole number from {lo} to {hi}")
+
+    whole("send_backs", 1, 4)
+    whole("held_after_minutes", 1, 10080)
+    for key in ("item_source", "finish"):
+        if not NAME.fullmatch(cfg.get(key, "")):
+            raise ConfigError(f"{key} is {cfg.get(key)!r}: must be a plain name")
+    for role in ROLES:
+        if not NAME.fullmatch(cfg.get(f"models.{role}", "")):
+            raise ConfigError(f"models.{role} is {cfg.get(f'models.{role}')!r}: must be a model name")
+    known = {"send_backs", "held_after_minutes", "item_source", "finish"}
+    known |= {f"models.{r}" for r in ROLES}
+    for key in cfg:
+        if key not in known:
+            raise ConfigError(f"unknown setting {key!r}")
+
+
+def load(site):
+    if not NAME.fullmatch(site) or site.startswith("."):
+        raise ConfigError(f"bad site name {site!r}: use letters, digits, - _ . only")
+    cfg = parse(DEFAULTS.read_text(), str(DEFAULTS))
+    home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+    path = home / "sites" / site / "site.yaml"
+    if path.is_file():
+        cfg.update(parse(path.read_text(), str(path)))
+    check(cfg)
+    return cfg
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: factory-config <site> <key>", file=sys.stderr)
+        return 2
+    site, key = argv
+    try:
+        cfg = load(site)
+        if key not in cfg:
+            raise ConfigError(f"no such setting {key!r}")
+    except ConfigError as e:
+        print(f"factory-config: {e}", file=sys.stderr)
+        return 2
+    print(cfg[key])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
