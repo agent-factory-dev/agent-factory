@@ -36,3 +36,24 @@ An item sits in the stage of its newest event.
     bin/factory-event pseudo 01 building "writing the dashboard" actor=builder minutes=12 tokens=40000
 
 A stage name that is not in the table is refused.
+
+## Order of a run
+
+`bin/site-run <site>` sends these events for one item, in this order (the actor is who does the step):
+
+| # | Stage | Actor | When | Carries |
+| --- | --- | --- | --- | --- |
+| 1 | `queued` | person | The item is taken from the inbox | `title` |
+| 2 | `checking-item` | builder | The item check starts (sent by `item-check`) | |
+| 3 | `checking-item` | builder | The item is clear, ready to build | `reason=passed` |
+| 4 | `building` | builder | The builder starts (attempt 1) | |
+| 5 | `building` | builder | The builder finishes | `minutes`, `tokens` |
+| 6 | `checking-work` | checker | The checker starts on the diff | |
+| 7 | `checking-work` | checker | The checker has answered PASS or SEND BACK | `minutes`, `tokens` |
+| 8 | `sent-back` | checker | Only after SEND BACK, while send-backs are left; then back to step 4 | `reason` |
+| 9 | `done` | finisher | After PASS, once the `local-merge` finish step has merged the branch | |
+
+Other ends: `held` replaces step 9 when the item check has questions (step 3 is then `held`, sent by
+`item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails.
+Minutes and tokens sit only on the "finished" events, so the dashboard adds them up without double counting.
+A site that is not logged in stops the run with no `held` event.

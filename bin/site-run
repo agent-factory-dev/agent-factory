@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+"""Run one item through a site: check it, build it, check the work, send back, finish.
+
+usage: site-run <site> [item-file]      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+
+Takes the oldest file in <site>/inbox/ (or the file named) and MOVES it to <site>/inbox/taken/
+so it is not taken twice (the item id is the file name without .md). Steps, each sending an
+event (docs/events.md, "Order of a run"):
+
+  item-check -> builder on branch item-<id> -> checker on `git diff main..item-<id>`
+  -> SEND BACK: event sent-back, builder again with the reasons, at most `send_backs` times
+     (factory-config), then event held
+  -> PASS: finish step local-merge (merge item-<id> into main) -> event done
+
+Writes <site>/runs/<item>-<time>.md: item, recipe version, every stage with start and end
+times, minutes and tokens, checker verdicts, outcome.
+
+Sessions run INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, no token or key from the
+installer, the plugin loaded with --plugin-dir, model per role from factory-config.
+
+Exit status: 0 done, 1 held, 2 bad use, 3 the site is not logged in (nothing held; the item
+stays in inbox/taken/, log in, then run: site-run <site> <that file>), 4 an answer could not be read.
+
+Environment:
+  FACTORY_STUB=1          no Claude calls. The fake builder commits a file stub-<id>.txt; the
+                          fake checker answers by FACTORY_STUB_CHECKER=pass|fail|fail-once, else
+                          by a line "stub-checker: pass|fail|fail-once" in the item, else pass.
+  FACTORY_HOST_LOGIN=1    TEST ONLY, as in item-check: the installer's login with isolation flags.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / "bin"
+GIT_ENV = {
+    **os.environ,
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_AUTHOR_NAME": "Agent Factory",
+    "GIT_AUTHOR_EMAIL": "factory@localhost",
+    "GIT_COMMITTER_NAME": "Agent Factory",
+    "GIT_COMMITTER_EMAIL": "factory@localhost",
+}
+TOOLS_BUILDER = "Read,Write,Edit,Bash,Grep,Glob"
+TOOLS_CHECKER = "Read,Grep,Glob"
+
+
+class NotLoggedIn(Exception):
+    pass
+
+
+class Unreadable(Exception):
+    pass
+
+
+def home():
+    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+
+
+def die(msg, code=2):
+    print(f"site-run: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def stamp(t=None):
+    return (t or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def config(site, key):
+    return subprocess.run(
+        [sys.executable, str(BIN / "factory-config"), site, key],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()  # fmt: skip
+
+
+def event(site, item, stage, doing, actor="builder", **extra):
+    cmd = [sys.executable, str(BIN / "factory-event"), site, item, stage, doing]
+    cmd.append(f"actor={actor}")
+    cmd += [f"{k}={v}" for k, v in extra.items() if v is not None]
+    subprocess.run(cmd, check=True)
+
+
+def git(repo, *args, check=True):
+    r = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        env=GIT_ENV, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    if check and r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r
+
+
+def section(text, name):
+    pattern = rf"^#{{1,3}}\s*{re.escape(name)}\s*$(.*?)(?=^#{{1,3}}\s|\Z)"
+    m = re.search(pattern, text, re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    return m.group(1) if m else ""
+
+
+# ---------------------------------------------------------------- real Claude sessions
+
+
+def claude_session(site_dir, site, role, prompt, cwd, extra):
+    """One fresh `claude -p` inside the site. Returns (result_text, tokens)."""
+    model = config(site, f"models.{role}")
+    env = dict(os.environ)
+    cmd = [
+        "claude", "-p", prompt, "--model", model, "--output-format", "json",
+        "--no-session-persistence", "--plugin-dir", str(ROOT),
+        "--permission-mode", "dontAsk", *extra,
+    ]  # fmt: skip
+    if os.environ.get("FACTORY_HOST_LOGIN") == "1":
+        cmd += ["--setting-sources", ""]
+        env.pop("CLAUDE_CONFIG_DIR", None)
+    else:
+        env["CLAUDE_CONFIG_DIR"] = str(site_dir / "config")
+        for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
+            env.pop(k, None)
+    try:
+        r = subprocess.run(
+            cmd, check=False, env=env, cwd=cwd, capture_output=True, text=True, timeout=3600
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        raise Unreadable(f"the {role} session timed out") from None
+    except FileNotFoundError:
+        raise Unreadable("claude is not installed or not on PATH") from None
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    result = data.get("result") or ""
+    failed = r.returncode != 0 or data.get("is_error") or not result
+    if failed:  # decide "not logged in" only on a failed turn
+        text = r.stdout + r.stderr
+        if (
+            data.get("api_error") == "no_credential"
+            or "Not logged in" in text
+            or "/login" in text
+        ):
+            raise NotLoggedIn
+        raise Unreadable(
+            f"the {role} gave no answer (exit {r.returncode}): {text.strip()[:300]}"
+        )
+    u = data.get("usage") or {}
+    tokens = sum(
+        int(u.get(k) or 0)
+        for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    )  # fmt: skip
+    return result, tokens
+
+
+def real_builder(site_dir, site, item_id, item_text, recipe, repo, branch, reasons):
+    prompt = (
+        f"Use the work-item skill. Build this item.\n\nRepo folder (work only here): {repo}\n"
+        f"Branch (already checked out; commit on it, never push): {branch}\n\n"
+        f"=== SITE RECIPE ===\n{recipe}\n=== ITEM ({item_id}) ===\n{item_text}\n"
+    )
+    if reasons:
+        prompt += (
+            "\n=== SENT BACK BY THE CHECKER: fix exactly these reasons, commit, report ===\n"
+            + reasons + "\n"
+        )  # fmt: skip
+    return claude_session(
+        site_dir, site, "builder", prompt, str(repo),
+        ["--agent", "agent-factory:builder", "--allowedTools", TOOLS_BUILDER],
+    )  # fmt: skip
+
+
+def real_checker(site_dir, site, item_id, item_text, diff, repo):
+    prompt = (
+        "Check this finished work against the item. You see only the item and the diff.\n\n"
+        f"=== ITEM ({item_id}) ===\n{item_text}\n=== DIFF (git diff main..item-{item_id}) ===\n{diff}\n"
+    )
+    return claude_session(
+        site_dir, site, "checker", prompt, str(repo),
+        ["--agent", "agent-factory:checker", "--tools", TOOLS_CHECKER, "--allowedTools", TOOLS_CHECKER],
+    )  # fmt: skip
+
+
+# ---------------------------------------------------------------- stub (no Claude calls)
+
+
+def stub_builder(item_id, repo, attempt, reasons):
+    f = repo / f"stub-{item_id}.txt"
+    with f.open("a", encoding="utf-8") as fh:
+        fh.write(
+            f"attempt {attempt}" + (f" after: {reasons}" if reasons else "") + "\n"
+        )
+    git(repo, "add", f.name)
+    git(repo, "commit", "-q", "-m", f"stub build of {item_id}, attempt {attempt}")
+    return f"(stub) built {item_id}, attempt {attempt}", 100
+
+
+def stub_checker_mode(item_text):
+    mode = os.environ.get("FACTORY_STUB_CHECKER")
+    if not mode:
+        m = re.search(r"stub-checker:\s*(pass|fail|fail-once)", item_text)
+        mode = m.group(1) if m else "pass"
+    return mode
+
+
+def stub_checker(item_text, attempt):
+    mode = stub_checker_mode(item_text)
+    if mode == "fail" or (mode == "fail-once" and attempt == 1):
+        return (
+            "SEND BACK\n\n(stub) Done-when line 1 is not met: no proof found in the diff.",
+            50,
+        )
+    return "PASS\n\n(stub) every Done-when line is met.", 50
+
+
+def verdict_of(text):
+    first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    first = re.sub(r"^[\s#*`>_-]+", "", first).upper()
+    if first.startswith("SEND BACK"):
+        return "SEND BACK"
+    if first.startswith("PASS"):
+        return "PASS"
+    return None
+
+
+# ---------------------------------------------------------------- the run
+
+
+class Run:
+    def __init__(self, site, site_dir, item_id):
+        self.site, self.site_dir, self.item = site, site_dir, item_id
+        self.start = datetime.now(UTC)
+        self.stages = []  # dicts: stage, start, end, minutes, tokens, result
+        self.verdicts = []
+        self.outcome = "unfinished"
+        self.recipe_version = "unknown"
+        self.item_check_record = ""
+
+    def timed(self, stage, fn):
+        """Run fn() -> (text, tokens); record the stage. Returns (text, tokens, minutes)."""
+        t0, s = time.monotonic(), datetime.now(UTC)
+        row = {
+            "stage": stage,
+            "start": stamp(s),
+            "end": "",
+            "minutes": 0,
+            "tokens": 0,
+            "result": "started",
+        }
+        self.stages.append(row)
+        try:
+            text, tokens = fn()
+        except BaseException:
+            row.update(end=stamp(), result="stopped")
+            raise
+        minutes = round((time.monotonic() - t0) / 60, 2)
+        row.update(end=stamp(), minutes=minutes, tokens=tokens, result="ok")
+        return text, tokens, minutes
+
+    def write(self):
+        runs = self.site_dir / "runs"
+        runs.mkdir(parents=True, exist_ok=True)
+        base = f"{self.item}-{self.start.strftime('%Y%m%dT%H%M%SZ')}"
+        path, n = runs / f"{base}.md", 1
+        while path.exists():
+            n += 1
+            path = runs / f"{base}-run{n}.md"
+        total_m = round(sum(s["minutes"] for s in self.stages), 2)
+        total_t = sum(s["tokens"] for s in self.stages)
+        L = [
+            f"# Run: {self.item}", "",
+            f"- site: {self.site}",
+            f"- item: {self.item}",
+            f"- recipe version: {self.recipe_version}",
+            f"- started: {stamp(self.start)}",
+            f"- ended: {stamp()}",
+            f"- outcome: {self.outcome}",
+            f"- item check record: {self.item_check_record or '(none)'}", "",
+            "## Stages", "",
+            "| stage | start | end | minutes | tokens | result |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]  # fmt: skip
+        for s in self.stages:
+            L.append(
+                f"| {s['stage']} | {s['start']} | {s['end']} | {s['minutes']} | {s['tokens']} | {s['result']} |"
+            )
+        L += [f"| total | | | {total_m} | {total_t} | |", "", "## Checker verdicts", ""]
+        L += [f"- {v}" for v in self.verdicts] or ["- (none)"]
+        L += ["", "## Outcome", "", self.outcome, ""]
+        path.write_text("\n".join(L), encoding="utf-8")
+        return path
+
+
+def pick_item(site_dir, arg):
+    if arg:
+        p = Path(arg)
+        if not p.is_file():
+            die(f"no item file {arg!r}")
+        return p
+    inbox = site_dir / "inbox"
+    files = sorted(
+        (f for f in inbox.glob("*.md") if f.is_file()),
+        key=lambda f: (f.stat().st_mtime, f.name),
+    )
+    if not files:
+        die(f"nothing in {inbox}", 0)
+    return files[0]
+
+
+def take(site_dir, path):
+    """Move an inbox item to inbox/taken/ (an item named from elsewhere stays where it is)."""
+    inbox = (site_dir / "inbox").resolve()
+    if path.resolve().parent != inbox:
+        return path
+    taken = inbox / "taken"
+    taken.mkdir(exist_ok=True)
+    dest = taken / path.name
+    shutil.move(str(path), str(dest))
+    return dest
+
+
+def main(argv):
+    if not argv or len(argv) > 2 or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    site = argv[0]
+    site_dir = home() / "sites" / site
+    if not (site_dir / "site.yaml").exists():
+        die(f"no site {site!r} at {site_dir} (make it with: site-new {site})")
+    repo = site_dir / "repo"
+    if not (repo / ".git").exists():
+        die(f"site {site!r} has no repo at {repo}")
+    stub = os.environ.get("FACTORY_STUB") == "1"
+    finish = config(site, "finish")
+    if finish != "local-merge":
+        die(f"finish step {finish!r} is not built yet; only local-merge is")
+    send_backs = int(config(site, "send_backs"))
+
+    item_path = take(site_dir, pick_item(site_dir, argv[1] if len(argv) == 2 else None))
+    item_id = item_path.stem
+    item_text = item_path.read_text(encoding="utf-8")
+    recipe_path = site_dir / "recipe.md"
+    recipe = recipe_path.read_text(encoding="utf-8") if recipe_path.exists() else ""
+    run = Run(site, site_dir, item_id)
+    m = re.search(r"^version:\s*(\S+)", recipe, re.MULTILINE)
+    run.recipe_version = m.group(1) if m else "unknown"
+    branch = f"item-{item_id}"
+    title = next(
+        (
+            ln.lstrip("# ").strip()
+            for ln in item_text.splitlines()
+            if ln.startswith("#")
+        ),
+        item_id,
+    )
+    code = 0
+    try:
+        code = drive(
+            run,
+            site,
+            site_dir,
+            repo,
+            item_path,
+            item_id,
+            item_text,
+            recipe,
+            branch,
+            stub,
+            send_backs,
+            title,
+        )
+    except NotLoggedIn:
+        run.outcome = "stopped: the site is not logged in (nothing held)"
+        print(
+            f"site-run: site {site!r} is not logged in. The item was NOT held.\n"
+            "Log in, then run it again:\n"
+            f"  CLAUDE_CONFIG_DIR={site_dir / 'config'} claude    # then type /login\n"
+            f"  site-run {site} {item_path}",
+            file=sys.stderr,
+        )
+        code = 3
+    except Unreadable as e:
+        run.outcome = f"stopped: {e}"
+        print(f"site-run: {e}", file=sys.stderr)
+        code = 4
+    except RuntimeError as e:
+        reason = str(e)[:500]
+        run.outcome = f"held: {reason}"
+        event(site, item_id, "held", "stopped by a git problem", reason=reason)
+        print(f"HELD {item_id}: {reason}")
+        code = 1
+    finally:
+        git(repo, "checkout", "-q", "main", check=False)
+        rec = run.write()
+    print(f"Record: {rec}")
+    return code
+
+
+def drive(
+    run,
+    site,
+    site_dir,
+    repo,
+    item_path,
+    item_id,
+    item_text,
+    recipe,
+    branch,
+    stub,
+    send_backs,
+    title,
+):
+    # 1. item check (bin/item-check sends the checking-item events and holds a vague item)
+    event(site, item_id, "queued", "taken from the inbox", title=title, actor="person")
+    t0, s = time.monotonic(), datetime.now(UTC)
+    r = subprocess.run(
+        [sys.executable, str(BIN / "item-check"), site, str(item_path)],
+        capture_output=True, text=True, env=os.environ, check=False,
+    )  # fmt: skip
+    mins = round((time.monotonic() - t0) / 60, 2)
+    m = re.search(r"Record: (\S+)", r.stdout)
+    run.item_check_record = m.group(1) if m else ""
+    run.stages.append(
+        {"stage": "checking-item", "start": stamp(s), "end": stamp(), "minutes": mins, "tokens": 0,
+         "result": {0: "passed", 1: "held"}.get(r.returncode, f"stopped (exit {r.returncode})")}
+    )  # fmt: skip
+    sys.stdout.write(r.stdout)
+    if r.returncode == 3:
+        sys.stderr.write(r.stderr)
+        raise NotLoggedIn
+    if r.returncode == 1:
+        run.outcome = "held: the item check had questions (see the item check record)"
+        return 1
+    if r.returncode != 0:
+        raise Unreadable(
+            f"item-check failed (exit {r.returncode}): {r.stderr.strip()[:300]}"
+        )
+
+    # 2. build / check / send back loop
+    git(repo, "checkout", "-q", "main")
+    git(repo, "checkout", "-q", "-B", branch, "main")
+    reasons = ""
+    attempt = 0
+    while True:
+        attempt += 1
+        label = f"attempt {attempt}"
+        event(
+            site,
+            item_id,
+            "building",
+            f"builder working on {branch} ({label})",
+            actor="builder",
+        )
+        if stub:
+            fn = lambda: stub_builder(item_id, repo, attempt, reasons)  # noqa: E731
+        else:
+            fn = lambda: real_builder(
+                site_dir, site, item_id, item_text, recipe, repo, branch, reasons
+            )  # noqa: E731
+        _, tokens, minutes = run.timed(f"building ({label})", fn)
+        event(
+            site,
+            item_id,
+            "building",
+            f"builder finished ({label})",
+            actor="builder",
+            minutes=minutes,
+            tokens=tokens,
+        )
+
+        diff = git(repo, "diff", f"main..{branch}").stdout
+        event(
+            site,
+            item_id,
+            "checking-work",
+            f"checker judging the diff ({label})",
+            actor="checker",
+        )
+        if not diff.strip():
+            fn = lambda: (
+                "SEND BACK\n\nThe builder made no commits: the diff is empty.",
+                0,
+            )  # noqa: E731
+        elif stub:
+            fn = lambda: stub_checker(item_text, attempt)  # noqa: E731
+        else:
+            fn = lambda: real_checker(site_dir, site, item_id, item_text, diff, repo)  # noqa: E731
+        answer, tokens, minutes = run.timed(f"checking-work ({label})", fn)
+        verdict = verdict_of(answer)
+        if verdict is None:
+            raise Unreadable("the checker's first line was neither PASS nor SEND BACK")
+        short = " ".join(answer.split())[:300]
+        run.verdicts.append(f"{label}: {verdict}: {short}")
+        event(
+            site,
+            item_id,
+            "checking-work",
+            f"checker said {verdict} ({label})",
+            actor="checker",
+            minutes=minutes,
+            tokens=tokens,
+        )
+        if verdict == "PASS":
+            break
+        reasons = answer.strip()
+        if attempt > send_backs:
+            reason = f"still sent back after {send_backs} send-back(s): {short}"[:500]
+            run.outcome = f"held: {reason}"
+            event(
+                site,
+                item_id,
+                "held",
+                f"held after {send_backs} send-back(s)",
+                actor="checker",
+                reason=reason,
+            )
+            print(f"HELD {item_id}: {reason}")
+            return 1
+        event(
+            site,
+            item_id,
+            "sent-back",
+            f"sent back to the builder ({attempt} of {send_backs})",
+            actor="checker",
+            reason=short,
+        )
+
+    # 3. finish: local-merge
+    t0, s = time.monotonic(), datetime.now(UTC)
+    git(repo, "checkout", "-q", "main")
+    mr = git(
+        repo, "merge", "--no-ff", "-q", "-m", f"Merge {branch}", branch, check=False
+    )
+    row = {"stage": "finish (local-merge)", "start": stamp(s), "end": stamp(),
+           "minutes": round((time.monotonic() - t0) / 60, 2), "tokens": 0, "result": "merged"}  # fmt: skip
+    run.stages.append(row)
+    if mr.returncode != 0:
+        git(repo, "merge", "--abort", check=False)
+        row["result"] = "merge failed"
+        reason = f"local-merge failed: {mr.stderr.strip() or mr.stdout.strip()}"[:500]
+        run.outcome = f"held: {reason}"
+        event(
+            site,
+            item_id,
+            "held",
+            "the merge into main failed",
+            actor="finisher",
+            reason=reason,
+        )
+        print(f"HELD {item_id}: {reason}")
+        return 1
+    run.outcome = f"done: {branch} merged into main"
+    event(site, item_id, "done", f"{branch} merged into main", actor="finisher")
+    print(f"DONE {item_id}: {branch} merged into main.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
