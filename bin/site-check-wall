@@ -75,20 +75,36 @@ class Live:
         ]
         code, out, err = run(cmd, env=self.env, cwd=self.site, timeout=180)
         text = out + err
-        if "Not logged in" in text or "/login" in text and code != 0:
-            self.logged_in = False
-            return None
-        if code == 127:
-            self.logged_in = False
-            return None
-        self.logged_in = True
         events = []
         for line in out.splitlines():
             try:
                 events.append(json.loads(line))
             except ValueError:
                 pass
-        return events, text
+        # logged in = a real successful turn: a final "result" event that is not an error
+        ok = any(
+            isinstance(e, dict) and e.get("type") == "result" and not e.get("is_error")
+            for e in events
+        )
+        if ok:
+            self.logged_in = True
+            return events, text
+        # failed turn: not logged in only when it says so; anything else (network error,
+        # claude missing) leaves the login unknown, so the row says "not tested"
+        no_cred = any(
+            isinstance(e, dict) and e.get("api_error") == "no_credential"
+            for e in events
+        )
+        said = err + " ".join(
+            str(e.get("result", "")) for e in events if isinstance(e, dict)
+        )
+        if self.logged_in:  # an earlier turn already succeeded: stays logged in
+            pass
+        elif no_cred or "Not logged in" in said or "/login" in said:
+            self.logged_in = False
+        else:
+            self.logged_in = None
+        return None
 
 
 def login_command(site):
