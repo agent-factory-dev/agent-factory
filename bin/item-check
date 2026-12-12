@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Check an item before work starts: a fresh agent sees only the item and the site recipe.
+
+usage: item-check <site> <item-file>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+
+The agent restates what changes, where, and how done is checked, and lists every question or
+contradiction. Zero questions: the item passes (events: checking-item at start and again with
+"ready to build"; the run driver moves it on to building). Otherwise: event `held` with the
+reasons. Either way a run record is written to <site>/runs/<item>-<time>.md.
+
+The agent runs INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, model from
+`factory-config <site> models.item_check`, no tools, no MCP, no skills.
+
+Exit status: 0 passes, 1 held, 2 bad use, 3 the site is not logged in (item NOT held; log in,
+rerun), 4 the agent's answer could not be read.
+
+Environment:
+  FACTORY_STUB=1        fake answer, no Claude call: passes if the item has a "Done when" section
+                        with at least one checkable line (a list line of 4+ words), else held.
+  FACTORY_HOST_LOGIN=1  TEST ONLY. Uses the installer's own login instead of the site's
+                        (CLAUDE_CONFIG_DIR left alone), with --setting-sources "" (no user,
+                        project or local settings, so no hooks), --strict-mcp-config,
+                        --disable-slash-commands, --tools "", a replacement system prompt and the
+                        run started in an empty temp folder (no CLAUDE.md found). Not for sites.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / "bin"
+NOT_LOGGED_IN = 3
+
+SYSTEM = (
+    "You check work items for an automated software factory before any work starts. "
+    "You see only the item and the site's recipe. You have no tools and cannot look at any code. "
+    "Never guess to fill a gap: a gap is a question."
+)
+INSTRUCTIONS = """Check the item below against the site recipe. Reply in this order:
+
+1. "What changes": one or two lines, in your own words.
+2. "Where": the files, places or systems the item names.
+3. "How done is checked": the commands or observations that would prove it, as the item states them.
+4. "Questions": every question or contradiction that would stop a builder from starting: missing
+   what/where/how-to-check, vague wording ("better", "clean up"), lines that contradict each other,
+   a "Done when" that cannot be checked by a command or an observation. Write "none" if there are none.
+
+Finish with ONE last line of JSON and nothing after it, exactly this shape:
+{"questions": ["question 1", "question 2"]}
+Use {"questions": []} only if the item is clear enough to build with no questions asked.
+"""
+
+
+def home():
+    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+
+
+def die(msg, code=2):
+    print(f"item-check: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def event(site, item, stage, doing, *extra):
+    cmd = [sys.executable, str(BIN / "factory-event"), site, item, stage, doing, *extra]
+    subprocess.run(cmd, check=True)
+
+
+def section(text, name):
+    pattern = rf"^#{{1,3}}\s*{re.escape(name)}\s*$(.*?)(?=^#{{1,3}}\s|\Z)"
+    m = re.search(pattern, text, re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    return m.group(1) if m else ""
+
+
+def stub(item_text):
+    bullet = re.compile(r"^\s*[-*]\s+(\[.\]\s*)?")
+    lines = [
+        bullet.sub("", ln)
+        for ln in section(item_text, "Done when").splitlines()
+        if bullet.match(ln)
+    ]
+    if any(len(ln.split()) >= 4 for ln in lines):
+        return "(stub) Done-when lines found; treated as clear.", []
+    q = 'The item has no "Done when" section with checkable lines: how would we know it is done?'
+    return "(stub) no checkable Done-when lines.", [q]
+
+
+def parse_answer(text):
+    for line in reversed(
+        [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
+    ):
+        if line.startswith("{"):
+            try:
+                qs = json.loads(line)["questions"]
+            except (ValueError, KeyError, TypeError):
+                return None
+            if isinstance(qs, list) and all(isinstance(q, str) for q in qs):
+                return [q for q in qs if q.strip()]
+            return None
+    return None
+
+
+def ask_agent(site_dir, site, prompt):
+    model = subprocess.run(
+        [sys.executable, str(BIN / "factory-config"), site, "models.item_check"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    env = dict(os.environ)
+    cmd = [
+        "claude", "-p", prompt, "--model", model, "--output-format", "json",
+        "--no-session-persistence", "--tools", "", "--strict-mcp-config",
+        "--disable-slash-commands", "--system-prompt", SYSTEM,
+    ]  # fmt: skip
+    if os.environ.get("FACTORY_HOST_LOGIN") == "1":
+        cmd += ["--setting-sources", ""]
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        cwd = tempfile.mkdtemp(prefix="item-check-")
+    else:
+        env["CLAUDE_CONFIG_DIR"] = str(site_dir / "config")
+        for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
+            env.pop(k, None)
+        cwd = str(site_dir)
+    try:
+        r = subprocess.run(
+            cmd,
+            check=False,
+            env=env,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired:
+        die("the agent timed out", 4)
+    except FileNotFoundError:
+        die("claude is not installed or not on PATH", 4)
+    out = r.stdout + r.stderr
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        data = {}
+    result = data.get("result", "") if isinstance(data, dict) else ""
+    if "Not logged in" in out or "/login" in out:
+        return None, model
+    if r.returncode != 0 or not result:
+        die(f"the agent gave no answer (exit {r.returncode}): {out.strip()[:300]}", 4)
+    return result, model
+
+
+def main(argv):
+    if len(argv) != 2:
+        die("usage: item-check <site> <item-file>")
+    site, item_file = argv
+    site_dir = home() / "sites" / site
+    if not (site_dir / "site.yaml").exists():
+        die(f"no site {site!r} at {site_dir} (make it with: site-new {site})")
+    item_path = Path(item_file)
+    if not item_path.is_file():
+        die(f"no item file {item_file!r}")
+    item_text = item_path.read_text(encoding="utf-8")
+    recipe_path = site_dir / "recipe.md"
+    recipe = recipe_path.read_text(encoding="utf-8") if recipe_path.exists() else ""
+    item = item_path.stem
+    now = datetime.now(UTC)
+
+    event(site, item, "checking-item", "checking the item before work starts")
+    prompt = (
+        f"{INSTRUCTIONS}\n=== SITE RECIPE ===\n{recipe}\n=== ITEM ===\n{item_text}\n"
+    )
+
+    if os.environ.get("FACTORY_STUB") == "1":
+        model = "stub"
+        answer, questions = stub(item_text)
+    else:
+        answer, model = ask_agent(site_dir, site, prompt)
+        if answer is None:
+            print(
+                f"item-check: site {site!r} is not logged in. The item was NOT held.\n"
+                "Log in, then run item-check again:\n"
+                f"  CLAUDE_CONFIG_DIR={site_dir / 'config'} claude    # then type /login\n",
+                file=sys.stderr,
+            )
+            return NOT_LOGGED_IN
+        questions = parse_answer(answer)
+        if questions is None:
+            die("the agent's last line was not the JSON verdict; item left unjudged", 4)
+
+    passed = not questions
+    runs = site_dir / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    record = runs / f"{item}-{now.strftime('%Y%m%dT%H%M%SZ')}.md"
+    lines = [
+        f"# Item check: {item}", "",
+        f"- site: {site}",
+        f"- time: {now.strftime('%Y-%m-%dT%H:%M:%SZ')}",
+        f"- model: {model}",
+        f"- verdict: {'passed' if passed else 'held'}", "",
+    ]  # fmt: skip
+    if not passed:
+        lines += ["## Reasons", *[f"- {q}" for q in questions], ""]
+    lines += ["## The agent's answer", "", answer.strip(), ""]
+    record.write_text("\n".join(lines), encoding="utf-8")
+
+    if passed:
+        event(
+            site,
+            item,
+            "checking-item",
+            "item is clear: 0 questions, ready to build",
+            f"reason=passed ({record.name})",
+        )
+        print(f"PASS {item}: no questions. Record: {record}")
+        return 0
+    reason = "; ".join(questions)
+    event(
+        site,
+        item,
+        "held",
+        f"item held: {len(questions)} question(s)",
+        f"reason={reason[:500]}",
+    )
+    print(f"HELD {item}: {len(questions)} question(s). Record: {record}")
+    for q in questions:
+        print(f"  - {q}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
