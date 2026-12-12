@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Item 04: site-new makes the full folder and is safe to rerun; site-check-wall prints a row per source
+# and says OPEN (with what leaks) when a rule is taken away. Uses a temp AGENT_FACTORY_HOME.
+set -u
+cd "$(dirname "$0")/.."
+export AGENT_FACTORY_HOME="$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")"
+[ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
+trap 'rm -rf "$AGENT_FACTORY_HOME"' EXIT
+fail=0
+ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+S="$AGENT_FACTORY_HOME/sites/test"
+
+bin/site-new test >/dev/null; ok "site-new exits 0" $?
+for p in config config/settings.json site.yaml recipe.md inbox repo/.git runs; do
+  [ -e "$S/$p" ]; ok "has $p" $?
+done
+[ "$(git -C "$S/repo" rev-list --count HEAD)" = 1 ]; ok "repo has one first commit" $?
+grep -q SendMessage "$S/config/settings.json" && grep -q ListAgents "$S/config/settings.json" \
+  && grep -q '"enabled": true' "$S/config/settings.json"; ok "settings: sandbox on, SendMessage and ListAgents denied" $?
+grep -q "/.claude/" "$S/config/settings.json"; ok "settings deny the installer's ~/.claude" $?
+grep -q '^site: test' "$S/recipe.md"; ok "recipe copied from the template" $?
+
+# rerun is safe: edit files, rerun, nothing changes
+echo "my recipe edit" >> "$S/recipe.md"; echo "send_backs: 3" > "$S/site.yaml"
+echo "extra" > "$S/repo/work.txt"; git -C "$S/repo" add work.txt; GIT_CONFIG_GLOBAL=/dev/null git -C "$S/repo" -c user.name=t -c user.email=t@t commit -qm second
+before="$(cd "$S" && find . -path ./repo/.git -prune -o -type f -print | sort | xargs shasum | shasum)"
+head_before="$(git -C "$S/repo" rev-parse HEAD)"
+out="$(bin/site-new test)"; ok "second run exits 0" $?
+after="$(cd "$S" && find . -path ./repo/.git -prune -o -type f -print | sort | xargs shasum | shasum)"
+[ "$before" = "$after" ]; ok "second run changed no file" $?
+[ "$head_before" = "$(git -C "$S/repo" rev-parse HEAD)" ]; ok "second run kept the repo history" $?
+case "$out" in *"nothing (already complete)"*) ok "second run says nothing was made" 0;; *) ok "second run says nothing was made" 1;; esac
+
+# a missing piece is filled in, the rest untouched
+rm -rf "$S/inbox"; bin/site-new test >/dev/null
+[ -d "$S/inbox" ] && grep -q "my recipe edit" "$S/recipe.md"; ok "missing inbox refilled, recipe edit kept" $?
+
+# a second site gets denied in the first, and vice versa
+bin/site-new other >/dev/null
+grep -q "sites/other" "$S/config/settings.json" && grep -q "sites/test" "$AGENT_FACTORY_HOME/sites/other/config/settings.json"; ok "sites deny each other" $?
+bin/site-new "bad name" >/dev/null 2>&1; [ $? = 2 ]; ok "bad name refused" $?
+
+# wall check: a row per source
+out="$(bin/site-check-wall test)"; code=$?
+n=0
+for src in "Claude file tools reading another site" "A shell command reading another site" "CLAUDE.md" "hooks" "plugins" "Installer's settings" "memory" "Global git settings" "Shell settings"; do
+  printf '%s\n' "$out" | grep -q "^| .*$src" && n=$((n+1)) || echo "FAIL missing row: $src"
+done
+[ "$n" = 9 ]; ok "site-check-wall prints a row for every source (9)" $?
+printf '%s\n' "$out" | grep -E '^\| ' | grep -v -e '| Result |' -e '| --- |' | grep -vqE '(blocked|OPEN|not tested)' && ok "every row has a verdict" 1 || ok "every row has a verdict" 0
+[ "$code" = 0 ]; ok "nothing OPEN on a fresh site" $?
+
+# take the rules away: rows must turn OPEN and say what leaks
+python3 - "$S/config/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+d["permissions"]["deny"] = [r for r in d["permissions"]["deny"] if "sites/" not in r]
+d["sandbox"]["enabled"] = False
+d["env"].pop("GIT_CONFIG_GLOBAL")
+d["env"].pop("ZDOTDIR")
+d["hooks"] = {"Stop": []}
+json.dump(d, open(p, "w"))
+PY
+out="$(bin/site-check-wall test)"; code=$?
+[ "$code" = 1 ]; ok "exit 1 when something is OPEN" $?
+for want in "OPEN: no deny rule for site" "OPEN: sandbox is not enabled" "OPEN: the site's settings define hooks" "OPEN: the site's settings do not point GIT_CONFIG_GLOBAL" "OPEN: the site's settings do not point ZDOTDIR"; do
+  printf '%s\n' "$out" | grep -qF "$want"; ok "OPEN row: $want" $?
+done
+printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "login command printed" $?
+
+# the earlier items still pass is checked by running their tests separately
+exit $fail
