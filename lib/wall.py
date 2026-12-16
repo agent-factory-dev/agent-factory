@@ -20,6 +20,10 @@ class NoClaude(Exception):
     pass
 
 
+class NoPlugin(Exception):
+    pass
+
+
 def home_of(site_dir):
     """The factory home that holds <home>/sites/<site>."""
     return Path(site_dir).parent.parent
@@ -29,6 +33,32 @@ SECRET_PREFIXES = ("AWS_",)
 CLAUDE_MD_NAMES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
 GIT_DENY = ["Bash(git push *)", "Bash(gh *)", "Bash(git merge *)"]
 BARE_TOOLS = ("Read", "Write", "Edit", "Bash")
+
+
+def plugin_root(home):
+    """Where factory-install puts the plugin: <home>/plugin/<version>-<sha>/, `current` -> newest."""
+    return Path(home) / "plugin"
+
+
+def installed_plugin(home):
+    """The installed plugin folder (<home>/plugin/current), or None if factory-install has not run."""
+    cur = plugin_root(home) / "current"
+    if (cur / ".claude-plugin" / "plugin.json").is_file():
+        return cur
+    return None
+
+
+def installed_version(home):
+    """Name of the installed version folder, e.g. 0.1.0-c668873 (None if not installed)."""
+    cur = installed_plugin(home)
+    return cur.resolve().name if cur else None
+
+
+def allow_read(site_dir):
+    """The only places inside the denied factory home a session's shell may read: this site's
+    repo/ and shell/, and the installed plugin folder (read-only; allowRead never grants writes)."""
+    site_dir = Path(site_dir)
+    return [str(site_dir / "repo"), str(site_dir / "shell"), str(plugin_root(home_of(site_dir)))]
 
 
 def abs_rule(path):
@@ -95,10 +125,10 @@ def wall_settings(site_dir, installer):
             "allowUnsandboxedCommands": False,
             "autoAllowBashIfSandboxed": True,
             # sandboxed commands (cat, grep, python3 ...) read nothing of the other areas:
-            # other sites and the factory home, ~/Projects, credentials. This site is re-opened.
+            # other sites and the factory home, ~/Projects, credentials. This site's repo/ and shell/ and the installed plugin are re-opened.
             "filesystem": {
                 "denyRead": deny_read(site_dir, installer),
-                "allowRead": [str(site_dir)],
+                "allowRead": allow_read(site_dir),
             },
         },
         "claudeMdExcludes": md_excludes(site_dir, installer),
@@ -109,6 +139,12 @@ def wall_settings(site_dir, installer):
             "GH_CONFIG_DIR": str(site_dir / "gh"),
         },
     }
+
+
+def extra_allow_read(settings, site_dir):
+    """allowRead entries the wall does not want (e.g. the whole site folder from an old site)."""
+    have = settings.get("sandbox", {}).get("filesystem", {}).get("allowRead", [])
+    return [x for x in have if x not in allow_read(site_dir)] if isinstance(have, list) else []
 
 
 def missing_from(settings, want, prefix=""):

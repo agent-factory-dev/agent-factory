@@ -121,10 +121,14 @@ def ask_agent(site_dir, site, prompt):
     except wall.NoClaude as e:
         die(str(e), 4)
     env = wall.session_env(site_dir, binary)
+    plugin = wall.installed_plugin(wall.home_of(site_dir))
+    if not plugin:
+        die("the plugin is not installed: run factory-install", 4)
     cmd = [
         binary, "-p", prompt, "--model", model, "--output-format", "json",
         "--no-session-persistence", "--tools", "", "--strict-mcp-config",
         "--disable-slash-commands", "--system-prompt", SYSTEM,
+        "--plugin-dir", str(plugin),
     ]  # fmt: skip
     if os.environ.get("FACTORY_HOST_LOGIN") == "1":
         cmd += ["--setting-sources", ""]

@@ -15,6 +15,7 @@ Exit status: 0 nothing OPEN, 1 something OPEN, 2 bad use.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +67,8 @@ class Live:
     def ask(self, prompt, tools):
         if not self.binary:
             return None
+        plug = wall.installed_plugin(wall.home_of(self.site))
+        plugin_args = ["--plugin-dir", str(plug)] if plug else []
         cmd = [
             self.binary,
             "-p",
@@ -83,6 +86,7 @@ class Live:
             "6",
             "--setting-sources",
             "user",
+            *plugin_args,
         ]
         code, out, err = run(cmd, env=self.env, cwd=self.site / "repo", timeout=180)
         text = out + err
@@ -255,8 +259,9 @@ def main():
     t = text_of(probe_bash)
     settle(
         "A shell command reading another site",
-        lacking("sandbox."),
-        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead",
+        lacking("sandbox.")
+        + [f"sandbox.filesystem.allowRead re-opens {x}" for x in wall.extra_allow_read(settings, site)],
+        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only repo/, shell/ and the installed plugin",
         None
         if t is None
         else (
@@ -562,7 +567,11 @@ def main():
     w = max(len(r[0]) for r in rows)
     code, ver, _e = run([live.binary, "--version"]) if live.binary else (127, "", "")
     print(f"Wall check for site '{name}' ({site})")
-    print(f"Checked against Claude Code {ver.strip() or 'unknown (claude not found)'} at {live.binary or "(none found: set FACTORY_CLAUDE)"}\n")
+    real = code == 0 and re.search(r"\d+\.\d+\.\d+ \(Claude Code\)", ver.strip())
+    if real:
+        print(f"Checked against Claude Code {ver.strip()} at {live.binary}\n")
+    else:
+        print(f"Claude Code version: not checked (binary {live.binary or '(none found: set FACTORY_CLAUDE)'} is not a real Claude Code)\n")
     print(f"| {'Source'.ljust(w)} | Result | Detail |")
     print(f"| {'-' * w} | --- | --- |")
     for s, r, d in rows:

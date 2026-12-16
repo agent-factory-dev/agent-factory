@@ -18,7 +18,7 @@ times, minutes and tokens, checker verdicts, outcome.
 Sessions run INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, HOME=<site>/shell, an env built
 from an allowlist (PATH, LANG, TERM, FACTORY_*; never a token, key or SSH agent from the caller),
 --setting-sources user, path-scoped --allowedTools (no bare Read/Write/Edit/Bash), the plugin
-loaded with --plugin-dir, model per role from factory-config, and the real claude binary
+loaded with --plugin-dir <home>/plugin/current (made by factory-install), model per role from factory-config, and the real claude binary
 (FACTORY_CLAUDE, else the first non-wrapper `claude` on PATH), named in the run record.
 `site-run <site> --print-session` prints that env, binary and arguments as JSON and runs nothing.
 
@@ -117,11 +117,14 @@ def section(text, name):
 
 
 def session_plan(site_dir, model, prompt, extra):
-    binary = wall.claude_binary()
     """(argv, env) for one session. Env comes from an allowlist (lib/wall.py), never os.environ."""
+    binary = wall.claude_binary()
+    plugin = wall.installed_plugin(home())
+    if not plugin:
+        raise wall.NoPlugin(NO_PLUGIN)
     cmd = [
         binary, "-p", prompt, "--model", model, "--output-format", "json",
-        "--no-session-persistence", "--plugin-dir", str(ROOT),
+        "--no-session-persistence", "--plugin-dir", str(plugin),
         "--permission-mode", "dontAsk", *extra,
     ]  # fmt: skip
     env = wall.session_env(site_dir, binary)
@@ -264,6 +267,7 @@ class Run:
         self.recipe_version = "unknown"
         self.item_check_record = ""
         self.binary = "(stub: no claude)"
+        self.plugin = "(stub: none)"
 
     def timed(self, stage, fn):
         """Run fn() -> (text, tokens); record the stage. Returns (text, tokens, minutes)."""
@@ -302,6 +306,7 @@ class Run:
             f"- item: {self.item}",
             f"- recipe version: {self.recipe_version}",
             f"- claude binary: {self.binary}",
+            f"- plugin version: {self.plugin}",
             f"- started: {stamp(self.start)}",
             f"- ended: {stamp()}",
             f"- outcome: {self.outcome}",
@@ -359,6 +364,14 @@ def untake(site_dir, path):
     return path
 
 
+NO_PLUGIN = "the plugin is not installed: run factory-install (sessions load the installed copy, never the dev folder)"
+
+
+def plugin_or_die():
+    if not wall.installed_plugin(home()):
+        die(NO_PLUGIN)
+
+
 def claude_or_die():
     try:
         return wall.claude_binary()
@@ -392,6 +405,7 @@ def main(argv):
     stub = os.environ.get("FACTORY_STUB") == "1"
     if not stub or show:
         claude_or_die()
+        plugin_or_die()
     if show:
         print_session(site_dir, site)
         return 0
@@ -409,6 +423,7 @@ def main(argv):
     run = Run(site, site_dir, item_id)
     if not stub:
         run.binary = claude_or_die()
+        run.plugin = wall.installed_version(home())
     m = re.search(r"^version:\s*(\S+)", recipe, re.MULTILINE)
     run.recipe_version = m.group(1) if m else "unknown"
     branch = f"item-{item_id}"

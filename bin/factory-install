@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""factory-install: copy the plugin to $AGENT_FACTORY_HOME/plugin/<version>-<short git sha>/ and
+point $AGENT_FACTORY_HOME/plugin/current at it.
+
+Sessions load that copy (--plugin-dir <home>/plugin/current), never the dev folder, so the
+dev worktree (under ~/Projects) can stay closed to them. Copies .claude-plugin/, agents/ and
+skills/ (everything the plugin's agents and skills need: they read nothing else). Old versions
+are kept. Run again after changing the plugin.
+
+Usage: factory-install
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PARTS = (".claude-plugin", "agents", "skills")
+
+
+def main(argv):
+    if argv:
+        print(__doc__.strip())
+        return 0 if argv[0] in ("-h", "--help") else 2
+    home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+    version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+    r = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    sha = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "nogit"
+    dirty = subprocess.run(
+        ["git", "-C", str(ROOT), "status", "--porcelain", "--", *PARTS],
+        capture_output=True, text=True, check=False,
+    ).stdout.strip()  # fmt: skip
+    if dirty:
+        sha += "-dirty"
+    name = f"{version}-{sha}"
+    root = home / "plugin"
+    root.mkdir(parents=True, exist_ok=True)
+    dest, tmp = root / name, root / f".{name}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    for part in PARTS:
+        shutil.copytree(ROOT / part, tmp / part, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+    shutil.rmtree(dest, ignore_errors=True)
+    tmp.rename(dest)
+    link, newlink = root / "current", root / ".current.new"
+    if newlink.is_symlink() or newlink.exists():
+        newlink.unlink()
+    newlink.symlink_to(name)  # relative: the folder can move with the home
+    os.replace(newlink, link)
+    print(f"installed {name} at {dest}\ncurrent -> {name}")
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

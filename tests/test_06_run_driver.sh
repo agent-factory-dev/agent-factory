@@ -11,6 +11,7 @@ unset FACTORY_STUB_CHECKER FACTORY_HOST_LOGIN
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 bin/site-new test >/dev/null; ok "site-new test" $?
+bin/factory-install >/dev/null; ok "factory-install" $?
 S="$AGENT_FACTORY_HOME/sites/test"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; R="$S/runs"
 mkdir -p "$(dirname "$EV")"
 stages() { python3 -c "

@@ -1,13 +1,13 @@
 ---
 name: work-item
-description: The steps a builder follows for every item at every site. Use when building one item - read the item and the site recipe, write the checks, build, commit, report.
+description: The steps a builder follows for every item at every site. Use when building one item - read the item and the site recipe (both in your prompt), write the checks, build, commit, report.
 ---
 # Work one item
 
 You are the builder. Do these steps in order.
 
 1. **Read the item.** Find its "Done when" lines: they are what the checker will judge, line by line. If they are missing or unclear, report that and stop.
-2. **Read the site recipe** (the site's recipe file, see `docs/site-recipe.md`): how to run its tests and where its repo folder is. Work only in that folder, on your own branch.
+2. **Read the site recipe** (it is in your prompt, under SITE RECIPE): how to run its tests and where its repo folder is. Work only in that folder, on your own branch.
 3. **Write the checks.** For each "Done when" line, write a check (a test or a command) that passes only when the line is met. Run them: they should fail now.
 4. **Build.** Make the change until every check passes. Keep to what the item asks.
 5. **Commit.** Plain message, no co-author line. Never push.

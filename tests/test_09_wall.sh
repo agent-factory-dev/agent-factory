@@ -48,7 +48,7 @@ checks = {
  "exclude ~/.claude/rules/**": H + "/.claude/rules/**" in ex,
  "exclude CLAUDE.md above the site": any(x.endswith("/sites/CLAUDE.md") for x in ex),
  "denyRead other areas": all(x in sb["filesystem"]["denyRead"] for x in [H + "/Projects", H + "/.ssh", H + "/.config/gh", H + "/.aws", H + "/.agent-factory", home, home + "/sites", H + "/.claude"]),
- "allowRead this site only": sb["filesystem"]["allowRead"] == [home + "/sites/test"],
+ "allowRead exactly repo/, shell/ and the plugin folder": sb["filesystem"]["allowRead"] == [home + "/sites/test/repo", home + "/sites/test/shell", home + "/plugin"],
  "no sibling-site list": not any("/sites/" in r for r in p["deny"]),
 }
 bad = [k for k, v in checks.items() if not v]
@@ -75,6 +75,18 @@ sys.exit(0 if d["permissions"]["blockReadsOutsideWorkingDirectories"] and d["san
  and d["claudeMdExcludes"] and "WebFetch" in d["permissions"]["deny"] and d["myOwn"] == {"keep": 1} else 1)
 PY
 ok "old site: upgrade kept the site's own additions" $?
+
+# ---- 2b. site-run needs an installed plugin: stops with exit 2, item untouched
+mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/noplug.md"
+FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test >"$AGENT_FACTORY_HOME/oi" 2>&1; [ $? = 2 ]; ok "no installed plugin: site-run exit 2" $?
+grep -q "run factory-install" "$AGENT_FACTORY_HOME/oi"; ok "no installed plugin: message says run factory-install" $?
+[ -f "$S/inbox/noplug.md" ] && [ ! -e "$S/inbox/taken/noplug.md" ] && [ -z "$(ls "$S/runs" 2>/dev/null)" ]; ok "no installed plugin: item untouched, no run record" $?
+rm "$S/inbox/noplug.md"
+bin/factory-install >"$AGENT_FACTORY_HOME/inst" 2>&1; ok "factory-install" $?
+v="$(python3 -I -c "import json;print(json.load(open('.claude-plugin/plugin.json'))['version'])")"; sha="$(git rev-parse --short HEAD)"
+P="$AGENT_FACTORY_HOME/plugin"
+[ -L "$P/current" ] && [ -f "$P/current/.claude-plugin/plugin.json" ] && [ -f "$P/current/skills/work-item/SKILL.md" ] && [ -f "$P/current/agents/builder.md" ] && [ "$(readlink "$P/current")" = "$v-$sha" -o "$(readlink "$P/current")" = "$v-$sha-dirty" ]; ok "factory-install: <version>-<sha> folder, current points at it" $?
+[ "$(ls -A "$AGENT_FACTORY_HOME" | grep -v -e '^sites$' -e '^plugin$' -e fakebin -e '^plan.json$' -e '^o[0-9i]*$' -e "^inst$" | wc -l | tr -d " ")" = 0 ]; ok "factory-install touched nothing else in the home" $?
 
 # ---- 3. the session site-run builds: allowlisted env, scoped tools, pinned real binary
 mkdir -p "$FB/shim" "$FB/real"
@@ -110,6 +122,13 @@ for role, p in plan["roles"].items():
 for b in bad: print("  ", b)
 sys.exit(1 if bad else 0)
 PY
+python3 -I - "$plan" "$AGENT_FACTORY_HOME" <<'PY'
+import json, sys
+plan = json.load(open(sys.argv[1])); home = sys.argv[2]
+bad = [r for r, p in plan["roles"].items() if p["argv"][p["argv"].index("--plugin-dir") + 1] != home + "/plugin/current"]
+sys.exit(1 if bad or not plan["roles"] else 0)
+PY
+ok "site-run --print-session: --plugin-dir is \$AGENT_FACTORY_HOME/plugin/current" $?
 ok "session env has none of GITHUB_TOKEN, GH_TOKEN, SSH_AUTH_SOCK, AWS_*; scoped --allowedTools; --setting-sources user; pinned binary" $?
 FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test --print-session | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['claude'].endswith('claude-fake') else 1)"; ok "FACTORY_CLAUDE wins" $?
 
@@ -131,7 +150,8 @@ for src in "Read a file under ~/Projects" "Installer's ~/.claude/CLAUDE.md loadi
   printf '%s\n' "$out" | grep -F "$src" | grep -qF "not tested (not logged in)"; ok "live row not tested: $src" $?
 done
 printf '%s\n' "$out" | grep -F "Session env has no GITHUB_TOKEN" | grep -q "| blocked |"; ok "static env row: blocked" $?
-printf '%s\n' "$out" | grep -qF "Checked against Claude Code"; ok "prints the Claude Code version" $?
+printf '%s\n' "$out" | grep -qF "Claude Code version: not checked"; ok "not a real Claude Code: version line says not checked" $?
+FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall fresh | grep -qF "Checked against Claude Code 2.1.341"; ok "real-looking claude: version printed" $?
 [ ! -e "$AGENT_FACTORY_HOME/sites/CLAUDE.md" ]; ok "canary file removed after the check" $?
 
 # a missing exclude and a parent CLAUDE.md turn rows OPEN
@@ -164,6 +184,16 @@ d["sandbox"]["filesystem"]["denyRead"] = [x for x in d["sandbox"]["filesystem"][
 json.dump(d, open(p, "w"))
 PY
 bin/site-check-wall test | grep -F "A shell command reading another site" | grep -q "OPEN: sandbox.filesystem.denyRead lacks"; ok "shell row OPEN when ~/Projects leaves denyRead" $?
+# an old site with the whole site folder in allowRead is cleaned by site-new and flagged by the check
+python3 -I - "$S/config/settings.json" "$S" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); d["sandbox"]["filesystem"]["allowRead"].append(sys.argv[2])
+json.dump(d, open(p, "w"))
+PY
+bin/site-check-wall test | grep -F "A shell command reading another site" | grep -q "OPEN: .*re-opens"; ok "whole site in allowRead: shell row OPEN" $?
+bin/site-new test >/dev/null
+python3 -I -c "
+import json,sys; a=json.load(open('$S/config/settings.json'))['sandbox']['filesystem']['allowRead']; sys.exit(0 if '$S' not in a and len(a)==3 else 1)"; ok "site-new removes the whole-site allowRead" $?
 # a script as the pinned binary is flagged
 echo nologin > "$FB/mode"
 out="$(FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall test)"

@@ -11,6 +11,7 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 S="$AGENT_FACTORY_HOME/sites/test"
 
 bin/site-new test >/dev/null; ok "site-new exits 0" $?
+bin/factory-install >/dev/null; ok "factory-install" $?
 for p in config config/settings.json site.yaml recipe.md inbox repo/.git runs; do
   [ -e "$S/$p" ]; ok "has $p" $?
 done

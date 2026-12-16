@@ -10,6 +10,7 @@ trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 bin/site-new test >/dev/null; ok "site-new test" $?
+bin/factory-install >/dev/null; ok "factory-install" $?
 EV="$AGENT_FACTORY_HOME/events/test.jsonl"; mkdir -p "$(dirname "$EV")"
 R="$AGENT_FACTORY_HOME/sites/test/runs"
 

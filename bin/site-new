@@ -98,7 +98,11 @@ def main():
         made.append("config/settings.json")
     else:
         have = json.loads(sj.read_text())
-        if merge_missing(have, want):
+        fs = have.get("sandbox", {}).get("filesystem", {})
+        old = [x for x in fs.get("allowRead", []) if x == str(site)]  # the old whole-site entry
+        if old:
+            fs["allowRead"] = [x for x in fs["allowRead"] if x not in old]
+        if merge_missing(have, want) or old:
             sj.write_text(json.dumps(have, indent=2) + "\n")
             made.append("config/settings.json (added missing rules)")
     write_if_missing(
