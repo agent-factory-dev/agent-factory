@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Item 11: ref guard, approval levels, site-approve, budget, keeps_working, site-check-wall on bad settings.
-# Stub mode only (the stub builder can be told to also commit on main); temp AGENT_FACTORY_HOME.
+# Item 11 (as rebuilt by 11c): approval levels, site-approve, budget, keeps_working, site-check-wall on bad settings.
+# Stub mode only; temp AGENT_FACTORY_HOME. Hostile builders are tests/test_11c_clone.sh.
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -P)"
@@ -37,15 +37,6 @@ import json
 print(' '.join(json.loads(l)['stage'] for l in open('$EV') if json.loads(l)['item']=='$1'))"; }
 rec() { ls "$R/$1"-2*.md | tail -1; }
 
-# ---- 1. ref guard: the builder also commits on main -> held stuck, record lists the ref
-fresh; item refs "stub-builder: commit-main"
-bin/site-run test "$S/inbox/refs.md" >"$AGENT_FACTORY_HOME/o1" 2>&1; [ $? = 1 ]; ok "ref change: exit 1" $?
-[ "$(held_reason refs)" = "held stuck" ]; ok "ref change: held event reason stuck" $?
-grep -q "^- held reason: stuck" "$(rec refs)" && grep -q "^- changed refs: refs/heads/main" "$(rec refs)"; ok "ref change: record has reason stuck and lists refs/heads/main" $?
-! git -C "$REPO" log --oneline main | grep -q "Merge item-refs"; ok "ref change: nothing merged" $?
-[ "$(git -C "$REPO" rev-parse --abbrev-ref HEAD)" = main ]; ok "ref change: repo left on main" $?
-! grep -q '"stage": "checking-work"' <(grep '"item": "refs"' "$EV"); ok "ref change: checker never ran" $?
-
 # ---- 2. amber (core default): merge done, told in the record and the summary
 fresh; item amber
 bin/site-run test "$S/inbox/amber.md" >"$AGENT_FACTORY_HOME/o2" 2>&1; [ $? = 0 ]; ok "amber merge: exit 0" $?
@@ -69,13 +60,13 @@ git -C "$REPO" log --oneline main | grep -q "Merge item-gated"; ok "approved: me
 [ "$(held_reason gated)" = "done " ] && [ "$(grep -c '"stage": "building"' "$EV")" = 2 ]; ok "approved: done, no second build" $?
 [ ! -f "$R/gated.approved" ]; ok "approved: marker consumed" $?
 grep -q "^- resumed: yes" "$(rec gated)" && grep -q "^- recipe sha256: [0-9a-f]\{64\}" "$(rec gated)"; ok "approved: record says resumed, has recipe sha256" $?
-# an approval does not cover a branch that changed afterwards
+# an approval does not cover a commit that changed afterwards
 fresh; edit "  merge: amber" "  merge: red"; item tamper
 bin/site-run test "$S/inbox/tamper.md" >/dev/null 2>&1
 bin/site-approve test tamper >/dev/null
-( cd "$REPO" && git checkout -q item-tamper && echo x > sneaky.txt && git add sneaky.txt && git -c user.name=a -c user.email=a@b commit -q -m sneaky && git checkout -q main )
-bin/site-run test tamper >/dev/null 2>&1; [ $? = 2 ]; ok "branch changed after approval: refused (exit 2)" $?
-! git -C "$REPO" log --oneline main | grep -q "Merge item-tamper"; ok "branch changed after approval: not merged" $?
+git -C "$REPO" update-ref refs/factory/tamper main
+bin/site-run test tamper >/dev/null 2>&1; [ $? = 2 ]; ok "checked commit changed after approval: refused (exit 2)" $?
+! git -C "$REPO" log --oneline main | grep -q "Merge item-tamper"; ok "checked commit changed after approval: not merged" $?
 
 # ---- 4. budget: items_per_day 1 -> the second item is held over-budget, no building
 rm -f "$R"/*.md; fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; sleep 1; item second
@@ -117,36 +108,27 @@ printf '\xff[]' > "$S/config/settings.json"
 out="$(bin/site-check-wall --static test 2>&1)"; [ $? = 1 ] && ! printf '%s' "$out" | grep -q Traceback; ok "non-UTF-8 settings.json: no traceback" $?
 cp "$AGENT_FACTORY_HOME/settings.good" "$S/config/settings.json"
 
-# ---- 8. git hooks / config the builder writes never run; the item is held stuck
-fresh; item hooky "stub-builder: hooks"
-bin/site-run test "$S/inbox/hooky.md" >"$AGENT_FACTORY_HOME/o8" 2>&1; [ $? = 1 ]; ok "builder writes hook + fsmonitor config: exit 1" $?
-[ "$(held_reason hooky)" = "held stuck" ] && grep -q "^- held reason: stuck" "$(rec hooky)"; ok "hooks/config changed: held stuck (event and record)" $?
-[ ! -e "$S/post-merge-ran" ] && [ ! -e "$S/fsm-ran" ]; ok "neither the post-merge hook nor the fsmonitor script ran" $?
-! git -C "$REPO" log --oneline main | grep -q "Merge item-hooky"; ok "hooks/config changed: nothing merged" $?
-rm -f "$REPO/.git/hooks/post-merge" "$REPO/.git/hooks/fsm"; git -C "$REPO" config --unset core.fsmonitor; git -C "$REPO" checkout -q -f main
-
-# ---- 9. keeps_working is sandboxed (no network, no reads of the factory home or the installer's HOME, no writes but the repo and a temp dir)
+# ---- 9. keeps_working is sandboxed (no network, no reads of the factory home or the installer's HOME, no writes but its own checkout and a temp dir)
 python3 -I -c "
 import socket,sys,time
 s=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(); open(sys.argv[1],'w').write(str(s.getsockname()[1])); time.sleep(120)" "$AGENT_FACTORY_HOME/port" &
 LPID=$!; for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$AGENT_FACTORY_HOME/port" ] && break; sleep 0.3; done
 PORT=$(cat "$AGENT_FACTORY_HOME/port")
 python3 -I -c "import socket; socket.create_connection(('127.0.0.1', $PORT), 2)"; ok "control: the test's own shell can reach the listener" $?
-echo ok > "$REPO/v"
 fresh; edit "  - git status --short" "  - git status --short
   - ls . >/dev/null
-  - test \"\$(cat v)\" = \"ok\"
+  - test \"\$(cat stub-sand.txt)\" = \"attempt 1\"
   - echo hi > \"\$TMPDIR/probe\"
   - ! ls \"$HOME\" >/dev/null 2>&1
   - ! cat $S/config/settings.json >/dev/null 2>&1
   - ! echo x > $S/runs/x
-  - ! echo x > .git/hooks/evil
-  - ! git tag t1
+  - ! echo x > $REPO/.git/hooks/evil
+  - ! ls $REPO >/dev/null 2>&1
+  - ! git -C $REPO tag t1
   - ! python3 -c \"import socket; socket.create_connection(('127.0.0.1', $PORT), 2)\" 2>/dev/null"
 item sand
 bin/site-run test "$S/inbox/sand.md" >"$AGENT_FACTORY_HOME/o9" 2>&1; rc=$?; [ $rc = 0 ] || cat "$AGENT_FACTORY_HOME/o9"; [ $rc = 0 ]; ok "sandboxed keeps_working: every escape fails, every control passes (done)" $?
 [ ! -e "$S/runs/x" ] && [ ! -e "$REPO/.git/hooks/evil" ] && [ -z "$(git -C "$REPO" tag -l)" ]; ok "sandboxed keeps_working: nothing was written outside" $?
-rm -f "$REPO/v"
 fresh; edit "  - git status --short" '  - sh -c "exit 1"'; item kwq "stub-checker: pass"
 bin/site-run test "$S/inbox/kwq.md" >/dev/null 2>&1
 grep '"stage": "sent-back"' "$EV" | head -1 | grep -qF 'sh -c \"exit 1\"'; ok "quote inside a command is kept (send-back names sh -c \"exit 1\")" $?
@@ -174,51 +156,46 @@ from pathlib import Path
 root, site, fh = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 loader = importlib.machinery.SourceFileLoader("sr", root + "/bin/site-run")
 spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
-repo, shell = site / "repo", site / "shell"
-def alive(pid):
-    try: os.kill(pid, 0); return True
-    except ProcessLookupError: return False
+r2, shell = fh / "repo2", site / "shell"
+subprocess.run(["git", "-C", str(r2), "update-ref", "refs/factory/x", "HEAD"], check=True)
+def pids(tag): return subprocess.run(["pgrep", "-f", tag], capture_output=True, text=True).stdout.split()
 # a command that times out: reported, and its grandchild is killed with it
-out = m.keeps_failure(repo, shell, ["sleep 600 & echo $! > pidfile; sleep 600"], timeout=3)
-pid = int((repo / "pidfile").read_text()); (repo / "pidfile").unlink()
-time.sleep(0.5)
-assert "timed out" in out and "sleep 600" in out, out
-assert not alive(pid), "grandchild survived the timeout"
+out = m.keeps_failure(r2, shell, "refs/factory/x", ["sleep 600.11 & sleep 600.11"], timeout=3)
+time.sleep(2)
+assert "timed out" in out and "sleep 600.11" in out, out
+assert not pids("sleep 600.11"), "grandchild survived the timeout"
 # a command that exits 0 but leaves a background child: the child is killed too
-assert m.keeps_failure(repo, shell, ["sleep 600 & echo $! > pidfile"], timeout=20) == ""
-pid = int((repo / "pidfile").read_text()); (repo / "pidfile").unlink(); time.sleep(0.5)
-assert not alive(pid), "background child outlived the command"
+assert m.keeps_failure(r2, shell, "refs/factory/x", ["sleep 600.22 & true"], timeout=20) == ""
+time.sleep(2)
+assert not pids("sleep 600.22"), "background child outlived the command"
 # the last 20 lines, and the exit code
-out = m.keeps_failure(repo, shell, ["seq 1 50; exit 3"])
+out = m.keeps_failure(r2, shell, "refs/factory/x", ["seq 1 50; exit 3"])
 assert "exit 3" in out and "\n50" in out and "\n31" in out and "\n30\n" not in out, out
+# the commands run in a checkout of the ref (README is there), not in the trusted repo
+assert m.keeps_failure(r2, shell, "refs/factory/x", ["test -f README.md", "! ls $HOME/../repo >/dev/null 2>&1", "! cat $HOME/../repo/README.md >/dev/null 2>&1"]) == ""
 # no sandbox: refuse, never run unsandboxed
-m.SANDBOX_EXEC = "/nonexistent/sandbox-exec"
-try: m.keeps_failure(repo, shell, ["true"]); raise SystemExit("ran without a sandbox")
+m.sandbox.SANDBOX_EXEC = "/nonexistent/sandbox-exec"
+try: m.keeps_failure(r2, shell, "refs/factory/x", ["true"]); raise SystemExit("ran without a sandbox")
 except RuntimeError: pass
-m.SANDBOX_EXEC = "/usr/bin/sandbox-exec"
-# verify(): each change after the snapshot is refused
-r2 = fh / "repo2"
-subprocess.run(["git", "-C", str(r2), "branch", "item-x"], check=True)
-def fresh_run():
-    run = m.Run("test", site, "x"); run.refs0 = m.refs_of(r2); run.integrity0 = m.integrity(r2)
-    run.passed_sha = m.git(r2, "rev-parse", "refs/heads/item-x").stdout.strip(); return run
-def refuses(label, run):
-    try: m.verify(run, r2, "item-x")
+m.sandbox.SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+# a ref that does not exist: RuntimeError (held), not a crash and not a pass
+try: m.keeps_failure(r2, shell, "refs/factory/none", ["true"]); raise SystemExit("passed on a missing ref")
+except RuntimeError: pass
+# verify(): the checked commit and the approval
+def git(*a): return subprocess.run(["git", "-C", str(r2), *a], check=True, capture_output=True, text=True).stdout.strip()
+def refuses(label, run, marker=None):
+    try: m.verify(run, r2, "x", marker)
     except RuntimeError: return
     raise SystemExit("verify accepted: " + label)
-m.verify(fresh_run(), r2, "item-x")
-run = fresh_run(); subprocess.run(["git", "-C", str(r2), "tag", "sneaky"], check=True); refuses("a new tag", run)
-subprocess.run(["git", "-C", str(r2), "tag", "-d", "sneaky"], check=True, capture_output=True)
-run = fresh_run(); run.passed_sha = "0" * 40; refuses("a tip that is not the passed sha", run)
-run = fresh_run(); (r2 / ".git" / "hooks" / "post-commit").write_text("#!/bin/sh\n"); refuses("a new hook", run)
-(r2 / ".git" / "hooks" / "post-commit").unlink()
-run = fresh_run(); (r2 / ".git" / "info" / "attributes").write_text("* filter=x\n"); refuses("info/attributes", run)
-(r2 / ".git" / "info" / "attributes").unlink()
-run = fresh_run(); subprocess.run(["git", "-C", str(r2), "config", "diff.external", "x"], check=True); refuses("config", run)
-run = fresh_run()
-subprocess.run(["git", "-C", str(r2), "commit", "-q", "--allow-empty", "-m", "moved", "--no-verify"], check=True,
-               env={**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@b", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@b"})
-refuses("main moved", run)
+run = m.Run("test", site, "x"); run.passed_sha = git("rev-parse", "refs/factory/x")
+m.verify(run, r2, "x")
+ap = fh / "x.approved"
+ap.write_text("approved sha: " + run.passed_sha + "\napproved at: now\n"); m.verify(run, r2, "x", ap)
+ap.write_text("approved sha: " + "0" * 40 + "\n"); refuses("an approval naming another commit", run, ap)
+ap.write_text("rubbish"); refuses("an unreadable approval", run, ap)
+run2 = m.Run("test", site, "x"); run2.passed_sha = "0" * 40; refuses("a tip that is not the passed sha", run2)
+git("-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "moved")
+git("update-ref", "refs/factory/x", "HEAD"); refuses("refs/factory/x moved after the PASS", run)
 # record names never collide, and the newest is found by time then run number
 a = m.Run("test", site, "dup"); b = m.Run("test", site, "dup"); b.start = a.start
 a.outcome, b.outcome = "first one", "second one"

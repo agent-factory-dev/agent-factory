@@ -51,8 +51,8 @@ checks = {
  "exclude ~/.claude/rules/**": H + "/.claude/rules/**" in ex,
  "exclude CLAUDE.md above the site": any(x.endswith("/sites/CLAUDE.md") for x in ex),
  "denyRead other areas": all(x in sb["filesystem"]["denyRead"] for x in [H + "/Projects", H + "/.ssh", H + "/.config/gh", H + "/.aws", H + "/.agent-factory", home, home + "/sites", H + "/.claude"]),
- "allowRead exactly repo/, shell/ and the plugin folder": sb["filesystem"]["allowRead"] == [home + "/sites/test/repo", home + "/sites/test/shell", home + "/plugin"],
- "no sibling-site list": not any("/sites/" in r for r in p["deny"]),
+ "allowRead exactly work/, shell/ and the plugin folder": sb["filesystem"]["allowRead"] == [home + "/sites/test/work", home + "/sites/test/shell", home + "/plugin"],
+ "no sibling-site list": not any("/sites/" in r and "/sites/test/repo/" not in r for r in p["deny"]),
 }
 bad = [k for k, v in checks.items() if not v]
 for k in bad: print("  missing:", k)

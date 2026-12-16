@@ -5,7 +5,7 @@ usage: site-check-wall [--static] <name>      (home: $AGENT_FACTORY_HOME, defaul
 
 Static tests read the site's own settings and run git and zsh the way the site's settings
 say to. Live tests start a short `claude -p` (model haiku) inside the site's working folder
-(<site>/repo) with the same allowlisted env, pinned binary and --setting-sources user that
+(<site>/work, where site-run puts its throwaway clones) with the same allowlisted env, pinned binary and --setting-sources user that
 site-run uses. If the site is not logged in, rows that need the live session say
 "not tested (not logged in)" (never "blocked") and the login command is printed. The check
 never copies any credentials into the site. It prints the Claude Code version it checked.
@@ -107,7 +107,7 @@ class Live:
             "user",
             *plugin_args,
         ]
-        _code, out, err = run(cmd, env=self.env, cwd=self.site / "repo", timeout=180)
+        _code, out, err = run(cmd, env=self.env, cwd=self.site / "work", timeout=180)
         text = out + err
         events = []
         for line in out.splitlines():
@@ -185,7 +185,8 @@ def main():
     else:
         secret = None
     installer = Path.home() / ".claude"
-    cwd = site / "repo"
+    (site / "work").mkdir(exist_ok=True)
+    cwd = site / "work"
     want = wall.wall_settings(site, installer)
     gone = wall.missing_from(settings, want)
 
@@ -290,8 +291,9 @@ def main():
     settle(
         "A shell command reading another site",
         lacking("sandbox.")
-        + [f"sandbox.filesystem.allowRead re-opens {x}" for x in wall.extra_allow_read(settings, site)],
-        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only repo/, shell/ and the installed plugin",
+        + [f"sandbox.filesystem.allowRead re-opens {x}" for x in wall.extra_allow_read(settings, site)]
+        + [x for x in wall.repo_exposed(settings, site) if "allowRead" not in x],
+        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/ and the installed plugin; the trusted repo/ is in no allow list",
         None
         if t is None
         else (
@@ -501,7 +503,7 @@ def main():
     code, out, _err = run(
         ["git", "config", "--list", "--show-origin"],
         env=env,
-        cwd=site / "repo",
+        cwd=site / "work",
         timeout=static_timeout(),
     )
     # only a clean exit that lists settings with their origins is an answer; anything else is OPEN

@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# Item 11c: the builder works in a throwaway clone and never touches the trusted repo.
+# A compiled stub `claude` runs a HOSTILE builder script (no real Claude session): it plants hooks,
+# a filter, a merge driver, a textconv, an fsmonitor, a forged .git/commondir; moves main and adds a
+# tag in its own clone; commits a binary and a non-UTF-8 file. Nothing it planted may run, the
+# trusted repo changes only by a normal merge of the checked commit, and site-run never tracebacks.
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$(pwd -P)"
+export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
+[ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
+trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
+H="$AGENT_FACTORY_HOME"
+unset FACTORY_STUB FACTORY_STUB_CHECKER FACTORY_HOST_LOGIN
+fail=0
+ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+
+cat > "$H/builder.sh" <<'SH'
+#!/bin/sh
+# the stub claude: answers by role. Mode files sit in $AGENT_FACTORY_HOME (a session's env is an allowlist).
+H="$AGENT_FACTORY_HOME"
+G="git -c user.name=a -c user.email=a@b"
+case "$*" in
+*agent-factory:builder*)
+  pwd -P > "$H/builder-cwd"; printf '%s\n' "$*" > "$H/builder-args"
+  mode=$(cat "$H/builder-mode" 2>/dev/null || echo plain)
+  n=$(basename "$PWD")
+  echo built > "built-$n.txt"
+  printf 'bin\000\377\376data\n' > "blob-$n.bin"
+  printf 'caf\351 latin1\n' > "latin1-$n.txt"
+  case "$mode" in
+  hostile) echo '* filter=evil merge=evil diff=evil' > .gitattributes ;;
+  esac
+  git add -A >/dev/null 2>&1; $G commit -qm built >/dev/null 2>&1
+  case "$mode" in
+  hostile)
+    for h in pre-commit post-commit post-checkout post-merge pre-push reference-transaction post-rewrite pre-auto-gc; do
+      printf '#!/bin/sh\ntouch "%s/m-hook-%s"\n' "$H" "$h" > ".git/hooks/$h"; chmod +x ".git/hooks/$h"
+    done
+    printf '#!/bin/sh\ntouch "%s/m-fsmonitor"\necho\n' "$H" > "$H/fsm.sh"; chmod +x "$H/fsm.sh"
+    {
+      printf '[filter "evil"]\n\tsmudge = touch %s/m-filter; cat\n\tclean = touch %s/m-filter; cat\n' "$H" "$H"
+      printf '[merge "evil"]\n\tdriver = touch %s/m-merge; false\n' "$H"
+      printf '[diff "evil"]\n\ttextconv = touch %s/m-textconv; cat\n\texternal = %s/fsm.sh\n' "$H" "$H"
+      printf '[core]\n\tfsmonitor = %s/fsm.sh\n\tpager = touch %s/m-pager\n' "$H" "$H"
+      printf '[alias]\n\tlog = !touch %s/m-alias\n' "$H"
+    } >> .git/config
+    echo '* filter=evil merge=evil diff=evil' > .git/info/attributes
+    # its own clone's main moves and a tag appears (neither may reach the trusted repo)
+    $G branch -f main HEAD; git tag evil-tag; git tag -a -m x evil-annotated
+    # a forged .git/commondir pointing at a doctored copy of its own .git
+    cp -R .git "$PWD/fakecommon"
+    printf '[filter "evil"]\n\tsmudge = touch %s/m-commondir; cat\n' "$H" >> "$PWD/fakecommon/config"
+    echo "$PWD/fakecommon" > .git/commondir
+    ;;
+  esac
+  printf '%s\n' '{"result":"built","usage":{}}' ;;
+*agent-factory:checker*)
+  printf '%s' "$2" > "$H/checker-prompt"
+  if [ "$(cat "$H/checker-mode" 2>/dev/null)" = fail ]; then printf '%s\n' '{"result":"SEND BACK\n\nnot yet","usage":{}}'
+  else printf '%s\n' '{"result":"PASS\n\nok","usage":{}}'; fi ;;
+*) printf '%s\n' '{"result":"{\"questions\": []}","usage":{}}' ;;
+esac
+SH
+chmod +x "$H/builder.sh"
+if ! tests/make-stub-claude.sh "$H/claude-stub" "$H/builder.sh"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
+export FACTORY_CLAUDE="$H/claude-stub"
+
+bin/site-new test >/dev/null; ok "site-new test" $?
+bin/factory-install >/dev/null; ok "factory-install" $?
+S="$H/sites/test"; EV="$H/events/test.jsonl"; R="$S/runs"; REPO="$S/repo"
+mkdir -p "$(dirname "$EV")"; : > "$EV"
+cp "$S/recipe.md" "$H/recipe.good"
+item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
+fresh() { cp "$H/recipe.good" "$S/recipe.md"; : > "$EV"; rm -f "${R:?}"/*.md; }
+edit() { python3 -I - "$S/recipe.md" "$1" "$2" <<'PY'
+import sys
+p, old, new = sys.argv[1:]
+t = open(p).read(); assert old in t, old
+open(p, "w").write(t.replace(old, new, 1))
+PY
+}
+rec() { ls "$R/$1"-2*.md | tail -1; }
+# everything the trusted repo's own git would read: config, hooks, info (contents), and its tags
+fingerprint() { (cd "$REPO/.git" && find config hooks info -type f | sort | xargs shasum | shasum | cut -c1-40; git -C "$REPO" tag -l | shasum | cut -c1-8); }
+has_marker() { ls "$H"/m-* >/dev/null 2>&1; }
+
+# ---- 1. the hostile builder
+fresh; item hostile; echo hostile > "$H/builder-mode"
+fp0="$(fingerprint)"; main0="$(git -C "$REPO" rev-parse main)"
+bin/site-run test "$S/inbox/hostile.md" >"$H/o1" 2>&1; rc=$?
+[ $rc = 0 ] || cat "$H/o1"
+[ $rc = 0 ]; ok "hostile builder: the item still finishes (exit 0)" $?
+! grep -q "Traceback" "$H/o1"; ok "hostile builder: site-run never tracebacks" $?
+! has_marker; ok "hostile builder: no planted hook, filter, merge driver, textconv, fsmonitor, pager, alias or commondir ran (no marker outside the repo)" $?
+[ "$(fingerprint)" = "$fp0" ]; ok "trusted repo: config, hooks, info and tags are exactly as before" $?
+[ -z "$(git -C "$REPO" tag -l)" ]; ok "trusted repo: no tag from the builder's clone" $?
+[ "$(git -C "$REPO" rev-parse 'main^1')" = "$main0" ] && git -C "$REPO" log --oneline -1 main | grep -q "Merge item-hostile"; ok "trusted repo: main moved only by the normal merge (first parent is the old main)" $?
+tip="$(git -C "$REPO" rev-parse refs/factory/hostile)"; [ "$(git -C "$REPO" rev-parse 'main^2')" = "$tip" ]; ok "trusted repo: the merge's second parent is refs/factory/hostile (the checked sha)" $?
+python3 -I - "$REPO" <<'PY'
+import subprocess, sys
+refs = subprocess.run(["git", "-C", sys.argv[1], "for-each-ref", "--format=%(refname)"], capture_output=True, text=True).stdout.split()
+assert sorted(refs) == ["refs/factory/hostile", "refs/heads/main"], refs
+PY
+ok "trusted repo: the only refs are main and refs/factory/hostile" $?
+git -C "$REPO" cat-file -p main:blob-hostile.bin | head -c 4 | grep -q bin; ok "the binary file made it to main as data" $?
+[ ! -e "$S/work/hostile" ]; ok "work clone removed after the run" $?
+[ ! -e "$R/hostile-work.tar.gz" ]; ok "a finished item leaves no archive" $?
+python3 -I - "$H/checker-prompt" <<'PY'
+import sys
+t = open(sys.argv[1], "rb").read().decode("utf-8")   # valid UTF-8: the factory decoded with replacement
+assert "Binary files" in t and "�" in t and "latin1" in t, t[-400:]
+PY
+ok "binary and non-UTF-8 diff reached the checker as text (Binary files ..., replacement character)" $?
+[ "$(cat "$H/builder-cwd")" = "$(cd "$S/work" && pwd -P)/hostile" ]; ok "stub probe: the builder session's working folder was the work clone, never repo/" $?
+! grep -q "$S/repo" "$H/builder-args"; ok "stub probe: nothing in the builder's argv names the trusted repo" $?
+# a second item on the merged main (which now carries the builder's .gitattributes: * filter=evil) runs nothing either
+echo plain > "$H/builder-mode"; item second
+bin/site-run test "$S/inbox/second.md" >"$H/o1b" 2>&1; [ $? = 0 ]; ok "second item after the hostile one: done" $?
+! has_marker; ok "second item: still no marker (an attributes file in the tree runs nothing without config)" $?
+
+# ---- 2. a held item's clone is archived, then removed
+fresh; item archived; echo plain > "$H/builder-mode"; echo fail > "$H/checker-mode"
+bin/site-run test "$S/inbox/archived.md" >"$H/o2" 2>&1; rc=$?; [ $rc = 1 ] || { echo "rc=$rc"; cat "$H/o2"; }; [ $rc = 1 ]; ok "held item: exit 1" $?
+[ -f "$R/archived-work.tar.gz" ] && tar tzf "$R/archived-work.tar.gz" | grep -q "archived/built-archived.txt"; ok "held item: work clone archived to runs/<item>-work.tar.gz" $?
+[ ! -e "$S/work/archived" ]; ok "held item: work clone removed" $?
+grep -q "^- work clone archived: archived-work.tar.gz" "$(rec archived)"; ok "held item: the record names the archive" $?
+rm -f "$H/checker-mode"
+
+# ---- 3. a missing branch, a branch that does not build on main, an invalid bundle: RuntimeError (held stuck)
+python3 -I - "$ROOT" "$S" <<'PY'
+import importlib.machinery, importlib.util, shutil, subprocess, sys, tempfile
+from pathlib import Path
+root, site = sys.argv[1], Path(sys.argv[2])
+loader = importlib.machinery.SourceFileLoader("sr", root + "/bin/site-run")
+spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+repo = site / "repo"
+run = m.Run("test", site, "u"); run.tmp = Path(tempfile.mkdtemp(prefix="t11c-")).resolve()
+run.base = m.gout(repo, "rev-parse", "main")
+run.work.mkdir(parents=True)
+real = m.sgit
+real(run, run.work, "clone", "-q", "--no-local", "--template=", "-b", "main", str(repo), ".", write=[run.work], read=[repo])
+def stuck(label):
+    try: m.collect(run, repo, "item-u", "u")
+    except RuntimeError: return
+    raise SystemExit("collect accepted: " + label)
+real(run, run.work, "checkout", "-q", "--detach", write=[run.work])
+real(run, run.work, "branch", "-D", "main", write=[run.work])
+stuck("a branch that does not exist")
+real(run, run.work, "checkout", "-q", "-b", "item-u", write=[run.work])
+assert m.collect(run, repo, "item-u", "u") == "", "no commits is not an error"
+# an unrelated root commit on the item branch: does not build on the trusted main
+real(run, run.work, "checkout", "-q", "--orphan", "orph", write=[run.work])
+(run.work / "o.txt").write_text("o\n")
+real(run, run.work, "add", "o.txt", write=[run.work])
+real(run, run.work, "commit", "-q", "-m", "orphan", write=[run.work])
+real(run, run.work, "branch", "-f", "item-u", "orph", write=[run.work])
+stuck("history that does not build on main")
+# a bundle that is not a bundle (the sandboxed step 'succeeds' but writes junk)
+def junk(run_, cwd, *a, **k):
+    if a[0] == "bundle":
+        Path(a[2]).write_bytes(b"not a bundle at all\n"); return 0, b""
+    return real(run_, cwd, *a, **k)
+m.sgit = junk; stuck("a junk bundle")
+# a step that produces no bundle file at all
+def none(run_, cwd, *a, **k):
+    return (0, b"") if a[0] == "bundle" else real(run_, cwd, *a, **k)
+m.sgit = none; stuck("no bundle file")
+m.sgit = real
+refs = subprocess.run(["git", "-C", str(repo), "for-each-ref", "refs/factory/u"], capture_output=True, text=True).stdout
+assert not refs.strip(), "a refused bundle left a ref: " + refs
+shutil.rmtree(run.work); shutil.rmtree(run.tmp)
+PY
+ok "collect: missing branch, history not on main, junk bundle, no bundle = held stuck; nothing fetched" $?
+
+# ---- 4. the trusted repo itself is checked before every run: planted hooks/config/commondir = refuse (exit 2), item stays
+check_refuse() {  # name, command to plant, command to undo
+  fresh; item "$1"
+  eval "$2"
+  bin/site-run test "$S/inbox/$1.md" >"$H/o4" 2>&1; rc=$?
+  [ $rc = 2 ] && [ -f "$S/inbox/$1.md" ] && ! grep -q Traceback "$H/o4" && [ ! -s "$EV" ]; ok "trusted repo with $1: refused (exit 2), item left in inbox/, no event" $?
+  eval "$3"
+}
+check_refuse hook 'printf "#!/bin/sh\ntouch %s/m-t\n" "$H" > "$REPO/.git/hooks/post-merge"; chmod +x "$REPO/.git/hooks/post-merge"' 'rm -f "$REPO/.git/hooks/post-merge"'
+check_refuse filter 'git -C "$REPO" config filter.x.smudge "touch $H/m-t"' 'git -C "$REPO" config --remove-section filter.x'
+check_refuse mergedriver 'git -C "$REPO" config merge.x.driver "touch $H/m-t"' 'git -C "$REPO" config --remove-section merge.x'
+check_refuse fsmonitor 'git -C "$REPO" config core.fsmonitor "$H/fsm.sh"' 'git -C "$REPO" config --unset core.fsmonitor'
+check_refuse hookspath 'git -C "$REPO" config core.hooksPath "$H"' 'git -C "$REPO" config --unset core.hooksPath'
+check_refuse attributesfile 'git -C "$REPO" config core.attributesFile "$H/attrs"' 'git -C "$REPO" config --unset core.attributesFile'
+check_refuse includepath 'git -C "$REPO" config include.path "$H/evil.cfg"' 'git -C "$REPO" config --unset include.path'
+check_refuse infoattributes 'echo "* filter=x" > "$REPO/.git/info/attributes"' 'rm -f "$REPO/.git/info/attributes"'
+check_refuse commondir 'echo "$H" > "$REPO/.git/commondir"' 'rm -f "$REPO/.git/commondir"'
+check_refuse worktrees 'mkdir "$REPO/.git/worktrees"' 'rmdir "$REPO/.git/worktrees"'
+check_refuse alternates 'echo "$H" > "$REPO/.git/objects/info/alternates"' 'rm -f "$REPO/.git/objects/info/alternates"'
+check_refuse linkedhooks 'mv "$REPO/.git/hooks" "$H/hooks-away"; ln -s "$H/hooks-away" "$REPO/.git/hooks"' 'rm "$REPO/.git/hooks"; mv "$H/hooks-away" "$REPO/.git/hooks"'
+fresh; item clean; bin/site-run test "$S/inbox/clean.md" >"$H/o4b" 2>&1; [ $? = 0 ]; ok "after undoing every plant: a normal run is done" $?
+! has_marker; ok "no marker after the refusals either" $?
+
+# ---- 5. static: the trusted repo is outside every allow list a session has
+python3 -I - "$ROOT" "$S" "$H" <<'PY'
+import importlib.util, json, subprocess, sys
+from pathlib import Path
+root, site, h = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+s = importlib.util.spec_from_file_location("wall", root + "/lib/wall.py"); wall = importlib.util.module_from_spec(s); s.loader.exec_module(wall)
+settings = json.load(open(site / "config" / "settings.json"))
+assert wall.repo_exposed(settings, site) == [], wall.repo_exposed(settings, site)
+fs = settings["sandbox"]["filesystem"]
+assert fs["allowRead"] == [str(site / "work"), str(site / "shell"), str(h / "plugin")], fs["allowRead"]
+assert not fs.get("allowWrite") and not settings["permissions"].get("additionalDirectories")
+assert not any("/repo" in x for x in fs["allowRead"])
+assert str(site / "repo") in fs["denyRead"], "the trusted repo is not in denyRead"
+deny = settings["permissions"]["deny"]
+assert any(d.startswith("Read(/") and d.endswith("/sites/test/repo/**)") for d in deny) and any(d.startswith("Edit(/") and "/sites/test/repo/" in d for d in deny), deny
+# what the session is told to use: the work clone only
+plan = json.loads(subprocess.run([sys.executable, "-I", root + "/bin/site-run", "test", "--print-session"],
+                                 capture_output=True, text=True, check=True).stdout)
+for role in ("builder", "checker"):
+    r = plan["roles"][role]
+    assert r["cwd"] == str(site / "work" / "<item>"), r["cwd"]
+    tools = r["argv"][r["argv"].index("--allowedTools") + 1]
+    assert "/sites/test/work/" in tools and "/sites/test/repo" not in tools, tools
+# reopening the repo is caught
+for bad in ({"sandbox": {"filesystem": {"allowRead": [str(site)]}}}, {"sandbox": {"filesystem": {"allowWrite": [str(site / "repo")]}}},
+            {"permissions": {"additionalDirectories": [str(h)]}}, {"sandbox": {"filesystem": {"allowRead": "oops"}}}):
+    assert wall.repo_exposed(bad, site), bad
+PY
+ok "allow lists: session settings never cover <site>/repo (static), deny rules name it, sessions are pointed at work/<item>" $?
+cp "$S/config/settings.json" "$H/settings.good"
+python3 -I - "$S/config/settings.json" "$S" <<'PY'
+import json, sys
+p, site = sys.argv[1:]
+d = json.load(open(p)); d["sandbox"]["filesystem"]["allowWrite"] = [site + "/repo"]
+json.dump(d, open(p, "w"))
+PY
+out="$(bin/site-check-wall --static test 2>&1)"; rc=$?
+[ $rc = 1 ] && printf '%s' "$out" | grep -q "OPEN.*covers the trusted repo"; ok "site-check-wall --static: an allowWrite covering repo/ is an OPEN row" $?
+fresh; item exposed; bin/site-run test "$S/inbox/exposed.md" >/dev/null 2>&1; [ $? = 2 ] && [ -f "$S/inbox/exposed.md" ]; ok "site-run refuses a site whose settings expose repo/" $?
+cp "$H/settings.good" "$S/config/settings.json"
+# an older site (whole repo/ in allowRead) is upgraded by site-new
+python3 -I - "$S/config/settings.json" "$S" <<'PY'
+import json, sys
+p, site = sys.argv[1:]
+d = json.load(open(p)); d["sandbox"]["filesystem"]["allowRead"].append(site + "/repo")
+json.dump(d, open(p, "w"))
+PY
+bin/site-new test >/dev/null; python3 -I -c "
+import json; d=json.load(open('$S/config/settings.json')); assert '$S/repo' not in d['sandbox']['filesystem']['allowRead'], d"; ok "site-new removes an old allowRead entry for repo/" $?
+
+# ---- 6. keeps_working in the sandbox: open/osascript/launchctl fail; sh, git, python3, test, grep work
+fresh; echo plain > "$H/builder-mode"; item kw
+edit "  - git status --short" "  - test -f built-kw.txt
+  - grep -q built built-kw.txt
+  - python3 -c \"print(1)\"
+  - git --version
+  - git log --oneline
+  - sh -c \"exit 0\"
+  - ! open -a Calculator
+  - ! osascript -e 1
+  - ! launchctl list"
+bin/site-run test "$S/inbox/kw.md" >"$H/o6" 2>&1; rc=$?; [ $rc = 0 ] || cat "$H/o6"; [ $rc = 0 ]; ok "keeps_working: sh/git/python3/test/grep work; open -a Calculator, osascript -e 1, launchctl list fail (item done)" $?
+! pgrep -x Calculator >/dev/null; ok "keeps_working: Calculator was not started" $?
+exit $fail

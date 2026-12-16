@@ -136,7 +136,8 @@ def ask_agent(site_dir, site, prompt):
         cwd = tempfile.mkdtemp(prefix="item-check-")
     else:
         cmd += ["--setting-sources", "user"]
-        cwd = str(site_dir / "repo")
+        (site_dir / "work").mkdir(exist_ok=True)  # never the trusted repo: sessions only see work/
+        cwd = str(site_dir / "work")
     try:
         r = subprocess.run(
             cmd,

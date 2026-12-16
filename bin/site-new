@@ -6,7 +6,9 @@ usage: site-new <name>
 Safe to run twice: existing files (recipe, site.yaml, repo history) are never rewritten; only
 what is missing is filled in. A site's settings.json is upgraded in place: wall settings that
 are missing are added (a site's own additions stay). Sites no longer list each other: reads and
-writes outside the site's working directory are blocked (permissions.blockReadsOutside...).
+writes outside the session's working directory are blocked (permissions.blockReadsOutside...).
+Sessions work in throwaway clones under <site>/work/; <site>/repo (the trusted repo) is outside
+every allow list.
 """
 
 import importlib.util
@@ -84,7 +86,7 @@ def main():
     sites = factory_home() / "sites"
     site = sites / name
     made = []
-    for d in ("config", "inbox", "runs", "repo", "shell", "gh"):
+    for d in ("config", "inbox", "runs", "repo", "work", "shell", "gh"):
         if not (site / d).is_dir():
             (site / d).mkdir(parents=True)
             made.append(d + "/")
@@ -99,7 +101,8 @@ def main():
     else:
         have = json.loads(sj.read_text())
         fs = have.get("sandbox", {}).get("filesystem", {})
-        old = [x for x in fs.get("allowRead", []) if x == str(site)]  # the old whole-site entry
+        # entries an older site had: the whole site folder, and the trusted repo (sessions never see it now)
+        old = [x for x in fs.get("allowRead", []) if x in (str(site), str(site / "repo"))]
         if old:
             fs["allowRead"] = [x for x in fs["allowRead"] if x not in old]
         if merge_missing(have, want) or old:

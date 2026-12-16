@@ -8,6 +8,7 @@ settings-reference, memory, permissions, sandbox-reference, cli-reference) and t
 """
 
 import os
+import re
 from pathlib import Path
 
 # env a session may inherit from the caller: nothing else (no tokens, no SSH agent, no AWS_*)
@@ -16,8 +17,13 @@ ENV_ALLOW = ("PATH", "LANG", "TERM")
 FACTORY_ENV = ("AGENT_FACTORY_HOME",)
 
 
-# every git call the factory makes about a repo an agent can write: no hooks, no fsmonitor, no pager
-GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.pager=cat"]
+# every git call the factory makes outside a sandbox: no hooks, no fsmonitor, no pager, no attributes file,
+# no gc, objects checked on the way in. Only ever run in the trusted repo (see repo_problems).
+GIT_SAFE = [
+    "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.pager=cat",
+    "-c", "core.attributesFile=/dev/null", "-c", "gc.auto=0", "-c", "transfer.fsckObjects=true",
+    "-c", "protocol.ext.allow=never",
+]  # fmt: skip
 
 
 def git_env(site_dir, caller=None):
@@ -25,7 +31,7 @@ def git_env(site_dir, caller=None):
     caller = os.environ if caller is None else caller
     env = {k: v for k, v in caller.items() if not k.startswith("GIT_")}
     env.update(
-        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(Path(site_dir) / "gitconfig"),
+        GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(Path(site_dir) / "gitconfig"),
         GIT_PAGER="cat", GIT_TERMINAL_PROMPT="0",
         GIT_AUTHOR_NAME="Agent Factory", GIT_AUTHOR_EMAIL="factory@localhost",
         GIT_COMMITTER_NAME="Agent Factory", GIT_COMMITTER_EMAIL="factory@localhost",
@@ -73,9 +79,96 @@ def installed_version(home):
 
 def allow_read(site_dir):
     """The only places inside the denied factory home a session's shell may read: this site's
-    repo/ and shell/, and the installed plugin folder (read-only; allowRead never grants writes)."""
+    work/ (the throwaway clones sessions run in) and shell/, and the installed plugin folder
+    (read-only; allowRead never grants writes). Never the trusted repo/."""
     site_dir = Path(site_dir)
-    return [str(site_dir / "repo"), str(site_dir / "shell"), str(plugin_root(home_of(site_dir)))]
+    return [str(site_dir / "work"), str(site_dir / "shell"), str(plugin_root(home_of(site_dir)))]
+
+
+def repo_exposed(settings, site_dir):
+    """Entries of the settings' allow lists that cover the trusted repo (<site>/repo): the repo itself,
+    the site folder, the factory home, / ... Anything but a plain list of strings counts as exposed."""
+    repo = (Path(site_dir) / "repo").resolve()
+    bad = []
+    fs = settings.get("sandbox", {}).get("filesystem", {}) if isinstance(settings.get("sandbox"), dict) else {}
+    perms = settings.get("permissions", {}) if isinstance(settings.get("permissions"), dict) else {}
+    for name, entries in (
+        ("sandbox.filesystem.allowRead", fs.get("allowRead", [])),
+        ("sandbox.filesystem.allowWrite", fs.get("allowWrite", [])),
+        ("permissions.additionalDirectories", perms.get("additionalDirectories", [])),
+    ):
+        if not isinstance(entries, list) or not all(isinstance(x, str) for x in entries):
+            bad.append(f"{name} is not a list of paths")
+            continue
+        for x in entries:
+            try:
+                covers = repo.is_relative_to(Path(x).expanduser().resolve())
+            except (OSError, ValueError):
+                covers = True
+            if covers:
+                bad.append(f"{name} covers the trusted repo: {x}")
+    return bad
+
+
+# what the trusted repo's .git/config may say; anything else (filter, merge/diff driver, hooksPath,
+# fsmonitor, attributesFile, include, alias ...) is refused
+CONFIG_OK = {
+    "core": {"repositoryformatversion", "filemode", "bare", "logallrefupdates", "ignorecase",
+             "precomposeunicode", "symlinks"},
+    "user": {"name", "email"}, "init": {"defaultbranch"}, "commit": {"gpgsign"}, "branch": None,
+}  # fmt: skip
+_HEADER = re.compile(rb'\[([A-Za-z0-9.-]+)(?: "([^"\\\n]*)")?\][ \t]*')
+_KEYLINE = re.compile(rb"([A-Za-z][A-Za-z0-9-]*)[ \t]*=[ \t]*([^\\\n]*)")
+
+
+def repo_problems(repo):
+    """Why the trusted repo (<site>/repo) must not be used, as a list of sentences ([] = fine).
+    Checks what only the factory should ever have written: .git is a plain folder (no commondir,
+    worktrees, alternates), config holds only plain settings, hooks holds only *.sample files, info
+    holds only plain exclude and refs files (git itself writes refs). Anything unreadable or unexpected is a problem (fails closed)."""
+    gd = Path(repo) / ".git"
+    out = []
+    try:
+        if gd.is_symlink() or not gd.is_dir():
+            return [f"{gd} is not a plain folder"]
+        for name in ("commondir", "worktrees", "gitdir", "config.worktree", "objects/info/alternates",
+                     "objects/info/http-alternates", "info/attributes", "info/grafts", "shallow"):
+            if os.path.lexists(gd / name):
+                out.append(f".git/{name} exists")
+        for f in sorted((gd / "hooks").iterdir()) if (gd / "hooks").is_dir() else []:
+            if not (f.name.endswith(".sample") and f.is_file() and not f.is_symlink()):
+                out.append(f".git/hooks/{f.name} is not a .sample file")
+        if (gd / "hooks").is_symlink():
+            out.append(".git/hooks is a link")
+        info = gd / "info"
+        if info.is_symlink():
+            out.append(".git/info is a link")
+        for f in sorted(info.iterdir()) if info.is_dir() else []:
+            if f.name not in ("exclude", "refs") or f.is_symlink() or not f.is_file():
+                out.append(f".git/info/{f.name} is not allowed")
+        cfg = gd / "config"
+        if cfg.is_symlink() or not cfg.is_file():
+            return [*out, ".git/config is not a plain file"]
+        section = None
+        for n, line in enumerate(cfg.read_bytes().splitlines(), 1):
+            s = line.strip()
+            if not s or s[:1] in (b"#", b";"):
+                continue
+            h = _HEADER.fullmatch(s)
+            if h:
+                section = h.group(1).decode().lower()
+                if section not in CONFIG_OK or (h.group(2) is not None and section != "branch"):
+                    out.append(f".git/config line {n}: [{section}] is not allowed")
+                    section = None
+                continue
+            k = _KEYLINE.fullmatch(s)
+            if not k or section is None:
+                out.append(f".git/config line {n} is not a plain setting")
+            elif CONFIG_OK[section] is not None and k.group(1).decode().lower() not in CONFIG_OK[section]:
+                out.append(f".git/config line {n}: {section}.{k.group(1).decode()} is not allowed")
+    except (OSError, ValueError) as e:
+        out.append(f"cannot read the repo's git settings: {e}")
+    return out
 
 
 def abs_rule(path):
@@ -119,7 +212,7 @@ def deny_read(site_dir, installer):
     user = Path.home()
     paths = [
         installer, user / "Projects", user / ".ssh", user / ".config" / "gh", user / ".aws",
-        home_of(site_dir), home_of(site_dir) / "sites", user / ".agent-factory",
+        home_of(site_dir), home_of(site_dir) / "sites", user / ".agent-factory", Path(site_dir) / "repo",
     ]  # fmt: skip
     return list(dict.fromkeys(str(p) for p in paths))
 
@@ -128,7 +221,7 @@ def wall_settings(site_dir, installer):
     """The settings every site needs (site-new writes them; check-wall tests them)."""
     site_dir = Path(site_dir)
     deny = ["SendMessage", "ListAgents", *GIT_DENY]
-    for p in path_variants(installer):
+    for p in [*path_variants(installer), *path_variants(site_dir / "repo")]:
         deny += [f"Read({abs_rule(p)})", f"Edit({abs_rule(p)})"]
     return {
         "permissions": {
@@ -142,7 +235,8 @@ def wall_settings(site_dir, installer):
             "allowUnsandboxedCommands": False,
             "autoAllowBashIfSandboxed": True,
             # sandboxed commands (cat, grep, python3 ...) read nothing of the other areas:
-            # other sites and the factory home, ~/Projects, credentials. This site's repo/ and shell/ and the installed plugin are re-opened.
+            # other sites and the factory home, ~/Projects, credentials, and this site's trusted repo/.
+            # Only this site's work/ and shell/ and the installed plugin are re-opened.
             "filesystem": {
                 "denyRead": deny_read(site_dir, installer),
                 "allowRead": allow_read(site_dir),
