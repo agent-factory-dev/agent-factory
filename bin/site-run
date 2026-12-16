@@ -12,7 +12,8 @@ event (docs/events.md, "Order of a run"):
   trusted repo as refs/factory/<id> -> checker on `git diff main..refs/factory/<id>`
   -> SEND BACK: event sent-back, builder again with the reasons, at most `send_backs` times
      (factory-config), then event held
-  -> PASS: finish step local-merge (git merge --no-ff refs/factory/<id> in the trusted repo) -> event done
+  -> PASS: finish step local-merge (a no-ff merge of refs/factory/<id> made in the BARE trusted repo with merge-tree,
+     commit-tree and a compare-and-swap update-ref: no working tree, a conflict = held stuck) -> event done
 
 Writes <site>/runs/<item>-<time>.md: item, recipe version, every stage with start and end
 times, minutes and tokens, checker verdicts, outcome.
@@ -21,9 +22,10 @@ The wall's rule: the factory runs no code a builder could have written, except i
 The builder and checker sessions have the work clone as their working folder and cannot see
 <site>/repo (the trusted repo; only the factory writes to it). Every git command in a work clone
 (clone, checkout, bundle, the stub builder's commits) runs under sandbox-exec; the factory reads
-the work only as a bundle file, checked with `git bundle verify` and fetched into the trusted repo.
+the work only as a bundle file: copied (a plain file under 200 MB starting `# v2 git bundle`) into a folder no sandbox
+can write, then `git bundle verify`-ed and fetched from that copy only.
 A missing or invalid bundle, or one that does not build on the main the clone was made from, holds
-the item `stuck`. Before every run the trusted repo's .git/config, hooks and info are checked (lib/wall.py
+the item `stuck`. Before every run the trusted repo's config, hooks and info are checked (lib/wall.py
 repo_problems): no hooks, drivers, filters, fsmonitor, hooksPath, attributesFile, commondir,
 worktrees; anything unexpected = refuse (exit 2). The work clone is removed after the run
 (held items: archived to <site>/runs/<item>-work.tar.gz first).
@@ -48,8 +50,8 @@ checker passed, and the approval names it). `budget: items_per_day` in the recip
 records today -> a new item is held `over-budget` before any Claude call. Each `keeps_working:`
 command runs after every builder turn in a fresh checkout of refs/factory/<id> made inside
 sandbox-exec (no network, no mach-lookup so open/osascript/launchctl fail, writes only to the
-checkout and a temp dir, no reads of the home folder or factory home but the checkout and the
-site's shell), with a clean env (PATH, HOME = the site's shell) and a 5-minute timeout; any
+checkout and a temp dir, reads only the system folders plain tools need, the checkout and the
+site's shell; a command can signal only its own sandbox; anything it leaves running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a 5-minute timeout; any
 failure is a SEND BACK naming the command and its last 20 lines.
 
 Exit status: 0 done, 1 held, 2 bad use or a refused recipe or wall, 3 the site is not logged in (nothing held; the item goes
@@ -69,6 +71,8 @@ import json
 import os
 import re
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -130,14 +134,27 @@ def event(site, item, stage, doing, actor="builder", **extra):
     subprocess.run(cmd, check=True)
 
 
-def git(repo, *args, check=True, timeout=300):
+def group_run(cmd, env, timeout, input=None):
+    """Run cmd in its own process group; on a timeout (or any end) kill the whole group, so a child
+    such as index-pack never outlives it. Raises subprocess.TimeoutExpired / OSError."""
+    p = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)  # fmt: skip
+    try:
+        out, err = p.communicate(input, timeout=timeout)
+    finally:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        p.wait()
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def git(repo, *args, check=True, timeout=300, input=None):
     """git in the TRUSTED repo only (never in a work clone), as bytes. check=False never raises: a
     timeout or a git that cannot start comes back as exit code 124/127."""
     try:
-        r = subprocess.run(
-            ["git", "-C", str(repo), *wall.GIT_SAFE, *args],
-            env=wall.git_env(Path(repo).parent), capture_output=True, check=False, timeout=timeout,
-        )  # fmt: skip
+        r = group_run(["git", "-C", str(repo), *wall.GIT_SAFE, *args], wall.git_env(Path(repo).parent), timeout, input)
     except subprocess.TimeoutExpired:
         r = subprocess.CompletedProcess(args, 124, b"", b"timed out")
     except OSError as e:
@@ -150,6 +167,10 @@ def git(repo, *args, check=True, timeout=300):
 def gout(repo, *args):
     """Stripped stdout (decoded with replacement) of a git command in the trusted repo."""
     return git(repo, *args).stdout.decode("utf-8", "replace").strip()
+
+
+def gout_in(repo, data, *args):
+    return git(repo, *args, input=data).stdout.decode("utf-8", "replace").strip()
 
 
 def sandbox_env(shell, tmp):
@@ -172,7 +193,7 @@ def sgit(run, cwd, *args, write, read=(), check=True, timeout=300):
     on timeout, output bytes). check: anything but exit 0 is a RuntimeError (the item is held)."""
     code, out = sandbox.run(
         [sandbox.git_binary(), *wall.GIT_SAFE, *args], write=write, read=[run.site_dir / "shell", cwd, *read], hidden=hidden(),
-        cwd=cwd, env=sandbox_env(run.site_dir / "shell", run.tmp), timeout=timeout, work=run.tmp,
+        cwd=cwd, env=sandbox_env(run.site_dir / "shell", run.tmp), timeout=timeout, work=run.tmp, swept=run.swept,
     )  # fmt: skip
     if check and code != 0:
         why = "timed out" if code is None else out.decode("utf-8", "replace").strip()[-300:]
@@ -333,6 +354,10 @@ def stub_builder(run, item_id, work, attempt, reasons, item_text=""):
     if re.search(r"^stub-builder:\s*dirty\s*$", item_text, re.MULTILINE):  # a change that clashes at finish
         (work / "README.md").write_text("changed on the branch\n")
         sgit(run, work, "commit", "-q", "-am", "stub: change README on the branch", write=[work])
+        repo = run.site_dir / "repo"  # ... while the trusted main's README changes too: the merge will conflict
+        blob = gout_in(repo, b"main changed it too\n", "hash-object", "-w", "--stdin")
+        tree = gout_in(repo, f"100644 blob {blob}\tREADME.md\n".encode(), "mktree")
+        git(repo, "update-ref", "refs/heads/main", gout(repo, "commit-tree", tree, "-p", "main", "-m", "stub: main moved"))
     return f"(stub) built {item_id}, attempt {attempt}", 100
 
 
@@ -426,7 +451,7 @@ def records_today(site_dir):
     return n
 
 
-def keeps_failure(repo, shell, ref, commands, timeout=300):
+def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None):
     """Run each keeps_working command in a fresh checkout of `ref` (from the trusted repo) made and used
     only inside sandbox-exec (never unsandboxed: RuntimeError if there is none); return the SEND BACK
     text for the first failure, else ''."""
@@ -442,7 +467,7 @@ def keeps_failure(repo, shell, ref, commands, timeout=300):
                            (["checkout", "-q", "FETCH_HEAD"], ())):  # fmt: skip
             code, out = sandbox.run(
                 [sandbox.git_binary(), *wall.GIT_SAFE, *step], write=[kw], read=[shell, *read], hidden=hidden(),
-                cwd=kw, env=genv, timeout=timeout, work=scratch,
+                cwd=kw, env=genv, timeout=timeout, work=scratch, swept=swept,
             )  # fmt: skip
             if code != 0:
                 why = "timed out" if code is None else out.decode("utf-8", "replace").strip()[-300:]
@@ -451,7 +476,7 @@ def keeps_failure(repo, shell, ref, commands, timeout=300):
         for cmd in commands:
             code, out = sandbox.run(
                 ["/bin/sh", "-c", cmd], write=[kw, tmp], read=[shell], hidden=hidden(),
-                cwd=kw, env=env, timeout=timeout, work=scratch,
+                cwd=kw, env=env, timeout=timeout, work=scratch, swept=swept,
             )  # fmt: skip
             if code != 0:
                 why = f"timed out after {timeout} seconds" if code is None else f"exit {code}"
@@ -484,6 +509,7 @@ class Run:
         self.passed_sha = ""
         self.resumed = False
         self.told = []
+        self.swept = []  # processes a sandboxed command left running that were killed (lib/sandbox.py sweep)
         self.binary = "(stub: no claude)"
         self.plugin = "(stub: none)"
 
@@ -532,6 +558,7 @@ class Run:
             *([f"- work clone archived: {self.archive}"] if self.archive else []),
             *([f"- waiting for approval: {self.waiting}"] if self.waiting else []),
             *(["- resumed: yes"] if self.resumed else []),
+            *([f"- processes left running and killed: {'; '.join(self.swept)}"[:1000]] if self.swept else []),
             "",
             "## Stages", "",
             "| stage | start | end | minutes | tokens | result |",
@@ -684,8 +711,8 @@ def main(argv):
     if not (site_dir / "site.yaml").exists():
         die(f"no site {site!r} at {site_dir} (make it with: site-new {site})")
     repo = site_dir / "repo"
-    if not (repo / ".git").exists():
-        die(f"site {site!r} has no repo at {repo}")
+    if not (repo / "HEAD").is_file():
+        die(f"site {site!r} has no repo at {repo} (run site-new {site}; an older working-tree repo is upgraded there)")
     stub = os.environ.get("FACTORY_STUB") == "1"
     if not stub or show:
         claude_or_die()
@@ -777,7 +804,6 @@ def main(argv):
         print(f"HELD {item_id}: {reason}")
         code = 1
     finally:
-        git(repo, "checkout", "-q", "main", check=False)
         if code in (1, None):  # held (or crashed): keep the work clone for a person to look at
             run.archive = archive_work(run)
         remove_tree(run.work)
@@ -785,6 +811,39 @@ def main(argv):
         rec = run.write()
     print(f"Record: {rec}")
     return code
+
+
+BUNDLE_MAX = 200 * 1024 * 1024
+BUNDLE_HEADS = (b"# v2 git bundle\n", b"# v3 git bundle\n")
+
+
+def safe_copy(src, dest):
+    """Copy src (must be a regular file, not a link, at most BUNDLE_MAX bytes, a git bundle by its first
+    line) to dest. RuntimeError (held stuck) otherwise."""
+    try:
+        fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise RuntimeError(f"the work clone produced no usable bundle: {e.strerror}") from e
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise RuntimeError("the bundle is not a plain file")
+        if st.st_size > BUNDLE_MAX:
+            raise RuntimeError(f"the bundle is larger than {BUNDLE_MAX // (1024 * 1024)} MB")
+        head, done = os.read(fd, 16), 0
+        if head not in BUNDLE_HEADS:
+            raise RuntimeError("the bundle does not start with a git bundle header")
+        with open(dest, "xb") as fh:
+            fh.write(head)
+            done = len(head)
+            while chunk := os.read(fd, 1 << 20):
+                done += len(chunk)
+                if done > BUNDLE_MAX:
+                    raise RuntimeError(f"the bundle is larger than {BUNDLE_MAX // (1024 * 1024)} MB")
+                fh.write(chunk)
+    finally:
+        os.close(fd)
+    return dest
 
 
 def collect(run, repo, branch, item_id):
@@ -803,10 +862,14 @@ def collect(run, repo, branch, item_id):
     if tip == run.base:
         return ""
     sgit(run, work, "bundle", "create", str(bundle), f"^{run.base}", f"refs/heads/{branch}", write=[work, out])
-    if not bundle.is_file() or bundle.is_symlink():
-        raise RuntimeError("the work clone produced no bundle")
-    git(repo, "bundle", "verify", str(bundle))
-    git(repo, "fetch", "-q", "--no-tags", str(bundle), f"+refs/heads/{branch}:refs/factory/{item_id}")
+    # the sandbox can still write `out`, so what is there may have been swapped for a link or a gitdir: file:
+    # copy a plain bundle file into a folder no sandbox can write, and verify and fetch only that copy
+    safe = run.tmp / "safe"
+    remove_tree(safe)
+    safe.mkdir()
+    copy = safe_copy(bundle, safe / "item.bundle")
+    git(repo, "bundle", "verify", str(copy))
+    git(repo, "fetch", "-q", "--no-tags", str(copy), f"+refs/heads/{branch}:refs/factory/{item_id}")
     got = gout(repo, "rev-parse", "--verify", f"refs/factory/{item_id}^{{commit}}")
     why = ""
     if got != tip:
@@ -911,7 +974,7 @@ def drive(
 
         # the work leaves the clone only as a bundle (made inside the sandbox) fetched into the trusted repo
         tip = collect(run, repo, branch, item_id)
-        failed = keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3]) if tip else ""
+        failed = keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept) if tip else ""
         diff = ""
         if tip:
             base = gout(repo, "merge-base", "main", f"refs/factory/{item_id}")
@@ -978,6 +1041,28 @@ def drive(
     return do_finish(run, site, repo, branch, item_id, None)
 
 
+def merge_main(repo, branch, item_id):
+    """Merge refs/factory/<id> into main with no working tree (nothing a builder wrote is ever put on disk
+    outside a sandbox): merge-tree makes the merged tree, commit-tree the merge commit (parents: the old
+    main, then the checked commit), update-ref moves main only if it is still the old main. Returns ''
+    when done, else why not (a conflict, or main moved)."""
+    ref = f"refs/factory/{item_id}"
+    old = gout(repo, "rev-parse", "--verify", "refs/heads/main^{commit}")
+    tip = gout(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
+    mt = git(repo, "merge-tree", "--write-tree", "--no-messages", old, tip, check=False)
+    lines = mt.stdout.decode("utf-8", "replace").split("\n")
+    if mt.returncode != 0:
+        return "merge conflict: " + (" ".join(lines[1:6]) if mt.returncode == 1 else mt.stderr.decode("utf-8", "replace")).strip()
+    tree = lines[0].strip()
+    if not re.fullmatch(r"[0-9a-f]{40,64}", tree):
+        return f"merge-tree gave no tree: {mt.stdout[:100]!r}"
+    new = gout(repo, "commit-tree", tree, "-p", old, "-p", tip, "-m", f"Merge {branch}")
+    cas = git(repo, "update-ref", "-m", f"merge {branch}", "refs/heads/main", new, old, check=False)
+    if cas.returncode != 0:
+        return "main moved while merging: " + cas.stderr.decode("utf-8", "replace").strip()
+    return ""
+
+
 def do_finish(run, site, repo, branch, item_id, marker):
     """The script's own action: merge into main, at the core's level or the recipe's if higher.
     marker: the approval file when resuming (consumed after the merge), else None."""
@@ -992,15 +1077,13 @@ def do_finish(run, site, repo, branch, item_id, marker):
         print(f"HELD {item_id}: needs approval to merge (red). Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
         return 1
     t0, s = time.monotonic(), datetime.now(UTC)
-    git(repo, "checkout", "-q", "main")
-    mr = git(repo, "merge", "--no-ff", "-q", "-m", f"Merge {branch}", f"refs/factory/{item_id}", check=False)
+    mr = merge_main(repo, branch, item_id)
     row = {"stage": "finish (local-merge)", "start": stamp(s), "end": stamp(),
            "minutes": round((time.monotonic() - t0) / 60, 2), "tokens": 0, "result": "merged"}  # fmt: skip
     run.stages.append(row)
-    if mr.returncode != 0:
-        git(repo, "merge", "--abort", check=False)
+    if mr:
         row["result"] = "merge failed"
-        reason = f"local-merge failed: {(mr.stderr or mr.stdout).decode('utf-8', 'replace').strip()}"[:500]
+        reason = f"local-merge failed: {mr}"[:500]
         run.outcome, run.held_reason = f"held: {reason}", "stuck"
         event(site, item_id, "held", f"the merge into main failed: {reason}"[:500], actor="finisher", reason="stuck")
         print(f"HELD {item_id}: {reason}")

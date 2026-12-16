@@ -122,13 +122,13 @@ fresh; edit "  - git status --short" "  - git status --short
   - ! ls \"$HOME\" >/dev/null 2>&1
   - ! cat $S/config/settings.json >/dev/null 2>&1
   - ! echo x > $S/runs/x
-  - ! echo x > $REPO/.git/hooks/evil
+  - ! echo x > $REPO/hooks/evil
   - ! ls $REPO >/dev/null 2>&1
   - ! git -C $REPO tag t1
   - ! python3 -c \"import socket; socket.create_connection(('127.0.0.1', $PORT), 2)\" 2>/dev/null"
 item sand
 bin/site-run test "$S/inbox/sand.md" >"$AGENT_FACTORY_HOME/o9" 2>&1; rc=$?; [ $rc = 0 ] || cat "$AGENT_FACTORY_HOME/o9"; [ $rc = 0 ]; ok "sandboxed keeps_working: every escape fails, every control passes (done)" $?
-[ ! -e "$S/runs/x" ] && [ ! -e "$REPO/.git/hooks/evil" ] && [ -z "$(git -C "$REPO" tag -l)" ]; ok "sandboxed keeps_working: nothing was written outside" $?
+[ ! -e "$S/runs/x" ] && [ ! -e "$REPO/hooks/evil" ] && [ -z "$(git -C "$REPO" tag -l)" ]; ok "sandboxed keeps_working: nothing was written outside" $?
 fresh; edit "  - git status --short" '  - sh -c "exit 1"'; item kwq "stub-checker: pass"
 bin/site-run test "$S/inbox/kwq.md" >/dev/null 2>&1
 grep '"stage": "sent-back"' "$EV" | head -1 | grep -qF 'sh -c \"exit 1\"'; ok "quote inside a command is kept (send-back names sh -c \"exit 1\")" $?
@@ -194,8 +194,8 @@ ap.write_text("approved sha: " + run.passed_sha + "\napproved at: now\n"); m.ver
 ap.write_text("approved sha: " + "0" * 40 + "\n"); refuses("an approval naming another commit", run, ap)
 ap.write_text("rubbish"); refuses("an unreadable approval", run, ap)
 run2 = m.Run("test", site, "x"); run2.passed_sha = "0" * 40; refuses("a tip that is not the passed sha", run2)
-git("-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "moved")
-git("update-ref", "refs/factory/x", "HEAD"); refuses("refs/factory/x moved after the PASS", run)
+moved = git("-c", "user.name=a", "-c", "user.email=a@b", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "moved")
+git("update-ref", "refs/factory/x", moved); refuses("refs/factory/x moved after the PASS", run)
 # record names never collide, and the newest is found by time then run number
 a = m.Run("test", site, "dup"); b = m.Run("test", site, "dup"); b.start = a.start
 a.outcome, b.outcome = "first one", "second one"

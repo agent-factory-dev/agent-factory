@@ -20,7 +20,7 @@ S="$AGENT_FACTORY_HOME/sites/test"
 
 bin/site-new test >/dev/null; ok "site-new exits 0" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-for p in config config/settings.json site.yaml recipe.md inbox repo/.git runs; do
+for p in config config/settings.json site.yaml recipe.md inbox repo/HEAD runs; do
   [ -e "$S/$p" ]; ok "has $p" $?
 done
 [ "$(git -C "$S/repo" rev-list --count HEAD)" = 1 ]; ok "repo has one first commit" $?
@@ -31,11 +31,13 @@ grep -q '^site: test' "$S/recipe.md"; ok "recipe copied from the template" $?
 
 # rerun is safe: edit files, rerun, nothing changes
 echo "my recipe edit" >> "$S/recipe.md"; echo "send_backs: 3" > "$S/site.yaml"
-echo "extra" > "$S/repo/work.txt"; git -C "$S/repo" add work.txt; GIT_CONFIG_GLOBAL=/dev/null git -C "$S/repo" -c user.name=t -c user.email=t@t commit -qm second
-before="$(cd "$S" && find . -path ./repo/.git -prune -o -type f -print | sort | xargs shasum | shasum)"
+[ "$(git -C "$S/repo" rev-parse --is-bare-repository)" = true ] && [ ! -e "$S/repo/.git" ]; ok "repo is bare (no working tree)" $?
+_b="$(echo extra | git -C "$S/repo" hash-object -w --stdin)"; _t="$(printf '100644 blob %s\twork.txt\n' "$_b" | git -C "$S/repo" mktree)"
+_c="$(GIT_CONFIG_GLOBAL=/dev/null git -C "$S/repo" -c user.name=t -c user.email=t@t commit-tree "$_t" -p main -m second)"; git -C "$S/repo" update-ref refs/heads/main "$_c"
+before="$(cd "$S" && find . -path ./repo -prune -o -type f -print | sort | xargs shasum | shasum)"
 head_before="$(git -C "$S/repo" rev-parse HEAD)"
 out="$(bin/site-new test)"; ok "second run exits 0" $?
-after="$(cd "$S" && find . -path ./repo/.git -prune -o -type f -print | sort | xargs shasum | shasum)"
+after="$(cd "$S" && find . -path ./repo -prune -o -type f -print | sort | xargs shasum | shasum)"
 [ "$before" = "$after" ]; ok "second run changed no file" $?
 [ "$head_before" = "$(git -C "$S/repo" rev-parse HEAD)" ]; ok "second run kept the repo history" $?
 case "$out" in *"nothing (already complete)"*) ok "second run says nothing was made" 0;; *) ok "second run says nothing was made" 1;; esac
@@ -77,6 +79,26 @@ for want in "OPEN: permissions.blockReadsOutsideWorkingDirectories is not True" 
   printf '%s\n' "$out" | grep -qF "$want"; ok "OPEN row: $want" $?
 done
 printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "login command printed" $?
+
+# an older site (a working-tree repo/) is upgraded: bare, same history, old one kept (never deleted)
+bin/site-new oldsite >/dev/null
+O="$AGENT_FACTORY_HOME/sites/oldsite"; rm -rf "$O/repo"
+git init -q -b main "$O/repo" && echo old > "$O/repo/f.txt" && git -C "$O/repo" add f.txt \
+  && git -C "$O/repo" -c user.name=t -c user.email=t@t commit -qm "old history" \
+  && git -C "$O/repo" update-ref refs/factory/x HEAD && git -C "$O/repo" tag keepme
+old_head="$(git -C "$O/repo" rev-parse main)"
+out="$(bin/site-new oldsite)"; ok "site-new on an older site exits 0" $?
+[ "$(git -C "$O/repo" rev-parse --is-bare-repository)" = true ] && [ ! -e "$O/repo/.git" ]; ok "upgrade: repo/ is bare now" $?
+[ "$(git -C "$O/repo" rev-parse main)" = "$old_head" ] && [ "$(git -C "$O/repo" rev-parse refs/factory/x)" = "$old_head" ] && git -C "$O/repo" tag -l | grep -q keepme; ok "upgrade: same history (main, refs/factory/*, tags)" $?
+ls -d "$O"/repo-old-* >/dev/null 2>&1 && [ -f "$O"/repo-old-*/f.txt ]; ok "upgrade: the old repo is kept as repo-old-<date>" $?
+[ -z "$(git -C "$O/repo" remote)" ] && ! grep -q '^\[remote' "$O/repo/config"; ok "upgrade: no remote left in the new repo's config" $?
+python3 -I - "$PWD/lib/wall.py" "$O/repo" <<'PY'
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("wall", sys.argv[1]); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
+assert w.repo_problems(sys.argv[2]) == [], w.repo_problems(sys.argv[2])
+PY
+ok "upgrade: the wall's repo check accepts the new repo" $?
+n1="$(ls -d "$O"/repo-old-* | wc -l)"; bin/site-new oldsite >/dev/null; [ "$(ls -d "$O"/repo-old-* | wc -l)" = "$n1" ]; ok "upgrade: a second run keeps one old copy and changes nothing" $?
 
 # the earlier items still pass is checked by running their tests separately
 exit $fail

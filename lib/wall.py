@@ -122,34 +122,39 @@ _KEYLINE = re.compile(rb"([A-Za-z][A-Za-z0-9-]*)[ \t]*=[ \t]*([^\\\n]*)")
 
 
 def repo_problems(repo):
-    """Why the trusted repo (<site>/repo) must not be used, as a list of sentences ([] = fine).
-    Checks what only the factory should ever have written: .git is a plain folder (no commondir,
-    worktrees, alternates), config holds only plain settings, hooks holds only *.sample files, info
-    holds only plain exclude and refs files (git itself writes refs). Anything unreadable or unexpected is a problem (fails closed)."""
-    gd = Path(repo) / ".git"
+    """Why the trusted repo (<site>/repo, a BARE repository: no working tree) must not be used, as a list of
+    sentences ([] = fine). Checks what only the factory should ever have written: the folder is plain
+    and bare (no .git inside it, no commondir, worktrees, alternates), config holds only plain settings
+    including bare = true, hooks holds only *.sample files, info holds only plain exclude and refs files
+    (git itself writes refs). Anything unreadable or unexpected is a problem (fails closed)."""
+    gd = Path(repo)
     out = []
     try:
         if gd.is_symlink() or not gd.is_dir():
             return [f"{gd} is not a plain folder"]
+        if os.path.lexists(gd / ".git"):
+            return [f"{gd} is not a bare repository (it has a working tree): run site-new to upgrade it"]
+        if not (gd / "HEAD").is_file() or (gd / "HEAD").is_symlink():
+            return [f"{gd} is not a repository (no plain HEAD file)"]
         for name in ("commondir", "worktrees", "gitdir", "config.worktree", "objects/info/alternates",
                      "objects/info/http-alternates", "info/attributes", "info/grafts", "shallow"):
             if os.path.lexists(gd / name):
-                out.append(f".git/{name} exists")
+                out.append(f"repo/{name} exists")
         for f in sorted((gd / "hooks").iterdir()) if (gd / "hooks").is_dir() else []:
             if not (f.name.endswith(".sample") and f.is_file() and not f.is_symlink()):
-                out.append(f".git/hooks/{f.name} is not a .sample file")
+                out.append(f"hooks/{f.name} is not a .sample file")
         if (gd / "hooks").is_symlink():
-            out.append(".git/hooks is a link")
+            out.append("hooks is a link")
         info = gd / "info"
         if info.is_symlink():
-            out.append(".git/info is a link")
+            out.append("info is a link")
         for f in sorted(info.iterdir()) if info.is_dir() else []:
             if f.name not in ("exclude", "refs") or f.is_symlink() or not f.is_file():
-                out.append(f".git/info/{f.name} is not allowed")
+                out.append(f"info/{f.name} is not allowed")
         cfg = gd / "config"
         if cfg.is_symlink() or not cfg.is_file():
-            return [*out, ".git/config is not a plain file"]
-        section = None
+            return [*out, "config is not a plain file"]
+        section, bare = None, False
         for n, line in enumerate(cfg.read_bytes().splitlines(), 1):
             s = line.strip()
             if not s or s[:1] in (b"#", b";"):
@@ -158,14 +163,18 @@ def repo_problems(repo):
             if h:
                 section = h.group(1).decode().lower()
                 if section not in CONFIG_OK or (h.group(2) is not None and section != "branch"):
-                    out.append(f".git/config line {n}: [{section}] is not allowed")
+                    out.append(f"config line {n}: [{section}] is not allowed")
                     section = None
                 continue
             k = _KEYLINE.fullmatch(s)
             if not k or section is None:
-                out.append(f".git/config line {n} is not a plain setting")
+                out.append(f"config line {n} is not a plain setting")
+            elif section == "core" and k.group(1).lower() == b"bare" and k.group(2).strip().lower() == b"true":
+                bare = True
             elif CONFIG_OK[section] is not None and k.group(1).decode().lower() not in CONFIG_OK[section]:
-                out.append(f".git/config line {n}: {section}.{k.group(1).decode()} is not allowed")
+                out.append(f"config line {n}: {section}.{k.group(1).decode()} is not allowed")
+        if not bare:
+            out.append("config does not say core.bare = true")
     except (OSError, ValueError) as e:
         out.append(f"cannot read the repo's git settings: {e}")
     return out

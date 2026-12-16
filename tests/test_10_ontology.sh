@@ -136,11 +136,9 @@ grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "unclear"'; ok "item
 grep -q "^- held reason: unclear" "$S"/runs/vague-check-*.md; ok "item-check record has held reason unclear" $?
 # a merge that cannot happen holds the item as stuck
 : > "$EV"; sed 's/^# .*/# Merge clash/' tests/fixtures/item-clear.md > "$S/inbox/clash.md"
-printf '\nstub-builder: dirty\n' >> "$S/inbox/clash.md"  # commits a README change on its branch; the trusted README is edited by hand: the merge cannot go
-echo "edited by hand" > "$S/repo/README.md"
+printf '\nstub-builder: dirty\n' >> "$S/inbox/clash.md"  # commits a README change on its branch; the stub also moves the trusted main's README meanwhile: the merge conflicts
 bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "git failure at finish: exit 1" $?
 grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "stuck"'; ok "git failure at finish -> reason stuck" $?
-git -C "$S/repo" checkout -q -f main
 
 # ---- 6. the site's words are display only: in the builder prompt, never in events or records
 python3 -I - "$ROOT" <<'PY'

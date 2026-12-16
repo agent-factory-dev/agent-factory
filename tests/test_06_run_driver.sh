@@ -27,7 +27,7 @@ sleep 1; cp tests/fixtures/item-clear.md "$S/inbox/zzz-second.md"
 FACTORY_STUB_CHECKER=fail-once bin/site-run test >"$AGENT_FACTORY_HOME/o1" 2>&1; ok "oldest inbox item runs; exit 0" $?
 [ -f "$S/inbox/taken/aaa-good.md" ] && [ ! -f "$S/inbox/aaa-good.md" ] && [ -f "$S/inbox/zzz-second.md" ]; ok "the oldest item moved to inbox/taken, the other stayed" $?
 git -C "$S/repo" log --oneline main | grep -q "Merge item-aaa-good"; ok "branch item-aaa-good merged into main" $?
-[ -f "$S/repo/stub-aaa-good.txt" ]; ok "built file is on main" $?
+git -C "$S/repo" cat-file -e main:stub-aaa-good.txt; ok "built file is on main" $?
 [ "$(stages aaa-good)" = "queued checking-item checking-item building building checking-work checking-work sent-back building building checking-work checking-work done" ]; ok "events in docs/events.md order" $?
 python3 -c "
 import json
@@ -47,7 +47,7 @@ FACTORY_STUB_CHECKER=fail bin/site-run test "$S/inbox/stuck.md" >"$AGENT_FACTORY
 [ "$(stages stuck)" = "queued checking-item checking-item building building checking-work checking-work sent-back building building checking-work checking-work sent-back building building checking-work checking-work held" ]; ok "events: two send-backs, then held" $?
 grep '"item": "stuck"' "$EV" | tail -1 | grep -q '"stage": "held".*"reason": "..*"'; ok "held event has a reason" $?
 ! git -C "$S/repo" log --oneline main | grep -q "item-stuck"; ok "held item is not merged into main" $?
-[ "$(git -C "$S/repo" rev-parse --abbrev-ref HEAD)" = main ]; ok "repo left on main" $?
+[ "$(git -C "$S/repo" symbolic-ref HEAD)" = refs/heads/main ] && [ "$(git -C "$S/repo" rev-parse --is-bare-repository)" = true ]; ok "repo is bare and HEAD is main" $?
 grep -q "outcome: held" "$R"/stuck-2*.md; ok "record says held" $?
 [ "$(grep -c 'SEND BACK' "$R"/stuck-2*.md)" -ge 3 ]; ok "record lists every checker verdict" $?
 cat "$AGENT_FACTORY_HOME/o2"

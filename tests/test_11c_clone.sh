@@ -82,7 +82,7 @@ PY
 }
 rec() { ls "$R/$1"-2*.md | tail -1; }
 # everything the trusted repo's own git would read: config, hooks, info (contents), and its tags
-fingerprint() { (cd "$REPO/.git" && find config hooks info -type f | sort | xargs shasum | shasum | cut -c1-40; git -C "$REPO" tag -l | shasum | cut -c1-8); }
+fingerprint() { (cd "$REPO" && find config hooks info -type f | sort | xargs shasum | shasum | cut -c1-40; git -C "$REPO" tag -l | shasum | cut -c1-8); }
 has_marker() { ls "$H"/m-* >/dev/null 2>&1; }
 
 # ---- 1. the hostile builder
@@ -181,18 +181,18 @@ check_refuse() {  # name, command to plant, command to undo
   [ $rc = 2 ] && [ -f "$S/inbox/$1.md" ] && ! grep -q Traceback "$H/o4" && [ ! -s "$EV" ]; ok "trusted repo with $1: refused (exit 2), item left in inbox/, no event" $?
   eval "$3"
 }
-check_refuse hook 'printf "#!/bin/sh\ntouch %s/m-t\n" "$H" > "$REPO/.git/hooks/post-merge"; chmod +x "$REPO/.git/hooks/post-merge"' 'rm -f "$REPO/.git/hooks/post-merge"'
+check_refuse hook 'printf "#!/bin/sh\ntouch %s/m-t\n" "$H" > "$REPO/hooks/post-merge"; chmod +x "$REPO/hooks/post-merge"' 'rm -f "$REPO/hooks/post-merge"'
 check_refuse filter 'git -C "$REPO" config filter.x.smudge "touch $H/m-t"' 'git -C "$REPO" config --remove-section filter.x'
 check_refuse mergedriver 'git -C "$REPO" config merge.x.driver "touch $H/m-t"' 'git -C "$REPO" config --remove-section merge.x'
 check_refuse fsmonitor 'git -C "$REPO" config core.fsmonitor "$H/fsm.sh"' 'git -C "$REPO" config --unset core.fsmonitor'
 check_refuse hookspath 'git -C "$REPO" config core.hooksPath "$H"' 'git -C "$REPO" config --unset core.hooksPath'
 check_refuse attributesfile 'git -C "$REPO" config core.attributesFile "$H/attrs"' 'git -C "$REPO" config --unset core.attributesFile'
 check_refuse includepath 'git -C "$REPO" config include.path "$H/evil.cfg"' 'git -C "$REPO" config --unset include.path'
-check_refuse infoattributes 'echo "* filter=x" > "$REPO/.git/info/attributes"' 'rm -f "$REPO/.git/info/attributes"'
-check_refuse commondir 'echo "$H" > "$REPO/.git/commondir"' 'rm -f "$REPO/.git/commondir"'
-check_refuse worktrees 'mkdir "$REPO/.git/worktrees"' 'rmdir "$REPO/.git/worktrees"'
-check_refuse alternates 'echo "$H" > "$REPO/.git/objects/info/alternates"' 'rm -f "$REPO/.git/objects/info/alternates"'
-check_refuse linkedhooks 'mv "$REPO/.git/hooks" "$H/hooks-away"; ln -s "$H/hooks-away" "$REPO/.git/hooks"' 'rm "$REPO/.git/hooks"; mv "$H/hooks-away" "$REPO/.git/hooks"'
+check_refuse infoattributes 'echo "* filter=x" > "$REPO/info/attributes"' 'rm -f "$REPO/info/attributes"'
+check_refuse commondir 'echo "$H" > "$REPO/commondir"' 'rm -f "$REPO/commondir"'
+check_refuse worktrees 'mkdir "$REPO/worktrees"' 'rmdir "$REPO/worktrees"'
+check_refuse alternates 'echo "$H" > "$REPO/objects/info/alternates"' 'rm -f "$REPO/objects/info/alternates"'
+check_refuse linkedhooks 'mv "$REPO/hooks" "$H/hooks-away"; ln -s "$H/hooks-away" "$REPO/hooks"' 'rm "$REPO/hooks"; mv "$H/hooks-away" "$REPO/hooks"'
 fresh; item clean; bin/site-run test "$S/inbox/clean.md" >"$H/o4b" 2>&1; [ $? = 0 ]; ok "after undoing every plant: a normal run is done" $?
 ! has_marker; ok "no marker after the refusals either" $?
 
@@ -259,4 +259,114 @@ edit "  - git status --short" "  - test -f built-kw.txt
   - ! launchctl list"
 bin/site-run test "$S/inbox/kw.md" >"$H/o6" 2>&1; rc=$?; [ $rc = 0 ] || cat "$H/o6"; [ $rc = 0 ]; ok "keeps_working: sh/git/python3/test/grep work; open -a Calculator, osascript -e 1, launchctl list fail (item done)" $?
 ! pgrep -x Calculator >/dev/null; ok "keeps_working: Calculator was not started" $?
+# ---- 7. send-back 1: the bundle the sandbox wrote is never trusted where it lies; a copy is checked and fetched
+python3 -I - "$ROOT" "$S" "$H" <<'PY'
+import importlib.machinery, importlib.util, os, subprocess, sys, tempfile
+from pathlib import Path
+root, site, h = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+loader = importlib.machinery.SourceFileLoader("sr", root + "/bin/site-run")
+spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+repo = site / "repo"
+run = m.Run("test", site, "sw"); run.tmp = Path(tempfile.mkdtemp(prefix="t11c-")).resolve()
+run.base = m.gout(repo, "rev-parse", "main")
+run.work.mkdir(parents=True)
+real = m.sgit
+real(run, run.work, "clone", "-q", "--no-local", "--template=", "-b", "main", str(repo), ".", write=[run.work], read=[repo])
+real(run, run.work, "checkout", "-q", "-b", "item-sw", write=[run.work])
+(run.work / "f.txt").write_text("x\n")
+real(run, run.work, "add", "f.txt", write=[run.work]); real(run, run.work, "commit", "-q", "-m", "c", write=[run.work])
+# a repo whose config would run a program if the factory's git ever read it unsandboxed
+evil = h / "evil"; subprocess.run(["git", "init", "-q", str(evil)], check=True)
+mark = h / "m-swap"; fsm = h / "fsm2.sh"; fsm.write_text(f"#!/bin/sh\ntouch {mark}\n"); fsm.chmod(0o755)
+subprocess.run(["git", "-C", str(evil), "config", "core.fsmonitor", str(fsm)], check=True)
+def swapped(how):
+    def fn(run_, cwd, *a, **k):
+        if a[0] != "bundle": return real(run_, cwd, *a, **k)
+        code, out = real(run_, cwd, *a, **k)      # a real bundle ...
+        dest = Path(a[2]); good = dest.read_bytes(); dest.unlink()
+        if how == "gitdir": dest.write_text(f"gitdir: {evil}/.git\n")
+        elif how == "link": dest.symlink_to(evil / ".git")
+        elif how == "dir": dest.mkdir(); (dest / "HEAD").write_text("ref: refs/heads/main\n")
+        elif how == "big": dest.write_bytes(good)
+        elif how == "v1": dest.write_bytes(b"# v1 git bundle\n" + good[16:])
+        elif how == "ok": dest.write_bytes(good)
+        return code, out
+    return fn
+for how in ("gitdir", "link", "dir", "v1"):
+    m.sgit = swapped(how)
+    try: m.collect(run, repo, "item-sw", "sw")
+    except RuntimeError: pass
+    else: raise SystemExit("collect accepted a swapped bundle: " + how)
+    assert not mark.exists(), "a planted fsmonitor ran: " + how
+m.BUNDLE_MAX = 100
+m.sgit = swapped("big")
+try: m.collect(run, repo, "item-sw", "sw")
+except RuntimeError as e: assert "larger" in str(e), e
+else: raise SystemExit("collect accepted an oversize bundle")
+m.BUNDLE_MAX = 200 * 1024 * 1024
+m.sgit = swapped("ok")
+tip = m.collect(run, repo, "item-sw", "sw")      # the real bundle, copied: fetched from the copy
+assert len(tip) == 40 and (run.tmp / "safe" / "item.bundle").is_file()
+assert not mark.exists()
+subprocess.run(["git", "-C", str(repo), "update-ref", "-d", "refs/factory/sw"], check=True)
+import shutil; shutil.rmtree(run.work); shutil.rmtree(run.tmp)
+PY
+ok "bundle swapped for a gitdir: file, a link, a folder or a v1 header = held stuck, planted fsmonitor never ran; oversize = stuck; a plain bundle is copied and fetched" $?
+! has_marker; ok "no marker after the bundle swaps" $?
+
+# ---- 8. send-back 2 and 3: signals, survivors, reads (lib/sandbox.py directly)
+python3 -I - "$ROOT" "$H" <<'PY'
+import importlib.util, os, subprocess, sys, tempfile, time
+from pathlib import Path
+root, h = sys.argv[1], Path(sys.argv[2])
+s = importlib.util.spec_from_file_location("sandbox", root + "/lib/sandbox.py"); sb = importlib.util.module_from_spec(s); s.loader.exec_module(sb)
+scratch = Path(tempfile.mkdtemp(prefix="sbx-t-")).resolve(); kw, tmp, shell = scratch / "checkout", scratch / "tmp", scratch / "shell"
+for d in (kw, tmp, shell): d.mkdir()
+other = Path(tempfile.mkdtemp(prefix="other-t-")).resolve(); (other / "secret.txt").write_text("hunter2\n")
+(shell / "mine.txt").write_text("ok\n")
+env = {"PATH": sb.path_value(), "HOME": str(shell), "TMPDIR": str(tmp)}
+hid = [Path.home(), h]
+def go(cmd, swept=None):
+    return sb.run(["/bin/sh", "-c", cmd], write=[kw, tmp], read=[shell], hidden=hid, cwd=kw, env=env, timeout=60, work=scratch, swept=swept)
+def pids(tag): return subprocess.run(["pgrep", "-f", tag], capture_output=True, text=True).stdout.split()
+# reads: what plain tools need works ...
+code, out = go('test -f "$HOME/mine.txt" && grep -q ok "$HOME/mine.txt" && git --version >/dev/null && python3 -c "print(1)" >/dev/null 2>&1 && ls /usr/bin >/dev/null && echo fine > f && cat f && git init -q . && test -d .git && echo gitok')
+assert code == 0 and b"gitok" in out, (code, out)
+# ... and nothing else is readable: another temp folder, /Volumes, /Users, the installer's HOME, the factory home
+for what in (f"cat {other}/secret.txt", "ls /Volumes", "ls /Users", f"ls {Path.home()}", f"cat {Path.home()}/.zshrc", f"ls {h}", f"cat {scratch}/profile.sb", "ls /private/tmp", f"ls {other}"):
+    code, out = go(what + " >/dev/null 2>&1")
+    assert code != 0, "was readable: " + what
+# signals: a command cannot kill a process outside the sandbox (nor stop it)
+v = subprocess.Popen(["sleep", "600.77"])
+code, out = go(f"kill -9 {v.pid}; kill -STOP {v.pid}; true")
+time.sleep(0.5)
+assert v.poll() is None, "a sandboxed command killed a process outside"
+v.kill(); v.wait()
+# survivors: a double fork + setsid child that keeps its output or its cwd is swept and recorded
+sw = []
+code, out = go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'600.88\'])\n    os._exit(0)\n"; echo spawned', sw)
+time.sleep(0.5)
+assert b"spawned" in out and not pids("sleep 600.88"), "a setsid survivor outlived the command"
+assert any("sleep 600.88" in x for x in sw), sw
+sw = []
+go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    os.close(1); os.close(2)\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'600.99\'])\n    os._exit(0)\n"; echo x', sw)
+time.sleep(0.5)
+assert not pids("sleep 600.99"), "a setsid survivor with a cwd in the checkout outlived the command"
+import shutil; shutil.rmtree(scratch); shutil.rmtree(other)
+PY
+ok "sandbox: tools work; another temp folder, /Volumes, /Users, HOME and the factory home are unreadable; a command cannot signal outside; setsid survivors are killed and recorded" $?
+
+# ---- 9. send-back 5: a factory git call that times out kills its whole process group
+python3 -I - "$ROOT" "$S" <<'PY'
+import importlib.machinery, importlib.util, subprocess, sys, time
+from pathlib import Path
+root, site = sys.argv[1], Path(sys.argv[2])
+loader = importlib.machinery.SourceFileLoader("sr", root + "/bin/site-run")
+spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+r = m.git(site / "repo", "-c", "alias.sl=!sleep 600.55 & sleep 600.55", "sl", check=False, timeout=2)
+assert r.returncode == 124, r.returncode
+time.sleep(1)
+assert not subprocess.run(["pgrep", "-f", "sleep 600.55"], capture_output=True, text=True).stdout.split(), "a git child outlived the timeout"
+PY
+ok "factory git timeout: exit 124 and the child processes are killed with the group" $?
 exit $fail

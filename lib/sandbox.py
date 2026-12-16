@@ -13,17 +13,23 @@ then takes away what matters:
                           open, osascript, launchctl and friends cannot even start (belt and
                           braces: osascript -e 1 runs in-process, so only this stops it)
   file-write*             nothing but the folders given (and /dev/null)
-  file-read-data of the installer's HOME and the factory home (contents and listings; a path
-                          can still be stat-ed, which git needs on the way to a repo)
-                          except the folders given and the parents of those (listable so getcwd works:
-                          a command can see the names of sibling sites, never what is in them)
+  file-read-data          denied everywhere, then allowed only for READ_SYSTEM (what sh, git, python3,
+                          test, grep need), the folders given, and python3's own folders. So another
+                          temp folder, /Volumes, /Users and the installer's HOME are unreadable (a
+                          path can still be stat-ed: git needs that on the way to a repo).
+  signal                  only to processes of the same sandbox (a command cannot kill anything else)
+After every command, anything still running that was seen below it, or has its cwd, executable or an
+open file (its output file included) under the run's folders, is killed and listed (sweep).
 """
 
 import os
+import re
 import shutil
 import signal
 import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -34,6 +40,12 @@ LAUNCHERS = (
     "/usr/bin/pbpaste", "/usr/bin/screencapture", "/usr/bin/afplay", "/usr/sbin/screencapture",
 )  # fmt: skip
 SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+# the only system places a plain tool reads (found by running sh, git, python3, test, grep, ls, cat)
+READ_SYSTEM = (
+    "/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/etc", "/private/var/db/timezone",
+    "/private/var/db/dyld", "/private/var/select", "/dev", "/opt/homebrew", "/var/db/timezone",
+    "/private/var/db/datadetectors",
+)  # fmt: skip
 
 
 def _q(p):
@@ -66,27 +78,147 @@ def path_value():
     return ":".join([*SYSTEM_PATH, *tool_dirs()])
 
 
+def developer_dirs():
+    """The developer tools folder the /usr/bin shims (python3, git ...) hand over to, if it is an app
+    bundle (Xcode.app); the Command Line Tools are under /Library, already readable."""
+    try:
+        r = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    parts = Path(r.stdout.strip()).parts
+    if r.returncode == 0 and len(parts) > 3 and parts[1] == "Applications" and parts[2].endswith(".app"):
+        return [str(Path(*parts[:3]))]
+    return []
+
+
+def python_prefix():
+    """Folder of python3's install (so its libraries can be read), unless that would be the whole HOME or /."""
+    py = shutil.which("python3")
+    if not py:
+        return []
+    out = []
+    home = Path.home().resolve()
+    for b in {Path(py).resolve().parent, Path(py).parent.resolve()}:
+        pre = b.parent
+        if str(pre) != "/" and pre != home and pre not in home.parents:
+            out.append(str(pre))
+        out.append(str(b))
+    return sorted(set(out))
+
+
 def profile(write, read, hidden):
     """SBPL text. write/read: folders a command may write / read; hidden: folders it may not read
-    (read wins for the folders listed in it)."""
+    (read wins for the folders listed in it). Everything else outside READ_SYSTEM is unreadable."""
     subs = lambda ps: " ".join(f"(subpath {_q(p)})" for p in ps)
-    # getcwd() (git needs it) walks up and lists each parent, so the parents of what may be read are
-    # listable (the folder itself only, not what is in its other children): names, never contents
-    parents = {str(a) for x in [*read, *write] for a in Path(x).resolve().parents if str(a) != "/"}
+    sysr = [p for p in READ_SYSTEM if os.path.exists(p)]
     lits = " ".join(f"(literal {_q(p)})" for p in LAUNCHERS)
+    own = [*read, *write, *tool_dirs(), *python_prefix(), *developer_dirs()]
     return "\n".join([
         "(version 1)", "(allow default)",
         "(deny network*)", "(deny mach-lookup)", "(deny appleevent-send)", "(deny lsopen)",
+        "(deny signal)", "(allow signal (target same-sandbox))",
         f"(deny process-exec {lits})",
         "(deny file-write*)", f'(allow file-write* {subs(write)} (literal "/dev/null"))',
-        f"(deny file-read-data {subs(hidden)})", f"(allow file-read-data {subs([*read, *write, *tool_dirs()])})",
-        "(allow file-read-data " + " ".join(f"(literal {_q(p)})" for p in sorted(parents)) + ")", "",
+        "(deny file-read-data)", f'(allow file-read-data (literal "/") {subs(sysr)})',  # "/" itself: dyld needs it
+        f"(deny file-read-data {subs(hidden)})", f"(allow file-read-data {subs(own)})", "",
     ])  # fmt: skip
 
 
-def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None):
+def _ps_table():
+    """{pid: (ppid, start time text, command)} of every process, from ps."""
+    try:
+        r = subprocess.run(["/bin/ps", "-axww", "-o", "pid=,ppid=,lstart=,command="], capture_output=True,
+                           timeout=30, check=False)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    rows = {}
+    for ln in r.stdout.decode("utf-8", "replace").splitlines():
+        m = re.match(r"\s*(\d+)\s+(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.*)", ln)
+        if m:
+            rows[int(m.group(1))] = (int(m.group(2)), m.group(3), m.group(4))
+    return rows
+
+
+def _descendants(root, rows):
+    kids, todo = set(), [root]
+    while todo:
+        cur = todo.pop()
+        for pid, (ppid, _, _) in rows.items():
+            if ppid == cur and pid not in kids:
+                kids.add(pid)
+                todo.append(pid)
+    return kids
+
+
+class Watch(threading.Thread):
+    """While a command runs, remember every process that is (or was) below it: a double fork that
+    escapes its process group with setsid is still seen as a child for a moment."""
+
+    def __init__(self, root):
+        super().__init__(daemon=True)
+        self.root, self.seen, self.stop = root, {}, threading.Event()
+
+    def run(self):
+        while not self.stop.is_set():
+            rows = _ps_table()
+            for pid in _descendants(self.root, rows):
+                self.seen.setdefault(pid, rows[pid][1])
+            self.stop.wait(0.05)
+
+
+def _lsof_under(dirs):
+    """Pids (of this user) with a cwd, executable or any open file under one of dirs."""
+    try:
+        r = subprocess.run(["/usr/sbin/lsof", "-n", "-w", "-a", "-u", str(os.getuid()), "-F", "pn"],
+                           capture_output=True, timeout=60, check=False)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    prefixes = tuple(str(Path(d).resolve()).encode() for d in dirs)
+    found, pid = set(), None
+    for ln in r.stdout.splitlines():
+        if ln[:1] == b"p" and ln[1:].isdigit():
+            pid = int(ln[1:])
+        elif ln[:1] == b"n" and pid is not None:
+            name = ln[1:]
+            if any(name == d or name.startswith(d + b"/") for d in prefixes):
+                found.add(pid)
+    return found
+
+
+def _command_of(pid):
+    try:
+        r = subprocess.run(["/bin/ps", "-o", "command=", "-p", str(pid)], capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return "?"
+    return r.stdout.decode("utf-8", "replace").strip()[:80] or "?"
+
+
+def sweep(seen, dirs):
+    """Kill anything still running from a command (a double fork and setsid leaves its process group):
+    a process the watch saw below it that is still the same process, or one with a cwd or open file
+    under dirs. Returns what was killed, as text."""
+    killed = []
+    for _ in range(3):
+        rows = _ps_table()
+        pids = {p for p, started in seen.items() if p in rows and rows[p][1] == started}
+        pids = (pids | _lsof_under(dirs)) - {os.getpid()}
+        if not pids:
+            break
+        for pid in sorted(pids):
+            try:
+                cmd = rows[pid][2][:80] if pid in rows else _command_of(pid)
+                os.kill(pid, signal.SIGKILL)
+                killed.append(f"{pid} {cmd}")
+            except OSError:
+                pass
+        time.sleep(0.2)
+    return killed
+
+
+def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None):
     """Run cmd (a list) in the sandbox with exactly env. Returns (exit code or None if it timed out,
-    the last 64 KB of stdout+stderr as bytes). Everything it started is killed when it ends.
+    the last 64 KB of stdout+stderr as bytes). Everything it started is killed when it ends: its process
+    group, then anything left over (see sweep), which is appended to the list swept if one is given.
     RuntimeError if the sandbox cannot start (never runs bare)."""
     own = work is None
     work = Path(tempfile.mkdtemp(prefix="sbx-")) if own else Path(work)
@@ -102,7 +234,7 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None):
             raise RuntimeError(
                 "cannot sandbox: " + probe.stderr.decode("utf-8", "replace").strip()[:200] + "; not run unsandboxed"
             )
-        with tempfile.TemporaryFile() as out:
+        with (work / f"out-{os.urandom(4).hex()}.log").open("w+b") as out:  # a named file: a survivor holding it is found
             try:
                 p = subprocess.Popen(
                     [SANDBOX_EXEC, "-f", str(prof), "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), *cmd],
@@ -111,6 +243,8 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None):
                 )  # fmt: skip
             except OSError as e:
                 raise RuntimeError(f"cannot start the sandbox: {e}") from e
+            watch = Watch(p.pid)
+            watch.start()
             try:
                 code = p.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -121,6 +255,10 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None):
                 except (ProcessLookupError, PermissionError):
                     pass
                 p.wait()
+                watch.stop.set()
+                found = sweep(watch.seen, [*write, cwd, work])
+                if found and swept is not None:
+                    swept.extend(found)
             size = out.seek(0, os.SEEK_END)
             out.seek(max(0, size - 65536))
             return code, out.read()

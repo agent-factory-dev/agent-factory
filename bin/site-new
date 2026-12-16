@@ -7,8 +7,9 @@ Safe to run twice: existing files (recipe, site.yaml, repo history) are never re
 what is missing is filled in. A site's settings.json is upgraded in place: wall settings that
 are missing are added (a site's own additions stay). Sites no longer list each other: reads and
 writes outside the session's working directory are blocked (permissions.blockReadsOutside...).
-Sessions work in throwaway clones under <site>/work/; <site>/repo (the trusted repo) is outside
-every allow list.
+Sessions work in throwaway clones under <site>/work/; <site>/repo (the trusted repo, BARE: no working tree, so no builder file is ever on disk outside a
+sandbox) is outside every allow list. An older site with a working-tree repo/ is upgraded: a bare copy
+with the same history becomes repo/ and the old one is kept as repo-old-<date>/ (never deleted).
 """
 
 import importlib.util
@@ -17,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -62,14 +64,71 @@ def write_if_missing(path, text, made):
         made.append(path.name)
 
 
-def git(repo, *args):
+def git_bytes(repo, *args, input=None, env=None):
     return subprocess.run(
-        ["git", "-C", str(repo), *wall.GIT_SAFE, *args],
-        check=False,
-        env=GIT_ENV,
-        capture_output=True,
-        text=True,
-    )
+        ["git", "-C", str(repo), *wall.GIT_SAFE, *args], check=False, env=env or GIT_ENV, capture_output=True, input=input,
+    )  # fmt: skip
+
+
+def upgrade_old_repo(site, repo, made):
+    """An older site's repo/ is a working-tree repo (repo/.git). Make a bare copy with the same history
+    (every branch, tag and refs/factory/*), put it at repo/, and keep the old one as repo-old-<date>
+    (never deleted). Returns 0 or an exit code."""
+    new = site / "repo.new"
+    if os.path.lexists(new):
+        print(f"site-new: {new} is in the way (left from an earlier upgrade); look at it, then move it aside", file=sys.stderr)
+        return 1
+    steps = [
+        ["git", *wall.GIT_SAFE, "clone", "-q", "--bare", "--no-local", "--no-hardlinks", "--template=", str(repo), str(new)],
+        ["git", "-C", str(new), *wall.GIT_SAFE, "fetch", "-q", "--no-tags", str(repo), "+refs/factory/*:refs/factory/*"],
+        ["git", "-C", str(new), *wall.GIT_SAFE, "remote", "remove", "origin"],
+        ["git", "-C", str(new), *wall.GIT_SAFE, "symbolic-ref", "HEAD", "refs/heads/main"],
+        ["git", "-C", str(new), *wall.GIT_SAFE, "rev-parse", "--verify", "refs/heads/main^{commit}"],
+    ]  # fmt: skip
+    for cmd in steps:
+        r = subprocess.run(cmd, check=False, env=GIT_ENV, capture_output=True, text=True)
+        if r.returncode != 0:
+            print("site-new: cannot make a bare copy of the old repo (it is left as it was, " + str(new)
+                  + " may be partly made): " + r.stderr.strip()[:300], file=sys.stderr)
+            return 1
+    stamp = datetime.now().strftime("%Y%m%d")
+    old, n = site / f"repo-old-{stamp}", 1
+    while os.path.lexists(old):
+        n += 1
+        old = site / f"repo-old-{stamp}-{n}"
+    os.rename(repo, old)
+    os.rename(new, repo)
+    made.append(f"repo/ made bare (old one kept as {old.name}/)")
+    return 0
+
+
+def ensure_bare_repo(site, repo, name, made):
+    """<site>/repo is the trusted repo, BARE: no working tree, so no file a builder wrote is ever on disk
+    outside a sandbox. Make it (first commit built with plumbing), or upgrade an older one."""
+    if (repo / ".git").exists():
+        rc = upgrade_old_repo(site, repo, made)
+        if rc:
+            return rc
+    elif os.path.lexists(repo) and not (repo / "HEAD").exists() and not any(repo.iterdir()):
+        repo.rmdir()  # an empty folder from an older site-new
+    if not (repo / "HEAD").exists():
+        r = subprocess.run(["git", *wall.GIT_SAFE, "init", "-q", "--bare", "-b", "main", str(repo)],
+                           check=False, env=GIT_ENV, capture_output=True, text=True)  # fmt: skip
+        if r.returncode != 0:
+            print("site-new: git init failed: " + r.stderr, file=sys.stderr)
+            return 1
+        made.append("repo (bare)")
+    if git_bytes(repo, "rev-parse", "--verify", "-q", "refs/heads/main").returncode != 0:
+        readme = f"# {name}\n\nWork for the site '{name}'.\n".encode()
+        blob = git_bytes(repo, "hash-object", "-w", "--stdin", input=readme).stdout.decode().strip()
+        tree = git_bytes(repo, "mktree", input=f"100644 blob {blob}\tREADME.md\n".encode()).stdout.decode().strip()
+        commit = git_bytes(repo, "commit-tree", tree, "-m", "First commit").stdout.decode().strip()
+        r = git_bytes(repo, "update-ref", "refs/heads/main", commit)
+        if not commit or r.returncode != 0:
+            print("site-new: first commit failed: " + r.stderr.decode("utf-8", "replace"), file=sys.stderr)
+            return 1
+        made.append("repo first commit")
+    return 0
 
 
 def main():
@@ -86,7 +145,7 @@ def main():
     sites = factory_home() / "sites"
     site = sites / name
     made = []
-    for d in ("config", "inbox", "runs", "repo", "work", "shell", "gh"):
+    for d in ("config", "inbox", "runs", "work", "shell", "gh"):
         if not (site / d).is_dir():
             (site / d).mkdir(parents=True)
             made.append(d + "/")
@@ -132,19 +191,9 @@ def main():
     write_if_missing(site / "shell" / ".zshenv", "", made)
 
     repo = site / "repo"
-    if not (repo / ".git").exists():
-        git(repo, "init", "-q", "-b", "main")
-        made.append("repo/.git")
-    if git(repo, "rev-parse", "--verify", "-q", "HEAD").returncode != 0:
-        write_if_missing(
-            repo / "README.md", f"# {name}\n\nWork for the site '{name}'.\n", made
-        )
-        git(repo, "add", "README.md")
-        r = git(repo, "commit", "-q", "-m", "First commit")
-        if r.returncode != 0:
-            print("site-new: first commit failed: " + r.stderr, file=sys.stderr)
-            return 1
-        made.append("repo first commit")
+    rc = ensure_bare_repo(site, repo, name, made)
+    if rc:
+        return rc
 
     print(f"site {name}: {site}")
     print("made: " + (", ".join(made) if made else "nothing (already complete)"))
