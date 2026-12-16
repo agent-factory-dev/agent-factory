@@ -1,17 +1,26 @@
 ---
 site: {{site}}
 version: 1
+words:
+  item: item
+approvals:
+  merge: amber
+budget:
+  items_per_day: 5
+keeps_working:
+  - git status --short
 ---
 
 ## Words
-<!-- This site's own names, e.g. call an item a "story". -->
+<!-- The front matter's "words:" gives this site's own names, e.g. "item: story". Only core words
+(site, recipe, kind, item, run, verdict, record, action) can be renamed. Display only: events and
+records always use the core words. -->
 
 ## Kinds of work
-<!-- Each type of item this site takes, with the checks the checker uses.
-### Name of the kind
-- For: when this kind applies.
-- Checks: what the checker looks at.
--->
+<!-- Each type of item this site takes, with the checks the checker uses. Every kind needs Checks. -->
+### Task
+- For: any piece of work this site takes.
+- Checks: every "Done when" line of the item is met and shown by a command or a file.
 
 ## Extra rules
-<!-- Rules stricter than the core's. A recipe can add rules; it can never loosen one. -->
+<!-- Rules stricter than the core's. Advisory prose: the core's rules come first and win. -->

@@ -15,10 +15,15 @@ flowchart TB
 ---
 site: test
 version: 1
+words:
+  item: story
+approvals:
+  merge: amber
+budget:
+  items_per_day: 5
+keeps_working:
+  - git status --short
 ---
-
-## Words
-- An item is called an item.
 
 ## Kinds of work
 ### Small text change
@@ -32,9 +37,14 @@ version: 1
 | Part | What it's for |
 | --- | --- |
 | `site`, `version` | Which site, and which version of the recipe. Every run record names the version it used |
-| Words | This site's own names, e.g. call an item a "story" |
+| `words:` | Core word to this site's word (display and the builder prompt only), e.g. `item: story`. Only core words: site, recipe, kind, item, run, verdict, record, action |
+| `approvals:` | Action to level (green, amber, red). May raise the core level (`merge` amber, `export` red), never lower it |
+| `budget:` | `items_per_day`, a whole number above 0 |
+| `keeps_working:` | Commands that must still pass (listed; run by a later item) |
 | Kinds of work | Each type of item this site takes, with the checks the checker uses |
-| Extra rules | Rules stricter than the core's |
+| Extra rules | Advisory prose; the core's rules come first and win |
+
+`bin/recipe-check <site>` checks the recipe and `site.yaml` against `core/ontology.yaml` (prints OK, or one line per problem) and `site-run` runs it first. Every run record carries the recipe's sha256.
 
 ## May and may never
 

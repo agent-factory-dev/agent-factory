@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Append one event to $AGENT_FACTORY_HOME/events/<site>.jsonl (see docs/events.md)."""
 
+import importlib.util
 import json
 import os
 import re
@@ -8,7 +9,13 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-STAGES = ["queued", "checking-item", "building", "checking-work", "sent-back", "held", "done"]
+_spec = importlib.util.spec_from_file_location(
+    "ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py"
+)
+ontology = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ontology)
+ONTOLOGY = ontology.load()
+STAGES = ONTOLOGY["stages"]
 OPTIONAL = {"actor", "title", "minutes", "tokens", "reason"}
 USAGE = 'usage: factory-event <site> <item> <stage> "<doing>" [key=value ...]'
 
@@ -47,6 +54,8 @@ def main(argv):
                 fail(f"{key} must be a number, got {value!r}")
             value = int(number) if number == int(number) else number
         event[key] = value
+    if stage == "held" and event.get("reason") not in ONTOLOGY["held_reasons"]:
+        fail(f"a held event needs reason= one of {', '.join(ONTOLOGY['held_reasons'])}, got {event.get('reason')!r}")
     home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
     path = home / "events" / f"{site}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)

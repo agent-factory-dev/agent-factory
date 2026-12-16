@@ -10,12 +10,12 @@ Lines are only ever added, never changed.
 | `site` | yes | Which factory site wrote it, e.g. `pseudo` (same as the file name) |
 | `item` | yes | The item's id, e.g. `01` |
 | `title` | first event | The item's name in a few words; later events may leave it out (`factory-event` takes `title=...`) |
-| `stage` | yes | One of the seven stages below |
+| `stage` | yes | One of the stages below (the list lives in `core/ontology.yaml`) |
 | `actor` | yes | Who did it: `builder`, `checker`, `person`, ... |
 | `doing` | yes | One plain line: what is happening now |
 | `minutes` | no | Minutes spent in this step (number) |
 | `tokens` | no | Tokens used in this step (whole number) |
-| `reason` | no | Why, mostly for `sent-back` and `held` |
+| `reason` | no | Why, mostly for `sent-back` and `held`. A `held` event must carry one of the held reasons below |
 
 ## Stages
 
@@ -29,7 +29,20 @@ Lines are only ever added, never changed.
 | `held` | Stopped, waiting for a person | Side branch |
 | `sent-back` | Check failed, going back to build | Side branch |
 
-An item sits in the stage of its newest event.
+An item sits in the stage of its newest event. The stages, their order and the held reasons are
+defined once, in `core/ontology.yaml`; `tests/test_10_ontology.sh` checks this page against it.
+
+## Held reasons
+
+A `held` event's `reason` is exactly one of these (the detail goes in `doing`). Run records use the same word.
+
+| Reason | Meaning |
+| --- | --- |
+| `unclear` | The item check had questions |
+| `sent-back-limit` | The checker still said SEND BACK after `send_backs` send-backs |
+| `needs-approval` | A red action waits for a person |
+| `over-budget` | The site's items per day are used up |
+| `stuck` | A git or merge problem stopped the run |
 
 ## Writing one
 

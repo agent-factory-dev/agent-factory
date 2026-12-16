@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test the wall around a site: one row per leak source, 'blocked' or 'OPEN: what leaks'.
 
-usage: site-check-wall <name>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+usage: site-check-wall [--static] <name>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
 
 Static tests read the site's own settings and run git and zsh the way the site's settings
 say to. Live tests start a short `claude -p` (model haiku) inside the site's working folder
@@ -9,6 +9,7 @@ say to. Live tests start a short `claude -p` (model haiku) inside the site's wor
 site-run uses. If the site is not logged in, rows that need the live session say
 "not tested (not logged in)" (never "blocked") and the login command is printed. The check
 never copies any credentials into the site. It prints the Claude Code version it checked.
+--static runs only the static rows (no Claude session at all); site-run uses it.
 Exit status: 0 nothing OPEN, 1 something OPEN, 2 bad use.
 """
 
@@ -25,6 +26,7 @@ _spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
 wall = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wall)
 PROBE = "wall-probe"
+STATIC = False
 NOT_TESTED = "not tested (not logged in)"
 
 
@@ -65,7 +67,7 @@ class Live:
         self.logged_in = None
 
     def ask(self, prompt, tools):
-        if not self.binary:
+        if STATIC or not self.binary:
             return None
         plug = wall.installed_plugin(wall.home_of(self.site))
         plugin_args = ["--plugin-dir", str(plug)] if plug else []
@@ -134,10 +136,13 @@ def deny_ok(settings, path):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+    global STATIC
+    args = [a for a in sys.argv[1:] if a != "--static"]
+    STATIC = len(args) != len(sys.argv) - 1
+    if len(args) != 1 or args[0] in ("-h", "--help"):
         print(__doc__.strip())
-        return 0 if len(sys.argv) == 2 else 2
-    name = sys.argv[1]
+        return 0 if len(args) == 1 else 2
+    name = args[0]
     site = home() / "sites" / name
     if not (site / "config" / "settings.json").exists():
         print(

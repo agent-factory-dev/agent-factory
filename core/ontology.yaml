@@ -1,0 +1,53 @@
+# The core ontology: the one place for the words, stages, held reasons, action levels and floors.
+# Every script reads this through core/ontology.py. A site's recipe renames words and raises
+# levels; it never adds to or loosens anything here. Format: the small YAML subset the reader
+# knows (top-level key, then "- item" lines or "key: value" lines).
+
+# The core words. A recipe may give each one a site word (display only).
+words:
+  - site
+  - recipe
+  - kind
+  - item
+  - run
+  - verdict
+  - record
+  - action
+
+# Item stages = the stage field of an event (docs/events.md). lanes run left to right;
+# side stages are the branches off them.
+lanes:
+  - queued
+  - checking-item
+  - building
+  - checking-work
+  - done
+side:
+  - sent-back
+  - held
+
+# Why an item is held. Every held event and run record uses one of these as its reason.
+held_reasons:
+  - unclear
+  - sent-back-limit
+  - needs-approval
+  - over-budget
+  - stuck
+
+# Levels from lowest to highest.
+levels:
+  - green
+  - amber
+  - red
+
+# Actions a script performs, with the lowest level a recipe may give them.
+actions:
+  merge: amber
+  export: red
+
+# Floors: a site may be stricter, never below these.
+floors:
+  checker_model_not: haiku
+  send_backs_min: 1
+  send_backs_max: 4
+  finish_folder: finish

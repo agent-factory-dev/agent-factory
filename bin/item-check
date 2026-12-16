@@ -218,8 +218,11 @@ def main(argv):
         f"- site: {site}",
         f"- time: {now.strftime('%Y-%m-%dT%H:%M:%SZ')}",
         f"- model: {model}",
-        f"- verdict: {'passed' if passed else 'held'}", "",
-    ]  # fmt: skip
+        f"- verdict: {'passed' if passed else 'held'}",
+    ]
+    if not passed:
+        lines.append("- held reason: unclear")
+    lines.append("")  # fmt: skip
     if not passed:
         lines += ["## Reasons", *[f"- {q}" for q in questions], ""]
     lines += ["## The agent's answer", "", answer.strip(), ""]
@@ -240,8 +243,8 @@ def main(argv):
         site,
         item,
         "held",
-        f"item held: {len(questions)} question(s)",
-        f"reason={reason[:500]}",
+        f"item held: {len(questions)} question(s): {reason[:400]}",
+        "reason=unclear",
     )
     print(f"HELD {item}: {len(questions)} question(s). Record: {record}")
     for q in questions:

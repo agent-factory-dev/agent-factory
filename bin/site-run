@@ -22,7 +22,12 @@ loaded with --plugin-dir <home>/plugin/current (made by factory-install), model 
 (FACTORY_CLAUDE, else the first non-wrapper `claude` on PATH), named in the run record.
 `site-run <site> --print-session` prints that env, binary and arguments as JSON and runs nothing.
 
-Exit status: 0 done, 1 held, 2 bad use, 3 the site is not logged in (nothing held; the item goes
+Before anything else (no event, item untouched in inbox/): `recipe-check <site>` and the static
+rows of `site-check-wall --static <site>` must pass; any problem or OPEN row = exit 2. The run record
+carries the recipe's sha256. Held events and records use a reason from core/ontology.yaml:
+unclear (item check), sent-back-limit, stuck (git or merge failure).
+
+Exit status: 0 done, 1 held, 2 bad use or a refused recipe or wall, 3 the site is not logged in (nothing held; the item goes
 back to inbox/, log in, then run site-run <site> again), 4 an answer could not be read (item back
 in inbox/ too).
 
@@ -33,6 +38,7 @@ Environment:
   FACTORY_HOST_LOGIN=1    TEST ONLY, as in item-check: the installer's login with isolation flags.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -50,6 +56,9 @@ BIN = ROOT / "bin"
 _spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
 wall = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wall)
+_ospec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
+ontology = importlib.util.module_from_spec(_ospec)
+_ospec.loader.exec_module(ontology)
 GIT_ENV = {
     **os.environ,
     "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -105,6 +114,33 @@ def git(repo, *args, check=True):
     if check and r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.strip()}")
     return r
+
+
+def preflight(site):
+    """Refuse (exit 2) before any event if the recipe or the static wall rows are bad."""
+    r = subprocess.run([sys.executable, str(BIN / "recipe-check"), site],
+                       capture_output=True, text=True, check=False)  # fmt: skip
+    if r.returncode != 0:
+        die("the recipe is refused; no run, item left in inbox/:\n" + (r.stdout + r.stderr).strip())
+    w = subprocess.run([sys.executable, str(BIN / "site-check-wall"), "--static", site],
+                       capture_output=True, text=True, check=False)  # fmt: skip
+    open_rows = [ln for ln in w.stdout.splitlines() if re.match(r"\|.*\| OPEN", ln)]
+    if os.environ.get("FACTORY_TEST_FAKE_CLAUDE") == "1":  # TEST ONLY: a script stands in for claude
+        open_rows = [ln for ln in open_rows if "claude binary pinned" not in ln]
+    if open_rows or (w.returncode not in (0, 1)):
+        die("the wall has OPEN rows; no run, item left in inbox/ (run site-new "
+            + site + " to refresh the site's settings):\n" + "\n".join(open_rows or [w.stderr.strip()]))
+
+
+def recipe_words(recipe):
+    """Core word -> site word from the recipe's front matter (display only)."""
+    m = re.match(r"---\n(.*?)\n---", recipe, re.DOTALL)
+    try:
+        fm = ontology.parse(m.group(1)) if m else {}
+    except ValueError:
+        return {}
+    w = fm.get("words")
+    return {k: v for k, v in w.items() if v and v != k} if isinstance(w, dict) else {}
 
 
 def section(text, name):
@@ -185,8 +221,11 @@ def claude_session(site_dir, site, role, prompt, cwd, extra):
 
 
 def real_builder(site_dir, site, item_id, item_text, recipe, repo, branch, reasons):
+    words = recipe_words(recipe)
+    names = ("\nThis site's own words (use them when you write to people; they are display only): "
+             + ", ".join(f"{k} = {v}" for k, v in words.items()) + "\n") if words else ""  # fmt: skip
     prompt = (
-        f"Use the work-item skill. Build this item.\n\nRepo folder (work only here): {repo}\n"
+        f"Use the work-item skill. Build this item.\n{names}\nRepo folder (work only here): {repo}\n"
         f"Branch (already checked out; commit on it, never push): {branch}\n\n"
         f"=== SITE RECIPE ===\n{recipe}\n=== ITEM ({item_id}) ===\n{item_text}\n"
     )
@@ -265,6 +304,8 @@ class Run:
         self.verdicts = []
         self.outcome = "unfinished"
         self.recipe_version = "unknown"
+        self.recipe_sha256 = ""
+        self.held_reason = ""
         self.item_check_record = ""
         self.binary = "(stub: no claude)"
         self.plugin = "(stub: none)"
@@ -305,11 +346,13 @@ class Run:
             f"- site: {self.site}",
             f"- item: {self.item}",
             f"- recipe version: {self.recipe_version}",
+            f"- recipe sha256: {self.recipe_sha256}",
             f"- claude binary: {self.binary}",
             f"- plugin version: {self.plugin}",
             f"- started: {stamp(self.start)}",
             f"- ended: {stamp()}",
             f"- outcome: {self.outcome}",
+            *([f"- held reason: {self.held_reason}"] if self.held_reason else []),
             f"- item check record: {self.item_check_record or '(none)'}", "",
             "## Stages", "",
             "| stage | start | end | minutes | tokens | result |",
@@ -414,6 +457,7 @@ def main(argv):
     if finish != "local-merge":
         die(f"finish step {finish!r} is not built yet; only local-merge is")
     send_backs = int(config(site, "send_backs"))
+    preflight(site)
 
     item_path = take(site_dir, pick_item(site_dir, argv[1] if len(argv) == 2 else None))
     item_id = item_path.stem
@@ -424,6 +468,7 @@ def main(argv):
     if not stub:
         run.binary = claude_or_die()
         run.plugin = wall.installed_version(home())
+    run.recipe_sha256 = hashlib.sha256(recipe.encode("utf-8")).hexdigest()
     m = re.search(r"^version:\s*(\S+)", recipe, re.MULTILINE)
     run.recipe_version = m.group(1) if m else "unknown"
     branch = f"item-{item_id}"
@@ -469,8 +514,8 @@ def main(argv):
         code = 4
     except RuntimeError as e:
         reason = str(e)[:500]
-        run.outcome = f"held: {reason}"
-        event(site, item_id, "held", "stopped by a git problem", reason=reason)
+        run.outcome, run.held_reason = f"held: {reason}", "stuck"
+        event(site, item_id, "held", f"stopped by a git problem: {reason}"[:500], reason="stuck")
         print(f"HELD {item_id}: {reason}")
         code = 1
     finally:
@@ -514,6 +559,7 @@ def drive(
         raise NotLoggedIn
     if r.returncode == 1:
         run.outcome = "held: the item check had questions (see the item check record)"
+        run.held_reason = "unclear"
         return 1
     if r.returncode != 0:
         raise Unreadable(
@@ -589,14 +635,14 @@ def drive(
         reasons = answer.strip()
         if attempt > send_backs:
             reason = f"still sent back after {send_backs} send-back(s): {short}"[:500]
-            run.outcome = f"held: {reason}"
+            run.outcome, run.held_reason = f"held: {reason}", "sent-back-limit"
             event(
                 site,
                 item_id,
                 "held",
-                f"held after {send_backs} send-back(s)",
+                f"held after {send_backs} send-back(s): {short}"[:500],
                 actor="checker",
-                reason=reason,
+                reason="sent-back-limit",
             )
             print(f"HELD {item_id}: {reason}")
             return 1
@@ -622,14 +668,14 @@ def drive(
         git(repo, "merge", "--abort", check=False)
         row["result"] = "merge failed"
         reason = f"local-merge failed: {mr.stderr.strip() or mr.stdout.strip()}"[:500]
-        run.outcome = f"held: {reason}"
+        run.outcome, run.held_reason = f"held: {reason}", "stuck"
         event(
             site,
             item_id,
             "held",
-            "the merge into main failed",
+            f"the merge into main failed: {reason}"[:500],
             actor="finisher",
-            reason=reason,
+            reason="stuck",
         )
         print(f"HELD {item_id}: {reason}")
         return 1

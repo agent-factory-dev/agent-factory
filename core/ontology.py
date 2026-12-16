@@ -1,0 +1,65 @@
+"""Reader for core/ontology.yaml, and for the small YAML subset the factory writes.
+
+Standard library only. Load it by path (works under `python3 -I`):
+
+    spec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
+"""
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PATH = Path(__file__).resolve().with_name("ontology.yaml")
+
+
+def _clean(v):
+    return v.strip().strip("\"'")
+
+
+def parse(text, where="yaml"):
+    """Parse: `key: value`, `key:` + `- item` lines (list), or `key:` + `  k: v` lines (map).
+    Returns a dict of str / list[str] / dict[str, str]. Raises ValueError with the line number."""
+    out, cur = {}, None
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        indented = raw[0] in " \t"
+        body = raw.strip()
+        if not indented:
+            key, sep, value = body.partition(":")
+            if not sep or not key.strip():
+                raise ValueError(f"{where} line {n}: expected 'key: value'")
+            key, value = key.strip(), value.split(" #")[0].strip()
+            out[key] = _clean(value) if value else None
+            cur = key
+        elif cur is None:
+            raise ValueError(f"{where} line {n}: indented line with no key above it")
+        elif body.startswith("-"):
+            if out[cur] is None:
+                out[cur] = []
+            if not isinstance(out[cur], list):
+                raise ValueError(f"{where} line {n}: a list item inside a {cur!r} that is not a list")
+            out[cur].append(_clean(body[1:]))
+        else:
+            key, sep, value = body.partition(":")
+            if not sep or not key.strip():
+                raise ValueError(f"{where} line {n}: expected 'key: value'")
+            if out[cur] is None:
+                out[cur] = {}
+            if not isinstance(out[cur], dict):
+                raise ValueError(f"{where} line {n}: a 'key: value' inside a {cur!r} that is not a map")
+            out[cur][key.strip()] = _clean(value.split(" #")[0])
+    return out
+
+
+def load():
+    """The ontology as a dict (see core/ontology.yaml)."""
+    o = parse(PATH.read_text(encoding="utf-8"), str(PATH))
+    o["floors"] = {
+        k: (int(v) if v.isdigit() else v) for k, v in o["floors"].items()
+    }
+    o["stages"] = o["lanes"] + o["side"]
+    return o
+
+
+def level_rank(o, level):
+    return o["levels"].index(level)

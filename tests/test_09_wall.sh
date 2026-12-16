@@ -134,10 +134,10 @@ FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test --print-session | python3 -I 
 
 # ---- 4. exit 3 and exit 4 put the item back in inbox/
 mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/one.md"
-echo nologin > "$FB/mode"; FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
+echo nologin > "$FB/mode"; FACTORY_TEST_FAKE_CLAUDE=1 FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
 [ -f "$S/inbox/one.md" ] && [ ! -f "$S/inbox/taken/one.md" ]; ok "exit 3: item is back in inbox/" $?
 grep -q "claude binary: .*claude-fake" "$S"/runs/one-2*.md; ok "run record names the claude binary" $?
-echo garbage > "$FB/mode"; FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
+echo garbage > "$FB/mode"; FACTORY_TEST_FAKE_CLAUDE=1 FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
 [ -f "$S/inbox/one.md" ] && [ ! -f "$S/inbox/taken/one.md" ]; ok "exit 4: item is back in inbox/" $?
 FACTORY_STUB=1 bin/site-run test >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/inbox/taken/one.md" ]; ok "a finished item stays in inbox/taken/" $?
 

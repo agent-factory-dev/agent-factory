@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Item 10: core ontology, recipe-check, site-run preflight, factory-install from the commit.
+# Stub mode only; temp AGENT_FACTORY_HOME; no Claude session.
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$(pwd -P)"
+export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
+[ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
+trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
+export FACTORY_STUB=1
+unset FACTORY_STUB_CHECKER FACTORY_HOST_LOGIN FACTORY_CLAUDE
+fail=0
+ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+S="$AGENT_FACTORY_HOME/sites/test"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"
+
+bin/site-new test >/dev/null; ok "site-new test" $?
+bin/factory-install >/dev/null; ok "factory-install" $?
+cp "$S/recipe.md" "$AGENT_FACTORY_HOME/recipe.good"; cp "$S/site.yaml" "$AGENT_FACTORY_HOME/site.good"
+
+# ---- 1. the template recipe passes
+out="$(bin/recipe-check test)"; [ $? = 0 ] && [ "$out" = OK ]; ok "template recipe passes (OK, exit 0)" $?
+
+# ---- 2. each refusal has its own failing recipe and a line naming the problem
+# refuse NAME EXPECTED-TEXT  (the recipe.md / site.yaml are already edited; restored after)
+refuse() {
+  out="$(bin/recipe-check test 2>&1)"; rc=$?
+  [ $rc = 1 ] && printf '%s\n' "$out" | grep -qF -- "$2"; ok "refuses: $1" $?
+  [ "$(printf '%s\n' "$out" | wc -l)" -ge 1 ] || ok "problem lines for $1" 1
+  cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"; cp "$AGENT_FACTORY_HOME/site.good" "$S/site.yaml"
+}
+edit() { python3 -I - "$S/recipe.md" "$1" "$2" <<'PY'
+import sys
+p, old, new = sys.argv[1:]
+t = open(p).read(); assert old in t, old
+open(p, "w").write(t.replace(old, new, 1))
+PY
+}
+edit "  item: item" "  ticket: story";                 refuse "a word not in the core" "'ticket' is not a core word"
+edit "  merge: amber" "  merge: green";                refuse "an approval below the core level" "merge is green, below the core level amber"
+edit "  merge: amber" "  push: red";                   refuse "an approval for an unknown action" "'push' is not a core action"
+edit "  merge: amber" "  merge: purple";               refuse "an approval with an unknown level" "not a level"
+edit "site: test" "site:";                              refuse "a missing site" "missing site"
+edit "version: 1" "other: 1";                           refuse "a missing version" "missing version"
+edit "- Checks: every" "- Notes: every";                refuse "a kind with no Checks" "kind 'Task': no Checks"
+edit '- Checks: every "Done when" line of the item is met and shown by a command or a file.' "- Checks:"; refuse "a kind with empty Checks" "kind 'Task': no Checks"
+edit "items_per_day: 5" "items_per_day: 0";             refuse "a budget of 0" "items_per_day is '0'"
+edit "items_per_day: 5" "items_per_day: -3";            refuse "a negative budget" "items_per_day is '-3'"
+printf 'models:\n  checker: haiku\n' > "$S/site.yaml";  refuse "a haiku checker" "models.checker is 'haiku'"
+printf 'models:\n  checker: claude-haiku-4-5\n' > "$S/site.yaml"; refuse "a full-name haiku checker" "may not be haiku"
+printf 'send_backs: 9\n' > "$S/site.yaml";             refuse "send_backs above the floor" "send_backs is '9'"
+printf 'send_backs: 0\n' > "$S/site.yaml";             refuse "send_backs below the floor" "send_backs is '0'"
+printf 'finish: no-such-step\n' > "$S/site.yaml";      refuse "a finish step not under finish/" "finish is 'no-such-step'"
+printf 'models:\n  checker: opus\nsend_backs: 4\n' > "$S/site.yaml"; out="$(bin/recipe-check test)"; [ "$out" = OK ]; ok "stricter site.yaml (opus, 4) passes" $?
+cp "$AGENT_FACTORY_HOME/site.good" "$S/site.yaml"
+edit "approvals:
+  merge: amber" "approvals:
+  merge: red
+  export: red";                                          out="$(bin/recipe-check test)"; [ "$out" = OK ]; ok "raising a level passes" $?
+cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"
+
+# ---- 3. site-run on a bad recipe stops before any stage; the item stays in inbox/
+cp tests/fixtures/item-clear.md "$S/inbox/one.md"
+edit "items_per_day: 5" "items_per_day: 0"
+bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
+[ $rc = 2 ]; ok "bad recipe: site-run exits 2" $?
+[ -f "$S/inbox/one.md" ] && [ ! -d "$S/inbox/taken" -o -z "$(ls "$S/inbox/taken" 2>/dev/null)" ]; ok "bad recipe: item still in inbox/" $?
+[ ! -s "$EV" ] && [ -z "$(ls "$S/runs" 2>/dev/null)" ]; ok "bad recipe: no event, no record" $?
+grep -q "items_per_day" "$AGENT_FACTORY_HOME/o3"; ok "bad recipe: the problem is printed" $?
+cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"
+
+# ---- 4. docs/events.md and bin/ agree with core/ontology.yaml
+python3 -I - "$ROOT" <<'PY'
+import re, sys, importlib.util
+root = sys.argv[1]
+spec = importlib.util.spec_from_file_location("o", root + "/core/ontology.py")
+o = importlib.util.module_from_spec(spec); spec.loader.exec_module(o)
+onto = o.load()
+doc = open(root + "/docs/events.md").read()
+table = re.search(r"^## Stages\n(.*?)(?=^## )", doc, re.M | re.S).group(1)
+rows = re.findall(r"^\| `([a-z-]+)` \|", table, re.M)
+assert sorted(rows) == sorted(onto["stages"]), (rows, onto["stages"])
+assert rows[:len(onto["lanes"])] == onto["lanes"] and sorted(rows[len(onto["lanes"]):]) == sorted(onto["side"]), rows
+assert len(rows) == len(set(rows))
+reasons = re.search(r"^## Held reasons\n(.*?)(?=^## |\Z)", doc, re.M | re.S).group(1)
+for r in onto["held_reasons"]:
+    assert f"`{r}`" in reasons, r
+PY
+ok "docs/events.md stages and held reasons match core/ontology.yaml" $?
+python3 -I - "$ROOT" <<'PY'
+import re, sys, pathlib, importlib.util
+root = pathlib.Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("o", root / "core" / "ontology.py")
+o = importlib.util.module_from_spec(spec); spec.loader.exec_module(o)
+bad = []
+for f in sorted((root / "bin").iterdir()) + [root / "lib" / "wall.py"]:
+    if not f.is_file() or f.suffix == ".pyc":
+        continue
+    # a stage list = three or more stage names inside quotes within one bracket/brace pair or line
+    for n, line in enumerate(f.read_text(errors="replace").splitlines(), 1):
+        if len({s for s in o.load()["stages"] if re.search(r"""["']%s["']""" % s, line)}) >= 3:
+            bad.append(f"{f.name}:{n}: {line.strip()}")
+for b in bad: print(b)
+sys.exit(1 if bad else 0)
+PY
+ok "no hard-coded stage list in bin/ or lib/" $?
+! grep -rnE "(sent-back-limit|needs-approval|over-budget).*(sent-back-limit|needs-approval|over-budget)" bin/ lib/; ok "no held-reason list in bin/ or lib/" $?
+
+# ---- 5. held events carry an ontology reason; the record carries the recipe sha256 and the reason
+bin/factory-event test x held "stopped" reason=whatever >/dev/null 2>&1; [ $? = 2 ]; ok "factory-event refuses a held event with a reason outside the ontology" $?
+bin/factory-event test x held "stopped" >/dev/null 2>&1; [ $? = 2 ]; ok "factory-event refuses a held event with no reason" $?
+mkdir -p "$(dirname "$EV")"; : > "$EV"
+rm -f "$S/inbox/"*.md; sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
+FACTORY_STUB_CHECKER=fail bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "send-back limit: exit 1" $?
+grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "sent-back-limit"'; ok "send-back limit -> reason sent-back-limit" $?
+grep -q "^- held reason: sent-back-limit" "$S"/runs/stuck-2*.md; ok "record has held reason sent-back-limit" $?
+want="$(shasum -a 256 "$S/recipe.md" | cut -d' ' -f1)"
+grep -q "^- recipe sha256: $want" "$S"/runs/stuck-2*.md; ok "record carries the recipe's sha256" $?
+: > "$EV"; cp tests/fixtures/item-vague.md "$S/inbox/vague.md"
+bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "vague item: exit 1" $?
+grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "unclear"'; ok "item check -> reason unclear" $?
+grep -q "^- held reason: unclear" "$S"/runs/vague-check-*.md; ok "item-check record has held reason unclear" $?
+# a merge that cannot happen holds the item as stuck
+: > "$EV"; sed 's/^# .*/# Merge clash/' tests/fixtures/item-clear.md > "$S/inbox/clash.md"
+git -C "$S/repo" config core.hooksPath /dev/null
+mkdir -p "$S/repo/.git/hooks"; printf '#!/bin/sh\nexit 1\n' > "$S/repo/.git/hooks/pre-merge-commit"; chmod +x "$S/repo/.git/hooks/pre-merge-commit"
+git -C "$S/repo" config --unset core.hooksPath
+bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "failed merge: exit 1" $?
+grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "stuck"'; ok "merge failure -> reason stuck" $?
+rm -f "$S/repo/.git/hooks/pre-merge-commit"
+
+# ---- 6. the site's words are display only: in the builder prompt, never in events or records
+python3 -I - "$ROOT" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("sr", sys.argv[1] + "/bin/site-run")
+spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+r = "---\nsite: t\nversion: 1\nwords:\n  item: story\n  run: attempt\n---\n"
+assert m.recipe_words(r) == {"item": "story", "run": "attempt"}
+assert m.recipe_words("---\nsite: t\nversion: 1\n---\n") == {}
+PY
+ok "recipe words are read for the builder prompt" $?
+! grep -q "story" "$EV"; ok "events use core words" $?
+
+# ---- 7. an OPEN static wall row: site-run refuses before any stage; item untouched
+rm -f "$S/inbox/"*.md; : > "$EV"; cp tests/fixtures/item-clear.md "$S/inbox/two.md"
+cp "$S/config/settings.json" "$AGENT_FACTORY_HOME/settings.good"
+python3 -I - "$S/config/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); d["sandbox"]["enabled"] = False
+json.dump(d, open(p, "w"))
+PY
+bin/site-run test >"$AGENT_FACTORY_HOME/o7" 2>&1; rc=$?
+[ $rc = 2 ]; ok "OPEN wall row: site-run exits 2" $?
+[ -f "$S/inbox/two.md" ] && [ ! -s "$EV" ]; ok "OPEN wall row: item in inbox/, no event" $?
+grep -q "OPEN" "$AGENT_FACTORY_HOME/o7"; ok "OPEN wall row: the row is printed" $?
+cp "$AGENT_FACTORY_HOME/settings.good" "$S/config/settings.json"
+bin/site-run test >/dev/null 2>&1; ok "wall restored: site-run goes" $?
+
+# ---- 8. factory-install installs the commit, never the working tree
+T="$AGENT_FACTORY_HOME/repo-copy"; mkdir -p "$T"
+cp -R .claude-plugin agents skills bin core lib finish "$T"/
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+git -C "$T" init -q -b main && git -C "$T" add -A && git -C "$T" commit -qm base; ok "temp repo for the installer" $?
+H2="$AGENT_FACTORY_HOME/home2"
+AGENT_FACTORY_HOME="$H2" "$T/bin/factory-install" >/dev/null; ok "clean tree installs" $?
+echo "# changed" >> "$(ls "$T"/skills/*/SKILL.md | head -1)"
+AGENT_FACTORY_HOME="$H2" "$T/bin/factory-install" >"$AGENT_FACTORY_HOME/o8" 2>&1; [ $? = 1 ]; ok "edited tracked file under skills/: refused" $?
+grep -q "uncommitted" "$AGENT_FACTORY_HOME/o8"; ok "the refusal says why" $?
+echo "SECRET" > "$T/skills/untracked.txt"; ln -s /etc/hosts "$T/skills/link"
+AGENT_FACTORY_HOME="$H2" "$T/bin/factory-install" >/dev/null 2>&1; [ $? = 1 ]; ok "untracked file under skills/: refused" $?
+AGENT_FACTORY_HOME="$H2" "$T/bin/factory-install" --dirty >/dev/null 2>&1; ok "--dirty installs" $?
+CUR="$H2/plugin/current"
+[ ! -e "$CUR/skills/untracked.txt" ] && [ ! -e "$CUR/skills/link" ]; ok "installed copy has no untracked file" $?
+! grep -q "# changed" "$CUR"/skills/*/SKILL.md; ok "installed copy has the committed text, not the edit" $?
+[ -z "$(find "$CUR/" -type l)" ]; ok "installed copy has no symlink" $?
+case "$(readlink "$CUR")" in *-dirty) ok "dirty install is named -dirty" 0;; *) ok "dirty install is named -dirty" 1;; esac
+rm "$T/skills/untracked.txt" "$T/skills/link"; git -C "$T" checkout -q -- skills
+ln -s /etc/hosts "$T/skills/link"; git -C "$T" add -A; git -C "$T" commit -qm link
+AGENT_FACTORY_HOME="$H2" "$T/bin/factory-install" >/dev/null 2>&1; [ $? = 1 ]; ok "a committed symlink is refused" $?
+exit $fail

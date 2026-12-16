@@ -6,12 +6,18 @@ Sites live at $AGENT_FACTORY_HOME/sites/<site>/site.yaml (default home ~/.agent-
 Refuses a value that is out of range, with a message and exit status 2.
 """
 
+import importlib.util
 import os
 import re
 import sys
 from pathlib import Path
 
-DEFAULTS = Path(__file__).resolve().parent.parent / "config" / "defaults.yaml"
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULTS = ROOT / "config" / "defaults.yaml"
+_spec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
+ontology = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ontology)
+FLOORS = ontology.load()["floors"]
 ROLES = {"builder", "checker", "item_check"}
 TEAM_ROLES = ("requester", "builder", "checker", "finisher")
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
@@ -52,7 +58,7 @@ def check(cfg):
         if v is None or not re.fullmatch(r"\d+", v) or not lo <= int(v) <= hi:
             raise ConfigError(f"{key} is {v!r}: must be a whole number from {lo} to {hi}")
 
-    whole("send_backs", 1, 4)
+    whole("send_backs", FLOORS["send_backs_min"], FLOORS["send_backs_max"])
     whole("held_after_minutes", 1, 10080)
     for key in ("item_source", "finish"):
         if not NAME.fullmatch(cfg.get(key, "")):

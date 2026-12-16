@@ -4,6 +4,7 @@
 Reads every $AGENT_FACTORY_HOME/events/*.jsonl (default ~/.agent-factory). Never writes.
 """
 
+import importlib.util
 import json
 import os
 import sys
@@ -12,18 +13,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-LANES = ["queued", "checking-item", "building", "checking-work", "done"]
-SIDE = ["sent-back", "held"]
+_spec = importlib.util.spec_from_file_location(
+    "ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py"
+)
+ontology = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ontology)
+LANES = ontology.load()["lanes"]
+SIDE = ontology.load()["side"]
 STAGES = LANES + SIDE
-LABELS = {
-    "queued": "Queued",
-    "checking-item": "Checking item",
-    "building": "Building",
-    "checking-work": "Checking work",
-    "done": "Done",
-    "sent-back": "Sent back",
-    "held": "Held for a person",
-}
+LABELS = {s: s.replace("-", " ").capitalize() for s in STAGES}
+LABELS["held"] = "Held for a person"
 
 
 def home():
@@ -255,7 +254,7 @@ function render(d){
   document.getElementById("now").innerHTML=rows?
     '<tr><th>Stage</th><th>Item</th><th>Doing</th><th>Time here</th></tr>'+rows:
     '<tr><td class="mute">Nothing is in the factory yet.</td></tr>';
-  var st=["queued","checking-item","building","checking-work"];
+  var st=d.lanes.map(function(l){return l.stage;}).filter(function(s){return s!=="done";});
   var fin=d.items.filter(function(i){return i.stage==="done"||i.stage==="held";});
   var nr=fin.map(function(i){
     return '<tr><td>'+esc(i.item)+' '+esc(i.title)+'</td>'+st.map(function(s){var p=i.per_stage[s];

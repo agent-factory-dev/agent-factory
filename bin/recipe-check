@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Check a site's recipe and site.yaml against the core ontology (core/ontology.yaml).
+
+usage: recipe-check <site>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+
+Prints OK, or one line per problem, and exits 1. Exit 2 is bad use. Refuses: a word that is not
+a core word; an approval for an unknown action, an unknown level, or below the core level;
+a missing site or version; a kind with no or empty Checks; a budget that is not a positive whole
+number; a checker model, send_backs or finish below the floor. Prose under "Extra rules" is
+advisory and never checked.
+"""
+
+import importlib.util
+import os
+import re
+import sys
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
+ontology = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ontology)
+_fspec = importlib.util.spec_from_loader(
+    "factory_config", SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config"))
+)
+_fc = importlib.util.module_from_spec(_fspec)
+_fspec.loader.exec_module(_fc)
+
+
+def home():
+    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+
+
+def split(text):
+    """(front matter dict, body) of a recipe; front matter is between the first two --- lines."""
+    m = re.match(r"---\n(.*?)\n---\n?(.*)\Z", text, re.DOTALL)
+    if not m:
+        return None, text
+    return ontology.parse(m.group(1), "recipe front matter"), m.group(2)
+
+
+def kinds(body):
+    """{kind name: its text} for each ### heading under '## Kinds of work' (HTML comments removed)."""
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    m = re.search(r"^##\s*Kinds of work\s*$(.*?)(?=^##\s|\Z)", body, re.MULTILINE | re.DOTALL)
+    out = {}
+    for part in re.split(r"^###\s*", m.group(1) if m else "", flags=re.MULTILINE)[1:]:
+        name, _, rest = part.partition("\n")
+        out[name.strip()] = rest
+    return out
+
+
+def checks_of(text):
+    m = re.search(r"^[-*]\s*Checks:[ \t]*(.*?)(?=^[-*]\s*[A-Za-z ]+:|\Z)", text, re.MULTILINE | re.DOTALL)
+    return m.group(1).strip() if m else ""
+
+
+def problems_in_recipe(o, text):
+    out = []
+    try:
+        fm, body = split(text)
+    except ValueError as e:
+        return [str(e)]
+    if fm is None:
+        return ["recipe.md has no front matter (a --- block with site: and version:)"]
+    for key in ("site", "version"):
+        if not fm.get(key) or not isinstance(fm[key], str):
+            out.append(f"recipe: missing {key}")
+    for word, site_word in (fm.get("words") or {}).items():
+        if word not in o["words"]:
+            out.append(f"words: {word!r} is not a core word (core words: {', '.join(o['words'])})")
+        elif not site_word:
+            out.append(f"words: {word!r} has no site word")
+    approvals = fm.get("approvals") or {}
+    if not isinstance(approvals, dict):
+        out.append("approvals: must be 'action: level' lines")
+        approvals = {}
+    for action, level in approvals.items():
+        if action not in o["actions"]:
+            out.append(f"approvals: {action!r} is not a core action (core actions: {', '.join(o['actions'])})")
+        elif level not in o["levels"]:
+            out.append(f"approvals: {action} is {level!r}: not a level (use {', '.join(o['levels'])})")
+        elif ontology.level_rank(o, level) < ontology.level_rank(o, o["actions"][action]):
+            out.append(f"approvals: {action} is {level}, below the core level {o['actions'][action]}")
+    if "budget" in fm:
+        budget = fm["budget"]
+        n = budget.get("items_per_day", "") if isinstance(budget, dict) else ""
+        if not re.fullmatch(r"\d+", n) or int(n) < 1:
+            out.append(f"budget: items_per_day is {n!r}: must be a whole number above 0")
+        for key in budget if isinstance(budget, dict) else ():
+            if key != "items_per_day":
+                out.append(f"budget: unknown setting {key!r} (only items_per_day)")
+    kw = fm.get("keeps_working")
+    if kw is not None and not isinstance(kw, list):
+        out.append("keeps_working: must be a list of commands ('- command' lines)")
+    for name, text_ in kinds(body).items():
+        if not checks_of(text_):
+            out.append(f"kind {name!r}: no Checks (add a '- Checks:' line saying what the checker looks at)")
+    return out
+
+
+def problems_in_site_yaml(o, site):
+    fl, out = o["floors"], []
+    try:
+        cfg = _fc.parse(_fc.DEFAULTS.read_text(), "defaults.yaml")
+        path = home() / "sites" / site / "site.yaml"
+        if path.is_file():
+            cfg.update(_fc.parse(path.read_text(), "site.yaml"))
+    except _fc.ConfigError as e:
+        return [f"site.yaml: {e}"]
+    model = cfg.get("models.checker", "")
+    if fl["checker_model_not"] in model.lower():
+        out.append(f"site.yaml: models.checker is {model!r}: the checker may not be {fl['checker_model_not']}")
+    sb = cfg.get("send_backs", "")
+    if not re.fullmatch(r"\d+", sb) or not fl["send_backs_min"] <= int(sb) <= fl["send_backs_max"]:
+        out.append(f"site.yaml: send_backs is {sb!r}: must be a whole number from {fl['send_backs_min']} to {fl['send_backs_max']}")
+    finish = cfg.get("finish", "")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", finish) or not (ROOT / fl["finish_folder"] / finish).is_dir():
+        out.append(f"site.yaml: finish is {finish!r}: must be a folder under {fl['finish_folder']}/")
+    if not out:
+        try:
+            _fc.check(cfg)
+        except _fc.ConfigError as e:
+            out.append(f"site.yaml: {e}")
+    return out
+
+
+def check(site):
+    """List of problem lines for the site (empty = OK)."""
+    o = ontology.load()
+    d = home() / "sites" / site
+    rp = d / "recipe.md"
+    if not rp.is_file():
+        return [f"recipe.md: not found at {rp}"]
+    return problems_in_recipe(o, rp.read_text(encoding="utf-8")) + problems_in_site_yaml(o, site)
+
+
+def main(argv):
+    if len(argv) != 1 or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", argv[0]) or argv[0].startswith("."):
+        print(f"recipe-check: bad site name {argv[0]!r}", file=sys.stderr)
+        return 2
+    found = check(argv[0])
+    print("\n".join(f"recipe-check: {argv[0]}: {p}" for p in found) if found else "OK")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

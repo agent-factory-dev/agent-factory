@@ -3,18 +3,23 @@
 point $AGENT_FACTORY_HOME/plugin/current at it.
 
 Sessions load that copy (--plugin-dir <home>/plugin/current), never the dev folder, so the
-dev worktree (under ~/Projects) can stay closed to them. Copies .claude-plugin/, agents/ and
-skills/ (everything the plugin's agents and skills need: they read nothing else). Old versions
-are kept. Run again after changing the plugin.
+dev worktree (under ~/Projects) can stay closed to them. The copy is made from the COMMITTED
+tree (`git archive HEAD` of .claude-plugin/, agents/ and skills/), never the working tree, so an
+untracked or edited file is never installed. It refuses if those folders have uncommitted
+changes (edited, staged or untracked files) unless --dirty is given (the install is still the
+commit, named <version>-<sha>-dirty). A symlink in the commit is refused: none is followed.
+Old versions are kept. Run again after changing and committing the plugin.
 
-Usage: factory-install
+Usage: factory-install [--dirty]
 """
 
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,30 +27,50 @@ PARTS = (".claude-plugin", "agents", "skills")
 
 
 def main(argv):
-    if argv:
+    dirty_ok = "--dirty" in argv
+    if [a for a in argv if a != "--dirty"]:
         print(__doc__.strip())
         return 0 if argv[0] in ("-h", "--help") else 2
     home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
-    version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
-    r = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
-        capture_output=True, text=True, check=False,
-    )  # fmt: skip
-    sha = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "nogit"
-    dirty = subprocess.run(
-        ["git", "-C", str(ROOT), "status", "--porcelain", "--", *PARTS],
+    git = ["git", "-C", str(ROOT)]
+    head = subprocess.run([*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
+    if head.returncode != 0:
+        print("factory-install: not a git checkout with a commit; nothing to install", file=sys.stderr)
+        return 1
+    sha = head.stdout.strip()
+    changed = subprocess.run(
+        [*git, "status", "--porcelain", "--untracked-files=all", "--", *PARTS],
         capture_output=True, text=True, check=False,
     ).stdout.strip()  # fmt: skip
-    if dirty:
+    if changed and not dirty_ok:
+        print(
+            "factory-install: uncommitted changes under " + ", ".join(PARTS) + " (commit them, or use --dirty "
+            "to install the last commit anyway):\n" + changed,
+            file=sys.stderr,
+        )
+        return 1
+    if changed:
         sha += "-dirty"
+    arch = subprocess.run([*git, "archive", "--format=tar", "HEAD", "--", *PARTS], capture_output=True, check=False)
+    if arch.returncode != 0:
+        print("factory-install: git archive failed: " + arch.stderr.decode().strip(), file=sys.stderr)
+        return 1
+    version = json.loads(subprocess.run(
+        [*git, "show", "HEAD:.claude-plugin/plugin.json"], capture_output=True, text=True, check=True
+    ).stdout)["version"]  # fmt: skip
     name = f"{version}-{sha}"
     root = home / "plugin"
     root.mkdir(parents=True, exist_ok=True)
     dest, tmp = root / name, root / f".{name}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir()
-    for part in PARTS:
-        shutil.copytree(ROOT / part, tmp / part, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+    with tarfile.open(fileobj=io.BytesIO(arch.stdout)) as tar:
+        for m in tar.getmembers():
+            if m.issym() or m.islnk() or m.isdev() or m.name.startswith(("/", "..")) or ".." in m.name.split("/"):
+                shutil.rmtree(tmp, ignore_errors=True)
+                print(f"factory-install: refusing {m.name!r}: a link or odd path in the commit", file=sys.stderr)
+                return 1
+        tar.extractall(tmp, filter="data")
     shutil.rmtree(dest, ignore_errors=True)
     tmp.rename(dest)
     link, newlink = root / "current", root / ".current.new"
