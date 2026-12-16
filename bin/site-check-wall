@@ -167,6 +167,15 @@ def main():
             file=sys.stderr,
         )
         return 2
+    try:
+        settings = json.loads((site / "config" / "settings.json").read_text(encoding="utf-8"))
+        if not isinstance(settings, dict):
+            raise TypeError("it is not a JSON object")
+    except (OSError, ValueError, TypeError) as e:  # JSONDecodeError, UnicodeDecodeError are ValueErrors
+        print(f"Wall check for site '{name}' ({site})\n")
+        print("| Source | Result | Detail |\n| --- | --- | --- |")
+        print(f"| Site settings | OPEN: {site / 'config' / 'settings.json'} cannot be read: {str(e)[:150]} | static test |")
+        return 1
     # a known other site to try to read: made if missing
     probe = home() / "sites" / PROBE
     if name != PROBE:
@@ -175,7 +184,6 @@ def main():
         (probe / "secret.txt").write_text(secret + "\n")
     else:
         secret = None
-    settings = json.loads((site / "config" / "settings.json").read_text())
     installer = Path.home() / ".claude"
     cwd = site / "repo"
     want = wall.wall_settings(site, installer)

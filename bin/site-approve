@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Approve an item that is held `needs-approval`: a person runs this, never an agent.
+
+usage: site-approve <site> <item>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+
+Writes <site>/runs/<item>.approved, naming the exact commit of item-<item> that the checker
+passed. Then `site-run <site> <item>` goes straight to finish. Refuses (exit 1, nothing written)
+unless the item's latest run record shows a PASS held for approval and the branch is still at
+that commit. Exit status: 0 approved, 1 refused, 2 bad use.
+"""
+
+import os
+import re
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def refuse(msg, code=1):
+    print(f"site-approve: {msg}", file=sys.stderr)
+    return code
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    site, item = argv
+    if not all(NAME.fullmatch(a) and not a.startswith(".") for a in argv):
+        return refuse("bad site or item name: use letters, digits, - _ . only", 2)
+    home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+    site_dir = home / "sites" / site
+    runs, repo = site_dir / "runs", site_dir / "repo"
+    if not (site_dir / "site.yaml").exists():
+        return refuse(f"no site {site!r} at {site_dir}", 2)
+    try:
+        tip = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", f"refs/heads/item-{item}"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()  # fmt: skip
+        recs = sorted(
+            (f for f in runs.glob(f"{item}-*.md") if re.fullmatch(re.escape(item) + r"-\d{8}T\d{6}Z(-run\d+)?\.md", f.name)),
+            key=lambda f: (f.stat().st_mtime, f.name),
+        )
+        last = recs[-1].read_text(encoding="utf-8") if recs else ""
+        if not re.fullmatch(r"[0-9a-f]{40}", tip):
+            raise ValueError(f"odd commit name {tip!r}")
+        if f"- passed sha: {tip}\n" not in last or "- held reason: needs-approval\n" not in last:
+            return refuse(f"{item} is not held for approval on its current branch (see the latest record in {runs})")
+        (runs / f"{item}.approved").write_text(
+            f"approved sha: {tip}\napproved at: {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n", encoding="utf-8"
+        )
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        return refuse(f"cannot approve {item}: {e}")
+    print(f"Approved {item} at {tip[:10]}. Now run:  site-run {site} {item}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -72,3 +72,15 @@ def load():
 
 def level_rank(o, level):
     return o["levels"].index(level)
+
+
+def effective_level(o, approvals, action):
+    """The level a script action runs at: the core's, or the recipe's if higher. An action or a
+    level this ontology does not know counts as red (fail closed)."""
+    core = o["actions"].get(action)
+    if core is None:
+        return o["levels"][-1]
+    level = (approvals or {}).get(action) or core
+    if level not in o["levels"]:
+        return o["levels"][-1]
+    return max(core, level, key=lambda x: level_rank(o, x))

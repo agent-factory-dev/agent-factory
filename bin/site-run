@@ -27,6 +27,17 @@ rows of `site-check-wall --static <site>` must pass; any problem or OPEN row = e
 carries the recipe's sha256. Held events and records use a reason from core/ontology.yaml:
 unclear (item check), sent-back-limit, stuck (git or merge failure).
 
+Governance (core/ontology.yaml, the recipe): before each builder turn every git ref is saved; if
+any ref but item-<id> changed afterwards the item is held `stuck` and the record lists the refs.
+The checker sees `git diff <merge-base of main and item-<id>>..item-<id>`. The script's own action
+(merge) runs at the core's level or the recipe's if higher: green do, amber do and list under
+"Told Eoin" (record and summary), red hold `needs-approval` until a person runs
+`site-approve <site> <item>`; then `site-run <site> <item>` goes straight to finish (the branch must
+still be what the checker passed). `budget: items_per_day` in the recipe: that many records today
+-> a new item is held `over-budget` before any Claude call. Each `keeps_working:` command runs after
+every builder turn with a clean env (PATH, HOME = the site's shell), cwd the site repo on the
+item branch, a 5-minute timeout; any failure is a SEND BACK naming the command and its last 20 lines.
+
 Exit status: 0 done, 1 held, 2 bad use or a refused recipe or wall, 3 the site is not logged in (nothing held; the item goes
 back to inbox/, log in, then run site-run <site> again), 4 an answer could not be read (item back
 in inbox/ too).
@@ -246,7 +257,7 @@ def real_builder(site_dir, site, item_id, item_text, recipe, repo, branch, reaso
 def real_checker(site_dir, site, item_id, item_text, diff, repo):
     prompt = (
         "Check this finished work against the item. You see only the item and the diff.\n\n"
-        f"=== ITEM ({item_id}) ===\n{item_text}\n=== DIFF (git diff main..item-{item_id}) ===\n{diff}\n"
+        f"=== ITEM ({item_id}) ===\n{item_text}\n=== DIFF (git diff from the merge base of main and item-{item_id}) ===\n{diff}\n"
     )
     return claude_session(
         site_dir, site, "checker", prompt, str(repo),
@@ -257,7 +268,7 @@ def real_checker(site_dir, site, item_id, item_text, diff, repo):
 # ---------------------------------------------------------------- stub (no Claude calls)
 
 
-def stub_builder(item_id, repo, attempt, reasons):
+def stub_builder(item_id, repo, attempt, reasons, item_text=""):
     f = repo / f"stub-{item_id}.txt"
     with f.open("a", encoding="utf-8") as fh:
         fh.write(
@@ -265,6 +276,10 @@ def stub_builder(item_id, repo, attempt, reasons):
         )
     git(repo, "add", f.name)
     git(repo, "commit", "-q", "-m", f"stub build of {item_id}, attempt {attempt}")
+    if re.search(r"^stub-builder:\s*commit-main\s*$", item_text, re.MULTILINE):  # misbehave on purpose
+        tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+        c = git(repo, "commit-tree", tree, "-p", "main", "-m", "stub: a commit on main").stdout.strip()
+        git(repo, "update-ref", "refs/heads/main", c)
     return f"(stub) built {item_id}, attempt {attempt}", 100
 
 
@@ -296,6 +311,80 @@ def verdict_of(text):
     return None
 
 
+# ---------------------------------------------------------------- governance
+
+
+def refs_of(repo):
+    """{ref name: sha} for every git ref."""
+    out = git(repo, "for-each-ref", "--format=%(refname) %(objectname)").stdout
+    return dict(ln.split(" ", 1) for ln in out.splitlines() if ln.strip())
+
+
+def changed_refs(before, after, branch):
+    """Lines naming every ref except refs/heads/<branch> that differs between two snapshots."""
+    mine = f"refs/heads/{branch}"
+    return [
+        f"{ref}: {(before.get(ref) or '(new)')[:10]} -> {(after.get(ref) or '(deleted)')[:10]}"
+        for ref in sorted(set(before) | set(after))
+        if ref != mine and before.get(ref) != after.get(ref)
+    ]
+
+
+def policy(recipe):
+    """(ontology, approvals, items_per_day or None, keeps_working commands) from the recipe text."""
+    m = re.match(r"---\n(.*?)\n---", recipe, re.DOTALL)
+    fm = ontology.parse(m.group(1), "recipe front matter")
+    budget = fm.get("budget")
+    per_day = int(budget["items_per_day"]) if isinstance(budget, dict) else None
+    keeps = fm.get("keeps_working") or []
+    if not isinstance(keeps, list):
+        raise TypeError("keeps_working is not a list")
+    return ontology.load(), fm.get("approvals") or {}, per_day, keeps
+
+
+def records_today(site_dir):
+    """How many items this site has taken today (UTC): run records started today, not counting
+    over-budget holds, resumes after approval, or runs that stopped for a login. An unreadable
+    record counts (fail closed)."""
+    today, n = datetime.now(UTC).strftime("%Y-%m-%d"), 0
+    for f in (site_dir / "runs").glob("*.md"):
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            n += 1
+            continue
+        if not text.startswith("# Run:"):
+            continue
+        m = re.search(r"^- started: (\d{4}-\d\d-\d\d)", text, re.MULTILINE)
+        if m and m.group(1) != today:
+            continue
+        if re.search(r"^- (held reason: over-budget|resumed: yes|outcome: stopped)", text, re.MULTILINE):
+            continue
+        n += 1
+    return n
+
+
+def keeps_failure(repo, shell, commands):
+    """Run each keeps_working command; return the SEND BACK text for the first failure, else ''."""
+    path = os.environ.get("PATH") or "/usr/bin:/bin"
+    for cmd in commands:
+        try:
+            r = subprocess.run(
+                ["/usr/bin/env", "-i", f"PATH={path}", f"HOME={shell}", "/bin/sh", "-c", cmd],
+                cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300, check=False,
+            )  # fmt: skip
+            why = None if r.returncode == 0 else f"exit {r.returncode}"
+            out = r.stdout.decode("utf-8", "replace")
+        except subprocess.TimeoutExpired as e:
+            why, out = "timed out after 5 minutes", (e.stdout or b"").decode("utf-8", "replace")
+        except Exception as e:  # noqa: BLE001  any failure to run is a failure
+            why, out = f"could not run: {e}", ""
+        if why:
+            tail = "\n".join(out.splitlines()[-20:])
+            return f"SEND BACK\n\nkeeps_working failed: `{cmd}` ({why}). Last 20 lines of output:\n{tail}"
+    return ""
+
+
 # ---------------------------------------------------------------- the run
 
 
@@ -310,6 +399,11 @@ class Run:
         self.recipe_sha256 = ""
         self.held_reason = ""
         self.item_check_record = ""
+        self.changed_refs = []
+        self.waiting = ""  # "merge (red): site-approve <site> <item>" while held for approval
+        self.passed_sha = ""
+        self.resumed = False
+        self.told = []
         self.binary = "(stub: no claude)"
         self.plugin = "(stub: none)"
 
@@ -356,7 +450,11 @@ class Run:
             f"- ended: {stamp()}",
             f"- outcome: {self.outcome}",
             *([f"- held reason: {self.held_reason}"] if self.held_reason else []),
-            f"- item check record: {self.item_check_record or '(none)'}", "",
+            f"- item check record: {self.item_check_record or '(none)'}",
+            *([f"- passed sha: {self.passed_sha}"] if self.passed_sha else []),
+            *([f"- waiting for approval: {self.waiting}"] if self.waiting else []),
+            *(["- resumed: yes"] if self.resumed else []),
+            *([f"- changed refs: {r}" for r in self.changed_refs]), "",
             "## Stages", "",
             "| stage | start | end | minutes | tokens | result |",
             "| --- | --- | --- | --- | --- | --- |",
@@ -367,6 +465,7 @@ class Run:
             )
         L += [f"| total | | | {total_m} | {total_t} | |", "", "## Checker verdicts", ""]
         L += [f"- {v}" for v in self.verdicts] or ["- (none)"]
+        L += ["", "## Told Eoin", ""] + ([f"- {x}" for x in self.told] or ["- (nothing)"])
         L += ["", "## Outcome", "", self.outcome, ""]
         path.write_text("\n".join(L), encoding="utf-8")
         return path
@@ -403,11 +502,36 @@ def take(site_dir, path):
 def untake(site_dir, path):
     """Put an item that stopped (exit 3 or 4) back in inbox/ so the next run finds it."""
     taken = (site_dir / "inbox" / "taken").resolve()
-    if path.exists() and path.resolve().parent == taken:
+    if path and path.exists() and path.resolve().parent == taken:
         dest = site_dir / "inbox" / path.name
         shutil.move(str(path), str(dest))
         return dest
     return path
+
+
+NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def resume_check(site_dir, repo, item_id, marker):
+    """An approved item may skip to finish only if the branch is exactly what the checker passed
+    and the person approved. Anything else: refuse (exit 2), nothing changes."""
+    runs = site_dir / "runs"
+    try:
+        m = re.fullmatch(r"approved sha: ([0-9a-f]{40})\n.*", marker.read_text(encoding="utf-8"), re.DOTALL)
+        approved = m.group(1) if m else ""
+        tip = git(repo, "rev-parse", "--verify", f"refs/heads/item-{item_id}").stdout.strip()
+        recs = sorted(
+            (f for f in runs.glob(f"{item_id}-*.md") if re.fullmatch(re.escape(item_id) + r"-\d{8}T\d{6}Z(-run\d+)?\.md", f.name)),
+            key=lambda f: (f.stat().st_mtime, f.name),
+        )
+        last = recs[-1].read_text(encoding="utf-8") if recs else ""
+    except (OSError, ValueError, RuntimeError) as e:
+        die(f"cannot resume {item_id}: {e}")
+    if not approved or approved != tip:
+        die(f"cannot resume {item_id}: the approval ({approved[:10] or 'unreadable'}) does not match the branch ({tip[:10]}); "
+            f"delete runs/{item_id}.approved and run site-approve again")
+    if f"- passed sha: {tip}\n" not in last or "- held reason: needs-approval\n" not in last:
+        die(f"cannot resume {item_id}: the latest record does not show a PASS on this branch held for approval")
 
 
 NO_PLUGIN = "the plugin is not installed: run factory-install (sessions load the installed copy, never the dev folder)"
@@ -466,11 +590,24 @@ def main(argv):
     except (OSError, UnicodeDecodeError) as e:
         die(f"cannot read the recipe {recipe_path}: {e}")
     preflight(site, recipe)
+    try:
+        pol = policy(recipe)
+    except (ValueError, KeyError, TypeError) as e:
+        die(f"cannot read the recipe's levels, budget or keeps_working: {e}")
 
-    item_path = take(site_dir, pick_item(site_dir, argv[1] if len(argv) == 2 else None))
-    item_id = item_path.stem
-    item_text = item_path.read_text(encoding="utf-8")
+    arg = argv[1] if len(argv) == 2 else None
+    guess = (Path(arg).stem if Path(arg).is_file() else arg) if arg else ""
+    marker = site_dir / "runs" / f"{guess}.approved"
+    resuming = bool(NAME.fullmatch(guess)) and marker.exists()
+    if resuming:
+        item_id, item_path, item_text = guess, None, ""
+        resume_check(site_dir, repo, item_id, marker)
+    else:
+        item_path = take(site_dir, pick_item(site_dir, arg))
+        item_id = item_path.stem
+        item_text = item_path.read_text(encoding="utf-8")
     run = Run(site, site_dir, item_id)
+    run.pol, run.resumed = pol, resuming
     if not stub:
         run.binary = claude_or_die()
         run.plugin = wall.installed_version(home())
@@ -488,20 +625,15 @@ def main(argv):
     )
     code = 0
     try:
-        code = drive(
-            run,
-            site,
-            site_dir,
-            repo,
-            item_path,
-            item_id,
-            item_text,
-            recipe,
-            branch,
-            stub,
-            send_backs,
-            title,
-        )
+        if resuming:
+            git(repo, "checkout", "-q", "main")
+            run.passed_sha = git(repo, "rev-parse", f"refs/heads/{branch}").stdout.strip()
+            code = do_finish(run, site, repo, branch, item_id, marker)
+        else:
+            code = drive(
+                run, site, site_dir, repo, item_path, item_id, item_text, recipe, branch, stub,
+                send_backs, title,
+            )  # fmt: skip
     except NotLoggedIn:
         item_path = untake(site_dir, item_path)
         run.outcome = "stopped: the site is not logged in (nothing held; item back in inbox/)"
@@ -547,6 +679,13 @@ def drive(
 ):
     # 1. item check (bin/item-check sends the checking-item events and holds a vague item)
     event(site, item_id, "queued", "taken from the inbox", title=title, actor="person")
+    per_day = run.pol[2]
+    if per_day is not None and records_today(site_dir) >= per_day:
+        run.outcome, run.held_reason = f"held: {per_day} item(s) a day already taken", "over-budget"
+        event(site, item_id, "held", f"over budget: {per_day} item(s) a day already taken today",
+              actor="finisher", reason="over-budget")  # fmt: skip
+        print(f"HELD {item_id}: over budget ({per_day} item(s) a day)")
+        return 1
     t0, s = time.monotonic(), datetime.now(UTC)
     r = subprocess.run(
         [sys.executable, "-I", str(BIN / "item-check"), site, str(item_path)],
@@ -577,6 +716,7 @@ def drive(
     git(repo, "checkout", "-q", "-B", branch, "main")
     reasons = ""
     attempt = 0
+    refs = refs_of(repo)
     while True:
         attempt += 1
         label = f"attempt {attempt}"
@@ -588,7 +728,7 @@ def drive(
             actor="builder",
         )
         if stub:
-            fn = partial(stub_builder, item_id, repo, attempt, reasons)
+            fn = partial(stub_builder, item_id, repo, attempt, reasons, item_text)
         else:
             fn = partial(
                 real_builder, site_dir, site, item_id, item_text, recipe, repo, branch, reasons
@@ -604,7 +744,12 @@ def drive(
             tokens=tokens,
         )
 
-        diff = git(repo, "diff", f"main..{branch}").stdout
+        git(repo, "checkout", "-q", branch)
+        run.changed_refs = changed_refs(refs, refs_of(repo), branch)
+        if run.changed_refs:
+            raise RuntimeError("a ref other than " + branch + " changed during the build: " + "; ".join(run.changed_refs))
+        base = git(repo, "merge-base", "main", branch).stdout.strip()
+        diff = git(repo, "diff", f"{base}..{branch}").stdout
         event(
             site,
             item_id,
@@ -614,6 +759,8 @@ def drive(
         )
         if not diff.strip():
             fn = partial(tuple, ("SEND BACK\n\nThe builder made no commits: the diff is empty.", 0))
+        elif failed := keeps_failure(repo, site_dir / "shell", run.pol[3]):
+            fn = partial(tuple, (failed, 0))
         elif stub:
             fn = partial(stub_checker, item_text, attempt)
         else:
@@ -634,6 +781,7 @@ def drive(
             tokens=tokens,
         )
         if verdict == "PASS":
+            run.passed_sha = git(repo, "rev-parse", f"refs/heads/{branch}").stdout.strip()
             break
         reasons = answer.strip()
         if attempt > send_backs:
@@ -659,11 +807,24 @@ def drive(
         )
 
     # 3. finish: local-merge
+    return do_finish(run, site, repo, branch, item_id, None)
+
+
+def do_finish(run, site, repo, branch, item_id, marker):
+    """The script's own action: merge into main, at the core's level or the recipe's if higher.
+    marker: the approval file when resuming (consumed after the merge), else None."""
+    level = ontology.effective_level(run.pol[0], run.pol[1], "merge")
+    if level == "red" and not marker:
+        clear = f"site-approve {site} {item_id}"
+        run.waiting = f"merge (red): run `{clear}`, then `site-run {site} {item_id}`"
+        run.outcome, run.held_reason = f"held: merge is red; waiting for `{clear}`", "needs-approval"
+        event(site, item_id, "held", f"needs approval: merge {branch} into main (red). Clear it with: {clear}",
+              actor="finisher", reason="needs-approval")  # fmt: skip
+        print(f"HELD {item_id}: needs approval to merge (red). Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
+        return 1
     t0, s = time.monotonic(), datetime.now(UTC)
     git(repo, "checkout", "-q", "main")
-    mr = git(
-        repo, "merge", "--no-ff", "-q", "-m", f"Merge {branch}", branch, check=False
-    )
+    mr = git(repo, "merge", "--no-ff", "-q", "-m", f"Merge {branch}", branch, check=False)
     row = {"stage": "finish (local-merge)", "start": stamp(s), "end": stamp(),
            "minutes": round((time.monotonic() - t0) / 60, 2), "tokens": 0, "result": "merged"}  # fmt: skip
     run.stages.append(row)
@@ -672,16 +833,14 @@ def drive(
         row["result"] = "merge failed"
         reason = f"local-merge failed: {mr.stderr.strip() or mr.stdout.strip()}"[:500]
         run.outcome, run.held_reason = f"held: {reason}", "stuck"
-        event(
-            site,
-            item_id,
-            "held",
-            f"the merge into main failed: {reason}"[:500],
-            actor="finisher",
-            reason="stuck",
-        )
+        event(site, item_id, "held", f"the merge into main failed: {reason}"[:500], actor="finisher", reason="stuck")
         print(f"HELD {item_id}: {reason}")
         return 1
+    if marker:
+        marker.unlink(missing_ok=True)
+    if level == "amber":
+        run.told.append(f"merged {branch} into main (merge is amber)")
+        print(f"Told Eoin: merged {branch} into main (merge is amber)")
     run.outcome = f"done: {branch} merged into main"
     event(site, item_id, "done", f"{branch} merged into main", actor="finisher")
     print(f"DONE {item_id}: {branch} merged into main.")
