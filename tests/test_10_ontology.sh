@@ -136,12 +136,10 @@ grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "unclear"'; ok "item
 grep -q "^- held reason: unclear" "$S"/runs/vague-check-*.md; ok "item-check record has held reason unclear" $?
 # a merge that cannot happen holds the item as stuck
 : > "$EV"; sed 's/^# .*/# Merge clash/' tests/fixtures/item-clear.md > "$S/inbox/clash.md"
-git -C "$S/repo" config core.hooksPath /dev/null
-mkdir -p "$S/repo/.git/hooks"; printf '#!/bin/sh\nexit 1\n' > "$S/repo/.git/hooks/pre-merge-commit"; chmod +x "$S/repo/.git/hooks/pre-merge-commit"
-git -C "$S/repo" config --unset core.hooksPath
-bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "failed merge: exit 1" $?
-grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "stuck"'; ok "merge failure -> reason stuck" $?
-rm -f "$S/repo/.git/hooks/pre-merge-commit"
+printf '\nstub-builder: dirty\n' >> "$S/inbox/clash.md"  # leaves README.md changed: git refuses to leave the branch
+bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "git failure at finish: exit 1" $?
+grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "stuck"'; ok "git failure at finish -> reason stuck" $?
+git -C "$S/repo" checkout -q -f main
 
 # ---- 6. the site's words are display only: in the builder prompt, never in events or records
 python3 -I - "$ROOT" <<'PY'

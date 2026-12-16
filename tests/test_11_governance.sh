@@ -3,6 +3,7 @@
 # Stub mode only (the stub builder can be told to also commit on main); temp AGENT_FACTORY_HOME.
 set -u
 cd "$(dirname "$0")/.."
+ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
@@ -18,7 +19,7 @@ S="$AGENT_FACTORY_HOME/sites/test"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; 
 mkdir -p "$(dirname "$EV")"
 cp "$S/recipe.md" "$AGENT_FACTORY_HOME/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; [ -z "${2:-}" ] || printf '\n%s\n' "$2" >> "$S/inbox/$1.md"; }
-fresh() { cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"; : > "$EV"; }
+fresh() { cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"; : > "$EV"; rm -f "$R"/*.md; }
 edit() { python3 -I - "$S/recipe.md" "$1" "$2" <<'PY'
 import sys
 p, old, new = sys.argv[1:]
@@ -115,4 +116,117 @@ item badwall; bin/site-run test "$S/inbox/badwall.md" >/dev/null 2>&1; [ $? = 2 
 printf '\xff[]' > "$S/config/settings.json"
 out="$(bin/site-check-wall --static test 2>&1)"; [ $? = 1 ] && ! printf '%s' "$out" | grep -q Traceback; ok "non-UTF-8 settings.json: no traceback" $?
 cp "$AGENT_FACTORY_HOME/settings.good" "$S/config/settings.json"
+
+# ---- 8. git hooks / config the builder writes never run; the item is held stuck
+fresh; item hooky "stub-builder: hooks"
+bin/site-run test "$S/inbox/hooky.md" >"$AGENT_FACTORY_HOME/o8" 2>&1; [ $? = 1 ]; ok "builder writes hook + fsmonitor config: exit 1" $?
+[ "$(held_reason hooky)" = "held stuck" ] && grep -q "^- held reason: stuck" "$(rec hooky)"; ok "hooks/config changed: held stuck (event and record)" $?
+[ ! -e "$S/post-merge-ran" ] && [ ! -e "$S/fsm-ran" ]; ok "neither the post-merge hook nor the fsmonitor script ran" $?
+! git -C "$REPO" log --oneline main | grep -q "Merge item-hooky"; ok "hooks/config changed: nothing merged" $?
+rm -f "$REPO/.git/hooks/post-merge" "$REPO/.git/hooks/fsm"; git -C "$REPO" config --unset core.fsmonitor; git -C "$REPO" checkout -q -f main
+
+# ---- 9. keeps_working is sandboxed (no network, no reads of the factory home or the installer's HOME, no writes but the repo and a temp dir)
+python3 -I -c "
+import socket,sys,time
+s=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(); open(sys.argv[1],'w').write(str(s.getsockname()[1])); time.sleep(120)" "$AGENT_FACTORY_HOME/port" &
+LPID=$!; for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$AGENT_FACTORY_HOME/port" ] && break; sleep 0.3; done
+PORT=$(cat "$AGENT_FACTORY_HOME/port")
+python3 -I -c "import socket; socket.create_connection(('127.0.0.1', $PORT), 2)"; ok "control: the test's own shell can reach the listener" $?
+echo ok > "$REPO/v"
+fresh; edit "  - git status --short" "  - git status --short
+  - ls . >/dev/null
+  - test \"\$(cat v)\" = \"ok\"
+  - echo hi > \"\$TMPDIR/probe\"
+  - ! ls \"$HOME\" >/dev/null 2>&1
+  - ! cat $S/config/settings.json >/dev/null 2>&1
+  - ! echo x > $S/runs/x
+  - ! echo x > .git/hooks/evil
+  - ! git tag t1
+  - ! python3 -c \"import socket; socket.create_connection(('127.0.0.1', $PORT), 2)\" 2>/dev/null"
+item sand
+bin/site-run test "$S/inbox/sand.md" >"$AGENT_FACTORY_HOME/o9" 2>&1; rc=$?; [ $rc = 0 ] || cat "$AGENT_FACTORY_HOME/o9"; [ $rc = 0 ]; ok "sandboxed keeps_working: every escape fails, every control passes (done)" $?
+[ ! -e "$S/runs/x" ] && [ ! -e "$REPO/.git/hooks/evil" ] && [ -z "$(git -C "$REPO" tag -l)" ]; ok "sandboxed keeps_working: nothing was written outside" $?
+rm -f "$REPO/v"
+fresh; edit "  - git status --short" '  - sh -c "exit 1"'; item kwq "stub-checker: pass"
+bin/site-run test "$S/inbox/kwq.md" >/dev/null 2>&1
+grep '"stage": "sent-back"' "$EV" | head -1 | grep -qF 'sh -c \"exit 1\"'; ok "quote inside a command is kept (send-back names sh -c \"exit 1\")" $?
+python3 -I - "$ROOT" <<'PY2'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("o", sys.argv[1] + "/core/ontology.py")
+o = importlib.util.module_from_spec(spec); spec.loader.exec_module(o)
+got = o.parse('k:\n  - test "$(cat v)" = "ok"\n  - sh -c "exit 1"\n  - "quoted"\n  - \'it\'\'s\'\nm: "x"\n')
+assert got["k"] == ['test "$(cat v)" = "ok"', 'sh -c "exit 1"', "quoted", "it''s"], got
+assert got["m"] == "x"
+PY2
+ok "YAML reader strips one matching outer pair only" $?
+kill $LPID 2>/dev/null
+
+# ---- 10. budget fails closed on a record it cannot understand
+fresh; rm -f "$R"/*.md; printf '# Run: broken\n\nno start time here\n' > "$R/broken-20261216T000000000000Z.md"; item bud
+bin/site-run test "$S/inbox/bud.md" >/dev/null 2>&1; [ $? = 1 ] && [ "$(held_reason bud)" = "held over-budget" ] && [ "$(stages bud)" = "queued held" ]; ok "unparsable record: held over-budget, not counted as 0" $?
+rm -f "$R/broken-"*.md
+
+# ---- 11. python-level checks: timeouts, process groups, missing sandbox, verify(), record names
+cp -R "$REPO" "$AGENT_FACTORY_HOME/repo2"
+python3 -I - "$ROOT" "$S" "$AGENT_FACTORY_HOME" <<'PY2'
+import importlib.machinery, importlib.util, os, subprocess, sys, time
+from pathlib import Path
+root, site, fh = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+loader = importlib.machinery.SourceFileLoader("sr", root + "/bin/site-run")
+spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+repo, shell = site / "repo", site / "shell"
+def alive(pid):
+    try: os.kill(pid, 0); return True
+    except ProcessLookupError: return False
+# a command that times out: reported, and its grandchild is killed with it
+out = m.keeps_failure(repo, shell, ["sleep 600 & echo $! > pidfile; sleep 600"], timeout=3)
+pid = int((repo / "pidfile").read_text()); (repo / "pidfile").unlink()
+time.sleep(0.5)
+assert "timed out" in out and "sleep 600" in out, out
+assert not alive(pid), "grandchild survived the timeout"
+# a command that exits 0 but leaves a background child: the child is killed too
+assert m.keeps_failure(repo, shell, ["sleep 600 & echo $! > pidfile"], timeout=20) == ""
+pid = int((repo / "pidfile").read_text()); (repo / "pidfile").unlink(); time.sleep(0.5)
+assert not alive(pid), "background child outlived the command"
+# the last 20 lines, and the exit code
+out = m.keeps_failure(repo, shell, ["seq 1 50; exit 3"])
+assert "exit 3" in out and "\n50" in out and "\n31" in out and "\n30\n" not in out, out
+# no sandbox: refuse, never run unsandboxed
+m.SANDBOX_EXEC = "/nonexistent/sandbox-exec"
+try: m.keeps_failure(repo, shell, ["true"]); raise SystemExit("ran without a sandbox")
+except RuntimeError: pass
+m.SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+# verify(): each change after the snapshot is refused
+r2 = fh / "repo2"
+subprocess.run(["git", "-C", str(r2), "branch", "item-x"], check=True)
+def fresh_run():
+    run = m.Run("test", site, "x"); run.refs0 = m.refs_of(r2); run.integrity0 = m.integrity(r2)
+    run.passed_sha = m.git(r2, "rev-parse", "refs/heads/item-x").stdout.strip(); return run
+def refuses(label, run):
+    try: m.verify(run, r2, "item-x")
+    except RuntimeError: return
+    raise SystemExit("verify accepted: " + label)
+m.verify(fresh_run(), r2, "item-x")
+run = fresh_run(); subprocess.run(["git", "-C", str(r2), "tag", "sneaky"], check=True); refuses("a new tag", run)
+subprocess.run(["git", "-C", str(r2), "tag", "-d", "sneaky"], check=True, capture_output=True)
+run = fresh_run(); run.passed_sha = "0" * 40; refuses("a tip that is not the passed sha", run)
+run = fresh_run(); (r2 / ".git" / "hooks" / "post-commit").write_text("#!/bin/sh\n"); refuses("a new hook", run)
+(r2 / ".git" / "hooks" / "post-commit").unlink()
+run = fresh_run(); (r2 / ".git" / "info" / "attributes").write_text("* filter=x\n"); refuses("info/attributes", run)
+(r2 / ".git" / "info" / "attributes").unlink()
+run = fresh_run(); subprocess.run(["git", "-C", str(r2), "config", "diff.external", "x"], check=True); refuses("config", run)
+run = fresh_run()
+subprocess.run(["git", "-C", str(r2), "commit", "-q", "--allow-empty", "-m", "moved", "--no-verify"], check=True,
+               env={**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@b", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@b"})
+refuses("main moved", run)
+# record names never collide, and the newest is found by time then run number
+a = m.Run("test", site, "dup"); b = m.Run("test", site, "dup"); b.start = a.start
+a.outcome, b.outcome = "first one", "second one"
+pa, pb = a.write(), b.write()
+assert pa != pb and pa.exists() and pb.exists() and "first one" in pa.read_text() and "second one" in pb.read_text()
+path, text = m.records.latest(site / "runs", "dup")
+assert path == pb and "second one" in text, path
+pa.unlink(); pb.unlink()
+PY2
+ok "keeps_working timeouts/process groups/no sandbox, verify(), record names" $?
 exit $fail

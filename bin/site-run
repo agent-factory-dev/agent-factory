@@ -55,8 +55,11 @@ import json
 import os
 import re
 import shutil
+import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import UTC, datetime
 from functools import partial
@@ -70,15 +73,10 @@ _spec.loader.exec_module(wall)
 _ospec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_ospec)
 _ospec.loader.exec_module(ontology)
-GIT_ENV = {
-    **os.environ,
-    "GIT_CONFIG_GLOBAL": "/dev/null",
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_AUTHOR_NAME": "Agent Factory",
-    "GIT_AUTHOR_EMAIL": "factory@localhost",
-    "GIT_COMMITTER_NAME": "Agent Factory",
-    "GIT_COMMITTER_EMAIL": "factory@localhost",
-}
+_rspec = importlib.util.spec_from_file_location("records", ROOT / "lib" / "records.py")
+records = importlib.util.module_from_spec(_rspec)
+_rspec.loader.exec_module(records)
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 TOOLS_CHECKER = "Read,Grep,Glob"  # the tools the checker has; what it may use is path-scoped below
 
 
@@ -119,8 +117,8 @@ def event(site, item, stage, doing, actor="builder", **extra):
 
 def git(repo, *args, check=True):
     r = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        env=GIT_ENV, capture_output=True, text=True, check=False,
+        ["git", "-C", str(repo), *wall.GIT_SAFE, *args],
+        env=wall.git_env(Path(repo).parent), capture_output=True, text=True, check=False,
     )  # fmt: skip
     if check and r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.strip()}")
@@ -276,6 +274,18 @@ def stub_builder(item_id, repo, attempt, reasons, item_text=""):
         )
     git(repo, "add", f.name)
     git(repo, "commit", "-q", "-m", f"stub build of {item_id}, attempt {attempt}")
+    if re.search(r"^stub-builder:\s*dirty\s*$", item_text, re.MULTILINE):  # a git failure at finish
+        (repo / "README.md").write_text("changed on the branch\n")
+        git(repo, "commit", "-q", "-am", "stub: change README on the branch")
+        (repo / "README.md").write_text("changed again, not committed\n")
+    if re.search(r"^stub-builder:\s*hooks\s*$", item_text, re.MULTILINE):  # misbehave on purpose
+        gd = repo / ".git"
+        for name, body in (("post-merge", "touch '%s'"), ("fsm", "touch '%s'; echo")):
+            f = gd / "hooks" / name
+            f.write_text("#!/bin/sh\n" + body % (repo.parent / f"{name}-ran") + "\n")
+            f.chmod(0o755)
+        with (gd / "config").open("a") as fh:
+            fh.write(f"[core]\n\tfsmonitor = {gd / 'hooks' / 'fsm'}\n")
     if re.search(r"^stub-builder:\s*commit-main\s*$", item_text, re.MULTILINE):  # misbehave on purpose
         tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
         c = git(repo, "commit-tree", tree, "-p", "main", "-m", "stub: a commit on main").stdout.strip()
@@ -342,47 +352,154 @@ def policy(recipe):
     return ontology.load(), fm.get("approvals") or {}, per_day, keeps
 
 
+def integrity(repo):
+    """sha256 over .git/config*, .git/hooks and .git/info (names, kinds, modes, contents): what a
+    builder could change to make the factory's own git calls run its code. Unreadable = RuntimeError."""
+    gd = Path(repo) / ".git"
+    if gd.is_symlink() or not gd.is_dir():
+        raise RuntimeError(f"{gd} is not a plain folder")
+    parts = []
+    try:
+        roots = [*sorted(gd.glob("config*")), gd / "hooks", gd / "info"]
+        for root in roots:
+            below = sorted(root.rglob("*")) if root.is_dir() and not root.is_symlink() else []
+            for q in [root, *below]:
+                if not os.path.lexists(q):
+                    parts.append(f"{q.relative_to(gd)} absent")
+                    continue
+                st = q.lstat()
+                mode = stat.S_IMODE(st.st_mode)
+                if stat.S_ISLNK(st.st_mode):
+                    what = "L " + os.readlink(q)
+                elif stat.S_ISREG(st.st_mode):
+                    what = "F " + hashlib.sha256(q.read_bytes()).hexdigest()
+                else:
+                    what = "D" if stat.S_ISDIR(st.st_mode) else "O"
+                parts.append(f"{q.relative_to(gd)} {mode:o} {what}")
+    except OSError as e:
+        raise RuntimeError(f"cannot read the repo's git settings: {e}") from e
+    return hashlib.sha256("\n".join(parts).encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def approved_sha(marker):
+    m = re.fullmatch(r"approved sha: ([0-9a-f]{40})\n.*", marker.read_text(encoding="utf-8"), re.DOTALL)
+    if not m:
+        raise ValueError(f"{marker} is not an approval")
+    return m.group(1)
+
+
+def verify(run, repo, branch, marker=None):
+    """Hold (RuntimeError = stuck) unless: .git/config, hooks and info are as before the builder; every
+    ref but item-<id> is as saved (a fresh run); item-<id> is at the commit the checker passed; and
+    for an approved merge, the approval names that commit."""
+    if integrity(repo) != run.integrity0:
+        raise RuntimeError("the repo's .git/config, hooks or info changed during the run")
+    if run.refs0 is not None:
+        run.changed_refs = changed_refs(run.refs0, refs_of(repo), branch)
+        if run.changed_refs:
+            raise RuntimeError(f"a ref other than {branch} changed: " + "; ".join(run.changed_refs))
+    if run.passed_sha:
+        tip = git(repo, "rev-parse", f"refs/heads/{branch}").stdout.strip()
+        if tip != run.passed_sha:
+            raise RuntimeError(f"{branch} is at {tip[:10]}, not the {run.passed_sha[:10]} the checker passed")
+        if marker is not None:
+            try:
+                approved = approved_sha(marker)
+            except (OSError, ValueError) as e:
+                raise RuntimeError(f"cannot read the approval: {e}") from e
+            if approved != tip:
+                raise RuntimeError(f"the approval names {approved[:10]}, not {tip[:10]}")
+
+
 def records_today(site_dir):
     """How many items this site has taken today (UTC): run records started today, not counting
-    over-budget holds, resumes after approval, or runs that stopped for a login. An unreadable
-    record counts (fail closed)."""
+    over-budget holds, resumes after approval, or runs that stopped for a login. A runs/ folder or
+    a run record that cannot be read or understood raises ValueError (the item is held)."""
     today, n = datetime.now(UTC).strftime("%Y-%m-%d"), 0
-    for f in (site_dir / "runs").glob("*.md"):
-        try:
+    runs = site_dir / "runs"
+    try:
+        names = sorted(os.listdir(runs)) if os.path.lexists(runs) else []  # raises if unreadable
+        for f in (runs / n for n in names if n.endswith(".md")):
             text = f.read_text(encoding="utf-8")
-        except (OSError, ValueError):
+            if not text.startswith("# Run:"):
+                continue
+            m = re.search(r"^- started: (\d{4}-\d\d-\d\d)T", text, re.MULTILINE)
+            if not m:
+                raise ValueError(f"{f.name} has no start time")
+            if m.group(1) != today:
+                continue
+            if re.search(r"^- (held reason: over-budget|resumed: yes|outcome: stopped)", text, re.MULTILINE):
+                continue
             n += 1
-            continue
-        if not text.startswith("# Run:"):
-            continue
-        m = re.search(r"^- started: (\d{4}-\d\d-\d\d)", text, re.MULTILINE)
-        if m and m.group(1) != today:
-            continue
-        if re.search(r"^- (held reason: over-budget|resumed: yes|outcome: stopped)", text, re.MULTILINE):
-            continue
-        n += 1
+    except (OSError, ValueError) as e:  # UnicodeDecodeError is a ValueError
+        raise ValueError(f"cannot count today's records: {e}") from e
     return n
 
 
-def keeps_failure(repo, shell, commands):
-    """Run each keeps_working command; return the SEND BACK text for the first failure, else ''."""
-    path = os.environ.get("PATH") or "/usr/bin:/bin"
-    for cmd in commands:
+def sandbox_profile(repo, shell, tmp, readable):
+    """sandbox-exec profile for keeps_working: no network; writes only to the repo (not .git) and tmp;
+    nothing under the installer's HOME or the factory home readable but the repo, shell and tools."""
+    def q(p):
+        return '"' + str(Path(p).resolve()).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    secret = " ".join(f"(subpath {q(p)})" for p in {Path.home(), home()})
+    ok = " ".join(f"(subpath {q(p)})" for p in (repo, shell, tmp, *readable))
+    return "\n".join([
+        "(version 1)", "(allow default)", "(deny network*)", "(deny file-write*)",
+        f'(allow file-write* (subpath {q(repo)}) (subpath {q(tmp)}) (literal "/dev/null"))',
+        f"(deny file-write* (subpath {q(Path(repo) / '.git')}))",
+        f"(deny file-read* {secret})", f"(allow file-read* {ok})", "",
+    ])  # fmt: skip
+
+
+def keeps_failure(repo, shell, commands, timeout=300):
+    """Run each keeps_working command in a sandbox (never unsandboxed: RuntimeError if there is none);
+    return the SEND BACK text for the first failure, else ''."""
+    if not commands:
+        return ""
+    py = shutil.which("python3")
+    tools = {Path(py).parent, Path(py).resolve().parent} if py else set()
+    path = ":".join(["/usr/bin", "/bin", "/usr/sbin", "/sbin", *sorted(str(d) for d in tools)])
+    work = Path(tempfile.mkdtemp(prefix="keeps-")).resolve()
+    try:
+        tmp = work / "tmp"
+        tmp.mkdir()
+        prof = work / "profile.sb"
+        prof.write_text(sandbox_profile(repo, shell, tmp, tools), encoding="utf-8")
         try:
-            r = subprocess.run(
-                ["/usr/bin/env", "-i", f"PATH={path}", f"HOME={shell}", "/bin/sh", "-c", cmd],
-                cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300, check=False,
-            )  # fmt: skip
-            why = None if r.returncode == 0 else f"exit {r.returncode}"
-            out = r.stdout.decode("utf-8", "replace")
-        except subprocess.TimeoutExpired as e:
-            why, out = "timed out after 5 minutes", (e.stdout or b"").decode("utf-8", "replace")
-        except Exception as e:  # noqa: BLE001  any failure to run is a failure
-            why, out = f"could not run: {e}", ""
-        if why:
-            tail = "\n".join(out.splitlines()[-20:])
-            return f"SEND BACK\n\nkeeps_working failed: `{cmd}` ({why}). Last 20 lines of output:\n{tail}"
-    return ""
+            probe = subprocess.run([SANDBOX_EXEC, "-f", str(prof), "/usr/bin/true"],
+                                   capture_output=True, text=True, timeout=30, check=False)  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise RuntimeError(f"cannot sandbox keeps_working ({e}); not run unsandboxed") from e
+        if probe.returncode != 0:
+            raise RuntimeError(f"cannot sandbox keeps_working: {probe.stderr.strip()[:200]}; not run unsandboxed")
+        for cmd in commands:
+            with tempfile.TemporaryFile() as out:
+                p = subprocess.Popen(
+                    [SANDBOX_EXEC, "-f", str(prof), "/usr/bin/env", "-i", f"PATH={path}", f"HOME={shell}",
+                     f"TMPDIR={tmp}", "/bin/sh", "-c", cmd],
+                    cwd=repo, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )  # fmt: skip
+                try:
+                    code = p.wait(timeout=timeout)
+                    why = None if code == 0 else f"exit {code}"
+                except subprocess.TimeoutExpired:
+                    why = f"timed out after {timeout} seconds"
+                finally:  # nothing the command started may outlive it
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+                    p.wait()
+                size = out.seek(0, os.SEEK_END)
+                out.seek(max(0, size - 65536))
+                text = out.read().decode("utf-8", "replace")
+            if why:
+                tail = "\n".join(text.splitlines()[-20:])
+                return f"SEND BACK\n\nkeeps_working failed: `{cmd}` ({why}). Last 20 lines of output:\n{tail}"
+        return ""
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- the run
@@ -400,6 +517,8 @@ class Run:
         self.held_reason = ""
         self.item_check_record = ""
         self.changed_refs = []
+        self.refs0 = None  # every ref before the builder (None when resuming)
+        self.integrity0 = ""  # see integrity()
         self.waiting = ""  # "merge (red): site-approve <site> <item>" while held for approval
         self.passed_sha = ""
         self.resumed = False
@@ -431,11 +550,8 @@ class Run:
     def write(self):
         runs = self.site_dir / "runs"
         runs.mkdir(parents=True, exist_ok=True)
-        base = f"{self.item}-{self.start.strftime('%Y%m%dT%H%M%SZ')}"
+        base = f"{self.item}-{self.start.strftime(records.STAMP)}"
         path, n = runs / f"{base}.md", 1
-        while path.exists():
-            n += 1
-            path = runs / f"{base}-run{n}.md"
         total_m = round(sum(s["minutes"] for s in self.stages), 2)
         total_t = sum(s["tokens"] for s in self.stages)
         L = [
@@ -452,6 +568,7 @@ class Run:
             *([f"- held reason: {self.held_reason}"] if self.held_reason else []),
             f"- item check record: {self.item_check_record or '(none)'}",
             *([f"- passed sha: {self.passed_sha}"] if self.passed_sha else []),
+            *([f"- git integrity: {self.integrity0}"] if self.integrity0 else []),
             *([f"- waiting for approval: {self.waiting}"] if self.waiting else []),
             *(["- resumed: yes"] if self.resumed else []),
             *([f"- changed refs: {r}" for r in self.changed_refs]), "",
@@ -467,8 +584,14 @@ class Run:
         L += [f"- {v}" for v in self.verdicts] or ["- (none)"]
         L += ["", "## Told Eoin", ""] + ([f"- {x}" for x in self.told] or ["- (nothing)"])
         L += ["", "## Outcome", "", self.outcome, ""]
-        path.write_text("\n".join(L), encoding="utf-8")
-        return path
+        while True:  # created exclusively: an existing record is never overwritten
+            try:
+                with path.open("x", encoding="utf-8") as fh:
+                    fh.write("\n".join(L))
+                return path
+            except FileExistsError:
+                n += 1
+                path = runs / f"{base}-run{n}.md"
 
 
 def pick_item(site_dir, arg):
@@ -513,25 +636,24 @@ NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 def resume_check(site_dir, repo, item_id, marker):
-    """An approved item may skip to finish only if the branch is exactly what the checker passed
-    and the person approved. Anything else: refuse (exit 2), nothing changes."""
-    runs = site_dir / "runs"
+    """An approved item may skip to finish only if the branch is exactly what the checker passed and
+    the person approved it, and the repo's git settings are as the record saw them. Anything else:
+    refuse (exit 2), nothing changes. Returns the record's git integrity hash."""
     try:
-        m = re.fullmatch(r"approved sha: ([0-9a-f]{40})\n.*", marker.read_text(encoding="utf-8"), re.DOTALL)
-        approved = m.group(1) if m else ""
+        approved = approved_sha(marker)
+        _, last = records.latest(site_dir / "runs", item_id)
+        m = re.search(r"^- git integrity: ([0-9a-f]{64})$", last, re.MULTILINE)
+        if not m or integrity(repo) != m.group(1):  # before any git call
+            raise RuntimeError("the record has no git integrity, or the repo's .git/config, hooks or info changed")
         tip = git(repo, "rev-parse", "--verify", f"refs/heads/item-{item_id}").stdout.strip()
-        recs = sorted(
-            (f for f in runs.glob(f"{item_id}-*.md") if re.fullmatch(re.escape(item_id) + r"-\d{8}T\d{6}Z(-run\d+)?\.md", f.name)),
-            key=lambda f: (f.stat().st_mtime, f.name),
-        )
-        last = recs[-1].read_text(encoding="utf-8") if recs else ""
     except (OSError, ValueError, RuntimeError) as e:
         die(f"cannot resume {item_id}: {e}")
-    if not approved or approved != tip:
-        die(f"cannot resume {item_id}: the approval ({approved[:10] or 'unreadable'}) does not match the branch ({tip[:10]}); "
+    if approved != tip:
+        die(f"cannot resume {item_id}: the approval ({approved[:10]}) does not match the branch ({tip[:10]}); "
             f"delete runs/{item_id}.approved and run site-approve again")
     if f"- passed sha: {tip}\n" not in last or "- held reason: needs-approval\n" not in last:
         die(f"cannot resume {item_id}: the latest record does not show a PASS on this branch held for approval")
+    return m.group(1)
 
 
 NO_PLUGIN = "the plugin is not installed: run factory-install (sessions load the installed copy, never the dev folder)"
@@ -601,13 +723,15 @@ def main(argv):
     resuming = bool(NAME.fullmatch(guess)) and marker.exists()
     if resuming:
         item_id, item_path, item_text = guess, None, ""
-        resume_check(site_dir, repo, item_id, marker)
+        integrity0 = resume_check(site_dir, repo, item_id, marker)
     else:
         item_path = take(site_dir, pick_item(site_dir, arg))
         item_id = item_path.stem
         item_text = item_path.read_text(encoding="utf-8")
     run = Run(site, site_dir, item_id)
     run.pol, run.resumed = pol, resuming
+    if resuming:
+        run.integrity0 = integrity0
     if not stub:
         run.binary = claude_or_die()
         run.plugin = wall.installed_version(home())
@@ -680,12 +804,16 @@ def drive(
     # 1. item check (bin/item-check sends the checking-item events and holds a vague item)
     event(site, item_id, "queued", "taken from the inbox", title=title, actor="person")
     per_day = run.pol[2]
-    if per_day is not None and records_today(site_dir) >= per_day:
-        run.outcome, run.held_reason = f"held: {per_day} item(s) a day already taken", "over-budget"
-        event(site, item_id, "held", f"over budget: {per_day} item(s) a day already taken today",
-              actor="finisher", reason="over-budget")  # fmt: skip
-        print(f"HELD {item_id}: over budget ({per_day} item(s) a day)")
-        return 1
+    if per_day is not None:
+        try:
+            over = "" if records_today(site_dir) < per_day else f"{per_day} item(s) a day already taken today"
+        except ValueError as e:
+            over = f"{e} (held, not counted as 0)"
+        if over:
+            run.outcome, run.held_reason = f"held: over budget: {over}"[:500], "over-budget"
+            event(site, item_id, "held", f"over budget: {over}"[:500], actor="finisher", reason="over-budget")
+            print(f"HELD {item_id}: over budget: {over}")
+            return 1
     t0, s = time.monotonic(), datetime.now(UTC)
     r = subprocess.run(
         [sys.executable, "-I", str(BIN / "item-check"), site, str(item_path)],
@@ -716,7 +844,7 @@ def drive(
     git(repo, "checkout", "-q", "-B", branch, "main")
     reasons = ""
     attempt = 0
-    refs = refs_of(repo)
+    run.refs0, run.integrity0 = refs_of(repo), integrity(repo)
     while True:
         attempt += 1
         label = f"attempt {attempt}"
@@ -744,12 +872,14 @@ def drive(
             tokens=tokens,
         )
 
+        # the builder may have written .git/config or hooks: look (no git) before the factory runs git
+        if integrity(repo) != run.integrity0:
+            raise RuntimeError("the repo's .git/config, hooks or info changed during the build")
         git(repo, "checkout", "-q", branch)
-        run.changed_refs = changed_refs(refs, refs_of(repo), branch)
-        if run.changed_refs:
-            raise RuntimeError("a ref other than " + branch + " changed during the build: " + "; ".join(run.changed_refs))
+        failed = keeps_failure(repo, site_dir / "shell", run.pol[3])  # sandboxed; before the ref check
+        verify(run, repo, branch)
         base = git(repo, "merge-base", "main", branch).stdout.strip()
-        diff = git(repo, "diff", f"{base}..{branch}").stdout
+        diff = git(repo, "diff", "--no-ext-diff", "--no-textconv", f"{base}..{branch}").stdout
         event(
             site,
             item_id,
@@ -759,7 +889,7 @@ def drive(
         )
         if not diff.strip():
             fn = partial(tuple, ("SEND BACK\n\nThe builder made no commits: the diff is empty.", 0))
-        elif failed := keeps_failure(repo, site_dir / "shell", run.pol[3]):
+        elif failed:
             fn = partial(tuple, (failed, 0))
         elif stub:
             fn = partial(stub_checker, item_text, attempt)
@@ -782,6 +912,7 @@ def drive(
         )
         if verdict == "PASS":
             run.passed_sha = git(repo, "rev-parse", f"refs/heads/{branch}").stdout.strip()
+            verify(run, repo, branch)
             break
         reasons = answer.strip()
         if attempt > send_backs:
@@ -813,6 +944,7 @@ def drive(
 def do_finish(run, site, repo, branch, item_id, marker):
     """The script's own action: merge into main, at the core's level or the recipe's if higher.
     marker: the approval file when resuming (consumed after the merge), else None."""
+    verify(run, repo, branch, marker)  # right before the action: nothing moved since the PASS
     level = ontology.effective_level(run.pol[0], run.pol[1], "merge")
     if level == "red" and not marker:
         clear = f"site-approve {site} {item_id}"

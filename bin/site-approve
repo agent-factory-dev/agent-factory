@@ -9,6 +9,7 @@ unless the item's latest run record shows a PASS held for approval and the branc
 that commit. Exit status: 0 approved, 1 refused, 2 bad use.
 """
 
+import importlib.util
 import os
 import re
 import subprocess
@@ -16,6 +17,13 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("records", ROOT / "lib" / "records.py")
+records = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(records)
+_wspec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
+wall = importlib.util.module_from_spec(_wspec)
+_wspec.loader.exec_module(wall)
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -38,14 +46,10 @@ def main(argv):
         return refuse(f"no site {site!r} at {site_dir}", 2)
     try:
         tip = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "--verify", f"refs/heads/item-{item}"],
-            capture_output=True, text=True, check=True,
+            ["git", "-C", str(repo), *wall.GIT_SAFE, "rev-parse", "--verify", f"refs/heads/item-{item}"],
+            capture_output=True, text=True, check=True, env=wall.git_env(site_dir),
         ).stdout.strip()  # fmt: skip
-        recs = sorted(
-            (f for f in runs.glob(f"{item}-*.md") if re.fullmatch(re.escape(item) + r"-\d{8}T\d{6}Z(-run\d+)?\.md", f.name)),
-            key=lambda f: (f.stat().st_mtime, f.name),
-        )
-        last = recs[-1].read_text(encoding="utf-8") if recs else ""
+        _, last = records.latest(runs, item)
         if not re.fullmatch(r"[0-9a-f]{40}", tip):
             raise ValueError(f"odd commit name {tip!r}")
         if f"- passed sha: {tip}\n" not in last or "- held reason: needs-approval\n" not in last:

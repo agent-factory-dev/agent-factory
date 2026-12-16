@@ -16,6 +16,23 @@ ENV_ALLOW = ("PATH", "LANG", "TERM")
 FACTORY_ENV = ("AGENT_FACTORY_HOME",)
 
 
+# every git call the factory makes about a repo an agent can write: no hooks, no fsmonitor, no pager
+GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.pager=cat"]
+
+
+def git_env(site_dir, caller=None):
+    """Env for those git calls: no GIT_* from the caller, no system config, the site's own gitconfig."""
+    caller = os.environ if caller is None else caller
+    env = {k: v for k, v in caller.items() if not k.startswith("GIT_")}
+    env.update(
+        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(Path(site_dir) / "gitconfig"),
+        GIT_PAGER="cat", GIT_TERMINAL_PROMPT="0",
+        GIT_AUTHOR_NAME="Agent Factory", GIT_AUTHOR_EMAIL="factory@localhost",
+        GIT_COMMITTER_NAME="Agent Factory", GIT_COMMITTER_EMAIL="factory@localhost",
+    )  # fmt: skip
+    return env
+
+
 class NoClaude(Exception):
     pass
 

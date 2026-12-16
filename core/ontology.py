@@ -12,7 +12,11 @@ PATH = Path(__file__).resolve().with_name("ontology.yaml")
 
 
 def _clean(v):
-    return v.strip().strip("\"'")
+    """Strip one matching pair of outer quotes, never a quote that is part of the value."""
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1]
+    return v
 
 
 def parse(text, where="yaml"):

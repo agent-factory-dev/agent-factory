@@ -62,7 +62,7 @@ def write_if_missing(path, text, made):
 
 def git(repo, *args):
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", "-C", str(repo), *wall.GIT_SAFE, *args],
         check=False,
         env=GIT_ENV,
         capture_output=True,
