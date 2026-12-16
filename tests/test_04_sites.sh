@@ -7,6 +7,14 @@ export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXX
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "$AGENT_FACTORY_HOME"' EXIT
 fail=0
+# never the owner's claude: a compiled stub (the wall's "binary pinned" row needs a real executable)
+cat > "$AGENT_FACTORY_HOME/claude-fake" <<'FAKE'
+#!/usr/bin/env bash
+echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in - Please run /login"}'; exit 1
+FAKE
+chmod +x "$AGENT_FACTORY_HOME/claude-fake"
+if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub" "$AGENT_FACTORY_HOME/claude-fake"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
+export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 S="$AGENT_FACTORY_HOME/sites/test"
 

@@ -31,8 +31,16 @@ run_pair() { # $1 = label
 FACTORY_STUB=1 run_pair "stub"
 
 # site not logged in: a distinct exit code, and the item is not held
+# (a fake claude that says not-logged-in; never the owner's claude)
+mkdir -p "$AGENT_FACTORY_HOME/fakebin"
+cat > "$AGENT_FACTORY_HOME/fakebin/claude" <<'FAKE'
+#!/usr/bin/env bash
+[ "${1:-}" = "--version" ] && { echo "2.1.341 (Claude Code)"; exit 0; }
+echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in - Please run /login"}'; exit 1
+FAKE
+chmod +x "$AGENT_FACTORY_HOME/fakebin/claude"
 : > "$EV"
-env -u FACTORY_HOST_LOGIN -u FACTORY_STUB bin/item-check test tests/fixtures/item-vague.md >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
+env -u FACTORY_HOST_LOGIN -u FACTORY_STUB FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check test tests/fixtures/item-vague.md >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
 if [ "$rc" = 3 ]; then
   ok "site not logged in: exit 3" 0
   grep -q "/login" "$AGENT_FACTORY_HOME/o3"; ok "login command printed" $?
@@ -46,6 +54,6 @@ fi
 if [ "${FACTORY_HOST_LOGIN:-}" = 1 ] || [ "$rc" = 0 ] || [ "$rc" = 1 ]; then
   unset FACTORY_STUB; run_pair "real"
 else
-  echo "real run skipped. After login: CLAUDE_CONFIG_DIR=<site>/config claude (then /login); or test-only: FACTORY_HOST_LOGIN=1 tests/test_05_item_check.sh"
+  echo "SKIP: real run (needs a logged-in real Claude Code; the tests never use the owner's). After login: CLAUDE_CONFIG_DIR=<site>/config claude (then /login); or test-only: FACTORY_HOST_LOGIN=1 tests/test_05_item_check.sh"
 fi
 exit $fail

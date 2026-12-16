@@ -11,7 +11,7 @@ export FACTORY_STUB=1
 # the wall's "binary pinned" row needs a real executable: a compiled stub, never the owner's claude
 if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
-unset FACTORY_STUB_CHECKER FACTORY_HOST_LOGIN FACTORY_CLAUDE
+unset FACTORY_STUB_CHECKER FACTORY_HOST_LOGIN
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 S="$AGENT_FACTORY_HOME/sites/test"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"
@@ -178,6 +178,8 @@ bin/site-run test >/dev/null 2>&1; ok "wall restored: site-run goes" $?
 # ---- 7b. every python subprocess the factory starts uses -I; no test bypass in bin/ or lib/
 ! grep -rn "FACTORY_TEST_FAKE_CLAUDE" bin lib; ok "no FACTORY_TEST_FAKE_CLAUDE in bin/ or lib/" $?
 ! grep -rn "sys.executable" bin lib | grep -v '"-I"'; ok "every sys.executable subprocess passes -I" $?
+# any path to a factory script (BIN / "x", ROOT / "bin" / "x") in a command must follow "-I" (a shebang would start it without -I)
+! grep -rnE '(BIN|"bin") / "' bin lib | grep -v SourceFileLoader | grep -v '"-I"'; ok "every subprocess of a factory python script passes -I" $?
 
 # ---- 8. factory-install installs the commit, never the working tree
 T="$AGENT_FACTORY_HOME/repo-copy"; mkdir -p "$T"
@@ -201,3 +203,4 @@ rm "$T/skills/untracked.txt" "$T/skills/link"; git -C "$T" checkout -q -- skills
 ln -s /etc/hosts "$T/skills/link"; git -C "$T" add -A; git -C "$T" commit -qm link
 AGENT_FACTORY_HOME="$H2" "$T/bin/factory-install" >/dev/null 2>&1; [ $? = 1 ]; ok "a committed symlink is refused" $?
 exit $fail
+

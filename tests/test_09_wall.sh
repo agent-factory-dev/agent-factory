@@ -173,7 +173,7 @@ out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall fresh)"; code=$
 printf '%s\n' "$out" | grep -F "CLAUDE.md loading" | grep -q "OPEN"; ok "CLAUDE.md row OPEN when excludes are gone" $?
 printf '%s\n' "$out" | grep -F "git push, gh and git merge" | grep -q "OPEN"; ok "git deny row OPEN when a rule is gone" $?
 # host-login test mode keeps the wall: allowlist env only, real HOME, no CLAUDE_CONFIG_DIR
-GITHUB_TOKEN=t FACTORY_HOST_LOGIN=1 bin/site-run test --print-session | python3 -I -c "
+GITHUB_TOKEN=t FACTORY_HOST_LOGIN=1 FACTORY_CLAUDE="$CF" bin/site-run test --print-session | python3 -I -c "
 import json,sys,os
 for r in json.load(sys.stdin)['roles'].values():
     e=r['env']; assert 'GITHUB_TOKEN' not in e and 'CLAUDE_CONFIG_DIR' not in e and e['HOME']==os.path.expanduser('~'), e"
@@ -204,4 +204,16 @@ echo nologin > "$FB/mode"
 out="$(FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall test)"
 printf '%s\n' "$out" | grep -F "claude binary pinned" | grep -q "OPEN"; ok "a wrapper script as the claude binary: row OPEN" $?
 printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "not-logged-in claude: login command printed" $?
+# a command that times out (or answers in a way the row does not recognise) is OPEN, never blocked
+mkdir -p "$FB/slow"; GITREAL="$(command -v git)"
+printf '#!/bin/sh\ncase "$*" in *--show-origin*) sleep 8;; *) exec %s "$@";; esac\n' "$GITREAL" > "$FB/slow/git"
+printf '#!/bin/sh\nsleep 8\n' > "$FB/slow/gh"; printf '#!/bin/sh\necho "gh: weird"; exit 1\n' > "$FB/slow/gh-weird"
+chmod +x "$FB/slow/git" "$FB/slow/gh" "$FB/slow/gh-weird"
+out="$(PATH="$FB/slow:$PATH" FACTORY_WALL_CHECK_TIMEOUT=1 FACTORY_CLAUDE="$CF" bin/site-check-wall test)"; code=$?
+[ "$code" = 1 ]; ok "git and gh time out: exit 1" $?
+printf '%s\n' "$out" | grep -F "Global git settings" | grep -qF "OPEN: could not check: timed out"; ok "git timeout: Global git settings row OPEN (could not check: timed out)" $?
+printf '%s\n' "$out" | grep -F "GitHub login" | grep -qF "OPEN: could not check: timed out"; ok "gh timeout: GitHub login row OPEN (could not check: timed out)" $?
+mv "$FB/slow/gh-weird" "$FB/slow/gh"
+out="$(PATH="$FB/slow:$PATH" FACTORY_WALL_CHECK_TIMEOUT=1 FACTORY_CLAUDE="$CF" bin/site-check-wall test)"
+printf '%s\n' "$out" | grep -F "GitHub login" | grep -qF "OPEN: could not check"; ok "gh answer not recognised: GitHub login row OPEN" $?
 exit $fail

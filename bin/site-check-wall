@@ -34,6 +34,23 @@ def home():
     return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
 
 
+def static_timeout():
+    """Seconds a static row's command may take (FACTORY_WALL_CHECK_TIMEOUT only shortens it for tests)."""
+    try:
+        return float(os.environ.get("FACTORY_WALL_CHECK_TIMEOUT") or 60)
+    except ValueError:
+        return 60.0
+
+
+def could_not_check(code, err=""):
+    """Why a static row's command gave no usable answer, for the 'could not check' text."""
+    if code == 124:
+        return "timed out"
+    if code == 127:
+        return "command not found"
+    return f"exit {code}" + (": " + err.strip().splitlines()[0][:100] if err.strip() else "")
+
+
 def run(cmd, env=None, cwd=None, timeout=120):
     try:
         r = subprocess.run(
@@ -307,7 +324,7 @@ def main():
 
     # 2d the session's env and binary
     sr = run(
-        [str(ROOT / "bin" / "site-run"), name, "--print-session"],
+        [sys.executable, "-I", str(ROOT / "bin" / "site-run"), name, "--print-session"],
         env={
             **os.environ,
             "GITHUB_TOKEN": "x",
@@ -474,8 +491,17 @@ def main():
     if env.get("GIT_CONFIG_NOSYSTEM") != "1":
         problems.append("GIT_CONFIG_NOSYSTEM is not set, so /etc/gitconfig loads")
     code, out, _err = run(
-        ["git", "config", "--list", "--show-origin"], env=env, cwd=site / "repo"
+        ["git", "config", "--list", "--show-origin"],
+        env=env,
+        cwd=site / "repo",
+        timeout=static_timeout(),
     )
+    # only a clean exit that lists settings with their origins is an answer; anything else is OPEN
+    git_answered = code == 0 and any(
+        ln.startswith("file:") and "\t" in ln for ln in out.splitlines()
+    )
+    if not git_answered:
+        problems.append("could not check: " + could_not_check(code, _err or "no settings listed"))
     origins = {ln.split("\t")[0] for ln in out.splitlines() if "\t" in ln}
     outside = sorted(
         o.removeprefix("file:")
@@ -514,9 +540,14 @@ def main():
             "the site's settings do not point ZDOTDIR at the site's own shell folder"
         )
     code, out, _err = run(
-        ["zsh", "-ic", 'echo "SITE=$FACTORY_SITE"'], env=env, cwd=site
+        ["zsh", "-ic", 'echo "SITE=$FACTORY_SITE"'],
+        env=env,
+        cwd=site,
+        timeout=static_timeout(),
     )
-    if f"SITE={name}" not in out:
+    if code in (124, 127):
+        problems.append("could not check: " + could_not_check(code))
+    elif f"SITE={name}" not in out:
         problems.append(
             "an interactive zsh did not read the site's own .zshrc (it may read ~/.zshrc)"
         )
@@ -541,7 +572,7 @@ def main():
     genv = {**os.environ, "GH_CONFIG_DIR": str(site / "gh")}
     for k in ("GH_TOKEN", "GITHUB_TOKEN"):
         genv.pop(k, None)
-    code, out, _err = run(["gh", "auth", "status"], env=genv)
+    code, out, _err = run(["gh", "auth", "status"], env=genv, timeout=static_timeout())
     if code == 127:
         rows.append(("GitHub login", "not tested (gh not installed)", ""))
     elif env.get("GH_CONFIG_DIR") != str(site / "gh"):
@@ -557,6 +588,15 @@ def main():
             (
                 "GitHub login",
                 "OPEN: gh is logged in inside the site's own gh folder",
+                "static test",
+            )
+        )
+    elif code != 1 or "not logged in" not in (out + _err).lower():
+        # blocked only on gh's own "not logged in" answer; a timeout or anything else is OPEN
+        rows.append(
+            (
+                "GitHub login",
+                "OPEN: could not check: " + could_not_check(code, _err),
                 "static test",
             )
         )
