@@ -57,13 +57,13 @@ bin/site-run test "$S/inbox/vague.md" >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?; cat
 mkdir -p "$AGENT_FACTORY_HOME/fakebin"
 cat > "$AGENT_FACTORY_HOME/fakebin/claude" <<'FAKE'
 #!/usr/bin/env bash
-if [ "${FAKE_MODE:-}" = nologin ]; then
+if [ "${FACTORY_FAKE_MODE:-}" = nologin ]; then
   echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in - Please run /login"}'; exit 1
 fi
 echo '{"type":"result","is_error":false,"result":"Restated. Note: the item says Not logged in and /login are shown.\n{\"questions\": []}","usage":{"input_tokens":1}}'
 FAKE
 chmod +x "$AGENT_FACTORY_HOME/fakebin/claude"
 : > "$EV"
-(unset FACTORY_STUB; PATH="$AGENT_FACTORY_HOME/fakebin:$PATH" bin/item-check test tests/fixtures/item-clear.md >/dev/null 2>&1); ok "good answer mentioning 'Not logged in' passes item-check" $?
-(unset FACTORY_STUB; FAKE_MODE=nologin PATH="$AGENT_FACTORY_HOME/fakebin:$PATH" bin/item-check test tests/fixtures/item-clear.md >/dev/null 2>&1); [ $? = 3 ]; ok "no_credential failure exits 3" $?
+(unset FACTORY_STUB; FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check test tests/fixtures/item-clear.md >/dev/null 2>&1); ok "good answer mentioning 'Not logged in' passes item-check" $?
+(unset FACTORY_STUB; FACTORY_FAKE_MODE=nologin FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check test tests/fixtures/item-clear.md >/dev/null 2>&1); [ $? = 3 ]; ok "no_credential failure exits 3" $?
 exit $fail

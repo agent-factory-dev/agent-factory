@@ -3,11 +3,13 @@
 
 usage: site-new <name>
 
-Safe to run twice: existing files (recipe, site.yaml, settings, repo history) are never
-rewritten; only what is missing is filled in. The one thing it may add to an existing
-site is a deny rule for a newly made sibling site (so every site keeps denying all others).
+Safe to run twice: existing files (recipe, site.yaml, repo history) are never rewritten; only
+what is missing is filled in. A site's settings.json is upgraded in place: wall settings that
+are missing are added (a site's own additions stay). Sites no longer list each other: reads and
+writes outside the site's working directory are blocked (permissions.blockReadsOutside...).
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -16,6 +18,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
+wall = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(wall)
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 GIT_ENV = {
     **os.environ,
@@ -30,28 +35,6 @@ GIT_ENV = {
 
 def factory_home():
     return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
-
-
-def deny_rules_for(path):
-    """Rules that stop Claude's file tools reading or writing under path."""
-    return [f"Read(/{path}/**)", f"Edit(/{path}/**)"]  # "//abs" = absolute path
-
-
-def managed_settings(site_dir, others, installer):
-    deny = ["SendMessage", "ListAgents"]
-    blocked = [str(installer)] + [str(o) for o in others]
-    for p in blocked:
-        deny += deny_rules_for(p)
-    return {
-        "permissions": {"deny": deny},
-        "sandbox": {"enabled": True, "filesystem": {"denyRead": blocked}},
-        "env": {
-            "GIT_CONFIG_GLOBAL": str(site_dir / "gitconfig"),
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "ZDOTDIR": str(site_dir / "shell"),
-            "GH_CONFIG_DIR": str(site_dir / "gh"),
-        },
-    }
 
 
 def merge_missing(have, want):
@@ -106,15 +89,10 @@ def main():
             (site / d).mkdir(parents=True)
             made.append(d + "/")
     installer = Path.home() / ".claude"
-    others = sorted(
-        p
-        for p in sites.iterdir()
-        if p.is_dir() and p != site and not p.name.startswith("_")
-    )
 
     # settings.json: write if absent; otherwise only add missing wall rules.
     sj = site / "config" / "settings.json"
-    want = managed_settings(site, others, installer)
+    want = wall.wall_settings(site, installer)
     if not sj.exists():
         sj.write_text(json.dumps(want, indent=2) + "\n")
         made.append("config/settings.json")
@@ -123,21 +101,6 @@ def main():
         if merge_missing(have, want):
             sj.write_text(json.dumps(have, indent=2) + "\n")
             made.append("config/settings.json (added missing rules)")
-    # every other site must deny this new site too
-    for o in others:
-        osj = o / "config" / "settings.json"
-        if osj.exists():
-            have = json.loads(osj.read_text())
-            if merge_missing(
-                have,
-                {
-                    "permissions": {"deny": deny_rules_for(site)},
-                    "sandbox": {"filesystem": {"denyRead": [str(site)]}},
-                },
-            ):
-                osj.write_text(json.dumps(have, indent=2) + "\n")
-                made.append(f"deny rule for {name} added to site {o.name}")
-
     write_if_missing(
         site / "site.yaml",
         "# Overrides for this site; empty to start. See sites/_template/site.yaml.\n",

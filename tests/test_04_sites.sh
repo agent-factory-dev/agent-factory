@@ -35,9 +35,10 @@ case "$out" in *"nothing (already complete)"*) ok "second run says nothing was m
 rm -rf "$S/inbox"; bin/site-new test >/dev/null
 [ -d "$S/inbox" ] && grep -q "my recipe edit" "$S/recipe.md"; ok "missing inbox refilled, recipe edit kept" $?
 
-# a second site gets denied in the first, and vice versa
+# a second site: since item 09 sites no longer list each other (reads outside the working
+# folder are blocked instead), so the first site's settings are left alone
 bin/site-new other >/dev/null
-grep -q "sites/other" "$S/config/settings.json" && grep -q "sites/test" "$AGENT_FACTORY_HOME/sites/other/config/settings.json"; ok "sites deny each other" $?
+! grep -q "sites/other" "$S/config/settings.json" && grep -q blockReadsOutsideWorkingDirectories "$AGENT_FACTORY_HOME/sites/other/config/settings.json"; ok "sites do not list each other; each blocks reads outside its folder" $?
 bin/site-new "bad name" >/dev/null 2>&1; [ $? = 2 ]; ok "bad name refused" $?
 
 # wall check: a row per source
@@ -54,7 +55,7 @@ printf '%s\n' "$out" | grep -E '^\| ' | grep -v -e '| Result |' -e '| --- |' | g
 python3 - "$S/config/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
-d["permissions"]["deny"] = [r for r in d["permissions"]["deny"] if "sites/" not in r]
+d["permissions"].pop("blockReadsOutsideWorkingDirectories")
 d["sandbox"]["enabled"] = False
 d["env"].pop("GIT_CONFIG_GLOBAL")
 d["env"].pop("ZDOTDIR")
@@ -63,7 +64,7 @@ json.dump(d, open(p, "w"))
 PY
 out="$(bin/site-check-wall test)"; code=$?
 [ "$code" = 1 ]; ok "exit 1 when something is OPEN" $?
-for want in "OPEN: no deny rule for site" "OPEN: sandbox is not enabled" "OPEN: the site's settings define hooks" "OPEN: the site's settings do not point GIT_CONFIG_GLOBAL" "OPEN: the site's settings do not point ZDOTDIR"; do
+for want in "OPEN: permissions.blockReadsOutsideWorkingDirectories is not True" "OPEN: sandbox.enabled is not True" "OPEN: the site's settings define hooks" "OPEN: the site's settings do not point GIT_CONFIG_GLOBAL" "OPEN: the site's settings do not point ZDOTDIR"; do
   printf '%s\n' "$out" | grep -qF "$want"; ok "OPEN row: $want" $?
 done
 printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "login command printed" $?

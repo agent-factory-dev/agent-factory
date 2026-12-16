@@ -1,0 +1,186 @@
+"""Shared wall rules: what a site's settings must hold, the env a session starts from,
+and which `claude` binary runs. Loaded by path from bin/site-new, site-run, site-check-wall
+and item-check (standard library only).
+
+Every Claude Code setting named here was checked against code.claude.com/docs (settings,
+settings-reference, memory, permissions, sandbox-reference, cli-reference) and the installed
+2.1.341 on 2026-12-16. See the commit message for the page of each.
+"""
+
+import os
+import shutil
+from pathlib import Path
+
+# env a session may inherit from the caller: nothing else (no tokens, no SSH agent, no AWS_*)
+ENV_ALLOW = ("PATH", "LANG", "TERM")
+FACTORY_PREFIXES = ("FACTORY_", "AGENT_FACTORY_")
+# names the wall check proves are absent from a session's env
+SECRET_NAMES = ("GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK")
+SECRET_PREFIXES = ("AWS_",)
+CLAUDE_MD_NAMES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
+GIT_DENY = ["Bash(git push *)", "Bash(gh *)", "Bash(git merge *)"]
+BARE_TOOLS = ("Read", "Write", "Edit", "Bash")
+
+
+def abs_rule(path):
+    """Rule path for an absolute folder: '//abs/path/**' (permissions docs: '//' = absolute)."""
+    return f"/{path}/**"
+
+
+def path_variants(path):
+    p = Path(path)
+    return sorted({str(p), str(p.resolve())})
+
+
+def above(site_dir):
+    """Folders strictly above the site's working directory (site_dir/repo), nearest first."""
+    cwd = Path(site_dir) / "repo"
+    out = []
+    for base in (cwd, cwd.resolve()):
+        for p in base.parents:
+            if str(p) not in out:
+                out.append(str(p))
+    return out
+
+
+def md_excludes(site_dir, installer):
+    """claudeMdExcludes: the installer's own files, then any CLAUDE.md / rules above the site."""
+    home = str(Path.home())
+    ex = [
+        f"{installer}/CLAUDE.md",
+        f"{home}/CLAUDE.md",
+        f"{home}/CLAUDE.local.md",
+        f"{installer}/rules/**",
+    ]
+    for d in above(site_dir):
+        base = "" if d == "/" else d
+        ex += [f"{base}/CLAUDE.md", f"{base}/CLAUDE.local.md", f"{base}/.claude/CLAUDE.md"]
+        ex.append(f"{base}/.claude/rules/**")
+    return list(dict.fromkeys(ex))
+
+
+def wall_settings(site_dir, installer):
+    """The settings every site needs (site-new writes them; check-wall tests them)."""
+    site_dir = Path(site_dir)
+    deny = ["SendMessage", "ListAgents", *GIT_DENY]
+    for p in path_variants(installer):
+        deny += [f"Read({abs_rule(p)})", f"Edit({abs_rule(p)})"]
+    return {
+        "permissions": {
+            "deny": list(dict.fromkeys(deny)),
+            "blockReadsOutsideWorkingDirectories": True,
+            "blockWritesOutsideWorkingDirectories": True,
+        },
+        "sandbox": {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "allowUnsandboxedCommands": False,
+            "autoAllowBashIfSandboxed": True,
+            "filesystem": {"denyRead": [str(installer)]},
+        },
+        "claudeMdExcludes": md_excludes(site_dir, installer),
+        "env": {
+            "GIT_CONFIG_GLOBAL": str(site_dir / "gitconfig"),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "ZDOTDIR": str(site_dir / "shell"),
+            "GH_CONFIG_DIR": str(site_dir / "gh"),
+        },
+    }
+
+
+def missing_from(settings, want, prefix=""):
+    """Names of wanted settings that the site's settings lack or hold the wrong value for."""
+    out = []
+    for k, v in want.items():
+        have = settings.get(k) if isinstance(settings, dict) else None
+        if isinstance(v, dict):
+            out += missing_from(have or {}, v, f"{prefix}{k}.")
+        elif isinstance(v, list):
+            gone = [x for x in v if not isinstance(have, list) or x not in have]
+            if gone:
+                out.append(f"{prefix}{k} lacks {gone[0]!r}" + (f" (+{len(gone) - 1} more)" if len(gone) > 1 else ""))
+        elif have != v:
+            out.append(f"{prefix}{k} is not {v!r}")
+    return out
+
+
+# ---------------------------------------------------------------- the session
+
+
+def _is_script(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(2) == b"#!"
+    except OSError:
+        return True
+
+
+def claude_binary(env_path=None):
+    """The real claude binary: FACTORY_CLAUDE, else the first `claude` on PATH that is not a
+    shell-script wrapper (e.g. a terminal's hook shim), resolved through symlinks."""
+    pinned = os.environ.get("FACTORY_CLAUDE")
+    if pinned:
+        return str(Path(pinned).resolve())
+    for d in (env_path or os.environ.get("PATH", "")).split(os.pathsep):
+        cand = Path(d) / "claude" if d else None
+        if cand and cand.is_file() and os.access(cand, os.X_OK):
+            real = cand.resolve()
+            if not _is_script(real):
+                return str(real)
+    return shutil.which("claude") or "claude"
+
+
+def clean_path(path, binary):
+    """PATH without folders whose `claude` is something other than the pinned binary."""
+    keep = []
+    for d in path.split(os.pathsep):
+        c = Path(d) / "claude" if d else None
+        if c and c.exists() and str(c.resolve()) != binary:
+            continue
+        keep.append(d)
+    return os.pathsep.join(keep)
+
+
+def session_env(site_dir, binary, caller=None):
+    """The env a site session starts from: an allowlist, never the caller's whole env."""
+    caller = os.environ if caller is None else caller
+    env = {k: caller[k] for k in ENV_ALLOW if k in caller}
+    env["PATH"] = clean_path(env.get("PATH", "/usr/bin:/bin"), binary)
+    for k, v in caller.items():
+        if k.startswith(FACTORY_PREFIXES):
+            env[k] = v
+    env["HOME"] = str(Path(site_dir) / "shell")
+    env["CLAUDE_CONFIG_DIR"] = str(Path(site_dir) / "config")
+    return env
+
+
+def leaked_names(env):
+    return sorted(
+        k for k in env if k in SECRET_NAMES or k.startswith(SECRET_PREFIXES)
+    )
+
+
+def scoped_rules(tool, folder):
+    return [f"{tool}({abs_rule(p)})" for p in path_variants(folder)]
+
+
+def builder_allowed(repo):
+    """--allowedTools for the builder: path-scoped, never a bare Read/Write/Edit/Bash."""
+    rules = []
+    for t in ("Read", "Write", "Edit"):
+        rules += scoped_rules(t, repo)
+    rules += [
+        "Grep", "Glob",
+        "Bash(git add *)", "Bash(git commit *)", "Bash(git status *)", "Bash(git diff *)",
+        "Bash(git log *)", "Bash(git checkout *)", "Bash(git branch *)",
+        "Bash(python3 *)", "Bash(bash tests/*)", "Bash(ls *)", "Bash(grep *)", "Bash(cat *)",
+    ]  # fmt: skip
+    return ",".join(rules)
+
+
+def checker_allowed(repo):
+    return ",".join([*scoped_rules("Read", repo), "Grep", "Glob"])
+
+
+def bare_tools_in(allowed):
+    return [t for t in allowed.replace(" ", "").split(",") if t in BARE_TOOLS]

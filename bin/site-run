@@ -15,11 +15,16 @@ event (docs/events.md, "Order of a run"):
 Writes <site>/runs/<item>-<time>.md: item, recipe version, every stage with start and end
 times, minutes and tokens, checker verdicts, outcome.
 
-Sessions run INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, no token or key from the
-installer, the plugin loaded with --plugin-dir, model per role from factory-config.
+Sessions run INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, HOME=<site>/shell, an env built
+from an allowlist (PATH, LANG, TERM, FACTORY_*; never a token, key or SSH agent from the caller),
+--setting-sources user, path-scoped --allowedTools (no bare Read/Write/Edit/Bash), the plugin
+loaded with --plugin-dir, model per role from factory-config, and the real claude binary
+(FACTORY_CLAUDE, else the first non-wrapper `claude` on PATH), named in the run record.
+`site-run <site> --print-session` prints that env, binary and arguments as JSON and runs nothing.
 
-Exit status: 0 done, 1 held, 2 bad use, 3 the site is not logged in (nothing held; the item
-stays in inbox/taken/, log in, then run: site-run <site> <that file>), 4 an answer could not be read.
+Exit status: 0 done, 1 held, 2 bad use, 3 the site is not logged in (nothing held; the item goes
+back to inbox/, log in, then run site-run <site> again), 4 an answer could not be read (item back
+in inbox/ too).
 
 Environment:
   FACTORY_STUB=1          no Claude calls. The fake builder commits a file stub-<id>.txt; the
@@ -28,6 +33,7 @@ Environment:
   FACTORY_HOST_LOGIN=1    TEST ONLY, as in item-check: the installer's login with isolation flags.
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -41,6 +47,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "bin"
+_spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
+wall = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(wall)
 GIT_ENV = {
     **os.environ,
     "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -50,8 +59,7 @@ GIT_ENV = {
     "GIT_COMMITTER_NAME": "Agent Factory",
     "GIT_COMMITTER_EMAIL": "factory@localhost",
 }
-TOOLS_BUILDER = "Read,Write,Edit,Bash,Grep,Glob"
-TOOLS_CHECKER = "Read,Grep,Glob"
+TOOLS_CHECKER = "Read,Grep,Glob"  # the tools the checker has; what it may use is path-scoped below
 
 
 class NotLoggedIn(Exception):
@@ -108,22 +116,37 @@ def section(text, name):
 # ---------------------------------------------------------------- real Claude sessions
 
 
-def claude_session(site_dir, site, role, prompt, cwd, extra):
-    """One fresh `claude -p` inside the site. Returns (result_text, tokens)."""
-    model = config(site, f"models.{role}")
-    env = dict(os.environ)
+def session_plan(site_dir, model, prompt, extra):
+    """(argv, env) for one session. Env comes from an allowlist (lib/wall.py), never os.environ."""
+    binary = wall.claude_binary()
     cmd = [
-        "claude", "-p", prompt, "--model", model, "--output-format", "json",
+        binary, "-p", prompt, "--model", model, "--output-format", "json",
         "--no-session-persistence", "--plugin-dir", str(ROOT),
         "--permission-mode", "dontAsk", *extra,
     ]  # fmt: skip
+    env = wall.session_env(site_dir, binary)
     if os.environ.get("FACTORY_HOST_LOGIN") == "1":
         cmd += ["--setting-sources", ""]
+        env = {**os.environ}  # TEST ONLY: the installer's login needs its own env
         env.pop("CLAUDE_CONFIG_DIR", None)
     else:
-        env["CLAUDE_CONFIG_DIR"] = str(site_dir / "config")
-        for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
-            env.pop(k, None)
+        cmd += ["--setting-sources", "user"]  # only <site>/config/settings.json loads
+    return cmd, env
+
+
+def builder_extra(repo):
+    return ["--agent", "agent-factory:builder", "--allowedTools", wall.builder_allowed(repo)]
+
+
+def checker_extra(repo):
+    return ["--agent", "agent-factory:checker", "--tools", TOOLS_CHECKER,
+            "--allowedTools", wall.checker_allowed(repo)]  # fmt: skip
+
+
+
+def claude_session(site_dir, site, role, prompt, cwd, extra):
+    """One fresh `claude -p` inside the site. Returns (result_text, tokens)."""
+    cmd, env = session_plan(site_dir, config(site, f"models.{role}"), prompt, extra)
     try:
         r = subprocess.run(
             cmd, check=False, env=env, cwd=cwd, capture_output=True, text=True, timeout=3600
@@ -172,7 +195,7 @@ def real_builder(site_dir, site, item_id, item_text, recipe, repo, branch, reaso
         )  # fmt: skip
     return claude_session(
         site_dir, site, "builder", prompt, str(repo),
-        ["--agent", "agent-factory:builder", "--allowedTools", TOOLS_BUILDER],
+        builder_extra(repo),
     )  # fmt: skip
 
 
@@ -183,7 +206,7 @@ def real_checker(site_dir, site, item_id, item_text, diff, repo):
     )
     return claude_session(
         site_dir, site, "checker", prompt, str(repo),
-        ["--agent", "agent-factory:checker", "--tools", TOOLS_CHECKER, "--allowedTools", TOOLS_CHECKER],
+        checker_extra(repo),
     )  # fmt: skip
 
 
@@ -241,6 +264,7 @@ class Run:
         self.outcome = "unfinished"
         self.recipe_version = "unknown"
         self.item_check_record = ""
+        self.binary = "(stub: no claude)"
 
     def timed(self, stage, fn):
         """Run fn() -> (text, tokens); record the stage. Returns (text, tokens, minutes)."""
@@ -278,6 +302,7 @@ class Run:
             f"- site: {self.site}",
             f"- item: {self.item}",
             f"- recipe version: {self.recipe_version}",
+            f"- claude binary: {self.binary}",
             f"- started: {stamp(self.start)}",
             f"- ended: {stamp()}",
             f"- outcome: {self.outcome}",
@@ -325,7 +350,29 @@ def take(site_dir, path):
     return dest
 
 
+def untake(site_dir, path):
+    """Put an item that stopped (exit 3 or 4) back in inbox/ so the next run finds it."""
+    taken = (site_dir / "inbox" / "taken").resolve()
+    if path.exists() and path.resolve().parent == taken:
+        dest = site_dir / "inbox" / path.name
+        shutil.move(str(path), str(dest))
+        return dest
+    return path
+
+
+def print_session(site_dir, site):
+    """--print-session: what a session would start with, as JSON. Nothing is run."""
+    repo = site_dir / "repo"
+    out = {"claude": wall.claude_binary(), "roles": {}}
+    for role, extra in (("builder", builder_extra(repo)), ("checker", checker_extra(repo))):
+        cmd, env = session_plan(site_dir, config(site, f"models.{role}"), "PROMPT", extra)
+        out["roles"][role] = {"argv": cmd, "env": env, "cwd": str(repo)}
+    print(json.dumps(out, indent=2))
+
+
 def main(argv):
+    show = "--print-session" in argv
+    argv = [a for a in argv if a != "--print-session"]
     if not argv or len(argv) > 2 or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv and argv[0] in ("-h", "--help") else 2
@@ -336,6 +383,9 @@ def main(argv):
     repo = site_dir / "repo"
     if not (repo / ".git").exists():
         die(f"site {site!r} has no repo at {repo}")
+    if show:
+        print_session(site_dir, site)
+        return 0
     stub = os.environ.get("FACTORY_STUB") == "1"
     finish = config(site, "finish")
     if finish != "local-merge":
@@ -348,6 +398,8 @@ def main(argv):
     recipe_path = site_dir / "recipe.md"
     recipe = recipe_path.read_text(encoding="utf-8") if recipe_path.exists() else ""
     run = Run(site, site_dir, item_id)
+    if not stub:
+        run.binary = wall.claude_binary()
     m = re.search(r"^version:\s*(\S+)", recipe, re.MULTILINE)
     run.recipe_version = m.group(1) if m else "unknown"
     branch = f"item-{item_id}"
@@ -376,17 +428,19 @@ def main(argv):
             title,
         )
     except NotLoggedIn:
-        run.outcome = "stopped: the site is not logged in (nothing held)"
+        item_path = untake(site_dir, item_path)
+        run.outcome = "stopped: the site is not logged in (nothing held; item back in inbox/)"
         print(
-            f"site-run: site {site!r} is not logged in. The item was NOT held.\n"
+            f"site-run: site {site!r} is not logged in. The item was NOT held and is back in inbox/.\n"
             "Log in, then run it again:\n"
             f"  CLAUDE_CONFIG_DIR={site_dir / 'config'} claude    # then type /login\n"
-            f"  site-run {site} {item_path}",
+            f"  site-run {site}",
             file=sys.stderr,
         )
         code = 3
     except Unreadable as e:
-        run.outcome = f"stopped: {e}"
+        item_path = untake(site_dir, item_path)
+        run.outcome = f"stopped: {e} (item back in inbox/)"
         print(f"site-run: {e}", file=sys.stderr)
         code = 4
     except RuntimeError as e:

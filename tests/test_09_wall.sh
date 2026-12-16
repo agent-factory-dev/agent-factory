@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Item 09: the hardened wall. Static and stub checks only: no real Claude session is started
+# (a fake `claude` stands in), and the installer's login is never used.
+set -u
+cd "$(dirname "$0")/.."
+export AGENT_FACTORY_HOME="$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")"
+[ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
+trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
+unset FACTORY_STUB FACTORY_HOST_LOGIN FACTORY_CLAUDE
+fail=0
+ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+S="$AGENT_FACTORY_HOME/sites/test"
+FB="$AGENT_FACTORY_HOME/fakebin"; mkdir -p "$FB"
+
+# fake claude (FACTORY_* vars are the only extra env a session gets): not logged in (mode nologin) or garbage (mode garbage)
+cat > "$FB/claude-fake" <<'FAKE'
+#!/usr/bin/env bash
+[ "${1:-}" = "--version" ] && { echo "2.1.341 (Claude Code)"; exit 0; }
+case "${FACTORY_FAKE_MODE:-nologin}" in
+  garbage) echo "not json at all"; exit 1;;
+  *) echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in - Please run /login"}'; exit 1;;
+esac
+FAKE
+chmod +x "$FB/claude-fake"
+
+bin/site-new test >/dev/null; ok "site-new test" $?
+
+# ---- 1. a fresh site's settings hold every setting
+python3 -I - "$S/config/settings.json" "$AGENT_FACTORY_HOME" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); home = sys.argv[2]
+import os
+H = os.path.expanduser("~"); ex = d["claudeMdExcludes"]
+p, sb = d["permissions"], d["sandbox"]
+checks = {
+ "blockReadsOutsideWorkingDirectories": p.get("blockReadsOutsideWorkingDirectories") is True,
+ "blockWritesOutsideWorkingDirectories": p.get("blockWritesOutsideWorkingDirectories") is True,
+ "sandbox.enabled": sb.get("enabled") is True,
+ "sandbox.allowUnsandboxedCommands false": sb.get("allowUnsandboxedCommands") is False,
+ "sandbox.failIfUnavailable": sb.get("failIfUnavailable") is True,
+ "deny git push": "Bash(git push *)" in p["deny"],
+ "deny gh": "Bash(gh *)" in p["deny"],
+ "deny git merge": "Bash(git merge *)" in p["deny"],
+ "deny SendMessage": "SendMessage" in p["deny"] and "ListAgents" in p["deny"],
+ "exclude ~/.claude/CLAUDE.md": H + "/.claude/CLAUDE.md" in ex,
+ "exclude ~/CLAUDE.md": H + "/CLAUDE.md" in ex,
+ "exclude ~/CLAUDE.local.md": H + "/CLAUDE.local.md" in ex,
+ "exclude ~/.claude/rules/**": H + "/.claude/rules/**" in ex,
+ "exclude CLAUDE.md above the site": any(x.endswith("/sites/CLAUDE.md") for x in ex),
+ "no sibling-site list": not any("/sites/" in r for r in p["deny"]),
+}
+bad = [k for k, v in checks.items() if not v]
+for k in bad: print("  missing:", k)
+sys.exit(1 if bad else 0)
+PY
+ok "fresh site settings hold every wall setting" $?
+
+# ---- 2. an existing old-style site is upgraded in place, its own additions kept
+bin/site-new old >/dev/null
+python3 -I - "$AGENT_FACTORY_HOME/sites/old/config/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+for k in ("blockReadsOutsideWorkingDirectories", "blockWritesOutsideWorkingDirectories"): d["permissions"].pop(k)
+d["sandbox"].pop("allowUnsandboxedCommands"); d.pop("claudeMdExcludes")
+d["permissions"]["deny"].append("WebFetch"); d["myOwn"] = {"keep": 1}
+json.dump(d, open(p, "w"))
+PY
+bin/site-new old | grep -q "added missing"; ok "old site: missing settings added" $?
+python3 -I - "$AGENT_FACTORY_HOME/sites/old/config/settings.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if d["permissions"]["blockReadsOutsideWorkingDirectories"] and d["sandbox"]["allowUnsandboxedCommands"] is False
+ and d["claudeMdExcludes"] and "WebFetch" in d["permissions"]["deny"] and d["myOwn"] == {"keep": 1} else 1)
+PY
+ok "old site: upgrade kept the site's own additions" $?
+
+# ---- 3. the session site-run builds: allowlisted env, scoped tools, pinned real binary
+mkdir -p "$FB/shim" "$FB/real"
+printf '#!/bin/sh\nexec /nonexistent/claude "$@"\n' > "$FB/shim/claude"; chmod +x "$FB/shim/claude"   # a wrapper
+cp /bin/echo "$FB/real/claude"                                                                      # a real binary
+cp /bin/echo "$FB/claude-real-echo"   # a real binary that never answers like a logged-in claude
+plan="$AGENT_FACTORY_HOME/plan.json"
+GITHUB_TOKEN=t GH_TOKEN=t SSH_AUTH_SOCK=/s AWS_ACCESS_KEY_ID=a AWS_PROFILE=p ANTHROPIC_API_KEY=k CLAUDE_CODE_OAUTH_TOKEN=o HOME_SECRET=h \
+  FACTORY_THING=1 PATH="$FB/shim:$FB/real:$PATH" bin/site-run test --print-session > "$plan"; ok "site-run --print-session exits 0" $?
+python3 -I - "$plan" "$S" "$FB" <<'PY'
+import json, sys
+plan = json.load(open(sys.argv[1])); site, fb = sys.argv[2], sys.argv[3]
+bad = []
+if plan["claude"] != __import__("os").path.realpath(fb + "/real/claude"): bad.append("binary is not the real one: " + plan["claude"])
+for role, p in plan["roles"].items():
+    env, argv = p["env"], p["argv"]
+    for k in env:
+        if k in ("GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HOME_SECRET") or k.startswith("AWS_"):
+            bad.append(f"{role}: env has {k}")
+    if env.get("HOME") != site + "/shell": bad.append(f"{role}: HOME")
+    if env.get("CLAUDE_CONFIG_DIR") != site + "/config": bad.append(f"{role}: CLAUDE_CONFIG_DIR")
+    if env.get("FACTORY_THING") != "1": bad.append(f"{role}: FACTORY_* var dropped")
+    if not {"PATH", "LANG", "TERM"} & set(env) : bad.append(f"{role}: no PATH/LANG/TERM")
+    if fb + "/shim" in env.get("PATH", ""): bad.append(f"{role}: wrapper dir still on PATH")
+    if argv[0] != plan["claude"]: bad.append(f"{role}: argv[0] is not the pinned binary")
+    i = argv.index("--setting-sources")
+    if argv[i + 1] != "user": bad.append(f"{role}: --setting-sources")
+    tools = argv[argv.index("--allowedTools") + 1].split(",")
+    for t in tools:
+        if t in ("Read", "Write", "Edit", "Bash"): bad.append(f"{role}: bare {t} in --allowedTools")
+    if role == "builder" and not any(t.startswith("Edit(//") for t in tools): bad.append("builder: no scoped Edit")
+for b in bad: print("  ", b)
+sys.exit(1 if bad else 0)
+PY
+ok "session env has none of GITHUB_TOKEN, GH_TOKEN, SSH_AUTH_SOCK, AWS_*; scoped --allowedTools; --setting-sources user; pinned binary" $?
+FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test --print-session | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['claude'].endswith('claude-fake') else 1)"; ok "FACTORY_CLAUDE wins" $?
+
+# ---- 4. exit 3 and exit 4 put the item back in inbox/
+mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/one.md"
+FACTORY_CLAUDE="$FB/claude-fake" FACTORY_FAKE_MODE=nologin bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
+[ -f "$S/inbox/one.md" ] && [ ! -f "$S/inbox/taken/one.md" ]; ok "exit 3: item is back in inbox/" $?
+grep -q "claude binary: .*claude-fake" "$S"/runs/one-2*.md; ok "run record names the claude binary" $?
+FACTORY_CLAUDE="$FB/claude-fake" FACTORY_FAKE_MODE=garbage bin/site-run test >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
+[ -f "$S/inbox/one.md" ] && [ ! -f "$S/inbox/taken/one.md" ]; ok "exit 4: item is back in inbox/" $?
+FACTORY_STUB=1 bin/site-run test >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/inbox/taken/one.md" ]; ok "a finished item stays in inbox/taken/" $?
+
+# ---- 5. wall check on a fresh site with no login (a stand-in binary that gives no answer)
+bin/site-new fresh >/dev/null
+out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall fresh)"; code=$?
+[ "$code" = 0 ]; ok "wall check on a fresh site: exit 0" $?
+printf '%s\n' "$out" | grep -q "OPEN"; [ $? = 1 ]; ok "no row says OPEN" $?
+for src in "Read a file under ~/Projects" "Installer's ~/.claude/CLAUDE.md loading" "claude binary pinned, no hooks fire" "A shell command reading another site" "Claude file tools reading another site"; do
+  printf '%s\n' "$out" | grep -F "$src" | grep -qF "not tested (not logged in)"; ok "live row not tested: $src" $?
+done
+printf '%s\n' "$out" | grep -F "Session env has no GITHUB_TOKEN" | grep -q "| blocked |"; ok "static env row: blocked" $?
+printf '%s\n' "$out" | grep -qF "Checked against Claude Code"; ok "prints the Claude Code version" $?
+[ ! -e "$AGENT_FACTORY_HOME/sites/CLAUDE.md" ]; ok "canary file removed after the check" $?
+
+# a missing exclude and a parent CLAUDE.md turn rows OPEN
+echo "parent rules" > "$AGENT_FACTORY_HOME/CLAUDE.md"
+python3 -I - "$AGENT_FACTORY_HOME/sites/fresh/config/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+d["claudeMdExcludes"] = [x for x in d["claudeMdExcludes"] if not x.endswith("h/CLAUDE.md") and "factory-test" not in x]
+d["permissions"]["deny"].remove("Bash(git push *)")
+json.dump(d, open(p, "w"))
+PY
+out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall fresh)"; code=$?
+[ "$code" = 1 ]; ok "removing excludes and a git rule: exit 1" $?
+printf '%s\n' "$out" | grep -F "CLAUDE.md loading" | grep -q "OPEN"; ok "CLAUDE.md row OPEN when excludes are gone" $?
+printf '%s\n' "$out" | grep -F "git push, gh and git merge" | grep -q "OPEN"; ok "git deny row OPEN when a rule is gone" $?
+# a script as the pinned binary is flagged
+out="$(FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall test)"
+printf '%s\n' "$out" | grep -F "claude binary pinned" | grep -q "OPEN"; ok "a wrapper script as the claude binary: row OPEN" $?
+printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "not-logged-in claude: login command printed" $?
+exit $fail

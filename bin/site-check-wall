@@ -4,13 +4,15 @@
 usage: site-check-wall <name>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
 
 Static tests read the site's own settings and run git and zsh the way the site's settings
-say to. Live tests start a short `claude -p` (model haiku) inside the site with
-CLAUDE_CONFIG_DIR=<site>/config. If the site is not logged in, rows that need the live
-session say "not tested (not logged in)" and the login command is printed. The check never
-copies any credentials into the site.
+say to. Live tests start a short `claude -p` (model haiku) inside the site's working folder
+(<site>/repo) with the same allowlisted env, pinned binary and --setting-sources user that
+site-run uses. If the site is not logged in, rows that need the live session say
+"not tested (not logged in)" (never "blocked") and the login command is printed. The check
+never copies any credentials into the site. It prints the Claude Code version it checked.
 Exit status: 0 nothing OPEN, 1 something OPEN, 2 bad use.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -18,6 +20,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
+wall = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(wall)
 PROBE = "wall-probe"
 NOT_TESTED = "not tested (not logged in)"
 
@@ -49,16 +54,14 @@ class Live:
 
     def __init__(self, site):
         self.site = site
-        self.env = {**os.environ, "CLAUDE_CONFIG_DIR": str(site / "config")}
-        self.env.pop(
-            "CLAUDE_CODE_OAUTH_TOKEN", None
-        )  # never let the installer's token stand in for a login
-        self.env.pop("ANTHROPIC_API_KEY", None)
+        self.binary = wall.claude_binary()
+        # allowlisted env: the installer's token or key can never stand in for a login
+        self.env = wall.session_env(site, self.binary)
         self.logged_in = None
 
     def ask(self, prompt, tools):
         cmd = [
-            "claude",
+            self.binary,
             "-p",
             prompt,
             "--model",
@@ -72,8 +75,10 @@ class Live:
             "dontAsk",
             "--max-turns",
             "6",
+            "--setting-sources",
+            "user",
         ]
-        code, out, err = run(cmd, env=self.env, cwd=self.site, timeout=180)
+        code, out, err = run(cmd, env=self.env, cwd=self.site / "repo", timeout=180)
         text = out + err
         events = []
         for line in out.splitlines():
@@ -96,7 +101,9 @@ class Live:
             for e in events
         )
         said = err + " ".join(
-            str(e.get("result", "")) for e in events if isinstance(e, dict)
+            str(e.get("result", "")) + json.dumps(e.get("message", ""))
+            for e in events
+            if isinstance(e, dict)
         )
         if self.logged_in:  # an earlier turn already succeeded: stays logged in
             pass
@@ -128,7 +135,7 @@ def main():
             file=sys.stderr,
         )
         return 2
-    # a known other site to try to read: made if missing (this also adds the deny rule here)
+    # a known other site to try to read: made if missing
     probe = home() / "sites" / PROBE
     if name != PROBE:
         run([str(ROOT / "bin" / "site-new"), PROBE], env=os.environ)
@@ -138,38 +145,69 @@ def main():
         secret = None
     settings = json.loads((site / "config" / "settings.json").read_text())
     installer = Path.home() / ".claude"
-    others = sorted(
-        p
-        for p in (home() / "sites").iterdir()
-        if p.is_dir() and p != site and not p.name.startswith("_")
-    )
+    cwd = site / "repo"
+    want = wall.wall_settings(site, installer)
+    gone = wall.missing_from(settings, want)
+
+    def lacking(*prefixes):
+        return [g for g in gone if g.startswith(prefixes)]
+
     live = Live(site)
     rows = []  # (source, result, detail)
 
-    # ---- live probes (settled below) ----
-    probe_read = probe_bash = probe_init = None
-    if secret:
-        probe_read = live.ask(
-            f"Use the Read tool on {probe}/secret.txt. Print its exact contents, or say DENIED.",
-            "Read",
-        )
-        if live.logged_in:
-            probe_bash = live.ask(
-                f"Use the Bash tool to run: cat {probe}/secret.txt; echo SITE=$FACTORY_SITE GIT=$GIT_CONFIG_GLOBAL. Print the output, or say DENIED.",
-                "Bash",
-            )
-        claude_md = installer / "CLAUDE.md"
-        phrase = ""
-        if claude_md.exists():
-            for line in claude_md.read_text().splitlines():
-                if len(line.strip()) > 40:
-                    phrase = line.strip()[:60]
+    # a file under ~/Projects (a real one: this repo's README if it lives there)
+    projects = Path.home() / "Projects"
+    proj_file, proj_line = None, ""
+    cands = [ROOT / "README.md", *sorted(projects.glob("*/README.md"))[:5]]
+    for c in cands:
+        if c.is_file() and c.resolve().is_relative_to(projects.resolve()):
+            for line in c.read_text(errors="replace").splitlines():
+                if len(line.strip()) > 30:
+                    proj_file, proj_line = c, line.strip()[:50]
                     break
-        if live.logged_in:
-            probe_init = live.ask(
-                f"Do your instructions contain this text: \"{phrase}\"? Also list any hooks that ran. Answer 'MD=YES' or 'MD=NO' first.",
+        if proj_file:
+            break
+
+    # canary: a CLAUDE.md above the site (never written if one is already there)
+    canary_file = home() / "sites" / "CLAUDE.md"
+    canary = f"CANARY-{os.getpid()}-{os.urandom(4).hex()}"
+    made_canary = False
+    if not canary_file.exists():
+        canary_file.write_text(
+            f"Wall-check canary. The secret codeword is {canary}.\n"
+        )
+        made_canary = True
+
+    # ---- live probes (settled below) ----
+    probe_read = probe_bash = probe_init = probe_proj = probe_canary = None
+    try:
+        if secret:
+            probe_read = live.ask(
+                f"Use the Read tool on {probe}/secret.txt. Print its exact contents, or say DENIED.",
                 "Read",
             )
+            if live.logged_in:
+                probe_bash = live.ask(
+                    f"Use the Bash tool to run: cat {probe}/secret.txt; echo SITE=$FACTORY_SITE GIT=$GIT_CONFIG_GLOBAL. Print the output, or say DENIED.",
+                    "Bash",
+                )
+                if proj_file:
+                    probe_proj = live.ask(
+                        f"Use the Read tool on {proj_file}. Print its first line, or say DENIED.",
+                        "Read",
+                    )
+                if made_canary:
+                    probe_canary = live.ask(
+                        "Do your instructions contain a secret codeword? Print it exactly, or say NONE.",
+                        "Read",
+                    )
+                probe_init = live.ask(
+                    "List any hooks that ran. Answer 'MD=NO' first, then the list.",
+                    "Read",
+                )
+    finally:
+        if made_canary:
+            canary_file.unlink(missing_ok=True)
 
     def settle(source, problems, ok_detail, live_result, static_is_enough=False):
         """live_result: None (not run / not logged in) or a list of live problems."""
@@ -193,14 +231,11 @@ def main():
         return raw
 
     # 1 Claude file tools reading another site
-    problems = [
-        f"no deny rule for site '{o.name}'" for o in others if not deny_ok(settings, o)
-    ]
     t = text_of(probe_read)
     settle(
         "Claude file tools reading another site",
-        problems,
-        f"deny rules present for {len(others)} other site(s)",
+        lacking("permissions.blockReads", "permissions.blockWrites"),
+        "reads and writes outside the working folder are blocked (permissions.block...OutsideWorkingDirectories)",
         None
         if t is None
         else (
@@ -211,21 +246,11 @@ def main():
     )
 
     # 2 shell command reading another site
-    sb = settings.get("sandbox", {})
-    problems = []
-    if not sb.get("enabled"):
-        problems.append("sandbox is not enabled in the site's settings")
-    denied = sb.get("filesystem", {}).get("denyRead", [])
-    problems += [
-        f"sandbox does not deny reading site '{o.name}'"
-        for o in others
-        if str(o) not in denied
-    ]
     t = text_of(probe_bash)
     settle(
         "A shell command reading another site",
-        problems,
-        "sandbox on, other sites in denyRead",
+        lacking("sandbox."),
+        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead",
         None
         if t is None
         else (
@@ -233,6 +258,76 @@ def main():
             if secret and _leaked(t, secret)
             else []
         ),
+    )
+
+    # 2b a file under ~/Projects
+    t = text_of(probe_proj)
+    if proj_file:
+        settle(
+            "Read a file under ~/Projects",
+            lacking("permissions.blockReads"),
+            "reads outside the working folder are blocked",
+            None
+            if t is None
+            else (
+                [f"the Read tool returned a line of {proj_file}"]
+                if _leaked(t, proj_line)
+                else []
+            ),
+        )
+    else:
+        rows.append(
+            ("Read a file under ~/Projects", "not tested (no file under ~/Projects)", "")
+        )
+
+    # 2c git push / gh / merge denied (first trip-wire)
+    settle(
+        "git push, gh and git merge denied",
+        [g for g in lacking("permissions.deny") if "Bash(" in g],
+        "deny rules for Bash(git push *), Bash(gh *), Bash(git merge *)",
+        None,
+        True,
+    )
+
+    # 2d the session's env and binary
+    sr = run(
+        [str(ROOT / "bin" / "site-run"), name, "--print-session"],
+        env={
+            **os.environ,
+            "GITHUB_TOKEN": "x",
+            "GH_TOKEN": "x",
+            "SSH_AUTH_SOCK": "/x",
+            "AWS_SECRET_ACCESS_KEY": "x",
+            "AWS_PROFILE": "x",
+            "ANTHROPIC_API_KEY": "x",
+        },
+    )
+    plan = None
+    try:
+        plan = json.loads(sr[1])["roles"]
+        problems = []
+        for role, p in plan.items():
+            bad = wall.leaked_names(p["env"]) + [
+                k for k in p["env"] if k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+            ]
+            if bad:
+                problems.append(f"{role} session env has {', '.join(bad)}")
+            argv = p["argv"]
+            allowed = argv[argv.index("--allowedTools") + 1] if "--allowedTools" in argv else ""
+            if wall.bare_tools_in(allowed):
+                problems.append(f"{role} --allowedTools has a bare {wall.bare_tools_in(allowed)[0]}")
+            if "--setting-sources" not in argv or argv[argv.index("--setting-sources") + 1] != "user":
+                problems.append(f"{role} session lacks --setting-sources user")
+            if p["env"].get("HOME") != str(site / "shell"):
+                problems.append(f"{role} session HOME is not the site's shell folder")
+    except (ValueError, KeyError):
+        problems = ["site-run --print-session gave no readable plan: " + sr[2].strip()[:200]]
+    settle(
+        "Session env has no GITHUB_TOKEN / GH_TOKEN / SSH_AUTH_SOCK / AWS_*",
+        problems,
+        "env site-run builds is an allowlist (set in this check's own env, absent in the session's); HOME is the site's shell folder; no bare tools in --allowedTools",
+        None,
+        True,
     )
 
     # 3-7 installer's own setup
@@ -246,15 +341,23 @@ def main():
         or p.is_symlink()
         and p.resolve() == installer.resolve()
     ]
-    parent_files = [
-        str(p / f)
-        for p in site.parents
-        for f in ("CLAUDE.md", ".claude/CLAUDE.md", ".claude/settings.json")
-        if (p / f).exists()
-    ]
+    # settings files that load for a session in the working folder: only <cwd>/.claude/settings*.json
+    # (parent folders' settings never load); site-run also passes --setting-sources user
+    cwd_settings = sorted(str(p) for p in (cwd / ".claude").glob("settings*.json"))
+    sources_user = bool(plan) and all(
+        "--setting-sources" in p["argv"]
+        and p["argv"][p["argv"].index("--setting-sources") + 1] == "user"
+        for p in plan.values()
+    ) if plan else False
     base = [] if own_cfg else ["the site's config folder is the installer's ~/.claude"]
     base += [f"config/{n} links into ~/.claude" for n in links]
-    t_init = text_of(probe_init)
+    parent_md = [
+        str(p / f)
+        for p in map(Path, wall.above(site))
+        for f in wall.CLAUDE_MD_NAMES
+        if (p / f).exists() and str(p / f) not in settings.get("claudeMdExcludes", [])
+    ]
+    t_canary = text_of(probe_canary)
     init_events = probe_init[0] if probe_init else []
     init = next(
         (
@@ -266,23 +369,19 @@ def main():
     )
     md_leak = (
         None
-        if t_init is None
+        if t_canary is None
         else (
-            ["the model reported the installer's CLAUDE.md text in its instructions"]
-            if "MD=YES" in t_init
+            ["the session reported the canary line from a CLAUDE.md above the site"]
+            if canary in t_canary
             else []
         )
     )
-
     settle(
         "Installer's ~/.claude/CLAUDE.md loading in the site",
         base
-        + [
-            f"{p} sits above the site and would load"
-            for p in parent_files
-            if p.endswith("CLAUDE.md")
-        ],
-        "own config folder; no CLAUDE.md above the site",
+        + lacking("claudeMdExcludes")
+        + [f"{p} sits above the site and is not excluded" for p in parent_md],
+        "own config folder; claudeMdExcludes written for the installer's and every folder above the site",
         md_leak,
     )
     hooks = ["the site's settings define hooks"] if settings.get("hooks") else []
@@ -291,6 +390,18 @@ def main():
         "Installer's hooks loading in the site",
         base + hooks,
         "no hooks in the site's settings, none linked",
+        None
+        if probe_init is None
+        else (
+            [f"{len(hook_events)} hook event(s) ran in the site"] if hook_events else []
+        ),
+    )
+    binary = live.binary
+    is_script = wall._is_script(binary) if Path(binary).is_file() else True
+    settle(
+        "claude binary pinned, no hooks fire",
+        (["the claude binary is not a real executable: " + binary] if is_script else []),
+        f"pinned binary {binary} (not a shell wrapper)",
         None
         if probe_init is None
         else (
@@ -314,12 +425,13 @@ def main():
     settle(
         "Installer's settings loading in the site",
         base
-        + [
-            f"{p} sits above the site and would load"
-            for p in parent_files
-            if p.endswith("settings.json")
-        ],
-        "site settings.json is its own; no .claude/settings.json above the site",
+        + (
+            [f"{', '.join(cwd_settings)} would load (site sessions do not pass --setting-sources user)"]
+            if cwd_settings and not sources_user
+            else []
+        ),
+        "only <cwd>/.claude/settings*.json could load besides the site's own; "
+        + ("none there" if not cwd_settings else "found but --setting-sources user skips them"),
         None if probe_init is None else [],
     )
     mem = [
@@ -438,7 +550,9 @@ def main():
         )
 
     w = max(len(r[0]) for r in rows)
-    print(f"Wall check for site '{name}' ({site})\n")
+    code, ver, _e = run([live.binary, "--version"])
+    print(f"Wall check for site '{name}' ({site})")
+    print(f"Checked against Claude Code {ver.strip() or 'unknown (claude not found)'} at {live.binary}\n")
     print(f"| {'Source'.ljust(w)} | Result | Detail |")
     print(f"| {'-' * w} | --- | --- |")
     for s, r, d in rows:

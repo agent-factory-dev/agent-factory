@@ -24,6 +24,7 @@ Environment:
                         run started in an empty temp folder (no CLAUDE.md found). Not for sites.
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -35,6 +36,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "bin"
+_spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
+wall = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(wall)
 NOT_LOGGED_IN = 3
 
 SYSTEM = (
@@ -112,21 +116,21 @@ def ask_agent(site_dir, site, prompt):
         text=True,
         check=True,
     ).stdout.strip()
-    env = dict(os.environ)
+    binary = wall.claude_binary()
+    env = wall.session_env(site_dir, binary)
     cmd = [
-        "claude", "-p", prompt, "--model", model, "--output-format", "json",
+        binary, "-p", prompt, "--model", model, "--output-format", "json",
         "--no-session-persistence", "--tools", "", "--strict-mcp-config",
         "--disable-slash-commands", "--system-prompt", SYSTEM,
     ]  # fmt: skip
     if os.environ.get("FACTORY_HOST_LOGIN") == "1":
         cmd += ["--setting-sources", ""]
+        env = {**os.environ}  # TEST ONLY: the installer's login needs its own env
         env.pop("CLAUDE_CONFIG_DIR", None)
         cwd = tempfile.mkdtemp(prefix="item-check-")
     else:
-        env["CLAUDE_CONFIG_DIR"] = str(site_dir / "config")
-        for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
-            env.pop(k, None)
-        cwd = str(site_dir)
+        cmd += ["--setting-sources", "user"]
+        cwd = str(site_dir / "repo")
     try:
         r = subprocess.run(
             cmd,
