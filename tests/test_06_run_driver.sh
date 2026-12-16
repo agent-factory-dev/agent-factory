@@ -7,6 +7,9 @@ export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXX
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 export FACTORY_STUB=1
+# the wall's "binary pinned" row needs a real executable: a compiled stub, never the owner's claude
+if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
+export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
 unset FACTORY_STUB_CHECKER FACTORY_HOST_LOGIN
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }

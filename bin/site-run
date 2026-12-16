@@ -46,9 +46,9 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -94,13 +94,13 @@ def stamp(t=None):
 
 def config(site, key):
     return subprocess.run(
-        [sys.executable, str(BIN / "factory-config"), site, key],
+        [sys.executable, "-I", str(BIN / "factory-config"), site, key],
         capture_output=True, text=True, check=True,
     ).stdout.strip()  # fmt: skip
 
 
 def event(site, item, stage, doing, actor="builder", **extra):
-    cmd = [sys.executable, str(BIN / "factory-event"), site, item, stage, doing]
+    cmd = [sys.executable, "-I", str(BIN / "factory-event"), site, item, stage, doing]
     cmd.append(f"actor={actor}")
     cmd += [f"{k}={v}" for k, v in extra.items() if v is not None]
     subprocess.run(cmd, check=True)
@@ -116,20 +116,23 @@ def git(repo, *args, check=True):
     return r
 
 
-def preflight(site):
-    """Refuse (exit 2) before any event if the recipe or the static wall rows are bad."""
-    r = subprocess.run([sys.executable, str(BIN / "recipe-check"), site],
-                       capture_output=True, text=True, check=False)  # fmt: skip
+def preflight(site, recipe):
+    """Refuse (exit 2) before any event unless the recipe text and the static wall rows are fine.
+    Only exit 0 passes; exit 1 must come with a parsed OPEN row; anything else is a refusal."""
+    r = subprocess.run([sys.executable, "-I", str(BIN / "recipe-check"), "--stdin", site],
+                       input=recipe, capture_output=True, text=True, check=False)  # fmt: skip
     if r.returncode != 0:
-        die("the recipe is refused; no run, item left in inbox/:\n" + (r.stdout + r.stderr).strip())
-    w = subprocess.run([sys.executable, str(BIN / "site-check-wall"), "--static", site],
+        die("the recipe is refused; no run, item left in inbox/:\n" + (r.stdout + r.stderr).strip()[:2000])
+    w = subprocess.run([sys.executable, "-I", str(BIN / "site-check-wall"), "--static", site],
                        capture_output=True, text=True, check=False)  # fmt: skip
     open_rows = [ln for ln in w.stdout.splitlines() if re.match(r"\|.*\| OPEN", ln)]
-    if os.environ.get("FACTORY_TEST_FAKE_CLAUDE") == "1":  # TEST ONLY: a script stands in for claude
-        open_rows = [ln for ln in open_rows if "claude binary pinned" not in ln]
-    if open_rows or (w.returncode not in (0, 1)):
+    if w.returncode == 0 and not open_rows:
+        return
+    if w.returncode == 1 and open_rows:
         die("the wall has OPEN rows; no run, item left in inbox/ (run site-new "
-            + site + " to refresh the site's settings):\n" + "\n".join(open_rows or [w.stderr.strip()]))
+            + site + " to refresh the site's settings):\n" + "\n".join(open_rows))
+    die(f"the wall check did not finish (exit {w.returncode}); no run, item left in inbox/:\n"
+        + (w.stderr.strip() or w.stdout.strip())[-1000:])
 
 
 def recipe_words(recipe):
@@ -457,13 +460,16 @@ def main(argv):
     if finish != "local-merge":
         die(f"finish step {finish!r} is not built yet; only local-merge is")
     send_backs = int(config(site, "send_backs"))
-    preflight(site)
+    recipe_path = site_dir / "recipe.md"
+    try:
+        recipe = recipe_path.read_text(encoding="utf-8")  # read once: checked, hashed, used
+    except (OSError, UnicodeDecodeError) as e:
+        die(f"cannot read the recipe {recipe_path}: {e}")
+    preflight(site, recipe)
 
     item_path = take(site_dir, pick_item(site_dir, argv[1] if len(argv) == 2 else None))
     item_id = item_path.stem
     item_text = item_path.read_text(encoding="utf-8")
-    recipe_path = site_dir / "recipe.md"
-    recipe = recipe_path.read_text(encoding="utf-8") if recipe_path.exists() else ""
     run = Run(site, site_dir, item_id)
     if not stub:
         run.binary = claude_or_die()
@@ -543,7 +549,7 @@ def drive(
     event(site, item_id, "queued", "taken from the inbox", title=title, actor="person")
     t0, s = time.monotonic(), datetime.now(UTC)
     r = subprocess.run(
-        [sys.executable, str(BIN / "item-check"), site, str(item_path)],
+        [sys.executable, "-I", str(BIN / "item-check"), site, str(item_path)],
         capture_output=True, text=True, env=os.environ, check=False,
     )  # fmt: skip
     mins = round((time.monotonic() - t0) / 60, 2)
@@ -582,11 +588,11 @@ def drive(
             actor="builder",
         )
         if stub:
-            fn = lambda: stub_builder(item_id, repo, attempt, reasons)  # noqa: E731
+            fn = partial(stub_builder, item_id, repo, attempt, reasons)
         else:
-            fn = lambda: real_builder(
-                site_dir, site, item_id, item_text, recipe, repo, branch, reasons
-            )  # noqa: E731
+            fn = partial(
+                real_builder, site_dir, site, item_id, item_text, recipe, repo, branch, reasons
+            )
         _, tokens, minutes = run.timed(f"building ({label})", fn)
         event(
             site,
@@ -607,14 +613,11 @@ def drive(
             actor="checker",
         )
         if not diff.strip():
-            fn = lambda: (
-                "SEND BACK\n\nThe builder made no commits: the diff is empty.",
-                0,
-            )  # noqa: E731
+            fn = partial(tuple, ("SEND BACK\n\nThe builder made no commits: the diff is empty.", 0))
         elif stub:
-            fn = lambda: stub_checker(item_text, attempt)  # noqa: E731
+            fn = partial(stub_checker, item_text, attempt)
         else:
-            fn = lambda: real_checker(site_dir, site, item_id, item_text, diff, repo)  # noqa: E731
+            fn = partial(real_checker, site_dir, site, item_id, item_text, diff, repo)
         answer, tokens, minutes = run.timed(f"checking-work ({label})", fn)
         verdict = verdict_of(answer)
         if verdict is None:

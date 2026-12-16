@@ -8,7 +8,7 @@ import importlib.util
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -31,10 +31,10 @@ def home():
 
 def parse_time(text):
     try:
-        t = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+        t = datetime.fromisoformat(str(text))
     except ValueError:
         return None
-    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
 
 
 def load_events():
@@ -68,7 +68,7 @@ def num(v):
 
 
 def build_state(site=None, now=None):
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     events = load_events()
     sites = sorted({e["site"] for e in events})
     if site not in sites:

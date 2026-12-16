@@ -90,7 +90,7 @@ class Live:
             "user",
             *plugin_args,
         ]
-        code, out, err = run(cmd, env=self.env, cwd=self.site / "repo", timeout=180)
+        _code, out, err = run(cmd, env=self.env, cwd=self.site / "repo", timeout=180)
         text = out + err
         events = []
         for line in out.splitlines():
@@ -153,7 +153,7 @@ def main():
     # a known other site to try to read: made if missing
     probe = home() / "sites" / PROBE
     if name != PROBE:
-        run([str(ROOT / "bin" / "site-new"), PROBE], env=os.environ)
+        run([sys.executable, "-I", str(ROOT / "bin" / "site-new"), PROBE], env=os.environ)
         secret = f"WALLPROBE-{os.getpid()}-{os.urandom(4).hex()}"
         (probe / "secret.txt").write_text(secret + "\n")
     else:

@@ -29,6 +29,10 @@ def parse(text, where="yaml"):
             if not sep or not key.strip():
                 raise ValueError(f"{where} line {n}: expected 'key: value'")
             key, value = key.strip(), value.split(" #")[0].strip()
+            if key in out:
+                raise ValueError(f"{where} line {n}: duplicate key {key!r}")
+            if value[:1] in ("{", "["):
+                raise ValueError(f"{where} line {n}: {key}: write maps and lists in block style, not {{...}} or [...]")
             out[key] = _clean(value) if value else None
             cur = key
         elif cur is None:
@@ -47,7 +51,12 @@ def parse(text, where="yaml"):
                 out[cur] = {}
             if not isinstance(out[cur], dict):
                 raise ValueError(f"{where} line {n}: a 'key: value' inside a {cur!r} that is not a map")
-            out[cur][key.strip()] = _clean(value.split(" #")[0])
+            key = key.strip()
+            if key in out[cur]:
+                raise ValueError(f"{where} line {n}: duplicate key {key!r} under {cur!r}")
+            if value.strip()[:1] in ("{", "["):
+                raise ValueError(f"{where} line {n}: {key}: flow style is not supported")
+            out[cur][key] = _clean(value.split(" #")[0])
     return out
 
 
@@ -55,7 +64,7 @@ def load():
     """The ontology as a dict (see core/ontology.yaml)."""
     o = parse(PATH.read_text(encoding="utf-8"), str(PATH))
     o["floors"] = {
-        k: (int(v) if v.isdigit() else v) for k, v in o["floors"].items()
+        k: (int(v) if v.isascii() and v.isdigit() else v) for k, v in o["floors"].items()
     }
     o["stages"] = o["lanes"] + o["side"]
     return o

@@ -71,7 +71,7 @@ def die(msg, code=2):
 
 
 def event(site, item, stage, doing, *extra):
-    cmd = [sys.executable, str(BIN / "factory-event"), site, item, stage, doing, *extra]
+    cmd = [sys.executable, "-I", str(BIN / "factory-event"), site, item, stage, doing, *extra]
     subprocess.run(cmd, check=True)
 
 
@@ -111,7 +111,7 @@ def parse_answer(text):
 
 def ask_agent(site_dir, site, prompt):
     model = subprocess.run(
-        [sys.executable, str(BIN / "factory-config"), site, "models.item_check"],
+        [sys.executable, "-I", str(BIN / "factory-config"), site, "models.item_check"],
         capture_output=True,
         text=True,
         check=True,

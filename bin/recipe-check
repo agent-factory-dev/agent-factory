@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Check a site's recipe and site.yaml against the core ontology (core/ontology.yaml).
 
-usage: recipe-check <site>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+usage: recipe-check [--stdin] <site>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
 
-Prints OK, or one line per problem, and exits 1. Exit 2 is bad use. Refuses: a word that is not
+--stdin takes the recipe text from standard input (site-run checks the very text it uses).
+Only exit 0 means the recipe is fine. Prints OK, or one line per problem, and exits 1. Exit 2 is bad use. Refuses: a word that is not
 a core word; an approval for an unknown action, an unknown level, or below the core level;
-a missing site or version; a kind with no or empty Checks; a budget that is not a positive whole
-number; a checker model, send_backs or finish below the floor. Prose under "Extra rules" is
+a missing site or version; a kind with no or empty Checks; a front-matter key that is not site, version, words, approvals, budget or keeps_working; a
+duplicate key; flow-style or otherwise unparsable front matter; a budget that is not a positive whole
+number (ASCII digits only); a checker model, send_backs or finish below the floor. Prose under "Extra rules" is
 advisory and never checked.
 """
 
@@ -56,6 +58,9 @@ def checks_of(text):
     return m.group(1).strip() if m else ""
 
 
+FRONT_KEYS = ("site", "version", "words", "approvals", "budget", "keeps_working")
+
+
 def problems_in_recipe(o, text):
     out = []
     try:
@@ -64,6 +69,9 @@ def problems_in_recipe(o, text):
         return [str(e)]
     if fm is None:
         return ["recipe.md has no front matter (a --- block with site: and version:)"]
+    for key in fm:
+        if key not in FRONT_KEYS:
+            out.append(f"recipe: unknown front-matter key {key!r} (allowed: {', '.join(FRONT_KEYS)}; settings belong in site.yaml)")
     for key in ("site", "version"):
         if not fm.get(key) or not isinstance(fm[key], str):
             out.append(f"recipe: missing {key}")
@@ -86,7 +94,7 @@ def problems_in_recipe(o, text):
     if "budget" in fm:
         budget = fm["budget"]
         n = budget.get("items_per_day", "") if isinstance(budget, dict) else ""
-        if not re.fullmatch(r"\d+", n) or int(n) < 1:
+        if not re.fullmatch(r"[0-9]+", n) or int(n) < 1:
             out.append(f"budget: items_per_day is {n!r}: must be a whole number above 0")
         for key in budget if isinstance(budget, dict) else ():
             if key != "items_per_day":
@@ -113,7 +121,7 @@ def problems_in_site_yaml(o, site):
     if fl["checker_model_not"] in model.lower():
         out.append(f"site.yaml: models.checker is {model!r}: the checker may not be {fl['checker_model_not']}")
     sb = cfg.get("send_backs", "")
-    if not re.fullmatch(r"\d+", sb) or not fl["send_backs_min"] <= int(sb) <= fl["send_backs_max"]:
+    if not re.fullmatch(r"[0-9]+", sb) or not fl["send_backs_min"] <= int(sb) <= fl["send_backs_max"]:
         out.append(f"site.yaml: send_backs is {sb!r}: must be a whole number from {fl['send_backs_min']} to {fl['send_backs_max']}")
     finish = cfg.get("finish", "")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", finish) or not (ROOT / fl["finish_folder"] / finish).is_dir():
@@ -126,24 +134,38 @@ def problems_in_site_yaml(o, site):
     return out
 
 
-def check(site):
-    """List of problem lines for the site (empty = OK)."""
-    o = ontology.load()
-    d = home() / "sites" / site
-    rp = d / "recipe.md"
-    if not rp.is_file():
-        return [f"recipe.md: not found at {rp}"]
-    return problems_in_recipe(o, rp.read_text(encoding="utf-8")) + problems_in_site_yaml(o, site)
+def check(site, text=None):
+    """List of problem lines for the site (empty = OK). text: the recipe text, else read recipe.md."""
+    try:
+        o = ontology.load()
+        if text is None:
+            rp = home() / "sites" / site / "recipe.md"
+            if not rp.is_file():
+                return [f"recipe.md: not found at {rp}"]
+            text = rp.read_text(encoding="utf-8")
+        return problems_in_recipe(o, text) + problems_in_site_yaml(o, site)
+    except Exception as e:  # noqa: BLE001  never a traceback: one clear line, exit 1
+        return [f"could not check the recipe: {type(e).__name__}: {e}"]
 
 
 def main(argv):
+    use_stdin = "--stdin" in argv
+    argv = [a for a in argv if a != "--stdin"]
     if len(argv) != 1 or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv and argv[0] in ("-h", "--help") else 2
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", argv[0]) or argv[0].startswith("."):
         print(f"recipe-check: bad site name {argv[0]!r}", file=sys.stderr)
         return 2
-    found = check(argv[0])
+    text = None
+    if use_stdin:
+        try:
+            text = sys.stdin.buffer.read().decode("utf-8")
+        except UnicodeDecodeError as e:
+            text = None
+            print(f"recipe-check: {argv[0]}: recipe is not UTF-8 text: {e}")
+            return 1
+    found = check(argv[0], text)
     print("\n".join(f"recipe-check: {argv[0]}: {p}" for p in found) if found else "OK")
     return 1 if found else 0
 

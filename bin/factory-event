@@ -6,7 +6,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
@@ -36,7 +36,7 @@ def main(argv):
     if not item.strip() or not doing.strip():
         fail("item and doing must not be empty")
     event = {
-        "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "site": site,
         "item": item,
         "stage": stage,

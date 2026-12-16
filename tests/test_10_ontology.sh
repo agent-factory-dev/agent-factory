@@ -8,6 +8,9 @@ export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXX
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 export FACTORY_STUB=1
+# the wall's "binary pinned" row needs a real executable: a compiled stub, never the owner's claude
+if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
+export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
 unset FACTORY_STUB_CHECKER FACTORY_HOST_LOGIN FACTORY_CLAUDE
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -50,6 +53,18 @@ printf 'models:\n  checker: claude-haiku-4-5\n' > "$S/site.yaml"; refuse "a full
 printf 'send_backs: 9\n' > "$S/site.yaml";             refuse "send_backs above the floor" "send_backs is '9'"
 printf 'send_backs: 0\n' > "$S/site.yaml";             refuse "send_backs below the floor" "send_backs is '0'"
 printf 'finish: no-such-step\n' > "$S/site.yaml";      refuse "a finish step not under finish/" "finish is 'no-such-step'"
+edit "  item: item" "  item: item
+  item: again";                                          refuse "a duplicate key" "duplicate key"
+edit "version: 1" "version: 1
+send_backs: 3";                                          refuse "a settings key in the recipe" "unknown front-matter key 'send_backs'"
+edit "version: 1" "version: 1
+models: x";                                              refuse "a models key in the recipe" "unknown front-matter key 'models'"
+edit "words:
+  item: item" "words: {item: x}";                        refuse "flow-style words (no traceback)" "block style"
+edit "items_per_day: 5" "items_per_day: ٥";              refuse "a non-ASCII digit budget" "items_per_day"
+printf -- '---\n\tbad: [\n---\n' > "$S/recipe.md";       refuse "unparsable front matter" "recipe-check:"
+printf '\xff\xfe not utf8' > "$S/recipe.md";             refuse "a recipe that is not text" "could not check"
+! bin/recipe-check test 2>&1 | grep -q Traceback;        ok "recipe-check never prints a traceback" $?
 printf 'models:\n  checker: opus\nsend_backs: 4\n' > "$S/site.yaml"; out="$(bin/recipe-check test)"; [ "$out" = OK ]; ok "stricter site.yaml (opus, 4) passes" $?
 cp "$AGENT_FACTORY_HOME/site.good" "$S/site.yaml"
 edit "approvals:
@@ -152,8 +167,17 @@ bin/site-run test >"$AGENT_FACTORY_HOME/o7" 2>&1; rc=$?
 [ $rc = 2 ]; ok "OPEN wall row: site-run exits 2" $?
 [ -f "$S/inbox/two.md" ] && [ ! -s "$EV" ]; ok "OPEN wall row: item in inbox/, no event" $?
 grep -q "OPEN" "$AGENT_FACTORY_HOME/o7"; ok "OPEN wall row: the row is printed" $?
+# the wall check itself crashing (settings.json is not JSON) must refuse too, never go
+echo '{bad' > "$S/config/settings.json"
+bin/site-run test >"$AGENT_FACTORY_HOME/o7b" 2>&1; rc=$?
+[ $rc = 2 ]; ok "wall check crash: site-run exits 2" $?
+[ -f "$S/inbox/two.md" ] && [ ! -s "$EV" ]; ok "wall check crash: item in inbox/, no event" $?
 cp "$AGENT_FACTORY_HOME/settings.good" "$S/config/settings.json"
 bin/site-run test >/dev/null 2>&1; ok "wall restored: site-run goes" $?
+
+# ---- 7b. every python subprocess the factory starts uses -I; no test bypass in bin/ or lib/
+! grep -rn "FACTORY_TEST_FAKE_CLAUDE" bin lib; ok "no FACTORY_TEST_FAKE_CLAUDE in bin/ or lib/" $?
+! grep -rn "sys.executable" bin lib | grep -v '"-I"'; ok "every sys.executable subprocess passes -I" $?
 
 # ---- 8. factory-install installs the commit, never the working tree
 T="$AGENT_FACTORY_HOME/repo-copy"; mkdir -p "$T"

@@ -55,7 +55,7 @@ def check(cfg):
 
     def whole(key, lo, hi):
         v = cfg.get(key)
-        if v is None or not re.fullmatch(r"\d+", v) or not lo <= int(v) <= hi:
+        if v is None or not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
             raise ConfigError(f"{key} is {v!r}: must be a whole number from {lo} to {hi}")
 
     whole("send_backs", FLOORS["send_backs_min"], FLOORS["send_backs_max"])

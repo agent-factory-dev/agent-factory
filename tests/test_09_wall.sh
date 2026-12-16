@@ -22,6 +22,9 @@ case "$(cat "$(dirname "$0")/mode" 2>/dev/null || echo nologin)" in
 esac
 FAKE
 chmod +x "$FB/claude-fake"
+# a compiled stand-in that execs the script: the wall's "binary pinned" row then passes honestly
+CF="$FB/claude-fake"; HAVE_CC=
+if tests/make-stub-claude.sh "$FB/claude-bin" "$FB/claude-fake"; then CF="$FB/claude-bin"; HAVE_CC=1; fi
 
 bin/site-new test >/dev/null; ok "site-new test" $?
 
@@ -78,7 +81,7 @@ ok "old site: upgrade kept the site's own additions" $?
 
 # ---- 2b. site-run needs an installed plugin: stops with exit 2, item untouched
 mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/noplug.md"
-FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test >"$AGENT_FACTORY_HOME/oi" 2>&1; [ $? = 2 ]; ok "no installed plugin: site-run exit 2" $?
+FACTORY_CLAUDE="$CF" bin/site-run test >"$AGENT_FACTORY_HOME/oi" 2>&1; [ $? = 2 ]; ok "no installed plugin: site-run exit 2" $?
 grep -q "run factory-install" "$AGENT_FACTORY_HOME/oi"; ok "no installed plugin: message says run factory-install" $?
 [ -f "$S/inbox/noplug.md" ] && [ ! -e "$S/inbox/taken/noplug.md" ] && [ -z "$(ls "$S/runs" 2>/dev/null)" ]; ok "no installed plugin: item untouched, no run record" $?
 rm "$S/inbox/noplug.md"
@@ -130,16 +133,18 @@ sys.exit(1 if bad or not plan["roles"] else 0)
 PY
 ok "site-run --print-session: --plugin-dir is \$AGENT_FACTORY_HOME/plugin/current" $?
 ok "session env has none of GITHUB_TOKEN, GH_TOKEN, SSH_AUTH_SOCK, AWS_*; scoped --allowedTools; --setting-sources user; pinned binary" $?
-FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test --print-session | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['claude'].endswith('claude-fake') else 1)"; ok "FACTORY_CLAUDE wins" $?
+FACTORY_CLAUDE="$CF" bin/site-run test --print-session | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['claude'].endswith('${CF##*/}') else 1)"; ok "FACTORY_CLAUDE wins" $?
 
 # ---- 4. exit 3 and exit 4 put the item back in inbox/
 mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/one.md"
-echo nologin > "$FB/mode"; FACTORY_TEST_FAKE_CLAUDE=1 FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
+if [ -n "$HAVE_CC" ]; then
+echo nologin > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
 [ -f "$S/inbox/one.md" ] && [ ! -f "$S/inbox/taken/one.md" ]; ok "exit 3: item is back in inbox/" $?
-grep -q "claude binary: .*claude-fake" "$S"/runs/one-2*.md; ok "run record names the claude binary" $?
-echo garbage > "$FB/mode"; FACTORY_TEST_FAKE_CLAUDE=1 FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
+grep -q "claude binary: .*${CF##*/}" "$S"/runs/one-2*.md; ok "run record names the claude binary" $?
+echo garbage > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run test >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
 [ -f "$S/inbox/one.md" ] && [ ! -f "$S/inbox/taken/one.md" ]; ok "exit 4: item is back in inbox/" $?
-FACTORY_STUB=1 bin/site-run test >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/inbox/taken/one.md" ]; ok "a finished item stays in inbox/taken/" $?
+else echo "SKIP: not-logged-in / unreadable-answer site-run rows (no cc for a compiled claude stand-in)"; fi
+FACTORY_STUB=1 FACTORY_CLAUDE="$CF" bin/site-run test >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/inbox/taken/one.md" ]; ok "a finished item stays in inbox/taken/" $?
 
 # ---- 5. wall check on a fresh site with no login (a stand-in binary that gives no answer)
 bin/site-new fresh >/dev/null
@@ -151,7 +156,7 @@ for src in "Read a file under ~/Projects" "Installer's ~/.claude/CLAUDE.md loadi
 done
 printf '%s\n' "$out" | grep -F "Session env has no GITHUB_TOKEN" | grep -q "| blocked |"; ok "static env row: blocked" $?
 printf '%s\n' "$out" | grep -qF "Claude Code version: not checked"; ok "not a real Claude Code: version line says not checked" $?
-FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall fresh | grep -qF "Checked against Claude Code 2.1.341"; ok "real-looking claude: version printed" $?
+FACTORY_CLAUDE="$CF" bin/site-check-wall fresh | grep -qF "Checked against Claude Code 2.1.341"; ok "real-looking claude: version printed" $?
 [ ! -e "$AGENT_FACTORY_HOME/sites/CLAUDE.md" ]; ok "canary file removed after the check" $?
 
 # a missing exclude and a parent CLAUDE.md turn rows OPEN
