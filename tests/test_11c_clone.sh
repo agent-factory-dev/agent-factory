@@ -326,9 +326,10 @@ other = Path(tempfile.mkdtemp(prefix="other-t-")).resolve(); (other / "secret.tx
 (shell / "mine.txt").write_text("ok\n")
 env = {"PATH": sb.path_value(), "HOME": str(shell), "TMPDIR": str(tmp)}
 hid = [Path.home(), h]
-def go(cmd, swept=None):
-    return sb.run(["/bin/sh", "-c", cmd], write=[kw, tmp], read=[shell], hidden=hid, cwd=kw, env=env, timeout=60, work=scratch, swept=swept)
-def pids(tag): return subprocess.run(["pgrep", "-f", tag], capture_output=True, text=True).stdout.split()
+def go(cmd, swept=None, left=None):
+    return sb.run(["/bin/sh", "-c", cmd.replace("TAG", "7" + U)], write=[kw, tmp], read=[shell], hidden=hid, cwd=kw, env=env, timeout=60, work=scratch, swept=swept, left=left)
+U = str(os.getpid())  # unique marker: two copies of this test can run at once
+def pids(tag): return subprocess.run(["pgrep", "-f", "^" + tag + "$"], capture_output=True, text=True).stdout.split()
 # reads: what plain tools need works ...
 code, out = go('test -f "$HOME/mine.txt" && grep -q ok "$HOME/mine.txt" && git --version >/dev/null && python3 -c "print(1)" >/dev/null 2>&1 && ls /usr/bin >/dev/null && echo fine > f && cat f && git init -q . && test -d .git && echo gitok')
 assert code == 0 and b"gitok" in out, (code, out)
@@ -337,24 +338,55 @@ for what in (f"cat {other}/secret.txt", "ls /Volumes", "ls /Users", f"ls {Path.h
     code, out = go(what + " >/dev/null 2>&1")
     assert code != 0, "was readable: " + what
 # signals: a command cannot kill a process outside the sandbox (nor stop it)
-v = subprocess.Popen(["sleep", "600.77"])
+v = subprocess.Popen(["sleep", "7" + U + "1"])
 code, out = go(f"kill -9 {v.pid}; kill -STOP {v.pid}; true")
 time.sleep(0.5)
 assert v.poll() is None, "a sandboxed command killed a process outside"
 v.kill(); v.wait()
 # survivors: a double fork + setsid child that keeps its output or its cwd is swept and recorded
 sw = []
-code, out = go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'600.88\'])\n    os._exit(0)\n"; echo spawned', sw)
+code, out = go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'TAG2\'])\n    os._exit(0)\n"; echo spawned', sw)
 time.sleep(0.5)
-assert b"spawned" in out and not pids("sleep 600.88"), "a setsid survivor outlived the command"
-assert any("sleep 600.88" in x for x in sw), sw
+assert b"spawned" in out and not pids("sleep 7" + U + "2"), "a setsid survivor outlived the command"
+assert any("sleep 7" + U + "2" in x for x in sw), sw
 sw = []
-go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    os.close(1); os.close(2)\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'600.99\'])\n    os._exit(0)\n"; echo x', sw)
+go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    os.close(1); os.close(2)\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'TAG3\'])\n    os._exit(0)\n"; echo x', sw)
 time.sleep(0.5)
-assert not pids("sleep 600.99"), "a setsid survivor with a cwd in the checkout outlived the command"
+assert not pids("sleep 7" + U + "3"), "a setsid survivor with a cwd in the checkout outlived the command"
+# 11d: only what the run started is swept; an older process with its cwd in a folder the sandbox writes is "not ours"
+old = subprocess.Popen(["sleep", "7" + U + "5"], cwd=kw)
+time.sleep(1.2)                       # ps has whole seconds: the run must start in a later second
+sw, lf = [], []
+code, out = go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'TAG6\'])\n    os._exit(0)\n"; echo spawned', sw, lf)
+time.sleep(0.5)
+assert b"spawned" in out, out
+assert old.poll() is None, "the sweep killed a sleep it did not start"
+assert any("sleep 7" + U + "5" in x and "not ours, left alone" in x for x in lf), lf
+assert not any("sleep 7" + U + "5" in x for x in sw), sw
+assert not pids("sleep 7" + U + "6") and any("sleep 7" + U + "6" in x for x in sw), "a setsid child of the command was not swept: " + repr(sw)
+old.kill(); old.wait()
 import shutil; shutil.rmtree(scratch); shutil.rmtree(other)
 PY
 ok "sandbox: tools work; another temp folder, /Volumes, /Users, HOME and the factory home are unreadable; a command cannot signal outside; setsid survivors are killed and recorded" $?
+
+# ---- 8b. 11d: python3 under the installer's HOME is not read-widened; keeps_working is held stuck
+python3 -I - "$ROOT" <<'PY'
+import importlib.machinery, importlib.util, os, subprocess, sys, tempfile
+from pathlib import Path
+root = sys.argv[1]
+fh = Path(tempfile.mkdtemp(prefix="fakehome-")).resolve(); (fh / "bin").mkdir()
+(fh / "bin" / "python3").write_text("#!/bin/sh\nexit 0\n"); (fh / "bin" / "python3").chmod(0o755)  # a python3 that lives under HOME
+os.environ["HOME"] = str(fh); os.environ["PATH"] = f"{fh}/bin:/usr/bin:/bin"
+s = importlib.util.spec_from_file_location("sandbox", root + "/lib/sandbox.py"); sb = importlib.util.module_from_spec(s); s.loader.exec_module(sb)
+assert any(x.startswith("python3 ->") for x in sb.home_tools()), sb.home_tools()
+assert not any(str(fh) in ln for ln in sb.profile([], [], []).splitlines() if "allow file-read-data" in ln), "the profile widened reads to a folder under HOME"
+loader = importlib.machinery.SourceFileLoader("sr", root + "/bin/site-run")
+spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+try: m.keeps_failure(fh, fh, "refs/factory/x", ["true"])
+except RuntimeError as e: assert "HOME" in str(e) and "homebrew" in str(e), e
+else: raise SystemExit("keeps_working ran with python3 under HOME")
+PY
+ok "python3 under HOME: reads not widened, keeps_working refused (stuck) with a use-system-python message" $?
 
 # ---- 9. send-back 5: a factory git call that times out kills its whole process group
 python3 -I - "$ROOT" "$S" <<'PY'
@@ -363,10 +395,11 @@ from pathlib import Path
 root, site = sys.argv[1], Path(sys.argv[2])
 loader = importlib.machinery.SourceFileLoader("sr", root + "/bin/site-run")
 spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
-r = m.git(site / "repo", "-c", "alias.sl=!sleep 600.55 & sleep 600.55", "sl", check=False, timeout=2)
+T = "7" + str(__import__("os").getpid()) + "4"
+r = m.git(site / "repo", "-c", f"alias.sl=!sleep {T} & sleep {T}", "sl", check=False, timeout=2)
 assert r.returncode == 124, r.returncode
 time.sleep(1)
-assert not subprocess.run(["pgrep", "-f", "sleep 600.55"], capture_output=True, text=True).stdout.split(), "a git child outlived the timeout"
+assert not subprocess.run(["pgrep", "-f", f"sleep {T}$"], capture_output=True, text=True).stdout.split(), "a git child outlived the timeout"
 PY
 ok "factory git timeout: exit 124 and the child processes are killed with the group" $?
 exit $fail

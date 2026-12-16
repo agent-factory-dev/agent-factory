@@ -193,7 +193,7 @@ def sgit(run, cwd, *args, write, read=(), check=True, timeout=300):
     on timeout, output bytes). check: anything but exit 0 is a RuntimeError (the item is held)."""
     code, out = sandbox.run(
         [sandbox.git_binary(), *wall.GIT_SAFE, *args], write=write, read=[run.site_dir / "shell", cwd, *read], hidden=hidden(),
-        cwd=cwd, env=sandbox_env(run.site_dir / "shell", run.tmp), timeout=timeout, work=run.tmp, swept=run.swept,
+        cwd=cwd, env=sandbox_env(run.site_dir / "shell", run.tmp), timeout=timeout, work=run.tmp, swept=run.swept, left=run.left,
     )  # fmt: skip
     if check and code != 0:
         why = "timed out" if code is None else out.decode("utf-8", "replace").strip()[-300:]
@@ -451,12 +451,15 @@ def records_today(site_dir):
     return n
 
 
-def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None):
+def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None):
     """Run each keeps_working command in a fresh checkout of `ref` (from the trusted repo) made and used
     only inside sandbox-exec (never unsandboxed: RuntimeError if there is none); return the SEND BACK
     text for the first failure, else ''."""
     if not commands:
         return ""
+    bad = sandbox.home_tools()
+    if bad:
+        raise RuntimeError(f"{sandbox.HOME_TOOL_MSG} ({'; '.join(bad)})")
     scratch = Path(tempfile.mkdtemp(prefix="keeps-")).resolve()
     try:
         kw, tmp = scratch / "checkout", scratch / "tmp"
@@ -467,7 +470,7 @@ def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None):
                            (["checkout", "-q", "FETCH_HEAD"], ())):  # fmt: skip
             code, out = sandbox.run(
                 [sandbox.git_binary(), *wall.GIT_SAFE, *step], write=[kw], read=[shell, *read], hidden=hidden(),
-                cwd=kw, env=genv, timeout=timeout, work=scratch, swept=swept,
+                cwd=kw, env=genv, timeout=timeout, work=scratch, swept=swept, left=left,
             )  # fmt: skip
             if code != 0:
                 why = "timed out" if code is None else out.decode("utf-8", "replace").strip()[-300:]
@@ -476,7 +479,7 @@ def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None):
         for cmd in commands:
             code, out = sandbox.run(
                 ["/bin/sh", "-c", cmd], write=[kw, tmp], read=[shell], hidden=hidden(),
-                cwd=kw, env=env, timeout=timeout, work=scratch, swept=swept,
+                cwd=kw, env=env, timeout=timeout, work=scratch, swept=swept, left=left,
             )  # fmt: skip
             if code != 0:
                 why = f"timed out after {timeout} seconds" if code is None else f"exit {code}"
@@ -509,6 +512,7 @@ class Run:
         self.passed_sha = ""
         self.resumed = False
         self.told = []
+        self.left = []  # processes found under the run's folders that the factory did not start
         self.swept = []  # processes a sandboxed command left running that were killed (lib/sandbox.py sweep)
         self.binary = "(stub: no claude)"
         self.plugin = "(stub: none)"
@@ -558,6 +562,7 @@ class Run:
             *([f"- work clone archived: {self.archive}"] if self.archive else []),
             *([f"- waiting for approval: {self.waiting}"] if self.waiting else []),
             *(["- resumed: yes"] if self.resumed else []),
+            *([f"- processes under the run's folders, not ours, left alone: {'; '.join(self.left)}"[:1000]] if self.left else []),
             *([f"- processes left running and killed: {'; '.join(self.swept)}"[:1000]] if self.swept else []),
             "",
             "## Stages", "",
@@ -974,7 +979,7 @@ def drive(
 
         # the work leaves the clone only as a bundle (made inside the sandbox) fetched into the trusted repo
         tip = collect(run, repo, branch, item_id)
-        failed = keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept) if tip else ""
+        failed = keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left) if tip else ""
         diff = ""
         if tip:
             base = gout(repo, "merge-base", "main", f"refs/factory/{item_id}")

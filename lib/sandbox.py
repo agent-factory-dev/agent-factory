@@ -19,7 +19,7 @@ then takes away what matters:
                           path can still be stat-ed: git needs that on the way to a repo).
   signal                  only to processes of the same sandbox (a command cannot kill anything else)
 After every command, anything still running that was seen below it, or has its cwd, executable or an
-open file (its output file included) under the run's folders, is killed and listed (sweep).
+open file (its output file included) under the run's folders, is killed and listed (sweep) if it started after the command did; older ones are listed as "not ours".
 """
 
 import os
@@ -91,6 +91,26 @@ def developer_dirs():
     return []
 
 
+def _under_home(p):
+    home = Path.home().resolve()
+    q = Path(p).resolve()
+    return q == home or home in q.parents
+
+
+def home_tools():
+    """Tools (python3, git) that resolve to a place under the installer's HOME, as 'name -> path'. The
+    profile never widens reads to such a folder (HOME holds the user's data), so a command needing one
+    could not run: the caller holds the item with the message in HOME_TOOL_MSG instead."""
+    out = []
+    for name, path in (("python3", shutil.which("python3")), ("git", git_binary())):
+        if path and _under_home(path):
+            out.append(f"{name} -> {Path(path).resolve()}")
+    return out
+
+
+HOME_TOOL_MSG = "a tool the sandbox needs is installed under your HOME; install python3 and git from the system or homebrew"
+
+
 def python_prefix():
     """Folder of python3's install (so its libraries can be read), unless that would be the whole HOME or /."""
     py = shutil.which("python3")
@@ -112,7 +132,7 @@ def profile(write, read, hidden):
     subs = lambda ps: " ".join(f"(subpath {_q(p)})" for p in ps)
     sysr = [p for p in READ_SYSTEM if os.path.exists(p)]
     lits = " ".join(f"(literal {_q(p)})" for p in LAUNCHERS)
-    own = [*read, *write, *tool_dirs(), *python_prefix(), *developer_dirs()]
+    own = [*read, *write, *(d for d in [*tool_dirs(), *python_prefix(), *developer_dirs()] if not _under_home(d))]
     return "\n".join([
         "(version 1)", "(allow default)",
         "(deny network*)", "(deny mach-lookup)", "(deny appleevent-send)", "(deny lsopen)",
@@ -124,6 +144,17 @@ def profile(write, read, hidden):
     ])  # fmt: skip
 
 
+def _started(text):
+    """Epoch seconds of a ps lstart text, or None."""
+    try:
+        t = text.split()  # "Sun  1 Nov 16:43:27 2026" on this macOS ("Sun Nov  1 ..." on others)
+        if len(t) == 5 and t[1].isdigit():
+            t[1], t[2] = t[2], t[1]
+        return time.mktime(time.strptime(" ".join(t), "%a %b %d %H:%M:%S %Y"))
+    except ValueError:
+        return None
+
+
 def _ps_table():
     """{pid: (ppid, start time text, command)} of every process, from ps."""
     try:
@@ -133,7 +164,7 @@ def _ps_table():
         return {}
     rows = {}
     for ln in r.stdout.decode("utf-8", "replace").splitlines():
-        m = re.match(r"\s*(\d+)\s+(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.*)", ln)
+        m = re.match(r"\s*(\d+)\s+(\d+)\s+(\w{3}\s+(?:\w{3}\s+\d+|\d+\s+\w{3}) [\d:]{8} \d{4})\s+(.*)", ln)
         if m:
             rows[int(m.group(1))] = (int(m.group(2)), m.group(3), m.group(4))
     return rows
@@ -193,15 +224,24 @@ def _command_of(pid):
     return r.stdout.decode("utf-8", "replace").strip()[:80] or "?"
 
 
-def sweep(seen, dirs):
-    """Kill anything still running from a command (a double fork and setsid leaves its process group):
-    a process the watch saw below it that is still the same process, or one with a cwd or open file
-    under dirs. Returns what was killed, as text."""
-    killed = []
+def sweep(seen, dirs, since=0.0, left=None):
+    """Kill what a command left running: a process the watch saw below it that is still the same
+    process, or one with a cwd or open file under dirs that STARTED after the command did (since,
+    epoch seconds; ps has whole seconds, so one started in the same second counts as ours). A process
+    with files under dirs that was already running (a person's shell or editor) is not ours: it is
+    left alone and listed in left. Returns what was killed, as text."""
+    killed, floor = [], int(since)
     for _ in range(3):
         rows = _ps_table()
-        pids = {p for p, started in seen.items() if p in rows and rows[p][1] == started}
-        pids = (pids | _lsof_under(dirs)) - {os.getpid()}
+        mine = {p for p, started in seen.items() if p in rows and rows[p][1] == started}
+        pids = set(mine)
+        for pid in _lsof_under(dirs) - {os.getpid()} - mine:
+            t = _started(rows[pid][1]) if pid in rows else None
+            if t is not None and t >= floor:
+                pids.add(pid)
+            elif left is not None and pid in rows and not any(x.startswith(f"{pid} ") for x in left):
+                left.append(f"{pid} {rows[pid][2][:80]} (not ours, left alone)")
+        pids -= {os.getpid()}
         if not pids:
             break
         for pid in sorted(pids):
@@ -215,10 +255,11 @@ def sweep(seen, dirs):
     return killed
 
 
-def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None):
+def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None):
     """Run cmd (a list) in the sandbox with exactly env. Returns (exit code or None if it timed out,
     the last 64 KB of stdout+stderr as bytes). Everything it started is killed when it ends: its process
-    group, then anything left over (see sweep), which is appended to the list swept if one is given.
+    group, then anything left over (see sweep), which is appended to the list swept if one is given;
+    processes it did not start that hold files under the run's folders are left alone and listed in left.
     RuntimeError if the sandbox cannot start (never runs bare)."""
     own = work is None
     work = Path(tempfile.mkdtemp(prefix="sbx-")) if own else Path(work)
@@ -235,6 +276,7 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
                 "cannot sandbox: " + probe.stderr.decode("utf-8", "replace").strip()[:200] + "; not run unsandboxed"
             )
         with (work / f"out-{os.urandom(4).hex()}.log").open("w+b") as out:  # a named file: a survivor holding it is found
+            began = time.time()
             try:
                 p = subprocess.Popen(
                     [SANDBOX_EXEC, "-f", str(prof), "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), *cmd],
@@ -256,7 +298,7 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
                     pass
                 p.wait()
                 watch.stop.set()
-                found = sweep(watch.seen, [*write, cwd, work])
+                found = sweep(watch.seen, [*write, cwd, work], began, left)
                 if found and swept is not None:
                     swept.extend(found)
             size = out.seek(0, os.SEEK_END)
