@@ -3,7 +3,7 @@
 # (a fake `claude` stands in), and the installer's login is never used.
 set -u
 cd "$(dirname "$0")/.."
-export AGENT_FACTORY_HOME="$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")"
+export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 unset FACTORY_STUB FACTORY_HOST_LOGIN FACTORY_CLAUDE
@@ -12,11 +12,11 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 S="$AGENT_FACTORY_HOME/sites/test"
 FB="$AGENT_FACTORY_HOME/fakebin"; mkdir -p "$FB"
 
-# fake claude (FACTORY_* vars are the only extra env a session gets): not logged in (mode nologin) or garbage (mode garbage)
+# fake claude (a session's env is an allowlist, so the mode is read from a file beside it)
 cat > "$FB/claude-fake" <<'FAKE'
 #!/usr/bin/env bash
 [ "${1:-}" = "--version" ] && { echo "2.1.341 (Claude Code)"; exit 0; }
-case "${FACTORY_FAKE_MODE:-nologin}" in
+case "$(cat "$(dirname "$0")/mode" 2>/dev/null || echo nologin)" in
   garbage) echo "not json at all"; exit 1;;
   *) echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in - Please run /login"}'; exit 1;;
 esac
@@ -47,6 +47,8 @@ checks = {
  "exclude ~/CLAUDE.local.md": H + "/CLAUDE.local.md" in ex,
  "exclude ~/.claude/rules/**": H + "/.claude/rules/**" in ex,
  "exclude CLAUDE.md above the site": any(x.endswith("/sites/CLAUDE.md") for x in ex),
+ "denyRead other areas": all(x in sb["filesystem"]["denyRead"] for x in [H + "/Projects", H + "/.ssh", H + "/.config/gh", H + "/.aws", H + "/.agent-factory", home, home + "/sites", H + "/.claude"]),
+ "allowRead this site only": sb["filesystem"]["allowRead"] == [home + "/sites/test"],
  "no sibling-site list": not any("/sites/" in r for r in p["deny"]),
 }
 bad = [k for k, v in checks.items() if not v]
@@ -81,7 +83,7 @@ cp /bin/echo "$FB/real/claude"                                                  
 cp /bin/echo "$FB/claude-real-echo"   # a real binary that never answers like a logged-in claude
 plan="$AGENT_FACTORY_HOME/plan.json"
 GITHUB_TOKEN=t GH_TOKEN=t SSH_AUTH_SOCK=/s AWS_ACCESS_KEY_ID=a AWS_PROFILE=p ANTHROPIC_API_KEY=k CLAUDE_CODE_OAUTH_TOKEN=o HOME_SECRET=h \
-  FACTORY_THING=1 PATH="$FB/shim:$FB/real:$PATH" bin/site-run test --print-session > "$plan"; ok "site-run --print-session exits 0" $?
+  AGENT_FACTORY_X=1 FACTORY_THING=1 PATH="$FB/shim:$FB/real:$PATH" bin/site-run test --print-session > "$plan"; ok "site-run --print-session exits 0" $?
 python3 -I - "$plan" "$S" "$FB" <<'PY'
 import json, sys
 plan = json.load(open(sys.argv[1])); site, fb = sys.argv[2], sys.argv[3]
@@ -94,7 +96,8 @@ for role, p in plan["roles"].items():
             bad.append(f"{role}: env has {k}")
     if env.get("HOME") != site + "/shell": bad.append(f"{role}: HOME")
     if env.get("CLAUDE_CONFIG_DIR") != site + "/config": bad.append(f"{role}: CLAUDE_CONFIG_DIR")
-    if env.get("FACTORY_THING") != "1": bad.append(f"{role}: FACTORY_* var dropped")
+    if "FACTORY_THING" in env or "AGENT_FACTORY_X" in env: bad.append(f"{role}: unlisted FACTORY var passed")
+    if env.get("AGENT_FACTORY_HOME") != __import__("os").environ["AGENT_FACTORY_HOME"]: bad.append(f"{role}: AGENT_FACTORY_HOME dropped")
     if not {"PATH", "LANG", "TERM"} & set(env) : bad.append(f"{role}: no PATH/LANG/TERM")
     if fb + "/shim" in env.get("PATH", ""): bad.append(f"{role}: wrapper dir still on PATH")
     if argv[0] != plan["claude"]: bad.append(f"{role}: argv[0] is not the pinned binary")
@@ -112,10 +115,10 @@ FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test --print-session | python3 -I 
 
 # ---- 4. exit 3 and exit 4 put the item back in inbox/
 mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/one.md"
-FACTORY_CLAUDE="$FB/claude-fake" FACTORY_FAKE_MODE=nologin bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
+echo nologin > "$FB/mode"; FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
 [ -f "$S/inbox/one.md" ] && [ ! -f "$S/inbox/taken/one.md" ]; ok "exit 3: item is back in inbox/" $?
 grep -q "claude binary: .*claude-fake" "$S"/runs/one-2*.md; ok "run record names the claude binary" $?
-FACTORY_CLAUDE="$FB/claude-fake" FACTORY_FAKE_MODE=garbage bin/site-run test >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
+echo garbage > "$FB/mode"; FACTORY_CLAUDE="$FB/claude-fake" bin/site-run test >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
 [ -f "$S/inbox/one.md" ] && [ ! -f "$S/inbox/taken/one.md" ]; ok "exit 4: item is back in inbox/" $?
 FACTORY_STUB=1 bin/site-run test >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/inbox/taken/one.md" ]; ok "a finished item stays in inbox/taken/" $?
 
@@ -144,7 +147,25 @@ out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall fresh)"; code=$
 [ "$code" = 1 ]; ok "removing excludes and a git rule: exit 1" $?
 printf '%s\n' "$out" | grep -F "CLAUDE.md loading" | grep -q "OPEN"; ok "CLAUDE.md row OPEN when excludes are gone" $?
 printf '%s\n' "$out" | grep -F "git push, gh and git merge" | grep -q "OPEN"; ok "git deny row OPEN when a rule is gone" $?
+# host-login test mode keeps the wall: allowlist env only, real HOME, no CLAUDE_CONFIG_DIR
+GITHUB_TOKEN=t FACTORY_HOST_LOGIN=1 bin/site-run test --print-session | python3 -I -c "
+import json,sys,os
+for r in json.load(sys.stdin)['roles'].values():
+    e=r['env']; assert 'GITHUB_TOKEN' not in e and 'CLAUDE_CONFIG_DIR' not in e and e['HOME']==os.path.expanduser('~'), e"
+ok "FACTORY_HOST_LOGIN env is still the allowlist" $?
+# no real claude on PATH: clear message, no wrapper fallback
+mkdir -p "$FB/py"; ln -sf "$(command -v python3)" "$FB/py/python3"
+(PATH="$FB/shim:$FB/py:/usr/bin:/bin" bin/site-run test --print-session 2>&1 | grep -q "Set FACTORY_CLAUDE"); ok "only a wrapper on PATH: asks for FACTORY_CLAUDE" $?
+# removing a denyRead entry turns the sandbox row OPEN
+python3 -I - "$S/config/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+d["sandbox"]["filesystem"]["denyRead"] = [x for x in d["sandbox"]["filesystem"]["denyRead"] if not x.endswith("/Projects")]
+json.dump(d, open(p, "w"))
+PY
+bin/site-check-wall test | grep -F "A shell command reading another site" | grep -q "OPEN: sandbox.filesystem.denyRead lacks"; ok "shell row OPEN when ~/Projects leaves denyRead" $?
 # a script as the pinned binary is flagged
+echo nologin > "$FB/mode"
 out="$(FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall test)"
 printf '%s\n' "$out" | grep -F "claude binary pinned" | grep -q "OPEN"; ok "a wrapper script as the claude binary: row OPEN" $?
 printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "not-logged-in claude: login command printed" $?

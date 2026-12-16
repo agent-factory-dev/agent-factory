@@ -8,12 +8,21 @@ settings-reference, memory, permissions, sandbox-reference, cli-reference) and t
 """
 
 import os
-import shutil
 from pathlib import Path
 
 # env a session may inherit from the caller: nothing else (no tokens, no SSH agent, no AWS_*)
 ENV_ALLOW = ("PATH", "LANG", "TERM")
-FACTORY_PREFIXES = ("FACTORY_", "AGENT_FACTORY_")
+# the only factory variable a session gets (no plugin skill, agent or role reads any other)
+FACTORY_ENV = ("AGENT_FACTORY_HOME",)
+
+
+class NoClaude(Exception):
+    pass
+
+
+def home_of(site_dir):
+    """The factory home that holds <home>/sites/<site>."""
+    return Path(site_dir).parent.parent
 # names the wall check proves are absent from a session's env
 SECRET_NAMES = ("GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK")
 SECRET_PREFIXES = ("AWS_",)
@@ -59,6 +68,15 @@ def md_excludes(site_dir, installer):
     return list(dict.fromkeys(ex))
 
 
+def deny_read(site_dir, installer):
+    user = Path.home()
+    paths = [
+        installer, user / "Projects", user / ".ssh", user / ".config" / "gh", user / ".aws",
+        home_of(site_dir), home_of(site_dir) / "sites", user / ".agent-factory",
+    ]  # fmt: skip
+    return list(dict.fromkeys(str(p) for p in paths))
+
+
 def wall_settings(site_dir, installer):
     """The settings every site needs (site-new writes them; check-wall tests them)."""
     site_dir = Path(site_dir)
@@ -76,7 +94,12 @@ def wall_settings(site_dir, installer):
             "failIfUnavailable": True,
             "allowUnsandboxedCommands": False,
             "autoAllowBashIfSandboxed": True,
-            "filesystem": {"denyRead": [str(installer)]},
+            # sandboxed commands (cat, grep, python3 ...) read nothing of the other areas:
+            # other sites and the factory home, ~/Projects, credentials. This site is re-opened.
+            "filesystem": {
+                "denyRead": deny_read(site_dir, installer),
+                "allowRead": [str(site_dir)],
+            },
         },
         "claudeMdExcludes": md_excludes(site_dir, installer),
         "env": {
@@ -121,13 +144,18 @@ def claude_binary(env_path=None):
     pinned = os.environ.get("FACTORY_CLAUDE")
     if pinned:
         return str(Path(pinned).resolve())
-    for d in (env_path or os.environ.get("PATH", "")).split(os.pathsep):
+    if env_path is None:
+        env_path = os.environ.get("PATH", "")
+    for d in env_path.split(os.pathsep):
         cand = Path(d) / "claude" if d else None
         if cand and cand.is_file() and os.access(cand, os.X_OK):
             real = cand.resolve()
             if not _is_script(real):
                 return str(real)
-    return shutil.which("claude") or "claude"
+    raise NoClaude(
+        "no real claude binary found on PATH (only wrapper scripts or none). "
+        "Set FACTORY_CLAUDE to the path of the real claude binary."
+    )
 
 
 def clean_path(path, binary):
@@ -146,11 +174,20 @@ def session_env(site_dir, binary, caller=None):
     caller = os.environ if caller is None else caller
     env = {k: caller[k] for k in ENV_ALLOW if k in caller}
     env["PATH"] = clean_path(env.get("PATH", "/usr/bin:/bin"), binary)
-    for k, v in caller.items():
-        if k.startswith(FACTORY_PREFIXES):
-            env[k] = v
+    for k in FACTORY_ENV:
+        if k in caller:
+            env[k] = caller[k]
     env["HOME"] = str(Path(site_dir) / "shell")
     env["CLAUDE_CONFIG_DIR"] = str(Path(site_dir) / "config")
+    return env
+
+
+def host_login_env(site_dir, binary):
+    """TEST ONLY env for FACTORY_HOST_LOGIN=1: the allowlist plus the installer's real HOME
+    (where its login lives). Nothing else from the caller, so the wall stays up."""
+    env = session_env(site_dir, binary)
+    env["HOME"] = str(Path.home())
+    env.pop("CLAUDE_CONFIG_DIR", None)
     return env
 
 

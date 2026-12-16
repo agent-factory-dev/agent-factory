@@ -3,7 +3,7 @@
 # and says OPEN (with what leaks) when a rule is taken away. Uses a temp AGENT_FACTORY_HOME.
 set -u
 cd "$(dirname "$0")/.."
-export AGENT_FACTORY_HOME="$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")"
+export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "$AGENT_FACTORY_HOME"' EXIT
 fail=0

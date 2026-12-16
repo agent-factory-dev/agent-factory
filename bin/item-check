@@ -116,7 +116,10 @@ def ask_agent(site_dir, site, prompt):
         text=True,
         check=True,
     ).stdout.strip()
-    binary = wall.claude_binary()
+    try:
+        binary = wall.claude_binary()
+    except wall.NoClaude as e:
+        die(str(e), 4)
     env = wall.session_env(site_dir, binary)
     cmd = [
         binary, "-p", prompt, "--model", model, "--output-format", "json",
@@ -125,8 +128,7 @@ def ask_agent(site_dir, site, prompt):
     ]  # fmt: skip
     if os.environ.get("FACTORY_HOST_LOGIN") == "1":
         cmd += ["--setting-sources", ""]
-        env = {**os.environ}  # TEST ONLY: the installer's login needs its own env
-        env.pop("CLAUDE_CONFIG_DIR", None)
+        env = wall.host_login_env(site_dir, binary)  # TEST ONLY
         cwd = tempfile.mkdtemp(prefix="item-check-")
     else:
         cmd += ["--setting-sources", "user"]

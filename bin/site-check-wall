@@ -54,12 +54,18 @@ class Live:
 
     def __init__(self, site):
         self.site = site
-        self.binary = wall.claude_binary()
+        self.no_claude = ""
+        try:
+            self.binary = wall.claude_binary()
+        except wall.NoClaude as e:
+            self.binary, self.no_claude = None, str(e)
         # allowlisted env: the installer's token or key can never stand in for a login
-        self.env = wall.session_env(site, self.binary)
+        self.env = wall.session_env(site, self.binary or "")
         self.logged_in = None
 
     def ask(self, prompt, tools):
+        if not self.binary:
+            return None
         cmd = [
             self.binary,
             "-p",
@@ -396,11 +402,15 @@ def main():
             [f"{len(hook_events)} hook event(s) ran in the site"] if hook_events else []
         ),
     )
-    binary = live.binary
-    is_script = wall._is_script(binary) if Path(binary).is_file() else True
+    binary = live.binary or ""
+    is_script = wall._is_script(binary) if binary and Path(binary).is_file() else True
     settle(
         "claude binary pinned, no hooks fire",
-        (["the claude binary is not a real executable: " + binary] if is_script else []),
+        (
+            [live.no_claude if not binary else "the claude binary is not a real executable: " + binary]
+            if is_script
+            else []
+        ),
         f"pinned binary {binary} (not a shell wrapper)",
         None
         if probe_init is None
@@ -550,9 +560,9 @@ def main():
         )
 
     w = max(len(r[0]) for r in rows)
-    code, ver, _e = run([live.binary, "--version"])
+    code, ver, _e = run([live.binary, "--version"]) if live.binary else (127, "", "")
     print(f"Wall check for site '{name}' ({site})")
-    print(f"Checked against Claude Code {ver.strip() or 'unknown (claude not found)'} at {live.binary}\n")
+    print(f"Checked against Claude Code {ver.strip() or 'unknown (claude not found)'} at {live.binary or "(none found: set FACTORY_CLAUDE)"}\n")
     print(f"| {'Source'.ljust(w)} | Result | Detail |")
     print(f"| {'-' * w} | --- | --- |")
     for s, r, d in rows:

@@ -117,8 +117,8 @@ def section(text, name):
 
 
 def session_plan(site_dir, model, prompt, extra):
-    """(argv, env) for one session. Env comes from an allowlist (lib/wall.py), never os.environ."""
     binary = wall.claude_binary()
+    """(argv, env) for one session. Env comes from an allowlist (lib/wall.py), never os.environ."""
     cmd = [
         binary, "-p", prompt, "--model", model, "--output-format", "json",
         "--no-session-persistence", "--plugin-dir", str(ROOT),
@@ -127,8 +127,7 @@ def session_plan(site_dir, model, prompt, extra):
     env = wall.session_env(site_dir, binary)
     if os.environ.get("FACTORY_HOST_LOGIN") == "1":
         cmd += ["--setting-sources", ""]
-        env = {**os.environ}  # TEST ONLY: the installer's login needs its own env
-        env.pop("CLAUDE_CONFIG_DIR", None)
+        env = wall.host_login_env(site_dir, binary)  # TEST ONLY
     else:
         cmd += ["--setting-sources", "user"]  # only <site>/config/settings.json loads
     return cmd, env
@@ -360,10 +359,17 @@ def untake(site_dir, path):
     return path
 
 
+def claude_or_die():
+    try:
+        return wall.claude_binary()
+    except wall.NoClaude as e:
+        die(str(e))
+
+
 def print_session(site_dir, site):
     """--print-session: what a session would start with, as JSON. Nothing is run."""
     repo = site_dir / "repo"
-    out = {"claude": wall.claude_binary(), "roles": {}}
+    out = {"claude": claude_or_die(), "roles": {}}
     for role, extra in (("builder", builder_extra(repo)), ("checker", checker_extra(repo))):
         cmd, env = session_plan(site_dir, config(site, f"models.{role}"), "PROMPT", extra)
         out["roles"][role] = {"argv": cmd, "env": env, "cwd": str(repo)}
@@ -383,6 +389,9 @@ def main(argv):
     repo = site_dir / "repo"
     if not (repo / ".git").exists():
         die(f"site {site!r} has no repo at {repo}")
+    stub = os.environ.get("FACTORY_STUB") == "1"
+    if not stub or show:
+        claude_or_die()
     if show:
         print_session(site_dir, site)
         return 0
@@ -399,7 +408,7 @@ def main(argv):
     recipe = recipe_path.read_text(encoding="utf-8") if recipe_path.exists() else ""
     run = Run(site, site_dir, item_id)
     if not stub:
-        run.binary = wall.claude_binary()
+        run.binary = claude_or_die()
     m = re.search(r"^version:\s*(\S+)", recipe, re.MULTILINE)
     run.recipe_version = m.group(1) if m else "unknown"
     branch = f"item-{item_id}"

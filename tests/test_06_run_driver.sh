@@ -3,7 +3,7 @@
 # Uses a temp AGENT_FACTORY_HOME, never the repo's .factory-home.
 set -u
 cd "$(dirname "$0")/.."
-export AGENT_FACTORY_HOME="$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")"
+export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 export FACTORY_STUB=1
@@ -57,13 +57,15 @@ bin/site-run test "$S/inbox/vague.md" >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?; cat
 mkdir -p "$AGENT_FACTORY_HOME/fakebin"
 cat > "$AGENT_FACTORY_HOME/fakebin/claude" <<'FAKE'
 #!/usr/bin/env bash
-if [ "${FACTORY_FAKE_MODE:-}" = nologin ]; then
+if [ "$(cat "$(dirname "$0")/mode" 2>/dev/null)" = nologin ]; then
   echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in - Please run /login"}'; exit 1
 fi
 echo '{"type":"result","is_error":false,"result":"Restated. Note: the item says Not logged in and /login are shown.\n{\"questions\": []}","usage":{"input_tokens":1}}'
 FAKE
 chmod +x "$AGENT_FACTORY_HOME/fakebin/claude"
 : > "$EV"
+echo ok > "$AGENT_FACTORY_HOME/fakebin/mode"
 (unset FACTORY_STUB; FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check test tests/fixtures/item-clear.md >/dev/null 2>&1); ok "good answer mentioning 'Not logged in' passes item-check" $?
-(unset FACTORY_STUB; FACTORY_FAKE_MODE=nologin FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check test tests/fixtures/item-clear.md >/dev/null 2>&1); [ $? = 3 ]; ok "no_credential failure exits 3" $?
+echo nologin > "$AGENT_FACTORY_HOME/fakebin/mode"
+(unset FACTORY_STUB; FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check test tests/fixtures/item-clear.md >/dev/null 2>&1); [ $? = 3 ]; ok "no_credential failure exits 3" $?
 exit $fail
