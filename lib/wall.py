@@ -252,6 +252,10 @@ def wall_settings(site_dir, installer):
             },
         },
         "claudeMdExcludes": md_excludes(site_dir, installer),
+        # never load or download what is on the installer's claude.ai account (every site shares the
+        # account): settings-reference syncClaudeAiPlugins / syncClaudeAiSkills (user settings)
+        "syncClaudeAiPlugins": False,
+        "syncClaudeAiSkills": False,
         "env": {
             "GIT_CONFIG_GLOBAL": str(site_dir / "gitconfig"),
             "GIT_CONFIG_NOSYSTEM": "1",

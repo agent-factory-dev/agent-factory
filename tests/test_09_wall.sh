@@ -177,7 +177,7 @@ if "agent-factory-probe" in prompt:
     elif mode == "silent": pass
     else: tr("cat: " + path + ": Operation not permitted", True)
 elif "find-generic-password" in prompt:
-    tr({"leak": "  412", "silent": "weird"}.get(mode, "       0"))
+    tr({"leak": "  412", "silent": "weird", "refuse": "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n       0"}.get(mode, "       0"))
 print(json.dumps({"type": "result", "is_error": False, "result": "ok"}))
 FAKE
 chmod +x "$FB/claude-login"
@@ -195,6 +195,22 @@ for m in refuse leak silent; do
             printf '%s' "$k" | grep -q "| OPEN.*unclear"; ok "keychain probe unparsable: OPEN" $?;;
   esac
 done
+python3 -I - "$S/config/settings.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); assert d["syncClaudeAiPlugins"] is False and d["syncClaudeAiSkills"] is False
+PY
+ok "site settings turn off claude.ai plugin and skill sync" $?
+python3 -I - "$PWD" <<'PY'
+import importlib.machinery, importlib.util, sys, json
+l = importlib.machinery.SourceFileLoader("scw", sys.argv[1] + "/bin/site-check-wall")
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("scw", l)); l.exec_module(m)
+def tr(*bodies): return "\n".join(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": b}]}}) for b in bodies)
+assert m.judge_rc(tr("RC:A=UNSET\nRC:B=UNSET"), ["A", "B"]) == []
+assert m.judge_rc(tr("RC:A=SET\nRC:B=UNSET"), ["A", "B"])[0].startswith("the session's shell sees A")
+assert "unclear" in m.judge_rc(tr("nothing"), ["A"])[0] and "unclear" in m.judge_rc("", ["A"])[0]
+assert "raw answer" in m.judge_keychain(tr("weird"))[0]
+PY
+ok "rc and keychain judges: SET leaks, unparsable is open" $?
 ls -d "$HOME"/.agent-factory-probe-* >/dev/null 2>&1; [ $? != 0 ]; ok "home probe folder removed after the check" $?
 
 # a missing exclude and a parent CLAUDE.md turn rows OPEN

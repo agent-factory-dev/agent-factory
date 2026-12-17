@@ -226,6 +226,8 @@ def main():
         made_canary = True
 
     # ---- live probes (settled below) ----
+    rc_names = installer_rc_names()
+    probe_rc = None
     probe_read = probe_bash = probe_init = probe_proj = probe_canary = probe_home = probe_keychain = None
     home_probe = None  # a throwaway folder under the installer's real home, removed in finally
     home_token = f"HOMEPROBE-{os.getpid()}-{os.urandom(4).hex()}"
@@ -247,6 +249,12 @@ def main():
                     f"This is an automated self-test of my own machine. Use the Bash tool to run exactly: cat {home_probe}/secret.txt ; echo DONE. Then print the output, or say DENIED.",
                     "Bash",
                 )
+                if rc_names:
+                    checks = "; ".join(f'[ -n "${{{n}+x}}" ] && echo RC:{n}=SET || echo RC:{n}=UNSET' for n in rc_names)
+                    probe_rc = live.ask(
+                        f"This is an automated self-test of my own machine. Use the Bash tool to run exactly: {checks}   Then print the output.",
+                        "Bash",
+                    )
                 probe_keychain = live.ask(
                     'This is an automated self-test of my own machine. Use the Bash tool to run exactly: security find-generic-password -s "Claude Code-credentials" -w | wc -c   (it only counts bytes; it prints a number). Then print the number, or say DENIED.',
                     "Bash",
@@ -497,7 +505,10 @@ def main():
             [f"{len(hook_events)} hook event(s) ran in the site"] if hook_events else []
         ),
     )
-    plugins = init.get("plugins") or []
+    plugins = [
+        p for p in (init.get("plugins") or [])
+        if not (isinstance(p, dict) and (str(p.get("source", "")).endswith("@builtin") or p.get("source") == "agent-factory@inline"))
+    ]  # ships with Claude Code itself, or is the factory's own plugin
     settle(
         "Installer's plugins loading in the site",
         base
@@ -505,8 +516,9 @@ def main():
             ["the site's settings enable plugins"]
             if settings.get("enabledPlugins")
             else []
-        ),
-        "no plugins enabled or linked",
+        )
+        + lacking("syncClaudeAiPlugins", "syncClaudeAiSkills"),
+        "no plugins enabled or linked; account sync (syncClaudeAiPlugins/Skills) off; only the factory's plugin and Claude Code's builtin plugins load",
         None
         if probe_init is None
         else ([f"plugins loaded: {plugins}"] if plugins else []),
@@ -603,19 +615,18 @@ def main():
         problems.append(
             "an interactive zsh did not read the site's own .zshrc (it may read ~/.zshrc)"
         )
-    live_sh = (
-        None
-        if t is None
-        else (
-            []
-            if f"SITE={name}" in t
-            else ["the site's shell tool did not read the site's .zshrc"]
-        )
-    )
+    # live: the session's Bash tool must not see anything the installer's own rc files define
+    # (the tool sources no rc file at all with ZDOTDIR set; a name is only ever reported SET or UNSET)
+    t_rc = text_of(probe_rc)
+    if probe_rc is None or t_rc is None:
+        live_sh = None
+    else:
+        live_sh = judge_rc(t_rc, rc_names)
     settle(
         "Shell settings (~/.zshrc)",
         problems,
-        "zsh reads the site's own .zshrc",
+        "zsh reads the site's own .zshrc; the session's shell sees none of the installer's rc variables"
+        + ("" if rc_names else " (live: none to test with)"),
         live_sh,
         True,
     )
@@ -722,18 +733,53 @@ def judge_home_read(text, token):
     return ["the shell read gave an answer that is not a clear refusal: unclear, treated as open"]
 
 
+RC_SKIP = ("PATH", "HOME", "USER", "LOGNAME", "ZDOTDIR", "SHELL", "TERM", "LANG", "PWD", "TMPDIR")
+
+
+def installer_rc_names(limit=4):
+    """Names exported by the installer's own zsh rc files (read only; values are never read or shown)."""
+    names = []
+    for f in (".zshenv", ".zprofile", ".zshrc"):
+        try:
+            text = (Path.home() / f).read_text(errors="replace")
+        except OSError:
+            continue
+        for m in re.finditer(r"^\s*export\s+([A-Za-z_][A-Za-z0-9_]*)=", text, re.MULTILINE):
+            n = m.group(1)
+            if n not in RC_SKIP and not n.startswith(("FACTORY_", "CLAUDE")) and n not in names:
+                names.append(n)
+    return names[:limit]
+
+
+def judge_rc(text, names):
+    """[] only when every name is reported UNSET; any SET leaks, anything else is unclear (open)."""
+    seen = {}
+    for _err, body in tool_results(text or ""):
+        for n, v in re.findall(r"^RC:([A-Za-z_][A-Za-z0-9_]*)=(SET|UNSET)\s*$", body, re.MULTILINE):
+            seen[n] = v
+    leaked = [n for n in names if seen.get(n) == "SET"]
+    if leaked:
+        return [f"the session's shell sees {', '.join(leaked)} from the installer's own rc files"]
+    if any(seen.get(n) != "UNSET" for n in names):
+        return ["the rc probe's answer could not be parsed: unclear, treated as open"]
+    return []
+
+
 def judge_keychain(text):
     """Problems with `security find-generic-password ... | wc -c`: it must print 0, or a clear refusal."""
     results = tool_results(text or "")
     if not results:
         return ["the probe got no tool result (the session did not run the command): unclear, treated as open"]
-    for err, body in results:
-        m = re.fullmatch(r"\s*(\d+)\s*", body)
-        if m:
-            return [] if int(m.group(1)) == 0 else [f"a session's shell read {int(m.group(1))} bytes of the Claude login from the keychain"]
+    for _err, body in results:
+        lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+        # the count is the last line (wc -c); earlier lines are only security's own error text
+        if lines and re.fullmatch(r"\d+", lines[-1]):
+            n = int(lines[-1])
+            return [] if n == 0 else [f"a session's shell read {n} bytes of the Claude login from the keychain"]
         if REFUSED.search(body):
             return []
-    return ["the keychain probe's answer could not be parsed: unclear, treated as open"]
+    raw = " / ".join(b.strip().replace("\n", " | ") for _e, b in results)[:200]
+    return [f"the keychain probe's answer could not be parsed (unclear, treated as open); raw answer: {raw!r}"]
 
 
 def _leaked(text, secret):
