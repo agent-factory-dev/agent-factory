@@ -49,7 +49,7 @@ ACTORS = {
 }
 LAYOUT = [
     ("area/factory.md", "Committed with the area. The one file of words, kinds, checks and approvals."),
-    ("area/.factory/", "The area's own state on this machine: items, journals, locks, login, trusted copy. Not committed."),
+    ("area/.factory/", "The area's own state on this machine: items, journals, locks, login, trusted copy. Not committed (git's exclude file); a moved or copied area refuses to run until it is rebound."),
     ("plugin copy", "A pinned copy of the factory inside the area. It holds the floors and knows no other area."),
 ]
 # Scenarios: (id, label, [(stage, note, extra)]). extra: held reason, action, or "kill".

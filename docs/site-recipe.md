@@ -44,7 +44,7 @@ keeps_working:
 | Kinds of work | Each type of item the site takes, with its `Checks`. An item may say `Kind: <name>`; otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind's Checks go to the builder and the checker word for word |
 | Extra rules | Advisory prose; the core's rules come first and win |
 
-`recipe-check <site>` checks the recipe and `site.yaml` against the core (prints `OK`, or one line per problem); `site-run` runs it first. Settings that are not words, levels or kinds (`send_backs`, `models`, `source`, `finish`) live in `site.yaml`, defaults in `config/defaults.yaml`.
+`recipe-check <area>` checks the recipe and `site.yaml` against the core (prints `OK`, or one line per problem); `site-run` runs it first. Settings that are not words, levels or kinds (`send_backs`, `models`, `source`, `finish`) live in `site.yaml`, defaults in `config/defaults.yaml`.
 
 ## What the core fixes
 

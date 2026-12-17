@@ -1,7 +1,8 @@
 # Event format
 
 Each thing that happens to an item is one line of JSON, added to the end of
-`$AGENT_FACTORY_HOME/events/<site>.jsonl`. `AGENT_FACTORY_HOME` defaults to `~/.agent-factory`.
+`$AGENT_FACTORY_HOME/events/<site>.jsonl`. `AGENT_FACTORY_HOME` defaults to `~/.agent-factory`. `<site>` is the
+area's folder name made plain (lib/area.py label); the events move into each area in item 27e.
 Lines are only ever added, never changed.
 
 | Field | Needed | What it is |
@@ -53,7 +54,7 @@ A stage name that is not in the table is refused.
 
 ## Order of a run
 
-`bin/site-run <site>` sends these events for one item, in this order (the actor is who does the step):
+`bin/site-run <area>` sends these events for one item, in this order (the actor is who does the step):
 
 | # | Stage | Actor | When | Carries |
 | --- | --- | --- | --- | --- |
