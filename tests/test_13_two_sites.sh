@@ -4,6 +4,7 @@
 # Stub mode only; temp AGENT_FACTORY_HOME.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
@@ -83,14 +84,15 @@ sed 's/^# .*/# Item for test/' tests/fixtures/item-clear.md > "$A/inbox/one.md"
 sed 's/^# .*/# Story for test-b/' tests/fixtures/item-clear.md > "$B/inbox/two.md"
 bin/site-run "$AA" >"$AGENT_FACTORY_HOME/oa" 2>&1; [ $? = 0 ]; ok "test: item done (exit 0)" $?
 bin/site-run "$AB" >"$AGENT_FACTORY_HOME/ob" 2>&1; [ $? = 1 ]; ok "test-b: item held (exit 1)" $?
-python3 -I - "$EV" <<'PY'; ok "events: test done; test-b held needs-approval; separate files" $?
+python3 -I - "$EV" "$(cat "$A/id")" "$(cat "$B/id")" <<'PY'; ok "events: test done; test-b held needs-approval; separate files (keyed by area id)" $?
 import json, sys
+ids = {"test": sys.argv[2], "test-b": sys.argv[3]}
 def last(site, item):
-    return [json.loads(l) for l in open(f"{sys.argv[1]}/{site}.jsonl") if json.loads(l)["item"] == item][-1]
+    return [json.loads(l) for l in open(f"{sys.argv[1]}/{ids[site]}.jsonl") if json.loads(l)["item"] == item][-1]
 assert last("test", "one")["stage"] == "done"
 e = last("test-b", "two")
 assert e["stage"] == "held" and e["reason"] == "needs-approval", e
-assert all(json.loads(l)["site"] == "test" for l in open(sys.argv[1] + "/test.jsonl"))
+assert all(json.loads(l)["site"] == "test" and json.loads(l)["area"] == ids["test"] for l in open(f"{sys.argv[1]}/{ids['test']}.jsonl"))
 PY
 git -C "$A/repo" log --oneline main | grep -q "Merge item-one" && ! git -C "$B/repo" log --oneline main | grep -q "item-two"; ok "test merged; test-b not merged" $?
 [ ! -e "$A/repo/stub-two.txt" ] && ! git -C "$A/repo" cat-file -e main:stub-two.txt 2>/dev/null && ! git -C "$B/repo" cat-file -e main:stub-one.txt 2>/dev/null; ok "neither repo has the other's file" $?

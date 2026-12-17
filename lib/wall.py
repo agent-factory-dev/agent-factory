@@ -61,6 +61,13 @@ SECRET_PREFIXES = ("AWS_",)
 CLAUDE_MD_NAMES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
 GIT_DENY = ["Bash(git push *)", "Bash(gh *)", "Bash(git merge *)"]
 # a session never reaches the owner's phone channel (item 20): no fetch of, and no network command naming, ntfy.sh
+DISCORD_DENY = [
+    "WebFetch(domain:discord.com)",
+    "WebFetch(domain:discordapp.com)",
+    "Bash(curl *discord*)",
+    "Bash(wget *discord*)",
+    "Bash(python3 *discord*)",
+]
 NTFY_DENY = ["WebFetch(domain:ntfy.sh)", "Bash(curl *ntfy.sh*)", "Bash(wget *ntfy.sh*)", "Bash(python3 *ntfy.sh*)"]
 BARE_TOOLS = ("Read", "Write", "Edit", "Bash")
 
@@ -89,18 +96,75 @@ def installed_version(home):
     return cur.resolve().name if cur else None
 
 
+# The wall without a list (item 27a, from spike 27s): a session's sandbox denies every root an area or a person's
+# files can be under, then re-opens only its own area's folders and what plain tools need. No other area is ever
+# named, so a sibling area (anywhere under these roots) or an outer area holding this one is unreadable. Not "/tmp":
+# denying that link breaks the Bash tool's own files (it is /private/tmp, denied anyway).
+DENY_ROOTS = ("/Users", "/Volumes", "/private", "/opt", "/home", "/srv", "/mnt")
+TOOL_READ = ("/opt/homebrew", "/private/etc", "/private/var/select")  # re-opened for reading only
+
+
+def tool_scratch():
+    """The Bash tool's own scratch folder (its cwd file and output files; one per Mac user, shared by every area's
+    sessions: it holds paths and tool output, never an area's files). Re-opened for reading and writing.
+    The per-user temp folder (getconf DARWIN_USER_TEMP_DIR) is NOT re-opened: it is shared by every area and
+    holds site-run's own run files; sessions get TMPDIR and CLAUDE_CODE_TMPDIR = the area's shell/tmp instead."""
+    return [f"/private/tmp/claude-{os.getuid()}"]
+
+
 def allow_read(site_dir):
-    """The only places inside the denied factory home a session's shell may read: this site's
-    work/ (the throwaway clones sessions run in) and shell/, the site's own gitconfig file (git
-    in the builder's shell fails without it: GIT_CONFIG_GLOBAL points there) and the installed
-    plugin folder (read-only; allowRead never grants writes). Never the trusted repo/."""
+    """The only places inside the denied roots a session's shell may read: this area's work/ (the throwaway
+    clones sessions run in) and shell/ (with shell/tmp), its gitconfig file (git in the builder's shell fails
+    without it: GIT_CONFIG_GLOBAL points there), the installed plugin folder, the Bash tool's scratch folder and
+    the system folders plain tools read. Never the trusted repo/, config/ (the login) or the alert hook."""
     site_dir = Path(site_dir)
     return [
         str(site_dir / "work"),
         str(site_dir / "shell"),
         str(site_dir / "gitconfig"),
         str(plugin_root(home_of(site_dir))),
+        *tool_scratch(),
+        *TOOL_READ,
     ]
+
+
+def allow_write(site_dir):
+    """Where a session's shell may write: its own work/, shell/tmp (its TMPDIR) and the tool scratch. Never the rest
+    of shell/: it is ZDOTDIR, and a start file planted there (.zshenv, .zshrc ...) would run in every later session
+    of the area, the checker's too."""
+    return [str(Path(site_dir) / "work"), str(Path(site_dir) / "shell" / "tmp"), *tool_scratch()]
+
+
+# the area's zsh start files (ZDOTDIR = shell/): written by site-new, read-only, never writable by a session
+SHELL_RC = (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout")
+
+
+def _under(path, roots):
+    return any(v == r or v.startswith(r.rstrip("/") + "/") for v in path_variants(path) for r in roots)
+
+
+def reach(settings, path):
+    """(readable, writable) of `path` for a session's sandboxed shell, by the settings' own lists: a re-opened
+    folder beats a denied one; reads outside every denied folder are open; writes only where re-opened. Anything
+    unreadable in the settings counts as reachable (fail closed)."""
+    fs = (settings.get("sandbox") or {}).get("filesystem") if isinstance(settings.get("sandbox"), dict) else None
+    lists = [fs.get(k, []) if isinstance(fs, dict) else None for k in ("denyRead", "allowRead", "allowWrite")]
+    if not all(isinstance(x, list) and all(isinstance(y, str) for y in x) for x in lists):
+        return True, True
+    deny, allow, write = lists
+    return (_under(path, allow) or not _under(path, deny)), _under(path, write)
+
+
+def uncovered(area):
+    """Why the wall would not cover an area at this path ('' = covered): it must be under a denied root and not
+    inside a folder re-opened to every area (the Bash tool's scratch folder, the system folders tools read)."""
+    if not _under(area, DENY_ROOTS):
+        return f"{area} is not under any folder the wall denies ({', '.join(DENY_ROOTS)}): put the area under one"
+    if _under(area, [*tool_scratch(), *TOOL_READ]):
+        return (
+            f"{area} is inside a folder every area's sessions may read ({', '.join([*tool_scratch(), *TOOL_READ])}): put the area elsewhere"
+        )
+    return ""
 
 
 def repo_exposed(settings, site_dir):
@@ -272,7 +336,7 @@ def site_sources(site_dir):
 def deny_read(site_dir, installer):
     user = Path.home()
     paths = [
-        installer, user / "Projects", user / ".ssh", user / ".config" / "gh", user / ".aws",
+        *DENY_ROOTS, installer, user / "Projects", user / ".ssh", user / ".config" / "gh", user / ".aws",
         home_of(site_dir), user / ".agent-factory", Path(site_dir).parent, Path(site_dir) / "repo",
     ]  # fmt: skip
     return list(dict.fromkeys([*(str(p) for p in paths), *site_sources(site_dir)]))
@@ -281,7 +345,7 @@ def deny_read(site_dir, installer):
 def wall_settings(site_dir, installer):
     """The settings every site needs (site-new writes them; check-wall tests them)."""
     site_dir = Path(site_dir)
-    deny = ["SendMessage", "ListAgents", *GIT_DENY, *NTFY_DENY]
+    deny = ["SendMessage", "ListAgents", *GIT_DENY, *NTFY_DENY, *DISCORD_DENY]
     for p in [*path_variants(installer), *path_variants(site_dir / "repo")]:
         deny += [f"Read({abs_rule(p)})", f"Edit({abs_rule(p)})"]
     return {
@@ -289,6 +353,9 @@ def wall_settings(site_dir, installer):
             "deny": list(dict.fromkeys(deny)),
             "blockReadsOutsideWorkingDirectories": True,
             "blockWritesOutsideWorkingDirectories": True,
+            # the file tools may also use the area's shell/tmp and the installed plugin (spike 27s); never the
+            # rest of shell/ (its zsh start files run in every later session)
+            "additionalDirectories": [str(site_dir / "shell" / "tmp"), str(plugin_root(home_of(site_dir)))],
         },
         "sandbox": {
             "enabled": True,
@@ -301,6 +368,7 @@ def wall_settings(site_dir, installer):
             "filesystem": {
                 "denyRead": deny_read(site_dir, installer),
                 "allowRead": allow_read(site_dir),
+                "allowWrite": allow_write(site_dir),
             },
         },
         "claudeMdExcludes": md_excludes(site_dir, installer),
@@ -319,6 +387,8 @@ def wall_settings(site_dir, installer):
             "GIT_CONFIG_NOSYSTEM": "1",
             "ZDOTDIR": str(site_dir / "shell"),
             "GH_CONFIG_DIR": str(site_dir / "gh"),
+            "TMPDIR": str(site_dir / "shell" / "tmp"),
+            "CLAUDE_CODE_TMPDIR": str(site_dir / "shell" / "tmp"),
         },
     }
 
@@ -410,6 +480,9 @@ def session_env(site_dir, binary, caller=None):
     caller = os.environ if caller is None else caller
     env = {k: caller[k] for k in ENV_ALLOW if k in caller}
     env["PATH"] = clean_path(env.get("PATH", "/usr/bin:/bin"), binary)
+    real_git = Path(_sandbox().git_binary()).parent  # the real git first: the /usr/bin shim asks xcrun, whose cache is walled off
+    if str(real_git) != "/usr/bin":
+        env["PATH"] = f"{real_git}:{env['PATH']}"
     for k in FACTORY_ENV:
         if k in caller:
             env[k] = caller[k]
@@ -421,6 +494,13 @@ def session_env(site_dir, binary, caller=None):
         env["LOGNAME"] = logname
     env["CLAUDE_CONFIG_DIR"] = str(Path(site_dir) / "config")
     return env
+
+
+def _sandbox():
+    spec = importlib.util.spec_from_file_location("sandbox_wall", Path(__file__).resolve().parent / "sandbox.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def leaked_names(env):
@@ -465,8 +545,10 @@ def notify_config_problems(settings, config_file, site_dir):
     return out + [f"sandbox.filesystem.allowRead re-opens {d}" for d in allow for p in mine if under(p, d)]
 
 
-def ntfy_problems(settings, builder_rules, checker_rules):
-    """Why a session could reach ntfy.sh, or []: the deny rules are there and no allow rule opens the network."""
+def ntfy_problems(settings, builder_rules, checker_rules, rules=None):
+    """Why a session could reach ntfy.sh (or another channel host, see discord_problems), or []: the deny rules
+    are there and no allow rule opens the network."""
+    rules = NTFY_DENY if rules is None else rules
     sb = settings.get("sandbox")
     sb = sb if isinstance(sb, dict) else {}
     out = []
@@ -477,11 +559,16 @@ def ntfy_problems(settings, builder_rules, checker_rules):
     if sb.get("network"):  # no allowedDomains or other network setting: the sandbox then opens no network at all
         out.append("sandbox.network is set (a session's shell could reach a host)")
     deny = (settings.get("permissions") or {}).get("deny") or []
-    out += [f"permissions.deny lacks {x!r}" for x in NTFY_DENY if x not in deny]  # extra, never enough alone
+    out += [f"permissions.deny lacks {x!r}" for x in rules if x not in deny]  # extra, never enough alone
     for who, rules in (("builder", builder_rules), ("checker", checker_rules)):
         bad = [x for x in rules.split(",") if x.split("(")[0] in ("WebFetch", "WebSearch") or re.match(r"Bash\((curl|wget|nc|ssh)\b", x)]
         out += [f"the {who} may use {x}" for x in bad]
     return out
+
+
+def discord_problems(settings, builder_rules, checker_rules):
+    """Why a session could reach discord.com (the same sandbox checks as ntfy, plus the Discord string rules)."""
+    return ntfy_problems(settings, builder_rules, checker_rules, DISCORD_DENY)
 
 
 def bare_tools_in(allowed):

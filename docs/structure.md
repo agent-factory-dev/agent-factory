@@ -63,12 +63,17 @@ each command takes the area's path, or finds the area from the folder it runs in
 ├── archive/      dropped items (`dropped/<item>/<time>/`, with drop.json), the old layout (`layout-<time>/`); never deleted
 ├── config/       the site's own Claude config folder (login, settings)
 ├── notify.json, notify.log   the area's own alert hook (no fallback anywhere); with none, alerts go to notify.log
-└── shell/ (shell/tmp), gh/, gitconfig   the site's own shell, gh and git settings
+└── shell/ (shell/tmp), gh/, gitconfig   the site's own shell (read-only .zshrc, .zshenv; sessions write only shell/tmp), gh and git settings
 ```
 
 `site-run` refuses (exit 2, one line with the next command) a moved or copied area, `.factory/` not excluded from
-git, or any `.factory/` path tracked on the trusted repo's main. Until item 27e, events still go to
-`~/.agent-factory/events/<area name>.jsonl` and the installed plugin copy to `~/.agent-factory/plugin/current`; the
+git, any `.factory/` path tracked on the trusted repo's main, a `.factory` (or a folder or file the factory uses in
+it) that is a symbolic link, and an area the wall would not cover (not under a denied root, or inside a folder
+re-opened to every area). From inside a folder, the nearest folder with `.factory` or `.git` decides: a git repo
+that is not an area is refused. For a plain folder, secret-looking files (`.env`, `.env.*`, `*.pem`, `*.key`,
+`id_rsa*`, `id_ed25519*`, `.npmrc`, `.netrc`, `.pypirc`, `credentials*`, `*.p12`, `*.keystore`) are not copied
+into `repo/`; their names are printed once. Until item 27e, events still go to
+`~/.agent-factory/events/<area id>.jsonl` (the area's random id; its folder name is shown, never a key) and the installed plugin copy to `~/.agent-factory/plugin/current`; the
 factory home holds no area's state.
 
 ## Roles

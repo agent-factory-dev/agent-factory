@@ -3,6 +3,7 @@
 # Uses a temp AGENT_FACTORY_HOME, never the repo's .factory-home.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
@@ -18,7 +19,7 @@ A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/READM
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 approve_new "$A"; ok "approve the site file" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; R() { echo "$S/items/$1/runs"; }
+S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"
 stages() { python3 -c "
 import json,sys

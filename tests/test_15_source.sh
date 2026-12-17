@@ -6,6 +6,7 @@
 # loop (export, owner merges, next item) keeps working. Stub mode only; temp AGENT_FACTORY_HOME.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
@@ -66,7 +67,7 @@ bin/factory-install >/dev/null; ok "factory-install" $?
 last_event() { python3 -I -c "
 import json,sys
 e=[json.loads(l) for l in open(sys.argv[1]) if json.loads(l)['item']==sys.argv[2]][-1]
-print(e['stage'], e.get('reason',''))" "$AGENT_FACTORY_HOME/events/test.jsonl" "$1"; }
+print(e['stage'], e.get('reason',''))" "$AGENT_FACTORY_HOME/events/$(cat "$AR/.factory/id").jsonl" "$1"; }
 
 # ---- loop, turn 1: item one passes, waits, is approved, is exported
 sed 's/^# .*/# Item one/' tests/fixtures/item-clear.md > "$A/inbox/one.md"
@@ -119,7 +120,7 @@ bin/site-approve "$AR" three >/dev/null; bin/site-run "$AR" three >"$AGENT_FACTO
 G -C "$S" reset -q --hard "$main0"; echo "other" >> "$S/a.txt"; G -C "$S" commit -q -am "rewritten"
 sed 's/^# .*/# Item four/' tests/fixtures/item-clear.md > "$A/inbox/four.md"
 bin/site-run "$AR" >"$AGENT_FACTORY_HOME/o7" 2>&1; [ $? = 1 ]; ok "rewritten source main: item held (exit 1)" $?
-python3 -I - "$AGENT_FACTORY_HOME/events/test.jsonl" "$A/items/four/runs" <<'PY'; ok "held stuck in events and sidecar; nothing built; message says so" $?
+python3 -I - "$AGENT_FACTORY_HOME/events/$(cat "$AR/.factory/id").jsonl" "$A/items/four/runs" <<'PY'; ok "held stuck in events and sidecar; nothing built; message says so" $?
 import glob, json, sys
 ev = [json.loads(l) for l in open(sys.argv[1]) if json.loads(l)["item"] == "four"]
 assert ev[-1]["stage"] == "held" and ev[-1]["reason"] == "stuck", ev[-1]

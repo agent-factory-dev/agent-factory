@@ -4,6 +4,7 @@
 # named by a file this test makes (site-run reads nothing of the kind).
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 OUT="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-src.XXXXXX")" && pwd -P)"  # a source may not sit in the factory home
@@ -70,7 +71,7 @@ ls "$E/items/ex1/"approved-used-* >/dev/null 2>&1 && [ ! -e "$E/items/ex1/approv
 
 # ---- 5. name clash, re-add after drop, re-add during a run, not logged in, a bad name: every file kept, all run
 item clash clash1; run "$A"; item clash clash2; run "$A"
-[ "$(jget clash state)" = done ] && [ "$(jget clash-2 state)" = done ] && grep -q '"item": "clash-2".*the name clash was in use' "$H/events/test.jsonl"; ok "a clashing name gets a new id (clash-2), told in an event; both ran" $?
+[ "$(jget clash state)" = done ] && [ "$(jget clash-2 state)" = done ] && grep -q '"item": "clash-2".*the name clash was in use' "$H/events/$(cat "$A/.factory/id").jsonl"; ok "a clashing name gets a new id (clash-2), told in an event; both ran" $?
 grep -q "# clash1" "$S/items/clash/item.md" && grep -q "# clash2" "$S/items/clash-2/item.md"; ok "both files kept, nothing overwritten" $?
 item dr dr1; FACTORY_STUB_CHECKER=fail run "$A"; bin/site-drop "$A" dr >/dev/null 2>&1; ok "drop dr" $?
 item dr dr2; run "$A"; [ "$(jget dr-2 state)" = done ] && [ -f "$S/archive/dropped/dr/"*/item.md ]; ok "re-add after a drop: a new id that runs; the dropped one stays archived" $?
@@ -90,7 +91,7 @@ SH
 chmod +x "$H/nologin.sh"
 tests/make-stub-claude.sh "$H/claude-nologin" "$H/nologin.sh"
 item lg lg; (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-nologin" bin/site-run "$A" >"$H/lg.out" 2>&1); rc=$?
-[ $rc = 3 ] && [ "$(jget lg state)" = stopped ] && [ ! -e "$S/inbox/lg.md" ] && ! grep -q '"item": "lg".*"held"' "$H/events/test.jsonl"; ok "not logged in: exit 3, not held, the item waits in its home" $?
+[ $rc = 3 ] && [ "$(jget lg state)" = stopped ] && [ ! -e "$S/inbox/lg.md" ] && ! grep -q '"item": "lg".*"held"' "$H/events/$(cat "$A/.factory/id").jsonl"; ok "not logged in: exit 3, not held, the item waits in its home" $?
 run "$A"; [ "$(jget lg state)" = done ]; ok "not logged in: the next run (logged in) resumes it" $?
 printf '# Odd name\n\n## Done when\n- [ ] The file odd.txt exists in the repo root.\n' > "$S/inbox/odd name!.md"; run "$A"
 [ "$(jget odd-name- state)" = done ]; ok "a file name with spaces runs under a plain id (odd-name-)" $?
@@ -130,7 +131,7 @@ TIP="$(git -C "$M/repo" rev-parse refs/factory/oh)"
 bin/site-run "$AM" >"$H/m0" 2>&1; [ $? = 2 ] && grep -q "run site-new " "$H/m0"; ok "site-run refuses a site in the old layout (exit 2, says run site-new)" $?
 bin/site-new "$AM" >"$H/m1" 2>&1; ok "site-new migrates (exit 0)" $?
 [ -f "$M/items/oh/item.md" ] && ls "$M/items/oh/runs/"oh-2*.json "$M/items/oh/runs/"oh-check-*.md >/dev/null && [ -f "$M/items/lost/item.md" ] && [ ! -e "$M/runs" ] && [ ! -e "$M/inbox/taken" ] && [ ! -e "$M/drops" ]; ok "items moved into items/<id>/; old folders gone from their places" $?
-after="$(cd "$M" && find items -type f ! -name journal.json | wc -l | tr -d ' ')"; arch="$(cd "$M" && find archive/layout-* -type f | wc -l | tr -d ' ')"
+after="$(cd "$M" && find items -type f ! -name journal.json ! -name "notified*" | wc -l | tr -d ' ')"; arch="$(cd "$M" && find archive/layout-* -type f | wc -l | tr -d ' ')"
 [ $((after + arch)) = "$before" ] && [ -f "$M"/archive/layout-*/runs/notes.txt ] && [ -f "$M"/archive/layout-*/drops/x.drop.json ]; ok "every old file is in items/ or the layout archive ($after + $arch = $before)" $?
 mj() { python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));print(d['state'], d.get('held_reason',''))" "$M/items/$1/journal.json"; }
 [ "$(mj oh)" = "held needs-approval" ] && [ "$(mj od)" = "done " ] && [ "$(mj lost)" = "migrated " ]; ok "journals from the newest sidecar: held needs-approval, done; no record: migrated (never resumed by itself)" $?

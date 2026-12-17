@@ -5,6 +5,7 @@
 # inbox/ is a new item (a new id). Stub mode only; temp AGENT_FACTORY_HOME; the "source" is a temp repo.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 ROOT="$(pwd -P)"
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -23,7 +24,8 @@ bin/factory-install >/dev/null; ok "factory-install" $?
 H="$AGENT_FACTORY_HOME"
 ev() { python3 -I -c "
 import json,sys
-print(' '.join(json.loads(l)['stage'] for l in open('$H/events/$1.jsonl') if json.loads(l)['item']=='$2'))"; }
+print(' '.join(json.loads(l)['stage'] for l in open(sys.argv[1]) if json.loads(l)['item']==sys.argv[2]))" "$H/events/$(cat "$H/areas/$1/.factory/id").jsonl" "$2"; }
+
 
 # ---- 2. a held item (local site)
 A="$H/areas/test"; TA="$H/areas/tsrc"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
@@ -46,7 +48,7 @@ import json
 d=json.load(open('$D/drop.json'))
 assert d['state']=='dropped' and d['reason']=='not needed' and d['ref']=='refs/factory/stuck' and len(d['ref_sha'])==40, d"; ok "drop.json says dropped, with reason and the ref's sha" $?
 [ "$(ev test stuck | awk '{print $NF}')" = dropped ]; ok "last event of the item is dropped" $?
-grep '"item": "stuck"' "$H/events/test.jsonl" | tail -1 | grep -q '"actor": "person"'; ok "the dropped event's actor is a person" $?
+grep '"item": "stuck"' "$H/events/$(cat "$A/.factory/id").jsonl" | tail -1 | grep -q '"actor": "person"'; ok "the dropped event's actor is a person" $?
 bin/site-run "$A" stuck >"$H/o5" 2>&1; rc=$?; [ $rc != 0 ] && grep -q "dropped" "$H/o5"; ok "site-run of the dropped id refuses" $?
 bin/site-drop "$A" stuck >"$H/o5b" 2>&1; [ $? = 1 ] && grep -q "already dropped" "$H/o5b"; ok "dropping it again: refused, already dropped" $?
 # a person puts it back in inbox/: it runs again as a new id (and drops again, getting its own archive)

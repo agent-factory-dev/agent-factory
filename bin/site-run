@@ -150,10 +150,10 @@ def tell(run, state, reason=""):  # the area's own hook, else its notify.log (li
 
 
 def event(site, item, stage, doing, actor="builder", **extra):
-    cmd = [sys.executable, "-I", str(BIN / "factory-event"), site, item, stage, doing]
-    cmd.append(f"actor={actor}")
+    cmd = [sys.executable, "-I", str(BIN / "factory-event"), site, item, stage, doing, f"actor={actor}"]
     cmd += [f"{k}={v}" for k, v in extra.items() if v is not None]
     subprocess.run(cmd, check=True)
+    notify.refresh_board(area.state(site))  # the area's Discord board (lib/board.py), if it has one: never fails a run
 
 
 def group_run(cmd, env, timeout, input=None, cwd=None, track=False):
@@ -647,6 +647,7 @@ def main(argv):
             f"{item_id} is {j.get('state')} {j.get('held_reason') or ''}: nothing to run (to run it again, put its file in inbox/: a new id)"
         )
     run = Run(site, site_dir, item_id, j)
+    notify.refresh_board(site_dir)  # a change an earlier run left unshown (board.dirty), if its window has passed
     notify.clear(run.home)  # the item moves on: its next held state is told again
     JOURNAL, run.flock = j, flock  # the item's lock: held until the record is written (the OS frees it if we die)
     run.pol, run.resumed, run.finish, run.source = recipe and policy(recipe), approving, finish, run_source
@@ -704,6 +705,7 @@ def main(argv):
         rec = run.write()
         if code in (0, 1):  # the record first: a kill before this line redoes the stage, and finish is idempotent
             j.end("done" if code == 0 else "held", held_reason=run.held_reason, passed_sha=run.passed_sha)
+        notify.refresh_board(site_dir, final=True)  # the board matches the final state (waits out its window, <= 15 s)
     print(f"Record: {rec}")
     return code
 
@@ -779,7 +781,7 @@ def item_check(run, site, item_path, item_id, recipe):
     t0, s = time.monotonic(), datetime.now(UTC)
     with run.limit("checking-item"):
         rc, out, err = check_item(site, item_path)
-    m = re.search(r"Record: (.+\.md)$", out, re.MULTILINE)  # the path may hold spaces
+    m = re.search(r"^(?:PASS|HELD) .*? Record: (/.+\.md)$", out, re.MULTILINE)  # the first line: the area path may hold spaces
     run.item_check_record = m.group(1) if m else ""
     try:  # the kind comes from the factory-written sidecar of the item check record, never from agent text
         run.kind = (

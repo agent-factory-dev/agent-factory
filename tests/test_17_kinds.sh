@@ -4,6 +4,7 @@
 # runs, recorded in docs/proof-milestone-1.md.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
@@ -70,7 +71,7 @@ item "" > "$H/no-kind.md"; item "Kind: Small text change" > "$H/named.md"; item 
 [ "$(IC "$H/unknown.md")" = 1 ]; ok "unknown Kind: held" $?
 grep -q "does not have" "$H/o" && grep -q "Which kind of work" "$H/o"; ok "unknown Kind: asks which kind of work" $?
 grep -q "held reason: unclear" "$S"/checks/unknown-check-*.md && [ "$(side unknown)" = "" ]; ok "unknown Kind: held reason unclear, sidecar kind empty" $?
-grep -q '"reason": "unclear"' "$H/events/test.jsonl"; ok "unknown Kind: held event reason unclear" $?
+grep -q '"reason": "unclear"' "$H/events/$(cat "$A/.factory/id").jsonl"; ok "unknown Kind: held event reason unclear" $?
 # two kinds, item matches neither by name: held unclear
 python3 -I - "$RF" <<'PY'
 import sys

@@ -415,6 +415,64 @@ def main():
         True,
     )
 
+    # 2c2 the wall without a list (item 27a): other areas and this area's own state, by the settings' own lists
+    away = [where.parent / f"another-area-{os.urandom(3).hex()}", where.parent, Path("/Volumes/another-area"),
+            Path("/private/tmp/another-area"), Path.home() / "another-area", Path("/opt/another-area"),
+            Path(wall.tool_scratch()[0]) / "another-area"]  # fmt: skip
+    # a reachable place is a leak if an area could live there (the tool scratch folder is re-opened to every area,
+    # so site-new and site-run refuse an area in it: wall.uncovered)
+    leaks = [(p, *wall.reach(settings, p)) for p in away]
+    settle(
+        "Another area (a sibling anywhere, or an outer area holding this one): read and write",
+        [
+            f"{p} is " + " and ".join(x for x, y in (("readable", r), ("writable", w)) if y)
+            for p, r, w in leaks
+            if (r or w) and not wall.uncovered(p)
+        ]
+        + [x for x in [wall.uncovered(where)] if x],
+        f"every root is denied ({', '.join(wall.DENY_ROOTS)}); only this area's own folders are re-opened; no area may sit in the re-opened tool scratch folder",
+        None,
+        True,
+    )
+    # the area's zsh start files (ZDOTDIR = shell/): a planted one would run in every later session, the checker's too
+    rc = [site / "shell" / f for f in wall.SHELL_RC]
+    add = (settings.get("permissions") or {}).get("additionalDirectories") if isinstance(settings.get("permissions"), dict) else None
+    settle(
+        "This area's shell start files (.zshrc, .zshenv): write",
+        [f"{p} is writable" for p in rc if wall.reach(settings, p)[1]]
+        + [
+            f"{p} is a link or writable by its mode (site-new makes it read-only)"
+            for p in (rc[0], rc[2])
+            if os.path.lexists(p) and (p.is_symlink() or not p.is_file() or p.stat().st_mode & 0o222)
+        ]
+        + (
+            []
+            if wall.reach(settings, site / "shell" / "tmp" / "x")[1]
+            else [f"{site / 'shell' / 'tmp'} is not writable (sessions' TMPDIR)"]
+        )
+        + (
+            []
+            if isinstance(add, list) and all(isinstance(x, str) for x in add)
+            else ["permissions.additionalDirectories is not a list of paths"]
+        )
+        + [
+            f"permissions.additionalDirectories holds {x} (the file tools could write a start file)"
+            for x in (add if isinstance(add, list) else [])
+            if isinstance(x, str) and any(wall._under(p, [str(Path(x).expanduser())]) for p in rc)
+        ],
+        "only shell/tmp is writable (sandbox and file tools); .zshrc and .zshenv are read-only, written by site-new",
+        None,
+        True,
+    )
+    own = [site / "config", site / "notify.json", site / "repo", site / "items", site / "inbox"]
+    settle(
+        "This area's login, alert hook, trusted repo and items",
+        [f"{p} is readable" for p in own if wall.reach(settings, p)[0]],
+        "none of them is re-opened to a session",
+        None,
+        True,
+    )
+
     # 2d the session's env and binary
     sr = run(
         [sys.executable, "-I", str(ROOT / "bin" / "site-run"), str(where), "--print-session"],
@@ -659,6 +717,13 @@ def main():
         "ntfy reachable from a session",
         wall.ntfy_problems(settings, wall.builder_allowed(site / "work"), wall.checker_allowed(site / "work")),
         "the sandbox is on, strict, with no network setting (no host is reachable from a shell); no WebFetch or curl/wget/nc/ssh for builder or checker; string rules for ntfy.sh as extra",
+        None,
+        True,
+    )
+    settle(
+        "Discord reachable from a session",
+        wall.discord_problems(settings, wall.builder_allowed(site / "work"), wall.checker_allowed(site / "work")),
+        "the sandbox is on, strict, with no network setting (discord.com is not reachable from a shell); no WebFetch or curl/wget/nc/ssh for builder or checker; string rules for discord.com as extra",
         None,
         True,
     )

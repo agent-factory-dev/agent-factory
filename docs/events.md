@@ -2,7 +2,9 @@
 
 Each thing that happens to an item is one line of JSON, added to the end of
 `$AGENT_FACTORY_HOME/events/<site>.jsonl`. `AGENT_FACTORY_HOME` defaults to `~/.agent-factory`. `<site>` is the
-area's folder name made plain (lib/area.py label); the events move into each area in item 27e.
+area's folder name made plain (lib/area.py label, display only); the file is named by the area's random id
+(`events/<id>.jsonl`, field `area`), so two areas with the same folder name never share one. The events move into
+each area in item 27e.
 Lines are only ever added, never changed.
 
 | Field | Needed | What it is |

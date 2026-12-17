@@ -3,6 +3,7 @@
 # Stub mode only; temp AGENT_FACTORY_HOME. Hostile builders are tests/test_11c_clone.sh.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
@@ -17,7 +18,7 @@ A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/READM
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new <area>" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; REPO="$S/repo"
+S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"; REPO="$S/repo"
 mkdir -p "$(dirname "$EV")"
 _sfgit "$A" cat-file blob main:factory.md > "$AGENT_FACTORY_HOME/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; [ -z "${2:-}" ] || printf '\n%s\n' "$2" >> "$S/inbox/$1.md"; }

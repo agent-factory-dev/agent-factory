@@ -3,6 +3,7 @@
 # Stub mode only; temp AGENT_FACTORY_HOME; no Claude session.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
@@ -14,11 +15,12 @@ export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
 unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"; S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"
+A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"; S="$A/.factory"
 
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 approve_new "$A"; ok "approve the site file" $?
+EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"  # events are keyed by the area id
 bin/factory-install >/dev/null; ok "factory-install" $?
 # the site file (recipe + settings) is factory.md on the trusted main: good copy kept; edits are made on sf.cur, committed and approved
 GOOD="$AGENT_FACTORY_HOME/factory.good"; CUR="$AGENT_FACTORY_HOME/sf.cur"; cp "$A/factory.md" "$GOOD"; cp "$GOOD" "$CUR"
