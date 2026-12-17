@@ -2,11 +2,17 @@
 """Approve an item that is held `needs-approval`: a person runs this, never an agent.
 
 usage: site-approve [<area>] <item>      (no area: the one holding the current folder)
+       site-approve [<area>] --site-file   (the area's factory.md changed: red, a person approves the change)
 
 Writes <area>/.factory/items/<item>/approved, naming the exact commit (refs/factory/<item>) that the checker
 passed. Then `site-run <area> <item>` goes straight to finish. Refuses (exit 1, nothing written)
 unless the item's journal (items/<item>/journal.json, the factory's own state) shows a PASS held for
 approval and refs/factory/<item> is still at that commit. Exit status: 0 approved, 1 refused, 2 bad use.
+
+--site-file: factory.md on the trusted main (lib/sitefile.py) is not the approved one, so every new item is held
+`site-file-changed`. Shows the diff from the approved file to the current one, then records the sha256 of exactly
+the bytes shown in .factory/site-file.approved (the old approval kept in archive/) and names the held items to run
+again (site-run <area> <item>). The first approval is never made here: site-new <area> --approve-site-file <sha256>.
 """
 
 import importlib.util
@@ -29,6 +35,9 @@ _jspec.loader.exec_module(journal)
 _aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
 area = importlib.util.module_from_spec(_aspec)
 _aspec.loader.exec_module(area)
+_sfspec = importlib.util.spec_from_file_location("sitefile", ROOT / "lib" / "sitefile.py")
+sitefile = importlib.util.module_from_spec(_sfspec)
+_sfspec.loader.exec_module(sitefile)
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -37,7 +46,48 @@ def refuse(msg, code=1):
     return code
 
 
+def site_file(where):
+    """Approve the changed site file (a person's command). Under the area's setup lock: one approval at a time."""
+    site_dir = area.state(where)
+    try:
+        held = area.lock(where)
+    except area.Busy as e:
+        return refuse(str(e))
+    try:
+        old = sitefile.approved(site_dir)
+        if old is None:
+            return refuse(f"the site file was never approved: the first approval is typed:  site-new {where} --approve-site-file <sha256>")
+        data, blob = sitefile.read(wall, site_dir)  # read once: what is shown is what is approved
+        sha = sitefile.digest(data)
+        if sha == old["sha256"]:
+            print(f"The site file is already the approved one ({sha[:12]}); nothing to do.")
+            return 0
+        shown = sitefile.diff(wall, site_dir, old.get("blob", ""), blob) if old.get("blob") else ""
+        print(f"factory.md changed since it was approved ({old['sha256'][:12]} -> {sha[:12]}):")
+        print(shown or "(the approved version is not in the trusted repo; the whole new file:)\n" + data.decode("utf-8", "replace"))
+        sitefile.record(site_dir, data, blob)
+    except (OSError, ValueError, sitefile.SiteFileError) as e:
+        return refuse(f"cannot approve the site file: {e}")
+    finally:
+        held.close()
+    print(f"Approved the site file at {sha[:12]}.")
+    for h in sorted((site_dir / "items").glob("*/journal.json")):
+        try:
+            j = journal.read(h.parent) or {}
+        except ValueError:
+            continue
+        if j.get("state") == "held" and j.get("held_reason") == "site-file-changed":
+            print(f"  held until now, run it again:  site-run {where} {h.parent.name}")
+    return 0
+
+
 def main(argv):
+    if argv[-1:] == ["--site-file"] and len(argv) in (1, 2):
+        try:
+            where, _ = area.split(argv[:-1], (0,))
+        except area.NotArea as e:
+            return refuse(str(e), 2)
+        return site_file(where)
     if len(argv) not in (1, 2) or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv and argv[0] in ("-h", "--help") else 2

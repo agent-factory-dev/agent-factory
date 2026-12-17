@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make a folder of yours an AREA: its factory state goes in <area>/.factory/ (item 27a; lib/area.py).
 
-usage: site-new <area> [--source <absolute path of your own git repo>]
+usage: site-new <area> [--source <absolute path of your own git repo>] [--approve-site-file <sha256>]
        site-new --rebind <area>      (after the area was moved or copied: site-run refuses until then)
 
 <area> is an existing folder, usually a git repo. Makes <area>/.factory/: id (random), path (the area's real
@@ -10,7 +10,15 @@ main; for a folder that is not a git repo, a bare repo seeded from its files), i
 shell/ (and shell/tmp), archive/. Adds /.factory/ to <area>/.git/info/exclude (never .gitignore: nothing is
 committed). Nothing lists areas and no area knows another. Holds the area's setup lock while it works.
 
-Safe to run twice (or after a kill): existing files (recipe, site.yaml, repo history) are never rewritten; only
+The SITE FILE is <area>/factory.md (recipe + settings, docs/site-recipe.md), read only as committed on the trusted
+repo's main, never from the working tree (lib/sitefile.py). A new area with no factory.md gets the template in its
+folder (a plain folder: in the first commit; a git area: commit it, then run site-new again: until a site file is
+approved, site-new fast-forwards the trusted main from the area's main, or the source's). site-new then shows the
+file and its sha256; nothing runs until the owner types it:  site-new <area> --approve-site-file <sha256>  (a wrong
+hash is refused, nothing written). The approval is .factory/site-file.approved. A later change is approved with
+site-approve <area> --site-file.
+
+Safe to run twice (or after a kill): existing files (factory.md, the source, repo history) are never rewritten; only
 what is missing is filled in. A settings.json is upgraded in place: wall settings that are missing are added (an
 area's own additions stay). --rebind archives the old path, settings.json and shell/.zshrc in archive/rebind-<time>/ and writes
 them for the area's new place (the id stays; log in again if the login was tied to the old path).
@@ -20,8 +28,8 @@ with the same history becomes repo/ and the old one is kept as repo-old-<date>/ 
 An older inbox/taken/, runs/ and drops/ are moved into items/<id>/ and what is left of them is archived in
 archive/layout-<time>/ (docs/item-home.md).
 
-An area may name another SOURCE (site.yaml `source: /abs/path` with `finish: export`; --source writes both when the
-site.yaml is first made): the trusted repo is then a bare clone of the source's main (no hooks, safe git options;
+An area may name another SOURCE (--source, once: written to .factory/source; the site file, committed in the
+source, must then say `finish: export` in its settings): the trusted repo is then a bare clone of the source's main (no hooks, safe git options;
 the source's own config is treated as untrusted). `site-run` fast-forwards it from the source before each item;
 an approved item is exported by `site-run` as branch factory/<item> in the source (finish/export/README.md).
 """
@@ -52,6 +60,9 @@ for _n in ("items", "journal", "records", "lock"):
     _ls = importlib.util.spec_from_file_location(_n, ROOT / "lib" / f"{_n}.py")
     _load[_n] = importlib.util.module_from_spec(_ls)
     _ls.loader.exec_module(_load[_n])
+_ffspec = importlib.util.spec_from_file_location("sitefile", ROOT / "lib" / "sitefile.py")
+sitefile = importlib.util.module_from_spec(_ffspec)
+_ffspec.loader.exec_module(sitefile)
 _fspec = importlib.machinery.SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config"))
 _fmod = importlib.util.spec_from_loader("factory_config", _fspec)
 fc = importlib.util.module_from_spec(_fmod)
@@ -206,8 +217,10 @@ def main():
     if args[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
         return 0
-    flag_src, rebinding = None, "--rebind" in args
+    flag_src, rebinding, typed = None, "--rebind" in args, None
     args = [a for a in args if a != "--rebind"]
+    if len(args) >= 3 and args[-2] == "--approve-site-file" and not rebinding:
+        typed, args = args[-1].strip().lower(), args[:-2]
     if len(args) == 3 and args[1] == "--source" and not rebinding:
         flag_src, args = args[2], args[:1]
     if len(args) != 1:
@@ -234,8 +247,8 @@ def main():
             return usage(str(e))
         if not flag_src:
             return usage("--source needs a folder")
-        if (site / "site.yaml").exists():
-            return usage(f"{site}/site.yaml already exists: put `source: {flag_src}` in it yourself")
+        if (site / "source").exists():
+            return usage(f"{site}/source already exists: the source is set once (move it into {site}/archive/ to set another)")
     site.mkdir(exist_ok=True)
     try:
         held = area.lock(now)  # the setup lock, before any other change; kept until the end
@@ -243,12 +256,12 @@ def main():
         print(f"site-new: {e}", file=sys.stderr)
         return 1
     try:
-        return setup(now, site, name, flag_src, rebinding and had != str(now))
+        return setup(now, site, name, flag_src, rebinding and had != str(now), typed)
     finally:
         held.close()
 
 
-def setup(now, site, name, flag_src, rebinding):
+def setup(now, site, name, flag_src, rebinding, typed):
     made = []
     if not (site / "id").exists():
         write_new(site / "id", secrets.token_hex(16) + "\n")
@@ -264,12 +277,8 @@ def setup(now, site, name, flag_src, rebinding):
             made.append(d + "/")
     if area.add_exclude(now):
         made.append(f"{area.EXCLUDE_LINE} in .git/info/exclude")
-    write_if_missing(  # before the settings: their denyRead holds the source it names
-        site / "site.yaml",
-        "# Overrides for this site; empty to start. See sites/_template/site.yaml.\n"
-        + (f"source: {flag_src}\nfinish: export\n" if flag_src else ""),
-        made,
-    )
+    if flag_src:  # before the settings: their denyRead holds the source
+        write_if_missing(site / "source", flag_src + "\n", made)
     installer = Path.home() / ".claude"
 
     # settings.json: write if absent; otherwise only add missing wall rules.
@@ -292,8 +301,9 @@ def setup(now, site, name, flag_src, rebinding):
         if merge_missing(have, want) or old:
             sj.write_text(json.dumps(have, indent=2) + "\n")
             made.append("config/settings.json (added missing rules)")
-    recipe = (ROOT / "templates" / "site-recipe.md").read_text().replace("{{site}}", name)
-    write_if_missing(site / "recipe.md", recipe, made)
+    if not flag_src and not (site / "source").exists() and not os.path.lexists(now / sitefile.NAME):  # in the area, not .factory/
+        write_new(now / sitefile.NAME, sitefile.TEMPLATE.read_text(encoding="utf-8").replace("{{site}}", name))
+        made.append(f"{sitefile.NAME} (template, in the area{': commit it' if area.git_dir(now) is not None else ''})")
     write_if_missing(
         site / "gitconfig",
         "[user]\n\tname = Agent Factory\n\temail = factory@localhost\n[commit]\n\tgpgsign = false\n",
@@ -307,7 +317,7 @@ def setup(now, site, name, flag_src, rebinding):
     write_if_missing(site / "shell" / ".zshenv", "", made)
 
     try:
-        src = fc.load(str(now))["source"]
+        src = fc.source(site)
     except fc.ConfigError as e:
         print(f"site-new: {e}", file=sys.stderr)
         return 2
@@ -334,8 +344,45 @@ def setup(now, site, name, flag_src, rebinding):
         )
         return 1
 
+    rc = site_file(now, site, src, typed, made)
     print(f"area {name}: {now}" + (f" (source: {src})" if src else ""))
     print("made: " + (", ".join(made) if made else "nothing (already complete)"))
+    return rc
+
+
+def site_file(now, site, src, typed, made):
+    """Bootstrap of the site file: show factory.md from the trusted main and its sha256; approve it only when the
+    owner typed that hash. A changed file is approved with site-approve --site-file, never here. Returns an exit code."""
+    try:
+        ok = sitefile.approved(site)
+    except ValueError as e:
+        print(f"site-new: {e}: move it into {site / 'archive'}/ and approve the site file again", file=sys.stderr)
+        return 1
+    if ok is None and (src or area.git_dir(now) is not None):  # not approved yet: the trusted main follows its origin
+        why = source.refresh(wall, site, site / "repo", src or str(now))
+        if why:
+            print(f"site-new: could not bring the trusted main up to date: {why}", file=sys.stderr)
+    try:
+        data, blob = sitefile.read(wall, site)
+    except sitefile.SiteFileError as e:
+        print(f"site file: {e}")
+        return 1 if typed else 0
+    sha = sitefile.digest(data)
+    if ok is not None:
+        if typed and typed != ok["sha256"]:
+            print(f"site-new: the site file is already approved; a change is approved with  site-approve {now} --site-file", file=sys.stderr)
+            return 1
+        print("site file: approved" if ok["sha256"] == sha else f"site file: changed since approved: run  site-approve {now} --site-file")
+        return 0
+    if typed is None:
+        print(f"site file ({sitefile.NAME} on the trusted main), not approved yet:\n{data.decode('utf-8', 'replace')}")
+        print(f"sha256: {sha}\nRead it, then type its hash to approve it:  site-new {now} --approve-site-file <sha256>")
+        return 0
+    if typed != sha:
+        print(f"site-new: {typed!r} is not the sha256 of the site file on the trusted main: nothing approved", file=sys.stderr)
+        return 1
+    sitefile.record(site, data, blob)
+    made.append(f"site file approved ({sha[:12]})")
     return 0
 
 
