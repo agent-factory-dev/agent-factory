@@ -1,7 +1,7 @@
 """Tell the owner when an item needs them (item 20). Loaded by path; stdlib only.
 
-One interface: Notifier.send(event) -> None (raises on failure). Two kinds: NtfyNotifier (an HTTPS POST to
-ntfy.sh, 5 s) and LogNotifier (appends to <factory home>/notify.log; what the tests use, chosen by
+One interface: Notifier.send(event) -> None (raises on failure). Three kinds: DiscordNotifier (an HTTPS POST of
+JSON to a Discord webhook, 5 s; the default for new setups), NtfyNotifier (an HTTPS POST to ntfy.sh, 5 s) and LogNotifier (appends to <factory home>/notify.log; what the tests use, chosen by
 notify.json {"kind": "log"}, never by a flag or an environment variable).
 
 The message is fixed fields only: "<site>: <item-id> <state> (<reason>). Next: <command>". The site and item
@@ -30,12 +30,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATES = ("held", "needs-approval", "amber-done", "time-limit", "unreadable", "test")
-KINDS = ("ntfy", "log")
+KINDS = ("discord", "ntfy", "log")
 NTFY_URL = "https://ntfy.sh/"
 TIMEOUT = 5
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 WORD = re.compile(r"[a-z][a-z-]{0,39}")
 TOPIC = re.compile(r"[A-Za-z0-9_-]{16,64}")
+WEBHOOK = re.compile(r"https://(?:discord|discordapp)\.com/api/webhooks/\d{1,25}/[A-Za-z0-9_-]{1,200}")
 
 
 class ConfigError(Exception):
@@ -117,7 +118,7 @@ def log_path():
 
 
 def load(path):
-    """The one parser of notify.json: {"kind", "topic"}, mode 600. ConfigError otherwise (no topic in the text)."""
+    """The one parser of notify.json: {"kind", "topic" or "url"}, mode 600. ConfigError otherwise (no topic in the text)."""
     try:
         st = os.stat(path)
         if st.st_mode & 0o077:
@@ -131,7 +132,39 @@ def load(path):
         raise ConfigError(f"{path}: kind must be one of {', '.join(KINDS)}")
     if data["kind"] == "ntfy" and not (isinstance(data.get("topic"), str) and TOPIC.fullmatch(data["topic"])):
         raise ConfigError(f"{path}: topic is missing or not a plain topic name")
+    if data["kind"] == "discord" and not (isinstance(data.get("url"), str) and discord_url_ok(data["url"])):
+        raise ConfigError(f"{path}: url is missing or not a https://discord.com/api/webhooks/<id>/<token> address")
     return data
+
+
+def discord_url_ok(url):
+    """The one check of a webhook address: https, discord.com or discordapp.com, /api/webhooks/<digits>/<token>,
+    nothing else (no port, user, query or fragment: the whole string must match)."""
+    return isinstance(url, str) and WEBHOOK.fullmatch(url) is not None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a redirect is a failure, never a second host
+
+
+def post_discord(url, text, timeout=TIMEOUT):
+    """The one HTTP send: POST {"content": text, "allowed_mentions": {"parse": []}} to url (no pings), no redirects.
+    Raises OSError("discord push failed: <HTTP code or error class>") on anything but 2xx; the URL is never in
+    the error. It does not check the URL (discord_url_ok does, when the config is loaded)."""
+    body = json.dumps({"content": text, "allowed_mentions": {"parse": []}}).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body, method="POST",
+        headers={"Content-Type": "application/json", "User-Agent": "agent-factory"})  # fmt: skip
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
+            why = None if 200 <= r.status < 300 else f"HTTP {r.status}"
+    except urllib.error.HTTPError as e:
+        why = f"HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001  the text of a URL error could hold the URL: keep only the class
+        why = type(e).__name__
+    if why:
+        raise OSError(f"discord push failed: {why}") from None
 
 
 class LogNotifier:
@@ -171,7 +204,33 @@ class NtfyNotifier:
             raise OSError(f"ntfy push failed: {box[0]}")
 
 
+class DiscordNotifier:
+    def __init__(self, url):
+        self.url = url
+
+    def send(self, event):
+        """Bounded like ntfy: abandoned after TIMEOUT + 1 s even if a lookup ignores the socket timeout."""
+        box = []
+
+        def run():
+            try:
+                post_discord(self.url, event.text())
+                box.append(None)
+            except Exception as e:  # noqa: BLE001
+                box.append(e)
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(TIMEOUT + 1)
+        if not box:
+            raise TimeoutError("discord did not answer in time")
+        if box[0]:
+            raise box[0]
+
+
 def notifier(cfg):
+    if cfg["kind"] == "discord":
+        return DiscordNotifier(cfg["url"])
     return NtfyNotifier(cfg["topic"]) if cfg["kind"] == "ntfy" else LogNotifier(log_path())
 
 
@@ -252,3 +311,16 @@ def setup(path=None):
         json.dump({"kind": "ntfy", "topic": topic}, fh)
         fh.write("\n")
     return topic
+
+
+def setup_discord(url, path=None):
+    """Make the config for a Discord webhook, mode 600. ValueError (no URL in the text) if the address is not a
+    discord webhook; FileExistsError if the file is there; a symlink in its place is refused (O_NOFOLLOW)."""
+    if not discord_url_ok(url):
+        raise ValueError("not a https://discord.com/api/webhooks/<id>/<token> address")
+    path = Path(path) if path else config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"kind": "discord", "url": url}, fh)
+        fh.write("\n")

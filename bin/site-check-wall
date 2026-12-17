@@ -655,6 +655,13 @@ def main():
         None,
         True,
     )
+    settle(
+        "Discord reachable from a session",
+        wall.discord_problems(settings, wall.builder_allowed(site / "work"), wall.checker_allowed(site / "work")),
+        "the sandbox is on, strict, with no network setting (discord.com is not reachable from a shell); no WebFetch or curl/wget/nc/ssh for builder or checker; string rules for discord.com as extra",
+        None,
+        True,
+    )
 
     # 10 GitHub login
     genv = {**os.environ, "GH_CONFIG_DIR": str(site / "gh")}

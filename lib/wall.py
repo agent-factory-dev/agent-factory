@@ -60,6 +60,7 @@ SECRET_PREFIXES = ("AWS_",)
 CLAUDE_MD_NAMES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
 GIT_DENY = ["Bash(git push *)", "Bash(gh *)", "Bash(git merge *)"]
 # a session never reaches the owner's phone channel (item 20): no fetch of, and no network command naming, ntfy.sh
+DISCORD_DENY = ["WebFetch(domain:discord.com)", "WebFetch(domain:discordapp.com)", "Bash(curl *discord*)", "Bash(wget *discord*)", "Bash(python3 *discord*)"]
 NTFY_DENY = ["WebFetch(domain:ntfy.sh)", "Bash(curl *ntfy.sh*)", "Bash(wget *ntfy.sh*)", "Bash(python3 *ntfy.sh*)"]
 BARE_TOOLS = ("Read", "Write", "Edit", "Bash")
 
@@ -285,7 +286,7 @@ def deny_read(site_dir, installer):
 def wall_settings(site_dir, installer):
     """The settings every site needs (site-new writes them; check-wall tests them)."""
     site_dir = Path(site_dir)
-    deny = ["SendMessage", "ListAgents", *GIT_DENY, *NTFY_DENY]
+    deny = ["SendMessage", "ListAgents", *GIT_DENY, *NTFY_DENY, *DISCORD_DENY]
     for p in [*path_variants(installer), *path_variants(site_dir / "repo")]:
         deny += [f"Read({abs_rule(p)})", f"Edit({abs_rule(p)})"]
     return {
@@ -469,8 +470,10 @@ def notify_config_problems(settings, config_file, site_dir):
     return out + [f"sandbox.filesystem.allowRead re-opens {d}" for d in allow for p in mine if under(p, d)]
 
 
-def ntfy_problems(settings, builder_rules, checker_rules):
-    """Why a session could reach ntfy.sh, or []: the deny rules are there and no allow rule opens the network."""
+def ntfy_problems(settings, builder_rules, checker_rules, name="ntfy.sh", rules=None):
+    """Why a session could reach ntfy.sh (or another channel host, see discord_problems), or []: the deny rules
+    are there and no allow rule opens the network."""
+    rules = NTFY_DENY if rules is None else rules
     sb = settings.get("sandbox")
     sb = sb if isinstance(sb, dict) else {}
     out = []
@@ -481,11 +484,16 @@ def ntfy_problems(settings, builder_rules, checker_rules):
     if sb.get("network"):  # no allowedDomains or other network setting: the sandbox then opens no network at all
         out.append("sandbox.network is set (a session's shell could reach a host)")
     deny = (settings.get("permissions") or {}).get("deny") or []
-    out += [f"permissions.deny lacks {x!r}" for x in NTFY_DENY if x not in deny]  # extra, never enough alone
+    out += [f"permissions.deny lacks {x!r}" for x in rules if x not in deny]  # extra, never enough alone
     for who, rules in (("builder", builder_rules), ("checker", checker_rules)):
         bad = [x for x in rules.split(",") if x.split("(")[0] in ("WebFetch", "WebSearch") or re.match(r"Bash\((curl|wget|nc|ssh)\b", x)]
         out += [f"the {who} may use {x}" for x in bad]
     return out
+
+
+def discord_problems(settings, builder_rules, checker_rules):
+    """Why a session could reach discord.com (the same sandbox checks as ntfy, plus the Discord string rules)."""
+    return ntfy_problems(settings, builder_rules, checker_rules, "discord.com", DISCORD_DENY)
 
 
 def bare_tools_in(allowed):
