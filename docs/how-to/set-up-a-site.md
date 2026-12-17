@@ -1,68 +1,48 @@
 # Set up a site
 
-About 10 minutes. You need: a Mac with Claude Code installed, the GitHub CLI (`gh`), and a GitHub account.
+About 10 minutes. You need: a Mac with Claude Code installed and git. No GitHub account or token.
 
 ```mermaid
 flowchart LR
-  s1["1. Get the plugin"] --> s2["2. Make the site's repo"] --> s3["3. Make its GitHub token"] --> s4["4. Run site-new"] --> s5["5. Log Claude in"] --> s6["6. Check the wall"]
+  s1["1. Get the plugin"] --> s2["2. site-new"] --> s3["3. Edit the recipe"] --> s4["4. Log Claude in"] --> s5["5. Check the wall"]
   classDef you fill:#fde7d9,stroke:#c0612b
-  class s2,s3,s5 you
+  class s4 you
 ```
 
-Orange steps need you at GitHub or at a login screen. The rest are one command each.
+The orange step needs you at a login screen. The rest are one command each.
 
 ## 1. Get the plugin
 
 ```sh
-git clone https://github.com/eoin-james/agent-factory.git ~/agent-factory
-echo 'export PATH="$HOME/agent-factory/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+export PATH="$HOME/Projects/eoin-james/agent-factory/bin:$PATH"   # your checkout's bin/
+factory-install
 ```
 
-You should see: `site-new`, `site-run` and `site-merge` work as commands (`site-new --help`).
+`factory-install` copies the committed plugin to `~/.agent-factory/plugin/`; sessions load that copy, never your working folder. Run it again after each change you commit.
 
-## 2. Make the site's repo
-
-On GitHub, make a new **private** repo for this site's work, with a README. Example: `you/factory-test-site`.
-
-## 3. Make the site's GitHub token
-
-A token is a password for programs. This one opens only the site's repo.
-
-| On github.com/settings/personal-access-tokens/new | Set to |
-| --- | --- |
-| Repository access | Only select repositories → the site's repo |
-| Contents | Read and write |
-| Issues | Read and write |
-| Pull requests | Read and write |
-| Metadata | Read (set for you) |
-
-Save it in the Mac's Keychain (it asks you to paste it; it's never written to a file):
+## 2. Make the site
 
 ```sh
-security add-generic-password -s agent-factory-site-<site name> -a "$USER" -w
+site-new <site name>                      # a site with its own empty repo, merged locally
+site-new <site name> --source <abs path>  # a site that works on your own git repo
 ```
 
-## 4. Run site-new
-
-```sh
-site-new <site name> <owner/repo>
-# example
-site-new test you/factory-test-site
-```
-
-You should see the site's folder:
+With `--source`, the site's `site.yaml` gets `source:` and `finish: export`: the factory fetches from your repo and hands approved work back as branch `factory/<item>`; it never pushes. Safe to run twice.
 
 ```
 ~/.agent-factory/sites/test/
-├── config/          this site's own Claude Code folder (login, settings, history)
-│   └── settings.json    the wall rules
-├── recipe.md        the site recipe, copied from the blank one; edit it (see Site recipe)
-├── site.env         the repo name and the Keychain item's name (never the token)
-├── repos/           the site's copy of its repo
-└── runs/            one run record per try at an item
+├── recipe.md    the site recipe, from the blank one; edit it
+├── site.yaml    settings (empty to start)
+├── inbox/       drop items here
+├── repo/        trusted repo (bare)   work/  throwaway clones   runs/  records
+└── config/      the site's own Claude folder (login, wall settings)
 ```
 
-## 5. Log Claude in for this site
+## 3. Edit the recipe
+
+Open `recipe.md`, name the kinds of work, set budget and levels. See [site recipe](../site-recipe.md). Then `recipe-check <site>` prints `OK` or one line per problem.
+
+## 4. Log Claude in for this site
 
 Each site has its own Claude login, so it starts logged out.
 
@@ -72,19 +52,20 @@ CLAUDE_CONFIG_DIR=~/.agent-factory/sites/test/config claude
 
 Type `/login`, finish in the browser, then `/exit`.
 
-## 6. Check the wall
+## 5. Check the wall
 
 ```sh
-site-run test --check-wall
+site-check-wall test
 ```
 
-You should see every row say `blocked`:
+Every row should say `blocked`. A row that says `OPEN` names what leaks: don't run items until it is fixed. `not tested (not logged in)` means do step 4 first.
 
-| Check | Expected |
+| Row (some of them) | Expected |
 | --- | --- |
-| Claude's file tool reads another site's folder | blocked |
-| A shell command reads another site's folder | blocked |
-| The site's token reaches a repo that isn't the site's | blocked |
-| The site messages another Claude session | blocked |
+| Claude's file tool reads outside the working folder | blocked |
+| A shell command reads another folder, `~/Projects`, or your keychain login | blocked |
+| `git push`, `gh`, `git merge` | blocked |
+| The session sees none of your tokens or keys | blocked |
+| Your hooks, plugins, memory and CLAUDE.md load in the site | blocked |
 
 Next: [run an item](run-an-item.md).

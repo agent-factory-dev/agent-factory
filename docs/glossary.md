@@ -1,38 +1,56 @@
 # Glossary
 
-Each thing has one name. Names are loosely based on ISA-88, the international standard for batch manufacturing, and may change as the design settles.
+Each thing has one name. The core words come from `core/ontology.yaml`; a test checks that every one is below. Names are loosely based on ISA-88, the international standard for batch manufacturing.
 
 ```mermaid
 flowchart TB
   plugin["Plugin<br/>(installed once)"] --> site["Site"]
   recipe["Site recipe"] --> site
-  site --> board["Board"] --> item["Item"] --> run["Run"]
+  site --> item["Item"] --> run["Run"]
   run --> builder["Builder agent"]
   run --> checker["Checker agent"]
   run --> record["Run record"]
 ```
 
-| Name | Means |
+## Core words
+
+| Word | Means |
 | --- | --- |
-| Claude Code | Anthropic's program that runs Claude agents, in a terminal or an app |
-| Plugin | An add-on for Claude Code. The Agent Factory is one plugin, installed once, used by every site |
-| Site | A walled place that runs the factory, with its own repo, board, logins and rules. A site can't see other sites. From ISA-88's Site |
-| Site recipe | What a site brings: its own words, kinds of work and rules, added to the factory's core without changing it. From ISA-88's Site recipe |
-| Core | The part of the plugin every site shares: the steps, the states and the rules for every site |
-| Kind of work | One way of doing a type of item, such as "small text change". It lists the steps and the checks. Defined in the site recipe |
-| Repo | A project's code and its history, kept on GitHub (a website that stores code) |
-| Board | A site's list of items: the issues in its GitHub repo |
-| Item | One piece of work handed to a site: one GitHub issue |
-| Run | One try at an item, from start to Complete or Held |
-| Builder agent | The Claude session that does the work and opens the pull request |
-| Checker agent | A separate, fresh Claude session that judges the work. It never built it and can't change it |
-| Pull request | A proposed change on GitHub, merged only when the checker passes it |
-| Run record | The written account of one run: each state, the recipe version, the checker's verdict and the links |
-| Held | The run is stuck and waiting for a person. The run record says why |
-| Wall | What keeps a site apart: its own Claude config folder, its own GitHub token, deny rules and the sandbox |
-| GitHub token | A password for programs. Each site's token opens only that site's repo |
-| Sandbox | Claude Code's limit on what shell commands may read, write and reach |
-| Personal CLAUDE.md | Your own instruction file in `~/.claude`. It applies to your chats outside any site and never loads inside one |
+| site | A walled place that runs the factory, with its own recipe, login, repo copy and rules. It can't see other sites. From ISA-88's Site |
+| recipe | What a site brings (`recipe.md`): its words, kinds of work, levels, budget. Added to the core without changing it. From ISA-88's Site recipe |
+| kind | One type of item, such as "small text change", with the checks for it. Defined in the recipe |
+| item | One piece of work: a markdown file in the site's `inbox/` |
+| run | One try at an item, from start to done or held |
+| verdict | The checker's answer: PASS or SEND BACK, with reasons |
+| record | The written account of one run (a `.md` for people, a `.json` the factory trusts). It names the recipe version and its sha256 |
+| action | Something a script does that has a level, such as `merge` or `export` |
+
+## Other words
+
+| Word | Means |
+| --- | --- |
+| Claude Code | Anthropic's program that runs Claude agents |
+| Plugin | An add-on for Claude Code. The factory is one plugin, installed once with `factory-install` |
+| Core | The part every site shares: `core/ontology.yaml` plus the scripts |
+| Site home | `~/.agent-factory/sites/<site>/`: everything a site owns |
+| Builder agent | The Claude session that does the work, in a throwaway clone |
+| Checker agent | A separate fresh Claude session that judges the diff. It can't change anything |
+| Trusted repo | The site's own bare copy of its repo (no working files). Only the factory writes to it |
+| Throwaway clone | A fresh copy the builder works in, removed after the run |
+| Source | Your own git repo a site works on (`source:` in `site.yaml`). The factory only fetches from it and exports a branch into it |
+| Export | Handing a checked commit to the source as branch `factory/<item>`. Never main, never a push |
+| Stage | Where an item is: `queued`, `checking-item`, `building`, `checking-work`, `done`, or the side stages `sent-back`, `held` |
+| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget` or `stuck` |
+| Level | How careful an action must be: `green` (just do it), `amber` (do it and tell), `red` (a person approves first) |
+| Approval | A person's `site-approve`, naming the exact commit the checker passed |
+| Ref guard | The check that holds an item `stuck` if the builder changed any git ref but its own branch |
+| Budget | `items_per_day` in the recipe. Over it, new items are held `over-budget` |
+| Keeps-working | Commands in the recipe that must still pass after every builder turn |
+| Wall | What keeps a site apart: own config folder, throwaway clone, sandbox, allowlisted env, path-scoped tools |
+| Sandbox | macOS `sandbox-exec`: limits what a command may read, write and reach |
+| Event | One line in `events/<site>.jsonl` saying what happened (see [events](events.md)) |
+| Dashboard | The read-only web page that shows events |
+| Personal CLAUDE.md | Your own instruction file in `~/.claude`. It never loads inside a site |
 
 ## ISA-88 reference
 

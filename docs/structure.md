@@ -1,46 +1,69 @@
 # How the plugin is laid out
 
-Each part has one folder (or one script). To swap a part, replace its folder or change one line in the config.
+Each part has one folder or one script. To swap a part, replace it or change one config line.
 
 ```mermaid
 flowchart LR
-  S[item-sources/<br>where items come from] --> C[item-checks/<br>is the item clear?]
-  C --> B[roles/ builder<br>does the work]
-  B --> K[roles/ checker<br>judges the work]
+  I[inbox/<br>item files] --> C[bin/item-check<br>is the item clear?]
+  C --> B[agents/builder.md<br>does the work]
+  B --> K[agents/checker.md<br>judges the work]
   K -- sent back, up to send_backs times --> B
-  K -- passes --> F[finish/<br>what done does]
-  CFG[(config/defaults.yaml<br>+ site.yaml)] -.-> C
+  K -- passes --> F[finish/<br>local-merge or export]
+  CFG[(config/defaults.yaml<br>+ site.yaml + recipe.md)] -.-> C
   CFG -.-> B
   CFG -.-> K
   CFG -.-> F
-  S & C & B & K & F --> E[bin/factory-event<br>events log]
+  I & C & B & K & F --> E[bin/factory-event<br>events log]
   E --> D[bin/factory-dashboard<br>web page]
 ```
 
-Terms: a **site** is one project the factory works on. An **item** is one piece of work. A **role** is a job an agent does. An **event** is one line in the log saying what happened. Solid arrows are the item's path; dotted arrows are settings being read.
+Solid arrows are the item's path; dotted arrows are settings being read. An **event** is one line in the log saying what happened.
 
-| Part | What it does | Inputs and outputs | Swap without touching other parts |
-| --- | --- | --- | --- |
-| Item source (`item-sources/`) | Finds new items | In: the place items live (default: an inbox folder). Out: item text and an id | Change `item_source`, or add a folder |
-| Item check (`item-checks/`) | Says if an item is clear enough to build | In: item text. Out: pass, or a list of questions | Replace the folder's instructions |
-| Roles (`roles/`, `agents/`) | Builder does the work, checker judges it, finisher closes it | In: item, work area. Out: finished work, or a verdict | Edit one role's brief |
-| Model per role (`config/`) | Picks the AI model for each role | In: `models.builder`, `models.checker`, `models.item_check`. Out: a model name | Change one config line |
-| Finish step (`finish/`) | Decides what "done" does (default: merge on this Mac) | In: checked work. Out: work in its final place | Change `finish`, or add a folder |
-| Events (`bin/factory-event`, `docs/events.md`) | Records each step as one log line | In: site, item, stage, text. Out: a line in `events/<site>.jsonl` | Anything that writes the same line format |
-| Dashboard (`bin/factory-dashboard`) | Shows the log as a web page | In: the log. Out: a page on 127.0.0.1:7419 (read-only) | Replace the script; it only reads the log |
-| Sites (`sites/`, `bin/factory-config`) | Holds each project's settings | In: `site.yaml` (overrides). Out: the value in force | Edit one site's `site.yaml` |
-
-Config rule: a site's `site.yaml` wins; anything it leaves out comes from `config/defaults.yaml`. A value outside its allowed range (for example `send_backs: 5`) is refused with a message.
-
-## How a person fills a role
-
-Roles are named like a human team: **requester** (asks for the work), **builder** (does it), **checker** (judges it), **finisher** (closes it). Each is filled by an `agent` (an AI) or a `person`, set under `roles:` in `config/defaults.yaml` or a site's `site.yaml`. The plugin never assumes a role is an AI.
-
-| Role | Default | When a person fills it |
+| Part | What it does | Swap |
 | --- | --- | --- |
-| requester | person | Writes the item (with "Done when" lines) and drops it in the item source |
-| builder | agent | The person does the work on the item's branch, commits, and writes the same report the skill asks for |
-| checker | agent | The person reads only the item and the diff, and answers PASS or SEND BACK with a reason per "Done when" line |
-| finisher | agent | The person does what the finish step does (default: merge on this Mac) |
+| `bin/` | The commands (see the [README](../README.md)) | Replace one script |
+| `core/` | `ontology.yaml` (the words, stages, levels, floors) and its reader | Change the core, for every site |
+| `lib/` | One reader per file kind (recipe, records, kinds, source, wall, sandbox) | Replace one reader |
+| `agents/`, `skills/` | The builder and checker briefs; the steps every builder follows | Edit one brief |
+| `finish/` | What "done" does: `local-merge` or `export` (each has a README) | Change `finish` in `site.yaml` |
+| `config/defaults.yaml` | Settings every site starts with | A site's `site.yaml` wins |
+| `templates/` | The blank recipe and item `site-new` and people copy | Edit the template |
+| `sites/_template/` | A commented example `site.yaml` | Copy it |
+| `tests/` | One test script per item; `tests/test_14_docs.sh` checks these docs | Add a test |
 
-Set `roles.checker: person`, for example, and the factory waits for that person's verdict instead of starting the checker agent. The agent files are `agents/builder.md` and `agents/checker.md`; the steps a builder follows are in `skills/work-item/SKILL.md`.
+## Settings
+
+| Setting | Where | Default | Allowed |
+| --- | --- | --- | --- |
+| `send_backs` | `site.yaml` | 2 | 1 to 4 |
+| `models.builder`, `models.checker`, `models.item_check` | `site.yaml` | sonnet, opus, sonnet | any model name; the checker is never haiku |
+| `finish` | `site.yaml` | `local-merge` | a folder under `finish/` |
+| `source` | `site.yaml` | none | an absolute local folder path; needs `finish: export` |
+| `words`, `approvals`, `budget`, `keeps_working` | `recipe.md` front matter | see [site recipe](site-recipe.md) | |
+
+`factory-config <site> <key>` prints the value in force. A value out of range, or a setting nobody reads, is refused with a message.
+
+## A site's home
+
+```
+~/.agent-factory/sites/<site>/
+├── recipe.md     the site recipe
+├── site.yaml     this site's settings
+├── inbox/        items waiting (taken ones move to inbox/taken/)
+├── repo/         the trusted repo (bare)
+├── work/         throwaway clones, one per run
+├── runs/         run records (.md for people, .json the factory trusts)
+├── config/       the site's own Claude config folder (login, settings)
+└── shell/, gh/, gitconfig   the site's own shell, gh and git settings
+```
+
+Events go to `~/.agent-factory/events/<site>.jsonl`; the installed plugin copy to `~/.agent-factory/plugin/current`.
+
+## Roles
+
+| Role | Done by | Notes |
+| --- | --- | --- |
+| Builder | an agent (`agents/builder.md`) | In a throwaway clone; never merges or judges |
+| Checker | a fresh agent (`agents/checker.md`) | Sees the item, the diff and the kind's Checks |
+| Finisher | the `site-run` script | Merges or exports; never an agent |
+| Approver | a person | `site-approve`; no agent can |

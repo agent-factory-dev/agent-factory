@@ -1,91 +1,92 @@
 # How it works
 
-One item (a GitHub issue) goes in. A merged pull request and a run record come out. The builder never decides it's done: a separate checker does, and only a script merges.
+One item (a markdown file) goes in. A merge into the site's main, or a branch in your own repo, plus a run record come out. The builder never decides it's done: a separate checker does, and only the `site-run` script finishes.
 
 ## One run
 
 ```mermaid
 sequenceDiagram
   actor You
-  participant Board as Board (GitHub issues)
   participant Run as site-run script
   participant Builder as Builder agent
   participant Checker as Checker agent
-  participant Merge as site-merge script
+  participant Repo as Trusted repo
 
-  You->>Board: open issue #1
-  You->>Run: site-run test 1
-  Run->>Builder: item + site recipe
-  Builder->>Board: pull request on its own branch
-  Run->>Checker: item + pull request (fresh session)
+  You->>Run: item file in inbox/, then site-run test
+  Run->>Run: recipe-check and static wall rows
+  Run->>Builder: item check, then the item + recipe (in a throwaway clone)
+  Builder-->>Run: its commits, as a bundle file
+  Run->>Repo: fetch them as refs/factory/item
+  Run->>Checker: item + diff + the kind's Checks (fresh session)
   Checker-->>Run: PASS or SEND BACK, with reasons
   alt PASS
-    Run->>Merge: merge
-    Merge->>Board: merged, issue closed
+    Run->>Run: keeps-working commands, approval level, budget
+    Run->>Repo: local merge, or export as branch factory/item
   else SEND BACK
-    Run->>Builder: reasons, try again (at most 2 times)
+    Run->>Builder: reasons, try again (at most send_backs times)
   end
-  Run-->>You: run record
+  Run-->>You: run record (.md for you, .json for the factory)
 ```
 
-## The states of a run
+Terms: a **throwaway clone** is a fresh copy of the repo the builder works in, deleted after. The **trusted repo** is the site's own bare copy (no working files) that only the factory writes to. A **bundle** is one file holding a set of git commits.
+
+## Stages
+
+An item's stage is the stage of its newest event. The full list, with held reasons, is in [events](events.md) (checked against `core/ontology.yaml` by a test).
 
 ```mermaid
-stateDiagram-v2
-  [*] --> Idle: issue opened
-  Idle --> Running: site-run
-  state Running {
-    Plan --> Build
-    Build --> Check
-    Check --> Build: send back
-  }
-  Running --> Merge: checker passes
-  Merge --> Complete: merged
-  Running --> Held: stuck, or sent back 3 times
-  Merge --> Held: checks failing
-  Held --> Running: a person clears it
-  Complete --> [*]
+flowchart LR
+  queued --> checking-item --> building --> checking-work --> done
+  checking-work -- "SEND BACK" --> sent-back --> building
+  checking-item -- "questions" --> held
+  checking-work -- "limit, approval, budget, stuck" --> held
+  held -- "a person clears it" --> queued
 ```
 
-| State | Means | Who moves it on |
-| --- | --- | --- |
-| Idle | The issue is on the board, no run yet | You, with `site-run` |
-| Running: Plan | The builder reads the item and site recipe and writes the checks the work must pass | Builder |
-| Running: Build | The builder makes the change on its own branch and opens a pull request | Builder |
-| Running: Check | A fresh checker judges the pull request against the checks | Checker |
-| Merge | `site-merge` merges only if the checker passed and GitHub's checks are green | Script |
-| Complete | Merged, issue closed | Nobody: it's done |
-| Held | Stuck. The run record says why | You |
+## Finishing
 
-## The parts
-
-| Part | Where | Does | Never does |
+| The site has | PASS leads to | Level | A person must |
 | --- | --- | --- | --- |
-| `site-run` | `bin/` | Moves a run through its states and writes the run record | Change code |
-| Builder agent | `agents/builder.md` | Plans, builds, opens the pull request | Merge, or judge its own work |
-| Checker agent | `agents/checker.md` | Reads the pull request and gives PASS or SEND BACK | Edit anything |
-| `site-merge` | `bin/` | Merges after a PASS and green checks | Merge anything else |
-| Work-item skill | `skills/work-item/SKILL.md` | The steps every builder follows, in every site | Change per site (sites add to it in their recipe) |
+| no `source:` | A local no-ff merge into the site's own main (compare-and-swap, in the bare repo) | `merge` amber: done, and told to the person in the record | nothing |
+| `source:` (your own repo) | Held `needs-approval`; after approval, branch `factory/<item>` appears in your repo | `export` red | run `site-approve <site> <item>`, then `site-run <site> <item>`; you merge the branch yourself (see the note below) |
+
+Merging `factory/<item>` is like merging any pull request: if your repo runs hooks from tracked files, they run builder-written code then, so read it first. Export never pushes, never touches your main or working files.
+
+A recipe may raise a level (a green/amber/red action) but never lower the core's. Red holds the item until `site-approve`; the approval file names the exact commit the checker passed, and is refused if that commit moved.
+
+## The guards
+
+| Guard | What it does |
+| --- | --- |
+| Ref guard | `site-run` records every git ref before the builder runs and holds the item `stuck` if anything but its own branch changed |
+| Budget | `budget: items_per_day` in the recipe. Used up: a new item is held `over-budget` before any Claude call |
+| Keeps-working | `keeps_working:` commands run after every builder turn, in a fresh checkout, inside a sandbox, no network. Any failure is a SEND BACK |
+| Send-backs | At most `send_backs` (1 to 4, default 2). Then held `sent-back-limit` |
+| Agent text is data | Anything an agent writes is never state. The factory keeps state in a JSON file beside each run record; every decision reads that |
+| One parser per file | `site.yaml`, `recipe.md`, items and the JSON files each have one reader in `lib/`; no script reads the raw text for a decision |
 
 ## The wall around a site
 
 ```mermaid
 flowchart LR
-  subgraph test["Site: test"]
-    cfg["Own Claude config folder<br/>own login, settings, history"]
-    tok["Own GitHub token<br/>opens only its repo"]
-    deny["Deny rules<br/>Claude's file tools can't open other sites"]
-    sb["Sandbox<br/>shell commands can't open other sites"]
-    msg["No messaging<br/>other Claude sessions"]
+  subgraph test["Site: test, home ~/.agent-factory/sites/test"]
+    cfg["Own Claude config folder<br/>login, settings, history"]
+    clone["Work in a throwaway clone<br/>trusted repo never writable"]
+    sb["Sandbox on every git command<br/>and keeps-working run"]
+    env["Allowlisted env<br/>no tokens or keys"]
+    deny["Path-scoped tools<br/>reads outside the work folder blocked"]
   end
-  test -. "can't see" .-x other["Any other site"]
+  test -. "can't see" .-x other["Any other site, or your ~/.claude"]
 ```
 
-The wall stops mistakes. It doesn't stop an agent deliberately looking for a gap: a site that needs that can run as its own Mac user (not built yet).
+`site-check-wall <site>` tests it; each row says `blocked` or `OPEN`. The wall stops mistakes and was proven against a real builder that tried to get round it ([proof](proof-milestone-1.md)). A site that needs more can run as its own Mac user (not built).
 
-## Known gaps
+## The parts
 
-| Gap | Why it matters | For now |
-| --- | --- | --- |
-| One GitHub token per site, shared by builder and checker | GitHub itself can't stop the builder approving its own pull request | `site-merge` is the only thing that merges, and it reads the checker's verdict from the run record |
-| No separate Mac user per site | A hostile agent could look for a gap in the wall | Fine for a test site |
+| Part | Where | Does | Never does |
+| --- | --- | --- | --- |
+| `site-run` | `bin/` | Moves a run along, finishes it, writes the record | Change code |
+| Builder agent | `agents/builder.md` | Builds and commits in the clone | Merge, push, or judge its own work |
+| Checker agent | `agents/checker.md` | Reads the item and the diff, says PASS or SEND BACK | Edit anything |
+| Work-item skill | `skills/work-item/SKILL.md` | The steps every builder follows | Change per site |
+| Core | `core/ontology.yaml` | Words, stages, held reasons, levels, actions, floors | Get loosened by a recipe |

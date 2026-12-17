@@ -1,37 +1,54 @@
 # Agent Factory
 
-A Claude Code plugin that takes pieces of work and gets them done, in walled-off places called sites.
+A Claude Code plugin that takes pieces of work (items) and gets them done in walled-off places called sites. Everything runs on this Mac. No GitHub board, issues, pull requests or pushes.
 
 ```mermaid
 flowchart LR
-  you([You]) -- "open an issue" --> board
+  you([You]) -- "drop an item file<br/>in inbox/" --> run
 
-  subgraph siteA["Site A (walled off)"]
-    board["Board<br/>GitHub issues"] --> plugin["Agent Factory plugin<br/>how work is done<br/>+ rules for every site"]
-    recipe["Site recipe<br/>this site's words,<br/>kinds of work, rules"] --> plugin
-    plugin --> pr["Pull request<br/>merged"]
+  subgraph siteA["Site A (walled off, home ~/.agent-factory/sites/A)"]
+    run["site-run"] --> check["item check"] --> build["builder"] --> verify["checker"]
+    verify -- "PASS" --> fin{"finish step"}
+    fin -- "no source" --> merge["merged into the site's own main"]
+    fin -- "source" --> appr["wait for site-approve"] --> exp["branch factory/item<br/>in your repo"]
+    recipe["recipe.md<br/>words, kinds, levels, budget"] --> run
   end
 
-  subgraph siteB["Site B (walled off)"]
-    boardB["Board"] --> pluginB["Same plugin"] --> prB["Pull request"]
-    recipeB["B's site recipe"] --> pluginB
-  end
-
-  siteA ~~~ siteB
-  personal["Your personal CLAUDE.md"] -. "loads into no site" .-x siteA
+  siteA ~~~ siteB["Site B (can't see A)"]
 ```
 
-- **Claude Code** is Anthropic's program that runs Claude agents. A **plugin** is an add-on for it.
-- A **site** is one walled place that runs the factory. It has its own repo, board, logins and rules, and can't see other sites.
-- A **site recipe** is the one file a site brings: its words, its kinds of work and its extra rules.
+| Term | Means |
+| --- | --- |
+| Claude Code | Anthropic's program that runs Claude agents. A **plugin** is an add-on for it |
+| Site | One walled place with its own recipe, login, repo copy and rules. It can't see other sites |
+| Site recipe | The one file a site brings (`recipe.md`): its words, kinds of work, approval levels, budget |
+| Item | One piece of work, a markdown file dropped in the site's `inbox/` |
 
-Every word is explained in the [glossary](docs/glossary.md).
+Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub board and pull requests.
 
 ## Start here
 
 | I want to | Read |
 | --- | --- |
-| Understand how one piece of work gets done | [How it works](docs/how-it-works.md) |
-| Set up a new site | [Set up a site](docs/how-to/set-up-a-site.md) |
-| Hand a site a piece of work and get it back | [Run an item](docs/how-to/run-an-item.md) |
-| Write or change a site recipe | [Site recipe](docs/site-recipe.md) |
+| See how one item gets done | [How it works](docs/how-it-works.md) |
+| Set up a site | [Set up a site](docs/how-to/set-up-a-site.md) |
+| Hand a site an item | [Run an item](docs/how-to/run-an-item.md) |
+| Write or change a recipe | [Site recipe](docs/site-recipe.md) |
+| See the folders and the config | [Structure](docs/structure.md) |
+| Know what a log line means | [Events](docs/events.md) |
+| See what was removed | [Cuts](docs/cuts.md) |
+
+## Commands (all in `bin/`)
+
+| Command | Does |
+| --- | --- |
+| `site-new` | Makes a site's folder in `~/.agent-factory/sites/` |
+| `site-run` | Runs one item through the site |
+| `site-approve` | A person approves an item held `needs-approval` |
+| `site-check-wall` | Tests the wall around a site |
+| `recipe-check` | Checks a recipe against the core |
+| `item-check` | Says whether an item is clear enough to build |
+| `factory-config` | Prints a setting in force |
+| `factory-event` | Writes one event line |
+| `factory-dashboard` | Serves the read-only dashboard on 127.0.0.1:7419 |
+| `factory-install` | Copies the committed plugin to `~/.agent-factory/plugin/` |

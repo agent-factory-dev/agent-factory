@@ -1,15 +1,15 @@
 # Site recipe
 
-The one file a site brings. It adds to the factory's core; it can never loosen it.
+The one file a site brings (`recipe.md` in the site's folder). It adds to the factory's core; it can never loosen it. The core is `core/ontology.yaml`.
 
 ```mermaid
 flowchart TB
-  core["Core (in the plugin)<br/>steps, states, rules for every site"] --> run["What a run follows"]
-  recipe["Site recipe (in the site)<br/>words, kinds of work, extra rules"] -- "adds to" --> run
+  core["Core (core/ontology.yaml)<br/>words, stages, held reasons, levels, actions, floors"] --> run["What a run follows"]
+  recipe["Site recipe (recipe.md)<br/>words, kinds of work, levels, budget, keeps_working"] -- "adds to" --> run
   recipe -. "can't loosen" .-x core
 ```
 
-## Example: the test site's recipe
+## Example
 
 ```markdown
 ---
@@ -27,30 +27,64 @@ keeps_working:
 
 ## Kinds of work
 ### Small text change
-- For: an issue asking to add, fix or remove a few lines of text.
+- For: an item asking to add, fix or remove a few lines of text.
 - Checks: the asked-for text is there; nothing else in the repo changed.
 
 ## Extra rules
-- Change only files the issue names.
+- Change only files the item names.
 ```
 
 | Part | What it's for |
 | --- | --- |
-| `site`, `version` | Which site, and which version of the recipe. Every run record names the version it used |
-| `words:` | Core word to this site's word (display and the builder prompt only), e.g. `item: story`. Only core words: site, recipe, kind, item, run, verdict, record, action |
-| `approvals:` | Action to level (green, amber, red). May raise the core level (`merge` amber, `export` red), never lower it |
+| `site`, `version` | Which site, and which version of the recipe. Every run record names the version and the recipe's sha256 |
+| `words:` | Core word to this site's word (display and the builder prompt only), e.g. `item: story` |
+| `approvals:` | Action to level. May raise the core level, never lower it |
 | `budget:` | `items_per_day`, a whole number above 0 |
-| `keeps_working:` | Commands that must still pass (listed; run by a later item) |
-| Kinds of work | Each type of item this site takes, with the checks the checker uses. An item may name its kind (`Kind: <name>`); otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind and its Checks go to the builder and the checker word for word |
+| `keeps_working:` | Commands that must still pass after every builder turn (run in a sandbox, 5-minute limit) |
+| Kinds of work | Each type of item the site takes, with its `Checks`. An item may say `Kind: <name>`; otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind's Checks go to the builder and the checker word for word |
 | Extra rules | Advisory prose; the core's rules come first and win |
 
-`bin/recipe-check <site>` checks the recipe and `site.yaml` against `core/ontology.yaml` (prints OK, or one line per problem) and `site-run` runs it first. Every run record carries the recipe's sha256.
+`recipe-check <site>` checks the recipe and `site.yaml` against the core (prints `OK`, or one line per problem); `site-run` runs it first. Settings that are not words, levels or kinds (`send_backs`, `models`, `source`, `finish`) live in `site.yaml`, defaults in `config/defaults.yaml`.
+
+## What the core fixes
+
+These tables are checked against `core/ontology.yaml` by `tests/test_14_docs.sh`.
+
+Core words (a recipe may rename these for display, nothing else):
+
+| Word | Means |
+| --- | --- |
+| `site` | A walled place that runs the factory |
+| `recipe` | The file a site brings |
+| `kind` | One type of item, with its checks |
+| `item` | One piece of work |
+| `run` | One try at an item |
+| `verdict` | The checker's PASS or SEND BACK |
+| `record` | The written account of a run |
+| `action` | Something a script does that has a level |
+
+Levels, lowest to highest:
+
+| Level | Means |
+| --- | --- |
+| `green` | Do it; it is in the record |
+| `amber` | Do it, and tell the person in the record |
+| `red` | Hold `needs-approval` until a person runs `site-approve` |
+
+Core actions and the lowest level a recipe may give them:
+
+| Action | Lowest level | What it is |
+| --- | --- | --- |
+| `merge` | `amber` | Merge a checked branch into the site's own main |
+| `export` | `red` | Hand a checked branch to the site's source repo |
+
+Floors (a site may be stricter, never below): checker model not haiku; `send_backs` from 1 to 4; finish step must be a folder under `finish/`.
 
 ## May and may never
 
 | A site recipe may | A site recipe may never |
 | --- | --- |
-| Use its own words | Loosen or remove a rule for every site |
-| Add kinds of work | Change what a state means |
-| Add stricter rules and extra checks | Skip the checker or the run record |
-| Ask for a person's approval before merge | Edit a version a run is using: make a new version |
+| Use its own words | Loosen or remove a core rule or floor |
+| Add kinds of work | Change what a stage or held reason means |
+| Raise a level, add checks and keeps-working commands | Skip the checker or the run record |
+| Ask for a person's approval (raise `merge` to red) | Edit a version a run is using: make a new version |

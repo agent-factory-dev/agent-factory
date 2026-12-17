@@ -64,9 +64,9 @@ A stage name that is not in the table is refused.
 | 6 | `checking-work` | checker | The checker starts on the diff | |
 | 7 | `checking-work` | checker | The checker has answered PASS or SEND BACK | `minutes`, `tokens` |
 | 8 | `sent-back` | checker | Only after SEND BACK, while send-backs are left; then back to step 4 | `reason` |
-| 9 | `done` | finisher | After PASS, once the `local-merge` finish step has merged the branch | |
+| 9 | `done` | finisher | After PASS, once the finish step has merged the branch (`local-merge`) or exported it (`export`, after `site-approve`) | |
 
 Other ends: `held` replaces step 9 when the item check has questions (step 3 is then `held`, sent by
-`item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails.
+`item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails. A red action holds `needs-approval` instead of step 9; a used-up budget holds `over-budget` before step 1's Claude calls.
 Minutes and tokens sit only on the "finished" events, so the dashboard adds them up without double counting.
 A site that is not logged in stops the run with no `held` event.

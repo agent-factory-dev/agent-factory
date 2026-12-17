@@ -2,49 +2,59 @@
 
 ```mermaid
 flowchart LR
-  a["1. Open an issue<br/>on the site's repo"] --> b["2. site-run"] --> c["3. Watch the run record"] --> d{"4. Result"}
-  d -- Complete --> e["Pull request merged,<br/>issue closed"]
-  d -- Held --> f["Read why in the run record,<br/>fix, run again"]
+  a["1. Write an item file<br/>in inbox/"] --> b["2. site-run"] --> c["3. Watch the record"] --> d{"4. Result"}
+  d -- done --> e["Merged locally,<br/>or branch factory/item"]
+  d -- "held" --> f["Read why, fix, run again"]
 ```
 
-## 1. Open an issue
+## 1. Write an item
 
-Write what you want done and how you'd know it's right. Example:
+Copy `templates/item.md` into `~/.agent-factory/sites/<site>/inbox/<id>.md`. The id is the file name without `.md`. Say what you want and how you'd know it's right, in "Done when" lines. Optional line: `Kind: <name>` (a kind from the recipe).
 
 > **Title:** Add a greeting to the README
-> **Body:** Add the line `Hello from the factory` at the end of README.md. Done when that line is there and nothing else changed.
+> **Done when:** the last line of README.md is `Hello from the factory` and nothing else changed.
 
 ## 2. Start the run
 
 ```sh
-site-run <site name> <issue number>
-# example
-site-run test 1
+site-run <site>              # takes the oldest file in inbox/
+site-run <site> <item-file>  # or a named one
 ```
+
+The file moves to `inbox/taken/` so it is not taken twice.
 
 ## 3. Watch it
 
-The run record is written as the run goes:
-
 ```sh
-cat ~/.agent-factory/sites/test/runs/1-*.md
+ls ~/.agent-factory/sites/test/runs/
+cat ~/.agent-factory/sites/test/runs/<id>-*.md
 ```
 
-| Section of the run record | Shows |
+Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
+
+| Section of the record | Shows |
 | --- | --- |
-| Header | Item, site, recipe version, start time |
-| States | Each state with its time: Idle → Running (Plan, Build, Check) → Merge → Complete |
-| Checks | The checks the builder wrote in Plan |
-| Verdicts | Each checker verdict, PASS or SEND BACK, with reasons |
-| Links | The issue, the pull request, the merge |
-| Held (only if stuck) | Why, and what a person needs to do |
+| Header | Item, site, recipe version and sha256, binary used |
+| Stages | Each stage with start, end, minutes, tokens |
+| Verdicts | Each checker verdict with reasons |
+| Told (amber actions) | What was done that you should know about |
+| Held (only if stuck) | The reason and what a person must do |
 
 ## 4. What done looks like
 
-| Where | You see |
+| Site | You see |
 | --- | --- |
-| The issue | Closed by the pull request |
-| The pull request | Merged, with the checker's verdict in a comment |
-| The run record | Ends in `Complete` |
+| No `source:` | The item's branch merged into the site's own main; the record ends `done` |
+| With `source:` | The item is held `needs-approval` first. Run `site-approve <site> <id>`, then `site-run <site> <id>`. Branch `factory/<id>` appears in your repo; you merge it |
 
-If it ends in **Held**, the last section says why. Fix that, then run `site-run test 1` again; it starts a new run record.
+## If it is held
+
+| Reason | What to do |
+| --- | --- |
+| `unclear` | The item check had questions; answer them in the item and run again |
+| `sent-back-limit` | The checker kept sending it back; read the verdicts, fix the item |
+| `needs-approval` | `site-approve`, then `site-run <site> <id>` |
+| `over-budget` | Wait for tomorrow, or raise `items_per_day` in a new recipe version |
+| `stuck` | A git, bundle or merge problem; the record says which |
+
+Exit codes of `site-run`: 0 done, 1 held, 2 refused (bad recipe or wall), 3 not logged in, 4 an answer could not be read (item back in inbox/).
