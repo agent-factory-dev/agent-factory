@@ -114,8 +114,9 @@ def refusals(wall, area):
     if not had:
         return [f"the area's setup did not finish ({STATE}/path is missing): run  site-new {now}"]
     if had != now:
-        return [f"the area was moved or copied ({STATE}/path says {had or 'nothing'}, it is now at {now}); "
-                f"if this is the right folder, run:  site-new --rebind {now}"]  # fmt: skip
+        return [
+            f"the area was moved or copied ({STATE}/path says {had}, it is now at {now}): if this is the right folder, run  site-new --rebind {now}"
+        ]
     out = []
     try:
         g = git_dir(area)
@@ -125,7 +126,9 @@ def refusals(wall, area):
         if EXCLUDE_LINE not in [x.strip() for x in exclude_lines(area)]:
             out.append(f"{STATE}/ is not excluded from git ({EXCLUDE_LINE} missing in .git/info/exclude): run  site-new {now}")
         elif _git(wall, area, area, "check-ignore", "-q", "--no-index", f"{STATE}/id").returncode != 0:
-            out.append(f"git does not ignore {STATE}/ (a rule un-ignores it?): fix it, then check with  git -C {now} check-ignore -v {STATE}/id")
+            out.append(
+                f"git does not ignore {STATE}/ (a rule un-ignores it?): fix it, then check with  git -C {now} check-ignore -v {STATE}/id"
+            )
     repo = state(area) / "repo"
     if not (repo / "HEAD").is_file():  # (else git -C would find the area's own repo above it)
         return [*out, f"the area has no trusted repo at {repo}: run  site-new {now}"]
@@ -133,8 +136,11 @@ def refusals(wall, area):
     if r.returncode != 0:
         out.append(f"cannot read the trusted repo's main: {r.stderr.decode('utf-8', 'replace').strip()[:200]} (run  site-new {now})")
     elif r.stdout.strip(b"\0"):
-        out.append(f"the trusted repo's main tracks {STATE}/ files (the area's state must never be committed): "
-                   f"remove them from the area's main with  git -C {now} rm -r --cached {STATE}  and commit")  # fmt: skip
+        out.append(
+            f"the trusted repo's main tracks {STATE}/ files (never commit the area's state): commit their removal from the area's main "
+            f"(git -C {now} rm -r --cached {STATE}), then keep the old copy aside and make a new one:  "
+            f"mv {repo} {state(area) / 'archive'}/repo-tracked-$(date +%s) && site-new {now}"
+        )
     return out
 
 

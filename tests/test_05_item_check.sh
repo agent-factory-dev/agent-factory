@@ -9,18 +9,19 @@ export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXX
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-bin/site-new test >/dev/null; ok "site-new test" $?
+A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
+bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
 EV="$AGENT_FACTORY_HOME/events/test.jsonl"; mkdir -p "$(dirname "$EV")"
-R="$AGENT_FACTORY_HOME/sites/test/checks"  # a file that is not an item: its check records go here
+R="$A/.factory/checks"  # a file that is not an item: its check records go here
 
 run_pair() { # $1 = label
   local label="$1"
   : > "$EV"; mkdir -p "$R"; mv "$R" "$(mktemp -d "$AGENT_FACTORY_HOME/old.XXXXXX")/"
-  bin/item-check test tests/fixtures/item-clear.md >"$AGENT_FACTORY_HOME/out1" 2>&1; ok "$label: clear item exits 0 (passes)" $?
+  bin/item-check "$A" tests/fixtures/item-clear.md >"$AGENT_FACTORY_HOME/out1" 2>&1; ok "$label: clear item exits 0 (passes)" $?
   grep -q '"item": "item-clear".*"stage": "checking-item"' "$EV"; ok "$label: clear item sent checking-item" $?
   ! grep -q '"item": "item-clear".*"stage": "held"' "$EV"; ok "$label: clear item not held" $?
-  bin/item-check test tests/fixtures/item-vague.md >"$AGENT_FACTORY_HOME/out2" 2>&1; [ $? = 1 ]; ok "$label: vague item exits 1 (held)" $?
+  bin/item-check "$A" tests/fixtures/item-vague.md >"$AGENT_FACTORY_HOME/out2" 2>&1; [ $? = 1 ]; ok "$label: vague item exits 1 (held)" $?
   grep '"item": "item-vague"' "$EV" | grep -q '"stage": "held".*"reason": "..*"'; ok "$label: vague item sent held with a reason" $?
   ls "$R"/item-vague-*.md >/dev/null 2>&1 && grep -q '^- ' "$R"/item-vague-*.md; ok "$label: run record holds the reasons" $?
   ls "$R"/item-clear-*.md >/dev/null 2>&1; ok "$label: clear item has a run record" $?
@@ -40,7 +41,7 @@ echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not
 FAKE
 chmod +x "$AGENT_FACTORY_HOME/fakebin/claude"
 : > "$EV"
-env -u FACTORY_STUB FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check test tests/fixtures/item-vague.md >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
+env -u FACTORY_STUB FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check "$A" tests/fixtures/item-vague.md >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
 if [ "$rc" = 3 ]; then
   ok "site not logged in: exit 3" 0
   grep -q "/login" "$AGENT_FACTORY_HOME/o3"; ok "login command printed" $?

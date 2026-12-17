@@ -13,8 +13,9 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 H="$AGENT_FACTORY_HOME"
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit 0; fi
 export FACTORY_CLAUDE="$H/claude-stub"
-bin/site-new test >/dev/null; bin/factory-install >/dev/null
-S="$H/sites/test"
+A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
+bin/site-new "$A" >/dev/null; bin/factory-install >/dev/null
+S="$A/.factory"
 cat > "$S/recipe.md" <<'R'
 ---
 site: test
@@ -58,7 +59,7 @@ assert "QUOKKA-RULE" in seen[1][1]
 PY
 
 # ---- item check: strict kind
-IC() { FACTORY_STUB=1 bin/item-check test "$1" >"$H/o" 2>&1; echo $?; }
+IC() { FACTORY_STUB=1 bin/item-check "$A" "$1" >"$H/o" 2>&1; echo $?; }
 side() { python3 -I -c "import json,re,sys; m=re.search(r'Record: (\\S+)\.md', open('$H/o').read()); print(json.load(open(m.group(1)+'.json'))['kind'])"; }
 item "" > "$H/no-kind.md"; item "Kind: Small text change" > "$H/named.md"; item "Kind: Big rewrite" > "$H/unknown.md"
 [ "$(IC "$H/no-kind.md")" = 0 ] && [ "$(side no-kind)" = "Small text change" ]; ok "no Kind line: a kind is picked and recorded in the sidecar" $?
@@ -77,7 +78,7 @@ PY
 
 # ---- two item checks in the same second never share a record
 mkdir -p "$S/checks"; mv "$S/checks" "$(mktemp -d "$H/old.XXXXXX")/"
-item "" > "$H/same.md"; for i in 1 2 3; do FACTORY_STUB=1 bin/item-check test "$H/same.md" >/dev/null 2>&1 & done; wait
+item "" > "$H/same.md"; for i in 1 2 3; do FACTORY_STUB=1 bin/item-check "$A" "$H/same.md" >/dev/null 2>&1 & done; wait
 [ "$(ls "$S"/checks/same-check-*.md | wc -l | tr -d ' ')" = 3 ] && [ "$(ls "$S"/checks/same-check-*.json | wc -l | tr -d ' ')" = 3 ]; ok "three item checks at once: three records, three sidecars" $?
 
 # ---- the item check's answer is parsed strictly (fake claude)
@@ -89,7 +90,7 @@ printf '%s\n' "\$@" > "$H/argv"
 echo '{"type":"result","is_error":false,"result":$1,"usage":{"input_tokens":1,"output_tokens":1}}'
 FAKE
 chmod +x "$H/fakebin/claude"; }
-FC() { FACTORY_CLAUDE="$H/fakebin/claude" bin/item-check test "$H/no-kind.md" >"$H/o" 2>&1; echo $?; }
+FC() { FACTORY_CLAUDE="$H/fakebin/claude" bin/item-check "$A" "$H/no-kind.md" >"$H/o" 2>&1; echo $?; }
 fake '"ok\n{\"questions\": [], \"kind\": \"Small text change\"}"'; [ "$(FC)" = 0 ] && [ "$(side no-kind)" = "Small text change" ]; ok "real path: picked kind recorded" $?
 grep -q "ZEBRA" "$H/argv" 2>/dev/null || grep -q "KINDS OF WORK" "$H/argv"; ok "item-check prompt lists the recipe's kinds" $?
 fake '"ok\n{\"questions\": [], \"kind\": \"Made up\"}"'; [ "$(FC)" = 1 ]; ok "real path: a kind not in the recipe is held" $?
@@ -104,11 +105,11 @@ p = sys.argv[1]; t = open(p).read().replace("### Big rewrite\n- For: x.\n- Check
 open(p, "w").write(t)
 PY
 cp "$H/named.md" "$S/inbox/named.md"
-FACTORY_STUB=1 bin/site-run test >"$H/o" 2>&1; ok "stub run of an item with a kind: exit 0" $?
+FACTORY_STUB=1 bin/site-run "$A" >"$H/o" 2>&1; ok "stub run of an item with a kind: exit 0" $?
 python3 -I -c "import json,glob; d=json.load(open(glob.glob('$S/items/named/runs/named-2*.json')[0])); assert d['kind']=='Small text change', d"; ok "run sidecar has the kind" $?
 grep -q "kind of work: Small text change" "$S"/items/named/runs/named-2*.md; ok "run record shows the kind" $?
 cp "$H/unknown.md" "$S/inbox/unknown2.md"
-FACTORY_STUB=1 bin/site-run test >"$H/o" 2>&1; [ $? = 1 ]; ok "stub run of an unknown Kind: held, nothing built" $?
+FACTORY_STUB=1 bin/site-run "$A" >"$H/o" 2>&1; [ $? = 1 ]; ok "stub run of an unknown Kind: held, nothing built" $?
 ! git -C "$S/repo" log --oneline main | grep -q unknown2; ok "held item not merged" $?
 
 # ---- fail closed: no kind, or a kind the recipe lost, never reaches the builder or checker
@@ -118,11 +119,11 @@ import re, sys
 p = sys.argv[1]; t = open(p).read()
 open(p, "w").write(re.sub(r"## Kinds of work.*?(?=## Extra rules)", "", t, flags=re.DOTALL))
 PY
-python3 -I bin/recipe-check test >"$H/o" 2>&1; [ $? != 0 ] && grep -q "no kinds of work" "$H/o"; ok "recipe-check refuses a recipe with no kinds" $?
+python3 -I bin/recipe-check "$A" >"$H/o" 2>&1; [ $? != 0 ] && grep -q "no kinds of work" "$H/o"; ok "recipe-check refuses a recipe with no kinds" $?
 [ "$(IC "$H/no-kind.md")" = 1 ] && grep -q "no kinds of work" "$H/o"; ok "item-check holds an item when the recipe has no kinds" $?
 [ "$(IC "$H/named.md")" = 1 ]; ok "a Kind line is not ignored when the recipe has no kinds" $?
 cp "$H/named.md" "$S/inbox/nokinds.md"
-FACTORY_STUB=1 bin/site-run test >"$H/o" 2>&1; [ $? = 2 ] && [ -f "$S/inbox/nokinds.md" ]; ok "site-run refuses (exit 2) a recipe with no kinds; the item stays in inbox" $?
+FACTORY_STUB=1 bin/site-run "$A" >"$H/o" 2>&1; [ $? = 2 ] && [ -f "$S/inbox/nokinds.md" ]; ok "site-run refuses (exit 2) a recipe with no kinds; the item stays in inbox" $?
 rm -f "$S/inbox/nokinds.md"
 ! git -C "$S/repo" log --oneline main | grep -q nokinds; ok "no-kinds item not merged" $?
 cp "$H/recipe.good" "$S/recipe.md"
@@ -139,7 +140,7 @@ sys.exit(r.returncode)
 WRAP
 chmod +x "$W/bin/item-check"
 cp "$H/no-kind.md" "$S/inbox/changed.md"
-FACTORY_STUB=1 python3 -I "$W/bin/site-run" test >"$H/o" 2>&1; [ $? = 1 ]; ok "recipe changed under site-run (kind no longer in it): held" $?
+FACTORY_STUB=1 python3 -I "$W/bin/site-run" "$A" >"$H/o" 2>&1; [ $? = 1 ]; ok "recipe changed under site-run (kind no longer in it): held" $?
 grep -q '"reason": "unclear"' "$H/events/test.jsonl" && grep -q "not in the recipe" "$H/events/test.jsonl"; ok "...with held reason unclear" $?
 ! git -C "$S/repo" log --oneline main | grep -q changed; ok "...and nothing merged" $?
 cp "$H/recipe.good" "$S/recipe.md"

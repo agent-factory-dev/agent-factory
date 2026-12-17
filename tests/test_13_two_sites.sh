@@ -14,10 +14,12 @@ export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
 unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-bin/site-new test >/dev/null; ok "site-new test" $?
-bin/site-new test-b >/dev/null; ok "site-new test-b" $?
+AA="$AGENT_FACTORY_HOME/areas/test"; AB="$AGENT_FACTORY_HOME/areas/test-b"
+for d in "$AA" "$AB"; do mkdir -p "$d"; printf '# test\n' > "$d/README.md"; done
+bin/site-new "$AA" >/dev/null; ok "site-new <area> test" $?
+bin/site-new "$AB" >/dev/null; ok "site-new <area> test-b" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-A="$AGENT_FACTORY_HOME/sites/test"; B="$AGENT_FACTORY_HOME/sites/test-b"; EV="$AGENT_FACTORY_HOME"/events
+A="$AA/.factory"; B="$AB/.factory"; EV="$AGENT_FACTORY_HOME"/events
 mkdir -p "$EV"
 cat > "$A/recipe.md" <<'R'
 ---
@@ -47,8 +49,8 @@ approvals:
 - For: a one-line copy edit (BEE-MARKER).
 - Checks: the story's "Done when" line is met.
 R
-bin/recipe-check test >/dev/null; ok "recipe-check test" $?
-bin/recipe-check test-b >/dev/null; ok "recipe-check test-b" $?
+bin/recipe-check "$AA" >/dev/null; ok "recipe-check test" $?
+bin/recipe-check "$AB" >/dev/null; ok "recipe-check test-b" $?
 
 # ---- prompts and approvals, from site-run's own functions
 python3 -I - "$ROOT" "$A" "$B" <<'PY'; ok "build_prompt: each site has only its own words, recipe and paths; approvals differ" $?
@@ -65,7 +67,7 @@ assert "story = " not in pa and "item = story" not in pa, "test prompt has test-
 assert "item = story" in pb and "story" in pb
 assert "TESTONLY-MARKER" in pa and "BEE-MARKER" not in pa
 assert "BEE-MARKER" in pb and "TESTONLY-MARKER" not in pb
-assert "sites/test/" not in pb and "sites/test-b/" not in pa
+assert "areas/test/" not in pb and "areas/test-b/" not in pa
 assert a + "/" not in pb and b + "/" not in pa
 assert "site: test\n" not in pb and "site: test-b" not in pa
 assert "SENT BACK" in pb and "SENT BACK" not in pa
@@ -76,8 +78,8 @@ PY
 # ---- one stub item each
 sed 's/^# .*/# Item for test/' tests/fixtures/item-clear.md > "$A/inbox/one.md"
 sed 's/^# .*/# Story for test-b/' tests/fixtures/item-clear.md > "$B/inbox/two.md"
-bin/site-run test >"$AGENT_FACTORY_HOME/oa" 2>&1; [ $? = 0 ]; ok "test: item done (exit 0)" $?
-bin/site-run test-b >"$AGENT_FACTORY_HOME/ob" 2>&1; [ $? = 1 ]; ok "test-b: item held (exit 1)" $?
+bin/site-run "$AA" >"$AGENT_FACTORY_HOME/oa" 2>&1; [ $? = 0 ]; ok "test: item done (exit 0)" $?
+bin/site-run "$AB" >"$AGENT_FACTORY_HOME/ob" 2>&1; [ $? = 1 ]; ok "test-b: item held (exit 1)" $?
 python3 -I - "$EV" <<'PY'; ok "events: test done; test-b held needs-approval; separate files" $?
 import json, sys
 def last(site, item):
@@ -89,7 +91,7 @@ assert all(json.loads(l)["site"] == "test" for l in open(sys.argv[1] + "/test.js
 PY
 git -C "$A/repo" log --oneline main | grep -q "Merge item-one" && ! git -C "$B/repo" log --oneline main | grep -q "item-two"; ok "test merged; test-b not merged" $?
 [ ! -e "$A/repo/stub-two.txt" ] && ! git -C "$A/repo" cat-file -e main:stub-two.txt 2>/dev/null && ! git -C "$B/repo" cat-file -e main:stub-one.txt 2>/dev/null; ok "neither repo has the other's file" $?
-grep -q "needs-approval" "$B"/items/two/runs/two-2*.md && grep -q "site-approve test-b two" "$B"/items/two/runs/two-2*.md; ok "test-b record names needs-approval and site-approve" $?
+grep -q "needs-approval" "$B"/items/two/runs/two-2*.md && grep -qF "site-approve $AB two" "$B"/items/two/runs/two-2*.md; ok "test-b record names needs-approval and site-approve" $?
 ! grep -q "two" "$A"/items/*/runs/*.md 2>/dev/null || ! grep -l "test-b" "$A"/items/*/runs/*.md >/dev/null 2>&1; ok "test's records do not mention test-b" $?
 # ---- sidecar: atomic (no temp left), whole JSON, one per record, never overwritten
 python3 -I - "$A/items/one/runs" "$B/items/two/runs" <<'PY'; ok "sidecars: valid JSON, no temp files left" $?

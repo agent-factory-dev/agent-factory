@@ -67,7 +67,9 @@ bin/site-run "$C" >"$T/o9" 2>&1; [ $? = 2 ] && grep -q "moved or copied" "$T/o9"
 D="$T/areas/tracked"; mkarea "$D"; mkdir "$D/.factory"; echo x > "$D/.factory/note"; G -C "$D" add -f .factory/note; G -C "$D" commit -qm oops
 rm -rf "${D:?}/.factory"; bin/site-new "$D" >/dev/null; ok "site-new on an area whose main tracks .factory/ (the run refuses)" $?
 cp tests/fixtures/item-clear.md "$D/.factory/inbox/t.md"
-bin/site-run "$D" >"$T/o10" 2>&1; [ $? = 2 ] && grep -q "tracks .factory/.*git -C $D rm -r --cached .factory" "$T/o10" && [ -f "$D/.factory/inbox/t.md" ]; ok ".factory tracked: exit 2 with the fix command, item left in inbox" $?
+bin/site-run "$D" >"$T/o10" 2>&1; [ $? = 2 ] && grep -q "tracks .factory/.*git -C $D rm -r --cached .factory.*site-new $D" "$T/o10" && [ -f "$D/.factory/inbox/t.md" ]; ok ".factory tracked: exit 2 with the fix command, item left in inbox" $?
+G -C "$D" rm -rq --cached .factory && G -C "$D" commit -qm "drop .factory" && PATH="$ROOT/bin:$PATH" eval "$(sed -n 's/.*make a new one:  //p' "$T/o10")" >/dev/null \
+  && bin/site-run "$D" >"$T/o10b" 2>&1 && ls "$D"/.factory/archive/repo-tracked-*/HEAD >/dev/null; ok "the printed fix works: new copy made, old kept in archive/, the item runs" $?
 
 # ---- a plain folder (not git): seeded bare repo, no exclude needed
 P="$T/areas/plain"; mkdir -p "$P"; echo hello > "$P/notes.txt"

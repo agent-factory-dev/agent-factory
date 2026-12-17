@@ -23,7 +23,8 @@ def ok(name, good, detail=""):
 spec = importlib.util.spec_from_file_location("rq", root / "lib" / "review_queue.py")
 rq = importlib.util.module_from_spec(spec); spec.loader.exec_module(rq)
 
-S = home / "sites" / "s1"
+AREA = home / "areas" / "s1"; S = AREA / ".factory"; S.mkdir(parents=True); (S / "id").write_text("s1\n")
+os.chdir(AREA)  # the queue reads the area holding the current folder
 def ts(t): return datetime.fromisoformat(t).timestamp()
 def item(i, journal=None, records=(), mtime=None, raw=None, title="# T"):
     h = S / "items" / i; (h / "runs").mkdir(parents=True)
@@ -54,7 +55,7 @@ item("j", {"state": "done", "ended": "2026-12-01T10:00:00Z", "taken": "2026-12-0
 item("k", {"state": "running", "stage": "building"})
 item("m", held("unclear"))
 (S / "items" / "m" / "runs" / "m-20261215T000000000000Z.json").write_text("{bad")
-(home / "sites" / "_template").mkdir()
+(home / "areas" / "plain").mkdir()  # a folder that is not an area: never listed
 now = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 
 r = rq.read_all(now)
@@ -83,15 +84,16 @@ ok("the dashboard row is the notifier's own text", rows["b"]["command"] == rq.no
 sc = r["scores"]["s1"]
 want = {"done": 3, "done_without_help_pct": 33, "send_backs_per_done": 0.67, "inbox_wait_min": 16.7, "held_wait_min": 30.0, "tokens_per_done": 1667}
 ok("scores match the hand-computed numbers", sc == want, sc)
-ok("no sites, no crash", (lambda: (os.environ.__setitem__("AGENT_FACTORY_HOME", str(home / "none")), rq.read_all(now))[1])() == {"waiting": [], "scores": {}, "unreadable": []})
-os.environ["AGENT_FACTORY_HOME"] = str(home)
+os.chdir(home / "areas" / "plain")
+ok("outside any area, no crash: nothing listed", rq.read_all(now) == {"waiting": [], "scores": {}, "unreadable": []})
+os.chdir(AREA)
 
 # agent text: a title, a record outcome and an item id holding <script>
 item("x<script>", held("stuck"), [{"outcome": "held: <script>alert(1)</script>", "outcome_kind": "held"}],
      title="# <script>alert(1)</script>")
 with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = str(s.getsockname()[1])
 srv = subprocess.Popen(["python3", "-I", str(root / "bin" / "factory-dashboard"), "--port", port],
-                       env=dict(os.environ, AGENT_FACTORY_HOME=str(home)), stdout=subprocess.PIPE, text=True)
+                       env=dict(os.environ, AGENT_FACTORY_HOME=str(home)), cwd=AREA, stdout=subprocess.PIPE, text=True)
 try:
     body = page = ""
     for _ in range(50):
