@@ -208,7 +208,7 @@ s = importlib.util.spec_from_file_location("wall", root + "/lib/wall.py"); wall 
 settings = json.load(open(site / "config" / "settings.json"))
 assert wall.repo_exposed(settings, site) == [], wall.repo_exposed(settings, site)
 fs = settings["sandbox"]["filesystem"]
-assert fs["allowRead"][:4] == [str(site / "work"), str(site / "shell"), str(site / "gitconfig"), str(h / "plugin")], fs["allowRead"]
+assert fs["allowRead"][:4] == [str(site / "work"), str(site / "shell"), str(site / "gitconfig"), str(site / "plugin")], fs["allowRead"]
 assert fs["allowWrite"] == [str(site / "work"), str(site / "shell" / "tmp"), f"/private/tmp/claude-{os.getuid()}"], fs["allowWrite"]
 assert settings["permissions"]["additionalDirectories"] == [str(site / "shell" / "tmp")]
 assert not any("/repo" in x for x in fs["allowRead"])

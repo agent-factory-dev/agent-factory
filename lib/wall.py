@@ -45,10 +45,6 @@ class NoClaude(Exception):
     pass
 
 
-class NoPlugin(Exception):
-    pass
-
-
 def home_of(site_dir):
     """The factory home (the installed plugin and, until item 27e, the events). It holds no area's state:
     an area's state is <area>/.factory (lib/area.py)."""
@@ -87,20 +83,6 @@ def area_plugin(site_dir):
     """The area's own pinned plugin copy, <area>/.factory/plugin (item 27d, lib/plugincopy.py): what its sessions load
     (--plugin-dir), read-only to them (denyWrite and Edit/Write deny rules; re-opened for reading)."""
     return Path(site_dir) / "plugin"
-
-
-def installed_plugin(home):
-    """The installed plugin folder (<home>/plugin/current), or None if factory-install has not run."""
-    cur = plugin_root(home) / "current"
-    if (cur / ".claude-plugin" / "plugin.json").is_file():
-        return cur
-    return None
-
-
-def installed_version(home):
-    """Name of the installed version folder, e.g. 0.1.0-c668873 (None if not installed)."""
-    cur = installed_plugin(home)
-    return cur.resolve().name if cur else None
 
 
 # The wall without a list (item 27a, from spike 27s): a session's sandbox denies every root an area or a person's
@@ -418,7 +400,7 @@ def uncovered(area):
     inside a folder open to every area (the Bash tool's scratch folder, the system folders tools read, the
     sandbox's default write folders /tmp/claude and ~/.npm/_logs, and the per-user temp folder: denyWrite closes it
     to writes, but every area's sessions may read it, a default write location), nor in the folder above it (27d),
-    nor inside a folder named .factory (another area's state, 27d)."""
+    nor inside (or at) a folder named .factory (another area's state, 27d)."""
     if not _under(area, DENY_ROOTS):
         return f"{area} is not under any folder the wall denies ({', '.join(DENY_ROOTS)}): put the area under one"
     if _under(area, user_temp()):
@@ -427,7 +409,7 @@ def uncovered(area):
     if up and _under(area, up):
         return f"{area} is inside the per-user folder that holds the temp folder ({up[0]}): put the area elsewhere"
     for spelling in dict.fromkeys([os.fspath(area), os.path.realpath(os.fspath(area))]):
-        if any(part.casefold() == ".factory" for part in Path(spelling).parts[:-1]):
+        if any(part.casefold() == ".factory" for part in Path(spelling).parts):
             return f"{area} is inside another area's state folder (.factory): put the area elsewhere"
     shared = [*tool_scratch(), *TOOL_READ, *(_grant_root(x) for x in DEFAULT_WRITE)]
     if _under(area, shared):

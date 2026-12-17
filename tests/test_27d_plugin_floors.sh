@@ -91,7 +91,8 @@ mv "$S/plugin.lock" "$T/lock.keep"; bin/site-run "$A" >"$T/t4" 2>&1; [ $? = 2 ] 
 printf 'version: 1\n' > "$S/plugin.lock"; bin/site-run "$A" >"$T/t5" 2>&1; [ $? = 2 ] && grep -q "lacks" "$T/t5"; ok "a malformed plugin.lock: exit 2" $?
 mv "$T/lock.keep" "$S/plugin.lock"
 mv "$S/plugin" "$T/plugin.keep"; bin/site-run "$A" >"$T/t6" 2>&1; [ $? = 2 ] && grep -q "no plugin copy" "$T/t6"; ok "missing copy: exit 2" $?
-mv "$T/plugin.keep" "$S/plugin"
+ln -s "$T/plugin.keep" "$S/plugin"; bin/site-run "$A" >"$T/t7" 2>&1; [ $? = 2 ] && grep -q "plugin is a symbolic link" "$T/t7" && [ -f "$S/inbox/t1.md" ]; ok "the copy as a link (to a good copy): refused" $?
+rm "$S/plugin"; mv "$T/plugin.keep" "$S/plugin"
 rm "$S/inbox/t1.md"
 
 # ---- 6. repair and update: red; the old copy is archived, never deleted
@@ -169,6 +170,7 @@ if t:
             assert "holds the temp folder" in w.uncovered(p), (p, w.uncovered(p))
 assert ".factory" in w.uncovered("/Volumes/nobody/a/.factory/b"), w.uncovered("/Volumes/nobody/a/.factory/b")
 assert ".factory" in w.uncovered("/Volumes/nobody/a/.Factory/work/b")
+assert ".factory" in w.uncovered("/Volumes/nobody/a/.factory")
 assert w.uncovered("/Volumes/nobody/a/b") == ""
 PY
 py <<'PY'; ok "tool_rule_problems: splits only outside parentheses; a write rule that does not parse is a problem" $?
