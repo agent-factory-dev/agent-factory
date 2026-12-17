@@ -40,7 +40,10 @@ LAUNCHERS = (
     "/usr/bin/pbpaste", "/usr/bin/screencapture", "/usr/bin/afplay", "/usr/sbin/screencapture",
 )  # fmt: skip
 SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-TOOL_ENV = {"PATH": ":".join(SYSTEM_PATH), "LC_ALL": "C"}  # system tools whose output is parsed: stable text in any locale
+TOOL_ENV = {
+    "PATH": ":".join(SYSTEM_PATH),
+    "LC_ALL": "C",
+}  # system tools whose output is parsed: stable text in any locale
 # the only system places a plain tool reads (found by running sh, git, python3, test, grep, ls, cat)
 READ_SYSTEM = (
     "/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/etc", "/private/var/db/timezone",
@@ -63,10 +66,19 @@ def git_binary():
     """The real git. /usr/bin/git is a shim that asks xcrun (which needs mach services and a cache
     file the sandbox rightly refuses), so name the binary it would run. Runs outside the sandbox,
     the system's own tool, and only ever names a path."""
-    found = shutil.which("git", path=":".join(SYSTEM_PATH + tool_dirs())) or "/usr/bin/git"
+    found = (
+        shutil.which("git", path=":".join(SYSTEM_PATH + tool_dirs())) or "/usr/bin/git"
+    )
     if found == "/usr/bin/git":
         try:
-            r = subprocess.run(["/usr/bin/xcrun", "-f", "git"], capture_output=True, env=TOOL_ENV, text=True, timeout=30, check=False)
+            r = subprocess.run(
+                ["/usr/bin/xcrun", "-f", "git"],
+                capture_output=True,
+                env=TOOL_ENV,
+                text=True,
+                timeout=30,
+                check=False,
+            )
         except (OSError, subprocess.TimeoutExpired):
             return found
         real = r.stdout.strip()
@@ -83,11 +95,23 @@ def developer_dirs():
     """The developer tools folder the /usr/bin shims (python3, git ...) hand over to, if it is an app
     bundle (Xcode.app); the Command Line Tools are under /Library, already readable."""
     try:
-        r = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, env=TOOL_ENV, text=True, timeout=30, check=False)
+        r = subprocess.run(
+            ["/usr/bin/xcode-select", "-p"],
+            capture_output=True,
+            env=TOOL_ENV,
+            text=True,
+            timeout=30,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return []
     parts = Path(r.stdout.strip()).parts
-    if r.returncode == 0 and len(parts) > 3 and parts[1] == "Applications" and parts[2].endswith(".app"):
+    if (
+        r.returncode == 0
+        and len(parts) > 3
+        and parts[1] == "Applications"
+        and parts[2].endswith(".app")
+    ):
         return [str(Path(*parts[:3]))]
     return []
 
@@ -133,7 +157,15 @@ def profile(write, read, hidden):
     subs = lambda ps: " ".join(f"(subpath {_q(p)})" for p in ps)
     sysr = [p for p in READ_SYSTEM if os.path.exists(p)]
     lits = " ".join(f"(literal {_q(p)})" for p in LAUNCHERS)
-    own = [*read, *write, *(d for d in [*tool_dirs(), *python_prefix(), *developer_dirs()] if not _under_home(d))]
+    own = [
+        *read,
+        *write,
+        *(
+            d
+            for d in [*tool_dirs(), *python_prefix(), *developer_dirs()]
+            if not _under_home(d)
+        ),
+    ]
     return "\n".join([
         "(version 1)", "(allow default)",
         "(deny network*)", "(deny mach-lookup)", "(deny appleevent-send)", "(deny lsopen)",
@@ -148,7 +180,9 @@ def profile(write, read, hidden):
 def _started(text):
     """Epoch seconds of a ps lstart text, or None."""
     try:
-        t = text.split()  # "Sun  1 Nov 16:43:27 2026" on this macOS ("Sun Nov  1 ..." on others)
+        t = (
+            text.split()
+        )  # "Sun  1 Nov 16:43:27 2026" on this macOS ("Sun Nov  1 ..." on others)
         if len(t) == 5 and t[1].isdigit():
             t[1], t[2] = t[2], t[1]
         return time.mktime(time.strptime(" ".join(t), "%a %b %d %H:%M:%S %Y"))
@@ -168,7 +202,10 @@ def _ps_table():
         return None
     rows, lines = {}, r.stdout.decode("utf-8", "replace").splitlines()
     for ln in lines:
-        m = re.match(r"\s*(\d+)\s+(\d+)\s+(\w{3}\s+(?:\w{3}\s+\d+|\d+\s+\w{3}) [\d:]{8} \d{4})\s+(.*)", ln)
+        m = re.match(
+            r"\s*(\d+)\s+(\d+)\s+(\w{3}\s+(?:\w{3}\s+\d+|\d+\s+\w{3}) [\d:]{8} \d{4})\s+(.*)",
+            ln,
+        )
         if m:
             rows[int(m.group(1))] = (int(m.group(2)), m.group(3), m.group(4))
     return rows if rows else None
@@ -222,8 +259,13 @@ def _lsof_under(dirs):
 
 def _command_of(pid):
     try:
-        r = subprocess.run(["/bin/ps", "-o", "command=", "-p", str(pid)], capture_output=True, timeout=10, check=False,
-                           env=TOOL_ENV)
+        r = subprocess.run(
+            ["/bin/ps", "-o", "command=", "-p", str(pid)],
+            capture_output=True,
+            timeout=10,
+            check=False,
+            env=TOOL_ENV,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return "?"
     return r.stdout.decode("utf-8", "replace").strip()[:80] or "?"
@@ -247,7 +289,11 @@ def sweep(seen, dirs, since=0.0, left=None):
             t = _started(rows[pid][1]) if pid in rows else None
             if t is not None and t >= floor:
                 pids.add(pid)
-            elif left is not None and pid in rows and not any(x.startswith(f"{pid} ") for x in left):
+            elif (
+                left is not None
+                and pid in rows
+                and not any(x.startswith(f"{pid} ") for x in left)
+            ):
                 left.append(f"{pid} {rows[pid][2][:80]} (not ours, left alone)")
         pids -= {os.getpid()}
         if not pids:
@@ -263,7 +309,9 @@ def sweep(seen, dirs, since=0.0, left=None):
     return killed, readable
 
 
-def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None):
+def run(
+    cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None
+):
     """Run cmd (a list) in the sandbox with exactly env. Returns (exit code or None if it timed out,
     the last 64 KB of stdout+stderr as bytes). Everything it started is killed when it ends: its process
     group, then anything left over (see sweep), which is appended to the list swept if one is given;
@@ -281,9 +329,13 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
             raise RuntimeError(f"cannot sandbox ({e}); not run unsandboxed") from e
         if probe.returncode != 0:
             raise RuntimeError(
-                "cannot sandbox: " + probe.stderr.decode("utf-8", "replace").strip()[:200] + "; not run unsandboxed"
+                "cannot sandbox: "
+                + probe.stderr.decode("utf-8", "replace").strip()[:200]
+                + "; not run unsandboxed"
             )
-        with (work / f"out-{os.urandom(4).hex()}.log").open("w+b") as out:  # a named file: a survivor holding it is found
+        with (work / f"out-{os.urandom(4).hex()}.log").open(
+            "w+b"
+        ) as out:  # a named file: a survivor holding it is found
             began, unreadable = time.time(), False
             try:
                 p = subprocess.Popen(
@@ -314,7 +366,9 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
                         swept.append("could not read process table")
                     unreadable = True
             if unreadable:
-                raise RuntimeError("could not read process table (ps): leftover processes cannot be checked")
+                raise RuntimeError(
+                    "could not read process table (ps): leftover processes cannot be checked"
+                )
             size = out.seek(0, os.SEEK_END)
             out.seek(max(0, size - 65536))
             return code, out.read()

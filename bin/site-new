@@ -192,7 +192,11 @@ def main():
 
     # settings.json: write if absent; otherwise only add missing wall rules.
     sj = site / "config" / "settings.json"
-    want = wall.wall_settings(site, installer)
+    try:
+        want = wall.wall_settings(site, installer)
+    except wall.SourceError as e:
+        print(f"site-new: {e}", file=sys.stderr)
+        return 2
     if not sj.exists():
         sj.write_text(json.dumps(want, indent=2) + "\n")
         made.append("config/settings.json")
@@ -239,7 +243,7 @@ def main():
             if merge_missing(have, want):
                 other.write_text(json.dumps(have, indent=2) + "\n")
                 made.append(f"{osite.name}'s denyRead (added sources)")
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, wall.SourceError):
             print(f"site-new: could not update {other}; run site-new {osite.name}", file=sys.stderr)
     try:
         src = fc.load(name)["source"]

@@ -191,12 +191,34 @@ try:
         str([b for b in banned if b in src]),
     )
     dash = str(ROOT / "bin" / "factory-dashboard")
-    r = subprocess.run(["python3", "-I", dash, "--help"], capture_output=True, text=True, check=False)
-    check("--help prints usage, no traceback", r.returncode == 0 and "--port" in r.stdout and not r.stderr)
-    r = subprocess.run(["python3", "-I", dash, "--port", "x"], capture_output=True, text=True, env=env, check=False)
-    check("bad port is a clean error", r.returncode == 2 and "Traceback" not in r.stderr)
-    r = subprocess.run(["python3", "-I", dash, "--port", PORT], capture_output=True, text=True, env=env, check=False)
-    check("busy port is a clean error", r.returncode == 1 and "Traceback" not in r.stderr and "--port" in r.stderr)
+    r = subprocess.run(
+        ["python3", "-I", dash, "--help"], capture_output=True, text=True, check=False
+    )
+    check(
+        "--help prints usage, no traceback",
+        r.returncode == 0 and "--port" in r.stdout and not r.stderr,
+    )
+    r = subprocess.run(
+        ["python3", "-I", dash, "--port", "x"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    check(
+        "bad port is a clean error", r.returncode == 2 and "Traceback" not in r.stderr
+    )
+    r = subprocess.run(
+        ["python3", "-I", dash, "--port", PORT],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    check(
+        "busy port is a clean error",
+        r.returncode == 1 and "Traceback" not in r.stderr and "--port" in r.stderr,
+    )
     check("listens on 127.0.0.1 only", '("127.0.0.1", port)' in src)
 finally:
     if server:

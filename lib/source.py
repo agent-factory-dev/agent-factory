@@ -37,13 +37,17 @@ def problems(wall, site_dir, src, home):
     for guard in ((Path(home) / "sites").resolve(), Path(site_dir).resolve()):
         if real == guard or guard in real.parents:
             return [f"source {src} is inside the factory's sites folder"]
-    fhome = Path(home).resolve()  # the factory home holds the plugin folder, events and every site
+    fhome = Path(
+        home
+    ).resolve()  # the factory home holds the plugin folder, events and every site
     if real == fhome or fhome in real.parents or real in fhome.parents:
         return [f"source {src} is inside (or contains) the factory home {fhome}"]
     r = git(wall, site_dir, p, "rev-parse", "--git-dir")
     if r.returncode != 0:
         return [f"source {src} is not a git repository: {text(r)}"]
-    r = git(wall, site_dir, p, "rev-parse", "--verify", "-q", "refs/heads/main^{commit}")
+    r = git(
+        wall, site_dir, p, "rev-parse", "--verify", "-q", "refs/heads/main^{commit}"
+    )
     if r.returncode != 0:
         return [f"source {src} has no branch main"]
     return []
@@ -72,15 +76,43 @@ def refresh(wall, site_dir, repo, src):
             "--no-recurse-submodules", str(src), "+refs/heads/main:refs/factory-source/main")  # fmt: skip
     if r.returncode != 0:
         return "cannot fetch the source: " + text(r)
-    new = git(wall, site_dir, repo, "rev-parse", "--verify", "refs/factory-source/main^{commit}").stdout.decode().strip()
-    old = git(wall, site_dir, repo, "rev-parse", "--verify", "refs/heads/main^{commit}").stdout.decode().strip()
+    new = (
+        git(
+            wall,
+            site_dir,
+            repo,
+            "rev-parse",
+            "--verify",
+            "refs/factory-source/main^{commit}",
+        )
+        .stdout.decode()
+        .strip()
+    )
+    old = (
+        git(wall, site_dir, repo, "rev-parse", "--verify", "refs/heads/main^{commit}")
+        .stdout.decode()
+        .strip()
+    )
     if len(new) < 40 or len(old) < 40:
         return "cannot read main in the trusted repo or the source"
     if new == old:
         return ""
-    if git(wall, site_dir, repo, "merge-base", "--is-ancestor", old, new).returncode != 0:
+    if (
+        git(wall, site_dir, repo, "merge-base", "--is-ancestor", old, new).returncode
+        != 0
+    ):
         return f"the source's main ({new[:10]}) is not a fast-forward of the site's main ({old[:10]}): was the source's history rewritten?"
-    r = git(wall, site_dir, repo, "update-ref", "-m", "refresh from source", "refs/heads/main", new, old)
+    r = git(
+        wall,
+        site_dir,
+        repo,
+        "update-ref",
+        "-m",
+        "refresh from source",
+        "refs/heads/main",
+        new,
+        old,
+    )
     return "" if r.returncode == 0 else "main moved while refreshing: " + text(r)
 
 
@@ -93,12 +125,24 @@ def export(wall, site_dir, repo, src, item, tip):
     if git(wall, site_dir, repo, "check-ref-format", ref).returncode != 0:
         return f"{item!r} cannot be a branch name"
     p = Path(src)
-    url = git(wall, site_dir, p, "ls-remote", "--get-url", str(repo)).stdout.decode().strip()
+    url = (
+        git(wall, site_dir, p, "ls-remote", "--get-url", str(repo))
+        .stdout.decode()
+        .strip()
+    )
     if url != str(repo):
         return "the source's git config rewrites the trusted repo's address; refusing"
     r = git(wall, site_dir, p, "-c", "core.alternateRefsCommand=", "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-prune",
             "--no-recurse-submodules", str(repo), f"{tip}:{ref}")  # fmt: skip
     if r.returncode != 0:
         return f"git refused to put {tip[:10]} at factory/{item} in the source (an existing branch that is not an ancestor, or a checked-out one?): {text(r)}"
-    got = git(wall, site_dir, p, "rev-parse", "--verify", f"{ref}^{{commit}}").stdout.decode().strip()
-    return "" if got == tip else f"factory/{item} in the source is at {got[:10]}, not {tip[:10]}"
+    got = (
+        git(wall, site_dir, p, "rev-parse", "--verify", f"{ref}^{{commit}}")
+        .stdout.decode()
+        .strip()
+    )
+    return (
+        ""
+        if got == tip
+        else f"factory/{item} in the source is at {got[:10]}, not {tip[:10]}"
+    )

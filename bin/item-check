@@ -47,7 +47,9 @@ INSTRUCTIONS = """Check the item below against the site recipe. Reply in this or
 3. "How done is checked": the commands or observations that would prove it, as the item states them.
 4. "Questions": ONLY what would leave a builder unable to know what "done" means. Ask a question when:
    - the item does not say what to change, or where (no file, place or system a builder could find);
-   - a "Done when" line cannot be checked by any command or observation ("looks good", "fast enough");
+   - ANY ONE "Done when" line cannot be checked by any command or observation ("looks good", "reads
+     well", "fast enough"), even if every other line is concrete: do not decide yourself what such a line
+     "probably means" (e.g. "nothing else changed"); the item is the builder's whole spec, so ask;
    - two lines contradict each other, so no result can satisfy both;
    - a word like "better", "nicer", "clean up" or "up to date" stands in for what is wanted, with no
      concrete change named.

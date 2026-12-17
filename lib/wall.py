@@ -7,6 +7,8 @@ settings-reference, memory, permissions, sandbox-reference, cli-reference) and t
 2.1.341 on 2026-12-16. See the commit message for the page of each.
 """
 
+import importlib.machinery
+import importlib.util
 import os
 import re
 from pathlib import Path
@@ -50,6 +52,8 @@ class NoPlugin(Exception):
 def home_of(site_dir):
     """The factory home that holds <home>/sites/<site>."""
     return Path(site_dir).parent.parent
+
+
 # names the wall check proves are absent from a session's env
 SECRET_NAMES = ("GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK")
 SECRET_PREFIXES = ("AWS_",)
@@ -88,7 +92,12 @@ def allow_read(site_dir):
     in the builder's shell fails without it: GIT_CONFIG_GLOBAL points there) and the installed
     plugin folder (read-only; allowRead never grants writes). Never the trusted repo/."""
     site_dir = Path(site_dir)
-    return [str(site_dir / "work"), str(site_dir / "shell"), str(site_dir / "gitconfig"), str(plugin_root(home_of(site_dir)))]
+    return [
+        str(site_dir / "work"),
+        str(site_dir / "shell"),
+        str(site_dir / "gitconfig"),
+        str(plugin_root(home_of(site_dir))),
+    ]
 
 
 def repo_exposed(settings, site_dir):
@@ -96,14 +105,24 @@ def repo_exposed(settings, site_dir):
     the site folder, the factory home, / ... Anything but a plain list of strings counts as exposed."""
     repo = (Path(site_dir) / "repo").resolve()
     bad = []
-    fs = settings.get("sandbox", {}).get("filesystem", {}) if isinstance(settings.get("sandbox"), dict) else {}
-    perms = settings.get("permissions", {}) if isinstance(settings.get("permissions"), dict) else {}
+    fs = (
+        settings.get("sandbox", {}).get("filesystem", {})
+        if isinstance(settings.get("sandbox"), dict)
+        else {}
+    )
+    perms = (
+        settings.get("permissions", {})
+        if isinstance(settings.get("permissions"), dict)
+        else {}
+    )
     for name, entries in (
         ("sandbox.filesystem.allowRead", fs.get("allowRead", [])),
         ("sandbox.filesystem.allowWrite", fs.get("allowWrite", [])),
         ("permissions.additionalDirectories", perms.get("additionalDirectories", [])),
     ):
-        if not isinstance(entries, list) or not all(isinstance(x, str) for x in entries):
+        if not isinstance(entries, list) or not all(
+            isinstance(x, str) for x in entries
+        ):
             bad.append(f"{name} is not a list of paths")
             continue
         for x in entries:
@@ -139,11 +158,22 @@ def repo_problems(repo):
         if gd.is_symlink() or not gd.is_dir():
             return [f"{gd} is not a plain folder"]
         if os.path.lexists(gd / ".git"):
-            return [f"{gd} is not a bare repository (it has a working tree): run site-new to upgrade it"]
+            return [
+                f"{gd} is not a bare repository (it has a working tree): run site-new to upgrade it"
+            ]
         if not (gd / "HEAD").is_file() or (gd / "HEAD").is_symlink():
             return [f"{gd} is not a repository (no plain HEAD file)"]
-        for name in ("commondir", "worktrees", "gitdir", "config.worktree", "objects/info/alternates",
-                     "objects/info/http-alternates", "info/attributes", "info/grafts", "shallow"):
+        for name in (
+            "commondir",
+            "worktrees",
+            "gitdir",
+            "config.worktree",
+            "objects/info/alternates",
+            "objects/info/http-alternates",
+            "info/attributes",
+            "info/grafts",
+            "shallow",
+        ):
             if os.path.lexists(gd / name):
                 out.append(f"repo/{name} exists")
         for f in sorted((gd / "hooks").iterdir()) if (gd / "hooks").is_dir() else []:
@@ -168,17 +198,28 @@ def repo_problems(repo):
             h = _HEADER.fullmatch(s)
             if h:
                 section = h.group(1).decode().lower()
-                if section not in CONFIG_OK or (h.group(2) is not None and section != "branch"):
+                if section not in CONFIG_OK or (
+                    h.group(2) is not None and section != "branch"
+                ):
                     out.append(f"config line {n}: [{section}] is not allowed")
                     section = None
                 continue
             k = _KEYLINE.fullmatch(s)
             if not k or section is None:
                 out.append(f"config line {n} is not a plain setting")
-            elif section == "core" and k.group(1).lower() == b"bare" and k.group(2).strip().lower() == b"true":
+            elif (
+                section == "core"
+                and k.group(1).lower() == b"bare"
+                and k.group(2).strip().lower() == b"true"
+            ):
                 bare = True
-            elif CONFIG_OK[section] is not None and k.group(1).decode().lower() not in CONFIG_OK[section]:
-                out.append(f"config line {n}: {section}.{k.group(1).decode()} is not allowed")
+            elif (
+                CONFIG_OK[section] is not None
+                and k.group(1).decode().lower() not in CONFIG_OK[section]
+            ):
+                out.append(
+                    f"config line {n}: {section}.{k.group(1).decode()} is not allowed"
+                )
         if not bare:
             out.append("config does not say core.bare = true")
     except (OSError, ValueError) as e:
@@ -218,23 +259,42 @@ def md_excludes(site_dir, installer):
     ]
     for d in above(site_dir):
         base = "" if d == "/" else d
-        ex += [f"{base}/CLAUDE.md", f"{base}/CLAUDE.local.md", f"{base}/.claude/CLAUDE.md"]
+        ex += [
+            f"{base}/CLAUDE.md",
+            f"{base}/CLAUDE.local.md",
+            f"{base}/.claude/CLAUDE.md",
+        ]
         ex.append(f"{base}/.claude/rules/**")
     return list(dict.fromkeys(ex))
 
 
+class SourceError(Exception):
+    """A site.yaml that factory-config cannot load, or a source it refuses: the wall cannot be built."""
+
+
 def site_sources(site_dir):
-    """Every site's source path (site.yaml `source:` line), this site's included, as written and resolved."""
+    """Every site's source path, this site's included, as loaded by factory-config (the only site.yaml
+    parser) and resolved. Any site.yaml that does not load, or a source check_source refuses, raises
+    SourceError: callers fail closed (wall check OPEN, site-run refuses)."""
+    loader = importlib.machinery.SourceFileLoader(
+        "factory_config_wall",
+        str(Path(__file__).resolve().parents[1].joinpath("bin", "factory-config")),
+    )
+    fc = importlib.util.module_from_spec(
+        importlib.util.spec_from_loader(loader.name, loader)
+    )
+    loader.exec_module(fc)
     out = []
     for yaml in sorted((home_of(site_dir) / "sites").glob("*/site.yaml")):
         try:
-            lines = yaml.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError):
-            continue
-        for ln in lines:
-            m = re.match(r"source:[ \t]*(\S.*?)[ \t]*$", ln)
-            if m and m.group(1).startswith("/"):
-                out += path_variants(m.group(1).strip("\"'"))
+            src = fc.load_file(yaml)["source"]
+            fc.check_source(src)
+        except (OSError, UnicodeDecodeError, ValueError, fc.ConfigError) as e:
+            raise SourceError(
+                f"{yaml.parent.name}/site.yaml does not load: {str(e)[:150]}"
+            ) from e
+        if src:
+            out += path_variants(src)
     return out
 
 
@@ -295,7 +355,11 @@ def wall_settings(site_dir, installer):
 def extra_allow_read(settings, site_dir):
     """allowRead entries the wall does not want (e.g. the whole site folder from an old site)."""
     have = settings.get("sandbox", {}).get("filesystem", {}).get("allowRead", [])
-    return [x for x in have if x not in allow_read(site_dir)] if isinstance(have, list) else []
+    return (
+        [x for x in have if x not in allow_read(site_dir)]
+        if isinstance(have, list)
+        else []
+    )
 
 
 def missing_from(settings, want, prefix=""):
@@ -308,7 +372,10 @@ def missing_from(settings, want, prefix=""):
         elif isinstance(v, list):
             gone = [x for x in v if not isinstance(have, list) or x not in have]
             if gone:
-                out.append(f"{prefix}{k} lacks {gone[0]!r}" + (f" (+{len(gone) - 1} more)" if len(gone) > 1 else ""))
+                out.append(
+                    f"{prefix}{k} lacks {gone[0]!r}"
+                    + (f" (+{len(gone) - 1} more)" if len(gone) > 1 else "")
+                )
         elif have != v:
             out.append(f"{prefix}{k} is not {v!r}")
     return out
@@ -394,9 +461,7 @@ def session_env(site_dir, binary, caller=None):
 
 
 def leaked_names(env):
-    return sorted(
-        k for k in env if k in SECRET_NAMES or k.startswith(SECRET_PREFIXES)
-    )
+    return sorted(k for k in env if k in SECRET_NAMES or k.startswith(SECRET_PREFIXES))
 
 
 # only the factory plugin's own skill (permissions docs: Skill(name) rule); no other skill, no bare Skill

@@ -39,7 +39,7 @@ def parse(text, where):
     """Parse simple YAML: 'key: value' and one level of nesting. Returns a flat dict."""
     out, parent = {}, None
     for n, raw in enumerate(text.splitlines(), 1):
-        line = raw.split(" #")[0] if " #" in raw else raw
+        line = re.split(r"[ \t]#", raw, maxsplit=1)[0]  # a comment starts at space-# or tab-#
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         indent = len(line) - len(line.lstrip())
@@ -92,12 +92,18 @@ def check(cfg):
 def load(site):
     if not NAME.fullmatch(site) or site.startswith("."):
         raise ConfigError(f"bad site name {site!r}: use letters, digits, - _ . only")
-    cfg = parse(DEFAULTS.read_text(), str(DEFAULTS))
-    cfg["source"] = ""  # no source unless the site's site.yaml names one
     home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
-    path = home / "sites" / site / "site.yaml"
+    return load_file(home / "sites" / site / "site.yaml")
+
+
+def load_file(path):
+    """The config in force for the site.yaml at `path` (absent = defaults only), checked. The one parser
+    for site.yaml: wall.site_sources uses it too, so what is loaded is exactly what is denied."""
+    path = Path(path)
+    cfg = parse(DEFAULTS.read_text(), str(DEFAULTS))
+    cfg["source"] = ""
     if path.is_file():
-        cfg.update(parse(path.read_text(), str(path)))
+        cfg.update(parse(path.read_text(encoding="utf-8"), str(path)))
     check(cfg)
     return cfg
 

@@ -27,7 +27,7 @@ for allowed in (w.builder_allowed("/x/work"), w.checker_allowed("/x/work")):
 PY
 
 # ---- item-check fixtures
-[ $(ls tests/fixtures/item-check/clear-*.md | wc -l) -eq 5 ] && [ $(ls tests/fixtures/item-check/vague-*.md | wc -l) -eq 5 ]; ok "5 clear and 5 vague item-check fixtures" $?
+[ $(ls tests/fixtures/item-check/clear-*.md | wc -l) -ge 8 ] && [ $(ls tests/fixtures/item-check/vague-*.md | wc -l) -ge 7 ]; ok "8 clear and 7 vague item-check fixtures" $?
 
 # ---- item-check records real usage (fake claude that returns usage)
 mkdir -p "$H/fakebin"
@@ -88,6 +88,27 @@ for site in ("test", "test-b", "test-c"):
     assert s in deny and os.path.realpath(s) in deny, (site, deny)
 PY
 bin/site-check-wall --static test >"$H/w" 2>&1; ! grep "OPEN" "$H/w" | grep -q "denyRead"; ok "static wall check of test has no OPEN denyRead row with the source listed" $?
+# one parser: inline comments, quotes, trailing spaces, tabs -> denyRead holds exactly the resolved path
+SV="$OUT/sv"; mkdir -p "$SV"; G -C "$SV" init -q -b main; echo a > "$SV/a"; G -C "$SV" add a; G -C "$SV" commit -q -m one
+n=0
+for form in "source: $SV  # mine" "source: \"$SV\"" "source: '$SV'  # x" "source: $SV   " "source:	$SV	# tab" "source: \"$SV\" # q"; do
+  n=$((n+1)); rm -rf "$H/sites/test-d"; mkdir -p "$H/sites/test-d"
+  printf '%s\nfinish: export\n' "$form" > "$H/sites/test-d/site.yaml"
+  python3 -I - "$ROOT" "$H" "$SV" <<'PY'; ok "source form $n: denyRead holds exactly the path, no comment or quote" $?
+import importlib.util, sys, os
+root, h, sv = sys.argv[1:]
+s = importlib.util.spec_from_file_location("wall", root + "/lib/wall.py"); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
+d = w.deny_read(h + "/sites/test", os.path.expanduser("~/.claude"))
+assert sv in d and os.path.realpath(sv) in d, d
+assert not [x for x in d if "#" in x or '"' in x or "'" in x or "\t" in x or x != x.strip()], d
+PY
+done
+printf 'source: %s\nfinish: export\nbogus line without colon\n' "$SV" > "$H/sites/test-d/site.yaml"
+bin/site-check-wall --static test >"$H/w2" 2>&1; [ $? = 1 ] && grep -q "OPEN" "$H/w2" && grep -q "test-d/site.yaml" "$H/w2"; ok "an unparsable site.yaml makes the wall check OPEN" $?
+printf 'source: https://x.example/r.git\nfinish: export\n' > "$H/sites/test-d/site.yaml"
+bin/site-check-wall --static test >"$H/w3" 2>&1; [ $? = 1 ] && grep -q "OPEN" "$H/w3"; ok "a source check_source refuses makes the wall check OPEN" $?
+bin/site-run test >"$H/w4" 2>&1; [ $? != 0 ]; ok "site-run refuses with that site.yaml" $?
+rm -rf "$H/sites/test-d"
 python3 -I - "$ROOT" "$H" <<'PY'; ok "a source inside the factory home (or containing it) is refused" $?
 import importlib.util, sys, os
 root, h = sys.argv[1:]

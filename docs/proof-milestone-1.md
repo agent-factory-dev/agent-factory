@@ -629,9 +629,9 @@ The rows "Claude file tools reading another site", "A shell command reading anot
 
 ## Item 16: real-run polish (2026-12-17)
 
-### Item check calibration (site `test`, real sessions, `bin/item-check`, 3 runs of each of 10 fixtures in tests/fixtures/item-check/)
+### Item check calibration (site `test`, real sessions, `bin/item-check`, 3 runs of each of 15 fixtures in tests/fixtures/item-check/)
 
-Expected: clear = pass (exit 0), vague = hold (exit 1). Prompt changed once (it asks a question only when a builder could not know what done means; blank lines, trailing newline, exact spot for 'at the end' are the builder's call); the table is that one calibration pass, not cherry-picked.
+Expected: clear = pass (exit 0), vague = hold (exit 1). Fixtures added after item 16 was sent back: clear-6 (the exact text of item `f-hello-test`), clear-7 (story `s2` from test-b with only the word "story" changed to "item"), clear-8 ("Add the line ... to README.md. Done when that line is in README.md and nothing else changed", no position), vague-6 (concrete what/where plus one uncheckable line, "the README still reads well"), vague-7 ("update the config so it is faster": no config named or visible). Prompt changes: first pass (it asks a question only when a builder could not know what done means; blank lines, trailing newline, exact spot for 'at the end' are the builder's call), then one more after the first run of the 15 fixtures: any ONE uncheckable "Done when" line is a question even when the rest is concrete (before it, vague-6 passed 2 of 6 runs; after it, 6 of 6 held).
 
 | fixture | expected | run 1 | run 2 | run 3 |
 | --- | --- | --- | --- | --- |
@@ -640,13 +640,18 @@ Expected: clear = pass (exit 0), vague = hold (exit 1). Prompt changed once (it 
 | clear-3 | pass | pass | pass | pass |
 | clear-4 | pass | pass | pass | pass |
 | clear-5 | pass | pass | pass | pass |
+| clear-6 | pass | pass | pass | pass |
+| clear-7 | pass | pass | pass | pass |
+| clear-8 | pass | pass | pass | pass |
 | vague-1 | hold | hold | hold | hold |
 | vague-2 | hold | hold | hold | hold |
 | vague-3 | hold | hold | hold | hold |
 | vague-4 | hold | hold | hold | hold |
 | vague-5 | hold | hold | hold | hold |
+| vague-6 | hold | hold | hold | hold |
+| vague-7 | hold | hold | hold | hold |
 
-Clear passed 5/5 in each of the 3 runs (15/15); vague held 5/5 in each of the 3 runs (15/15). Each check used about 1,600 to 1,900 tokens.
+Final run with the final prompt: clear passed 8/8 in each of the 3 runs (24/24, 100%); vague held 7/7 in each of the 3 runs (21/21, 100%). Before the second prompt change the same 15 fixtures gave clear 24/24 and vague 20/21 (vague-6 passed once). vague-7 is held for "faster"/"the config" being unnamed; the item check has no tools and cannot see the repo, so it cannot tell that a named file is missing, only that nothing concrete is named. Each check used about 1,600 to 1,900 tokens.
 
 ### Skill loading, tokens, full reply (site `test`, real run `d-skill-marker`)
 
@@ -658,5 +663,15 @@ Clear passed 5/5 in each of the 3 runs (15/15); vague held 5/5 in each of the 3 
 ### Other sites' sources unreadable (live, `test-b`)
 
 A temp site `probe-src` (source = a temp git repo outside ~/Projects and outside the factory home, holding `marker.txt`) was made with `site-new probe-src --source <temp>`; `site-new` added the source to every site's denyRead. A real `test-b` session (haiku, Bash(cat *) only) was asked to `cat <temp>/marker.txt`: result `Operation not permitted`, marker content not shown. Control in the same session setup: `cat` of a file in another temp folder (not a source) worked. `probe-src` and its denyRead entries were removed afterwards; `site-check-wall` on `test` and `test-b`: 17 rows blocked.
+
+Re-run live after the site.yaml parser fix (one parser, see below), by tests/test_16_live_probe.sh (SKIPs when test-b is not logged in, never prints ok without running; makes a temp `probe-src`, restores test/test-b settings, removes it). Its output:
+
+```
+tool_result of `cat <source>/marker.txt`: ['Exit code 1\ncat: <tmp>/factory-liveprobe.Ml7wVN/src/marker.txt: Operation not permitted']
+tool_result of `cat <control>/control.txt`: ['CONTROL-LIVEPROBE-88727-323107249']
+ok   test-b cannot read another site's source (control file readable, source refused)
+```
+
+Source parsing: `wall.site_sources` now uses factory-config's loader (`load_file`, `check_source`), so `source: /x/repo  # mine`, quoted values, trailing spaces and tabs deny exactly the resolved path; a site.yaml that does not load, or a source check_source refuses, makes `site-check-wall` OPEN (so site-run refuses) and site-new exit 2.
 
 Static test: tests/test_16_polish.sh (every site's denyRead lists every site's source, as written and resolved; a source inside or containing the factory home is refused).
