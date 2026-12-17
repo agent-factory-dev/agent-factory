@@ -1,0 +1,86 @@
+# Item home, journal, kill-safe runs (item 21)
+
+Why: until item 21 an item's identity was a file name moving between `inbox/` and `inbox/taken/`, and a run
+kept its progress only in memory. A kill lost items, a re-added name clashed, and drop had to guess.
+Now a taken item has one home folder, and the factory writes where it is before every stage.
+
+## Layout
+```
+<site>/
+  inbox/                  people put new .md files here; only the factory takes them out
+  items/<id>/             everything about one item
+    item.md               the item text (moved from inbox/, or copied if named from elsewhere)
+    journal.json          the factory's state of the item (below); agent text never goes here
+    runs/                 run records <id>-<time>.md + .json, item-check records, work-clone archives
+    approved              approval marker written by site-approve (renamed approved-used-<time> after finish)
+    drop.json             only while a drop is under way (site-drop)
+  checks/                 item-check records for a file that is not an item (item-check run by hand)
+  archive/dropped/<id>/<time>/   a dropped item's whole folder, plus item.bundle (its ref)
+  archive/layout-<time>/  the old layout (inbox/taken, runs/, drops/) after migration
+  locks/<id>.lock         lib/lock.py: one run or drop of an item at a time (the OS frees it on a kill)
+  work/<id>/              the throwaway clone of a running item (removed at the end; a leftover is redone)
+  notify-outbox.jsonl     notices for people (inbox file waiting too long); item 20 sends them
+```
+
+## Taking an item (lib/items.py `take`)
+- Under the lock of the chosen id: the id is the file name without `.md`, made plain (anything but letters,
+  digits, `- _ .` becomes `-`). If `items/<id>`, `archive/dropped/<id>` or `refs/factory/<id>` exists, the id
+  is `<name>-2`, `-3`, ... An event says so. Nothing is refused or overwritten, so no file blocks the queue.
+- Steps: `mkdir items/<id>` (claims the id) -> move the inbox file to `items/<id>/item.md` -> write the journal.
+  Killed after the mkdir: an empty folder, ignored. Killed after the move: `item.md` without a journal is a
+  queued item.
+
+## Journal (lib/journal.py)
+`items/<id>/journal.json`, written whole to a temp file and renamed over (a reader sees old or new).
+```
+{"item": id, "state": "running|stopped|held|done|migrated", "stage": "queued|checking-item|building|
+ checking-work|finish-merge|finish-export", "started": time, "attempt": builder attempt, "tries": times
+ this stage was started, "pid": site-run's pid, "child": {"pid", "started"} of a running session or null,
+ "budget_day": YYYYMMDD once counted, "base": main the clone was made from, "tip": last checked bundle,
+ "reasons": last send-back, "passed_sha", "kind", "held_reason", "taken": time, "from": "inbox/<file>"}
+```
+Written before each stage starts, and at the end of a run. `running` and `stopped` are unfinished.
+
+## Resume (on every `site-run <site>`)
+Before taking a new inbox file the runner looks for an unfinished item whose lock is free and that has no
+`drop.json`; it kills the group of a recorded `child` that is still the same process, then redoes the
+last unfinished stage:
+
+| Stage in journal | Redo |
+| --- | --- |
+| queued, checking-item | the item check (a new check record) |
+| building (attempt n) | a fresh clone at `tip` (or `base`), the builder's attempt n with the saved reasons |
+| checking-work (attempt n) | a fresh clone at `tip`, only the checker |
+| finish-merge | if main already contains `passed_sha`: done, nothing merged again; else the merge |
+| finish-export | if the source's `factory/<id>` is already at `passed_sha`: done; else the export |
+
+A stage started 3 times without ending (killed or stopped each time) is held `stuck` with a record.
+`refs/factory/<id>` is reset to the journal's `tip` before a resumed build (a kill during a fetch leaves
+nothing unchecked behind). A missing or unreadable journal or item file holds the item `stuck`.
+Not logged in: the item stays in its home, journal back to `queued`, nothing held; the next run redoes it.
+
+## Budget
+`items_per_day` counts journals (in `items/` and `archive/dropped/`) whose `budget_day` is today. The day is
+written when an item passes the budget gate, before any Claude call, so a killed run still counts and a
+resumed one is not counted twice.
+
+## Time limits
+Each stage has a limit in minutes: core defaults in core/ontology.yaml `stage_minutes`, a site's own in
+site.yaml (`stage_minutes:` then `building: 30`). A stage that runs longer is stopped (its process group is
+killed) and the item is held `stuck` ("time limit"). An inbox file older than `wait_hours` (core default,
+site.yaml may set it) is reported on every run and written once to `notify-outbox.jsonl`.
+
+## Drop (site-drop, on the item home only)
+Under the item's lock, each step checked before the next; a rerun repeats from the first unfinished one:
+1 write `items/<id>/drop.json` (state `dropping`, the archive folder); 2 bundle `refs/factory/<id>` into
+`items/<id>/item.bundle` and verify it names that ref and sha; 3 move a leftover `work/<id>` in;
+4 delete the ref (compare-and-swap); 5 rename `items/<id>` to `archive/dropped/<id>/<time>`; 6 event
+`dropped`, state `dropped`. inbox/ is never touched. A file put back in inbox/ is a new item (`<id>-2`).
+
+## Migration (site-new, safe to rerun)
+For each old item name found in `inbox/taken/<id>.md` or `runs/<id>-...`: make `items/<id>/`, move its
+taken file to `item.md`, its records, check records, work archives (also old `work/<id>-work*.tar.gz`)
+to `runs/`, and `runs/<id>.approved` to `approved`. Its journal comes from the newest run sidecar:
+held (with its reason and passed sha) or done; with none, `migrated` (never resumed by itself).
+Then what is left of `inbox/taken/`, `runs/` and `drops/` moves to `archive/layout-<time>/`.
+Nothing is deleted; each move is a rename, and a rerun skips what is already moved.
