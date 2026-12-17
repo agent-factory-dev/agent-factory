@@ -58,7 +58,7 @@ bad_site() { # name: a site.yaml / recipe.md that must be refused with nothing m
   rm -rf "$H/bs"; mkdir -p "$H/bs/sites"; cp -R "$OS" "$H/bs/sites/test"; ( cd "$H/bs/sites/test" && eval "$2" )
   bin/site-migrate "$H/bs" test "$AREAS/bad-$1" >"$H/bad-$1" 2>&1; [ $? = 1 ] && [ ! -e "$AREAS/bad-$1" ] && ! ls -d "$AREAS"/.bad-$1.migrating-* >/dev/null 2>&1; ok "$1: refused, no area and no half-made folder" $?
 }
-bad_site source "echo 'source: /Users/x/y' >> site.yaml"
+bad_site source "echo 'source: /opt/x/y' >> site.yaml"
 bad_site unknown-key "echo 'bogus: 1' >> site.yaml"
 bad_site dup-key "echo 'send_backs: 2' >> site.yaml"
 bad_site out-of-range "printf 'send_backs: 9\n' > site.yaml"
