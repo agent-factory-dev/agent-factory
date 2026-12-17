@@ -15,6 +15,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
     approved              approval marker written by site-approve (renamed approved-used-<time> after finish)
     send-back.txt         the last send-back, given to the next builder (data: no decision reads it)
     drop.json             only while a drop is under way (site-drop)
+    run.mark              an empty file every run holds open and every child it starts inherits (the sweep below)
   checks/                 item-check records for a file that is not an item (item-check run by hand)
   archive/dropped/<id>/<time>/   a dropped item's whole folder, plus item.bundle (its ref)
   archive/layout-<time>/  the old layout (inbox/taken, runs/, drops/) after migration
@@ -25,7 +26,8 @@ Now a taken item has one home folder, and the factory writes where it is before 
 
 ## Taking an item (lib/items.py `take`)
 - Under the lock of the chosen id: the id is the file name without `.md`, made plain (anything but letters,
-  digits, `- _ .` becomes `-`). If `items/<id>`, `archive/dropped/<id>` or `refs/factory/<id>` exists, the id
+  digits, `- _ .` becomes `-`; then a valid git ref component: `..` becomes `-`, no leading or trailing dot, a
+  final `.lock` becomes `-lock`). The one id rule is lib/lock.py `valid`; a named id that breaks it is refused. If `items/<id>`, `archive/dropped/<id>` or `refs/factory/<id>` exists, the id
   is `<name>-2`, `-3`, ... An event says so. Nothing is refused or overwritten, so no file blocks the queue.
 - Steps: `mkdir items/<id>` (claims the id) -> move the inbox file to `items/<id>/item.md` -> write the journal.
   Killed after the mkdir: an empty folder, ignored. Killed after the move: `item.md` without a journal is a
@@ -37,15 +39,21 @@ Now a taken item has one home folder, and the factory writes where it is before 
 {"item": id, "state": "running|stopped|held|done|migrated", "stage": "queued|checking-item|building|
  checking-work|finish-merge|finish-export", "started": time, "attempt": builder attempt, "tries": times
  this stage was started, "pid": site-run's pid, "child": {"pid", "started"} of a running session or null,
- "budget_day": YYYYMMDD once counted, "base": main the clone was made from, "tip": last checked bundle,
+ "budget_day": YYYYMMDD once counted, "since": epoch second this run started, "base": main the clone was made from, "tip": last checked bundle,
  "passed_sha", "kind", "held_reason", "taken": time, "from": "inbox/<file>", "ended": time}
 ```
 Written before each stage starts, and at the end of a run. `running` and `stopped` are unfinished.
 
 ## Resume (on every `site-run <site>`)
 Before taking a new inbox file the runner looks for an unfinished item whose lock is free and that has no
-`drop.json`; it kills the group of a recorded `child` that is still the same process, then redoes the
-last unfinished stage:
+`drop.json` (checked again once the lock is taken: a drop may have begun in between). Then the sweep: it kills
+the group of a recorded `child` that is still the same process (if `ps` cannot tell, it kills the group anyway
+and holds the item `stuck`), and every process an earlier run left: any process holding `run.mark` (a child
+killed before it was recorded, a setsid grandchild) and any with its cwd or a file in `work/<id>/` that started
+after that run's `since`. A process in `work/<id>/` that is older, one that will not die, or a `ps`/`lsof` that
+cannot be read holds the item `stuck`: `work/<id>` is never made again while an old process uses it. The same
+sweep runs after every session of a run. A child is started stopped, recorded in the journal, then continued.
+Then it redoes the last unfinished stage:
 
 | Stage in journal | Redo |
 | --- | --- |
@@ -55,9 +63,13 @@ last unfinished stage:
 | finish-merge | if main already contains `passed_sha`: done, nothing merged again; else the merge |
 | finish-export | if the source's `factory/<id>` is already at `passed_sha`: done; else the export |
 
-A stage started 3 times without ending (killed or stopped each time) is held `stuck` with a record.
+A stage started 3 times without ending (killed or stopped each time) is held `stuck` with a record. Before
+holding for this or a time limit, the runner checks whether the checked commit is already merged (main contains
+`passed_sha`) or exported (the source's `factory/<id>` is at it): then the item is done, not held.
 `refs/factory/<id>` is reset to the journal's `tip` before a resumed build (a kill during a fetch leaves
-nothing unchecked behind). A missing or unreadable journal or item file holds the item `stuck`.
+nothing unchecked behind). A missing journal holds the item `stuck`, unless the home has no state at all (only `item.md`, and no
+`refs/factory/<id>`: killed right after the take, a queued item). An unreadable journal or a missing item file
+also holds it `stuck`.
 Not logged in (exit 3): the item stays in its home, journal `stopped` (this try not counted), nothing held;
 the next run redoes the stage. An unreadable answer (exit 4) is the same, but counts a try.
 An unfinished item can also be named: `site-run <site> <id>`. A held or done one is not run again (a held
