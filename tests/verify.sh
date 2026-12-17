@@ -5,6 +5,11 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"; cd "$ROOT" || exit 1
 J=5; [ "${1:-}" = -j ] && J="${2:-5}"
+# test folders an earlier killed run left in the gitignored .test-areas/ (tests/tmpdir.sh): only those over an hour
+# old, so a test running now keeps its own
+if [ -d "$ROOT/.test-areas" ] && [ ! -L "$ROOT/.test-areas" ]; then
+  find "$ROOT/.test-areas" -mindepth 1 -maxdepth 1 -mmin +60 -exec chmod -R u+w {} + -exec rm -rf {} + 2>/dev/null
+fi
 OUT="$(mktemp -d "${TMPDIR:-/tmp}/factory-verify.XXXXXX")" || { echo "verify: no temp dir"; exit 1; }
 T0=$(date +%s)
 tests/run-all.sh -j "$J" > "$OUT/with.txt" 2>&1 & P1=$!
