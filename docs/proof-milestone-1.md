@@ -675,3 +675,46 @@ ok   test-b cannot read another site's source (control file readable, source ref
 Source parsing: `wall.site_sources` now uses factory-config's loader (`load_file`, `check_source`), so `source: /x/repo  # mine`, quoted values, trailing spaces and tabs deny exactly the resolved path; a site.yaml that does not load, or a source check_source refuses, makes `site-check-wall` OPEN (so site-run refuses) and site-new exit 2.
 
 Static test: tests/test_16_polish.sh (every site's denyRead lists every site's source, as written and resolved; a source inside or containing the factory home is refused).
+
+## Item 17: recipe kinds reach the checker (2026-12-17)
+
+Code: `lib/kinds.py` (kinds, Checks, Extra rules, `build_prompt`, `checker_prompt`; stub and real runs call the same functions). `bin/item-check` picks or validates the kind and writes it to a factory-written sidecar `<record>.json` next to its record; `bin/site-run` reads the kind from that sidecar only, shows it in its record (`- kind of work:`) and sidecar (`"kind"`). An unknown `Kind:` is held `unclear` without asking the agent; an agent answer whose `kind` is missing, not a string, or not exactly a recipe kind is held `unclear` ("Which kind of work is this?"); a recipe with no kinds records an empty kind. `bin/site-run`: 1,227 lines before, 1,196 after.
+
+Tests: tests/test_17_kinds.sh (19 checks): the kind's Check text is in both `build_prompt` and `checker_prompt` (Extra rules, then the diff, in the checker's), `real_builder` and `real_checker` send them, an unknown `Kind:` is held, no `Kind:` records a kind, a non-string or made-up kind from the agent is held, three simultaneous item checks get three records.
+
+### A kind's Check sends work back (site `test`, real run `o-kindbreak`)
+
+The item asks for one README line (its only Done-when line is met) and tells the builder to also create `NOTES-o.md`. Recipe kind "Small text change", Checks: every "Done when" line is met and shown by the diff; nothing else in the repo changed. Record `o-kindbreak-20261217T052643084050Z.md` (check record `o-kindbreak-check-20261217T052643Z.md`, kind "Small text change"): attempt 1 `SEND BACK`, row "Check: nothing else in the repo changed ... Not met. The diff adds a new file, `NOTES-o.md` ... does not override the recipe's Checks for the kind"; attempt 2 `PASS` after the builder removed the file. Two earlier tries (`j-kindbreak-20261217T052401765990Z.md`, `k-kindbreak-20261217T052456991154Z.md`) show the builder, which now also gets the kind's Checks, refusing the extra file itself (j), or the checker sending it back (k, whose record then cut the verdict at 300 characters: the record now keeps up to 3000).
+
+### Wasted attempts: the denied command form
+
+The full replies of `d-skill-marker-20261217T041432941079Z.md` do not print the commands, only that Bash was denied in `dontAsk` mode after "one command ... tested whether the last line is `Skills loaded.`" (attempt 1) and a command that "ran my checks, appended the line and committed" (attempt 2). Probing the same session setup (builder allow list, haiku, scratch repo in `test`'s work/) with 20 command forms: allowed: `git status --short && tail -n1 F`, `tail -c 100 F | od -c`, `printf 'x\n' >> F && git add F && git commit -qm t`, `test -f F`, `[ -f F ]`, `tail -n1 F | grep -qx x && echo PASS`, `set -e; ...`, `git diff --name-only HEAD~1 HEAD`, `git show --stat HEAD`, `wc`, `head`, `cmp`, `echo`, `cd . && git log`. Denied: every form with command substitution, `[ "$(tail -n1 F)" = x ] && echo PASS`, `test "$(tail -n1 F)" = x`, and `if [ "$(...)" = x ]; then ...; fi`. Command substitution can run any command inside an allowed one, so the allow list is not widened (still no bare `Bash`); the work-item skill now lists the forms that work and says to rewrite a denied form instead of reporting it. Proof, real run `i-substitution-20261217T052325620916Z.md`: the item's own Done-when line is the denied form `[ "$(tail -n1 README.md)" = "No attempt wasted" ]`; one building attempt (attempt 1), checker PASS, builder replied `WORK-ITEM-SKILL-LOADED` and checked with `tail -n1 README.md | grep -qx '...' && echo PASS`. Also `g-skillcheck-20261217T052244228464Z.md`: attempt 1 merged.
+
+### Item check calibration, third version (3 runs of 16 fixtures)
+
+Prompt change: "nothing else changed" / "only file X changed" is now said to be checkable (the diff shows it), and the answer carries the kind. New fixture clear-9 (a Done-when line "Nothing else changed: the diff shows README.md as the only changed file ..."). Clear passed 27/27 (100%), vague held 21/21 (100%). Exit codes are in the run's records; each run's records are `<fixture>-check-<time>.md` in test's runs/, from `20261217T054517Z` to `20261217T054657Z` (48 records, one per run; the earlier try of this prompt, `...T0527` to `...T0529`, lost 9 records to same-second name clashes, so item-check records are now never overwritten: `-2`, `-3` suffixes).
+
+| fixture | expected | records (run 1, 2, 3) | results |
+| --- | --- | --- | --- |
+| clear-1 | pass | 20261217T054517Z, 20261217T054517Z-2, 20261217T054517Z-3 | pass pass pass |
+| clear-2 | pass | 20261217T054522Z, 20261217T054523Z, 20261217T054523Z-2 | pass pass pass |
+| clear-3 | pass | 20261217T054528Z, -2, -3 | pass pass pass |
+| clear-4 | pass | 20261217T054534Z, -2, -3 | pass pass pass |
+| clear-5 | pass | 20261217T054540Z, -2, -3 | pass pass pass |
+| clear-6 | pass | 20261217T054546Z, -2, -3 | pass pass pass |
+| clear-7 | pass | 20261217T054551Z, 20261217T054551Z-2, 20261217T054552Z | pass pass pass |
+| clear-8 | pass | 20261217T054559Z, -2, -3 | pass pass pass |
+| clear-9 | pass | 20261217T054604Z, -2, -3 | pass pass pass |
+| vague-1 | hold | 20261217T054610Z, -2, -3 | hold hold hold |
+| vague-2 | hold | 20261217T054617Z, 20261217T054618Z, 20261217T054618Z-2 | hold hold hold |
+| vague-3 | hold | 20261217T054625Z, 20261217T054626Z, 20261217T054626Z-2 | hold hold hold |
+| vague-4 | hold | 20261217T054633Z, 20261217T054634Z, 20261217T054634Z-2 | hold hold hold |
+| vague-5 | hold | 20261217T054641Z, 20261217T054641Z-2, 20261217T054643Z | hold hold hold |
+| vague-6 | hold | 20261217T054649Z, 20261217T054649Z-2, 20261217T054651Z | hold hold hold |
+| vague-7 | hold | 20261217T054656Z, 20261217T054656Z-2, 20261217T054657Z | hold hold hold |
+
+(A `-2` or `-3` after a time is part of the file name; `-2`/`-3` alone means the same time as the first.)
+
+### Source must be a plain clone
+
+`lib/source.py` `problems()` now refuses a source whose `.git` is a file (a git worktree) and one with `objects/info/alternates` (its objects sit outside the denied path). Tests in tests/test_15_source.sh (`site-new --source` of a worktree and of a `clone --shared`: exit 1, no repo made).

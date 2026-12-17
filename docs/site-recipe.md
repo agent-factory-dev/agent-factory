@@ -41,7 +41,7 @@ keeps_working:
 | `approvals:` | Action to level (green, amber, red). May raise the core level (`merge` amber, `export` red), never lower it |
 | `budget:` | `items_per_day`, a whole number above 0 |
 | `keeps_working:` | Commands that must still pass (listed; run by a later item) |
-| Kinds of work | Each type of item this site takes, with the checks the checker uses |
+| Kinds of work | Each type of item this site takes, with the checks the checker uses. An item may name its kind (`Kind: <name>`); otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind and its Checks go to the builder and the checker word for word |
 | Extra rules | Advisory prose; the core's rules come first and win |
 
 `bin/recipe-check <site>` checks the recipe and `site.yaml` against `core/ontology.yaml` (prints OK, or one line per problem) and `site-run` runs it first. Every run record carries the recipe's sha256.
