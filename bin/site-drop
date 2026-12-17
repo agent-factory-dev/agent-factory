@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Drop an item: a person runs this, never an agent. Nothing is deleted.
+"""Drop an item: a person runs this, never an agent. Nothing is deleted; inbox/ is never touched.
 
 usage: site-drop <site> <item> [--reason "<text>"]      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
 
-Archives the item into <site>/archive/dropped/<item>/<time>/, in this order, each step checked before the next:
-  1 write <site>/drops/<item>.drop.json (state `dropping`, the folder)   2 bundle refs/factory/<item> into the
-  folder and verify the bundle names that ref and sha   3 move the item file, run records, item-check records,
-  work-clone archives, approval marker and work clone in   4 delete the ref (only if it still has that sha)
-  5 state `dropped`, and a `dropped` event.
-Run again to finish a drop that stopped: it repeats from the first unfinished step, in the folder the sidecar names.
-Takes the item's lock (lib/lock.py) and refuses (exit 1) if held, or if nothing is known about the item.
-Exit status: 0 dropped, 1 refused, 2 bad use.
+Archives the item's home <site>/items/<item>/ as <site>/archive/dropped/<item>/<time>/, in this order, each
+step checked before the next (docs/item-home.md):
+  1 write items/<item>/drop.json (state `dropping`, the archive folder)   2 bundle refs/factory/<item> into
+  items/<item>/item.bundle and verify it names that ref and sha   3 move a leftover work clone work/<item> in
+  4 delete the ref (only if it still has that sha)   5 rename items/<item> to the archive folder
+  6 a `dropped` event, then state `dropped`.
+Run again to finish a drop that stopped: it repeats from the first unfinished step. A file put back in inbox/
+later is a new item (a new id). Takes the item's lock (lib/lock.py) and refuses (exit 1) if it is held, or if
+nothing is known about the item. Exit status: 0 dropped, 1 refused, 2 bad use.
 """
 
 import importlib.util
+import json
 import os
-import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -50,68 +51,32 @@ def git(site_dir, *args, check=True):
     return r
 
 
-def things(site_dir, item):
-    """Every file or folder of this item still outside the archive: (path, name inside the archive).
-    Exact names only: the item id, then a fixed shape. Never a prefix match."""
-    runs, e = site_dir / "runs", re.escape(item)
-    pats = [records.pattern(item), re.compile(e + r"-\d{8}T\d{12}Z(-run\d+)?\.json"),
-            re.compile(e + r"-check-\d{8}T\d{6}Z(-\d+)?\.(md|json)"), re.compile(e + r"-work(-\d+)?\.tar\.gz"),
-            re.compile(e + r"\.approved")]  # fmt: skip
-    out = [(f, f"runs/{f.name}") for f in sorted(runs.iterdir()) if any(p.fullmatch(f.name) for p in pats)] if runs.is_dir() else []
-    for sub in ("inbox", "inbox/taken"):
-        f = site_dir / sub / f"{item}.md"
-        if os.path.lexists(f):
-            out.append((f, f"item/{sub.replace('/', '-')}-{f.name}"))
-    if os.path.lexists(site_dir / "work" / item):
-        out.append((site_dir / "work" / item, "work-clone"))
-    return out
+def save(folder, state):
+    """The drop's own state, written only by the factory: <folder>/drop.json, whole (temp file, then rename)."""
+    tmp = folder / ".drop.json.tmp"
+    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    os.replace(tmp, folder / "drop.json")
 
 
-def plan(site_dir, item):
-    """What to move, fixed at step 1: path (relative to the site), name in the archive, inode and size.
-    Step 3 moves exactly these and nothing that appeared later (a new inbox file stays where it is)."""
-    out = []
-    for src, name in things(site_dir, item):
-        st = src.lstat()
-        out.append({"path": str(src.relative_to(site_dir)), "name": name, "ino": st.st_ino, "size": st.st_size})
-    return out
-
-
-def have(dest):
-    """Names in the archive folder: the `moved` list is always rebuilt from what is really there."""
-    return sorted(f"{d}/{f.name}" for d in ("runs", "item") if (dest / d).is_dir() for f in (dest / d).iterdir()) + (
-        ["work-clone"] if os.path.lexists(dest / "work-clone") else []
-    )
-
-
-def move(src, dest, name):
-    """One move: a rename inside the site (content never read or copied). Never over an existing name."""
-    if os.path.lexists(dest / name):
-        raise RuntimeError(f"{name} is already in {dest}")
-    os.rename(src, dest / name)
+def move(src, dest):
+    """One rename inside the site (content never read or copied), never over an existing name."""
+    if os.path.lexists(dest):
+        raise RuntimeError(f"{dest} is already there")
+    os.rename(src, dest)
 
 
 def step1(c):
-    """Sidecar `dropping`, with the folder. A rerun keeps the one already there."""
+    """drop.json `dropping`, naming the archive folder. A rerun keeps the one already there."""
     if c["state"] is None:
-        c["dest"].mkdir(parents=True)  # exclusive: never into an existing folder
-        for sub in ("runs", "item"):
-            (c["dest"] / sub).mkdir()
-        old = lock.drop_file(c["site_dir"], c["item"])
-        if old.is_file():  # an earlier drop's sidecar goes into its own folder (a second link: nothing overwritten)
-            keep = c["site_dir"] / lock.drop_state(c["site_dir"], c["item"])["folder"] / "drop.json"
-            if not keep.exists():
-                os.link(old, keep)
-        c["state"] = {"item": c["item"], "site": c["site"], "state": "dropping", "folder": str(c["dest"].relative_to(c["site_dir"])),
-                      "reason": c["reason"], "ref": c["ref"] if c["tip"] else None, "ref_sha": c["tip"] or None, "plan": plan(c["site_dir"], c["item"]), "moved": []}  # fmt: skip
-        lock.save_drop(c["site_dir"], c["item"], c["state"])
-    if not c["dest"].is_dir():
-        raise RuntimeError(f"the folder {c['dest']} named by the sidecar is missing")
+        folder = f"archive/dropped/{c['item']}/{datetime.now(UTC).strftime(records.STAMP)}"
+        c["state"] = {"item": c["item"], "site": c["site"], "state": "dropping", "folder": folder, "reason": c["reason"],
+                      "ref": c["ref"] if c["tip"] else None, "ref_sha": c["tip"] or None}  # fmt: skip
+        save(c["home"], c["state"])
 
 
 def step2(c):
-    """Bundle the ref into the folder and verify it names exactly that ref and sha."""
-    sha, b, part = c["state"]["ref_sha"], c["dest"] / "item.bundle", c["dest"] / ".item.bundle.part"
+    """Bundle the ref into the home and verify it names exactly that ref and sha."""
+    sha, b, part = c["state"]["ref_sha"], c["home"] / "item.bundle", c["home"] / ".item.bundle.part"
     if not sha:
         return
     if not b.exists():
@@ -125,18 +90,10 @@ def step2(c):
 
 
 def step3(c):
-    """Move what step 1 listed, and only that; the sidecar's `moved` list is saved after each move."""
-    for e in c["state"]["plan"]:
-        src = c["site_dir"] / e["path"]
-        if os.path.lexists(c["dest"] / e["name"]):
-            continue  # moved before a stop
-        st = src.lstat() if os.path.lexists(src) else None
-        if not st or (st.st_ino, st.st_size) != (e["ino"], e["size"]):
-            raise RuntimeError(f"{e['path']} is no longer the file that was listed, and is not in the archive")
-        move(src, c["dest"], e["name"])
-        c["state"]["moved"] = have(c["dest"])
-        lock.save_drop(c["site_dir"], c["item"], c["state"])
-    c["state"]["moved"] = have(c["dest"])
+    """A work clone left by a killed run goes into the home (none while a run holds the lock)."""
+    work = c["site_dir"] / "work" / c["item"]
+    if os.path.lexists(work):
+        move(work, c["home"] / "work-clone")
 
 
 def step4(c):
@@ -149,7 +106,14 @@ def step4(c):
 
 
 def step5(c):
-    c["state"]["state"] = "dropped"
+    """The whole home becomes the archive folder: one rename."""
+    dest = c["site_dir"] / c["state"]["folder"]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    move(c["home"], dest)
+    c["home"] = dest
+
+
+def step6(c):
     reason = c["state"]["reason"]
     subprocess.run(
         [sys.executable, "-I", str(ROOT / "bin" / "factory-event"), c["site"], c["item"], "dropped",
@@ -157,10 +121,19 @@ def step5(c):
          *([f"reason={reason[:300]}"] if reason else [])],
         check=True,
     )  # fmt: skip
-    lock.save_drop(c["site_dir"], c["item"], c["state"])
+    c["state"]["state"] = "dropped"
+    save(c["home"], c["state"])
 
 
-STEPS = [step1, step2, step3, step4, step5]
+STEPS = [step1, step2, step3, step4, step5, step6]
+
+
+def unfinished_archive(site_dir, item):
+    """The archive folder of a drop that stopped after its rename (step 5), or None."""
+    for f in sorted((site_dir / "archive" / "dropped" / item).glob("*/drop.json")):
+        if json.loads(f.read_text(encoding="utf-8")).get("state") == "dropping":
+            return f.parent
+    return None
 
 
 def main(argv):
@@ -178,8 +151,8 @@ def main(argv):
         print(__doc__.strip(), file=sys.stderr)
         return 2
     site, item = argv
-    home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
-    site_dir = home / "sites" / site
+    fhome = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+    site_dir = fhome / "sites" / site
     if not (site_dir / "site.yaml").exists():
         return refuse(f"no site {site!r} at {site_dir}", 2)
     try:
@@ -190,29 +163,27 @@ def main(argv):
         bad = wall.repo_problems(site_dir / "repo")
         if bad:
             return refuse("the trusted repo is not as the factory left it: " + "; ".join(bad[:5]))
-        state = lock.drop_state(site_dir, item)
-        if state and state["state"] != "dropping":
-            state = None  # an earlier drop is complete (dropped, or re-added since): this is a new one
-        ref = f"refs/factory/{item}"
-        if state:  # finish it: the folder comes from the sidecar, never from a search
-            dest = site_dir / state["folder"]
-            if dest.parent != site_dir / "archive" / "dropped" / item:
-                return refuse(f"the sidecar names a folder that is not under archive/dropped/{item}/; refusing")
-            tip = state["ref_sha"] or ""
-        else:
+        home, ref, steps = site_dir / "items" / item, f"refs/factory/{item}", STEPS
+        if home.is_dir():
+            state = json.loads((home / "drop.json").read_text(encoding="utf-8")) if (home / "drop.json").is_file() else None
+            if state and state.get("item") != item:
+                return refuse(f"items/{item}/drop.json names another item; refusing")
             probe = git(site_dir, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
-            tip = probe.stdout.decode().strip() if probe.returncode == 0 else ""
-            if not tip and not things(site_dir, item):
-                return refuse(f"nothing known about {item!r} in site {site!r}")
-            dest = site_dir / "archive" / "dropped" / item / datetime.now(UTC).strftime(records.STAMP)
-        c = {"site": site, "site_dir": site_dir, "item": item, "ref": ref, "tip": tip, "reason": reason, "state": state, "dest": dest}
-        for step in STEPS:
+            tip = (state or {}).get("ref_sha") or (probe.stdout.decode().strip() if probe.returncode == 0 else "")
+        elif arch := unfinished_archive(site_dir, item):  # stopped after the rename: only the event and state are left
+            home, tip, steps = arch, "", [step6]
+            state = json.loads((arch / "drop.json").read_text(encoding="utf-8"))
+        else:
+            gone = (site_dir / "archive" / "dropped" / item).is_dir()
+            return refuse(f"{item!r} is already dropped" if gone else f"no item {item!r} in site {site!r} (items/{item}/ does not exist)")
+        c = {"site": site, "site_dir": site_dir, "item": item, "ref": ref, "tip": tip, "reason": reason, "state": state, "home": home}
+        for step in steps:
             step(c)
-    except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+    except (OSError, RuntimeError, ValueError, KeyError, AttributeError, subprocess.CalledProcessError) as e:
         return refuse(f"stopped part-way ({e}); nothing was deleted: run `site-drop {site} {item}` again to finish")
     finally:
         flock.close()
-    print(f"Dropped {item}: archived in {dest}")
+    print(f"Dropped {item}: archived in {c['home']}")
     return 0
 
 

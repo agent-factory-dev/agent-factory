@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Item 21: kill-safe runs, the item home, time limits. Stub claude (compiled, never the owner's) and temp
+# AGENT_FACTORY_HOME only. Kills come from outside: tests/run_kill.py wraps site-run and SIGKILLs it at a point
+# named by a file this test makes (site-run reads nothing of the kind).
+set -u
+cd "$(dirname "$0")/.."
+export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
+[ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
+OUT="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-src.XXXXXX")" && pwd -P)"  # a source may not sit in the factory home
+trap 'rm -rf "${AGENT_FACTORY_HOME:?}" "${OUT:?}"' EXIT
+H="$AGENT_FACTORY_HOME"
+export FACTORY_STUB=1
+unset FACTORY_STUB_CHECKER
+fail=0
+ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
+export FACTORY_CLAUDE="$H/claude-stub"
+bin/factory-install >/dev/null; bin/site-new test >/dev/null; S="$H/sites/test"; R="$S/repo"
+sed -i '' 's/items_per_day: 5/items_per_day: 100/' "$S/recipe.md"
+item() { sed "s/^# .*/# $2/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
+jget() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1])).get(sys.argv[2]))" "$S/items/$1/journal.json" "$2"; }
+killrun() { echo "$1" > "$H/kill-at"; shift; ( python3 -I tests/run_kill.py "$@" ) >"$H/k.out" 2>&1; rc=$?; rm -f "$H/kill-at"; [ $rc = 137 ]; }
+merges() { git -C "$R" log --oneline main | grep -c "Merge item-$1\$"; }
+L="$H/log"; : > "$L"; run() { { echo "--- site-run $*"; bin/site-run "$@"; echo "rc=$?"; } >>"$L" 2>&1; }
+
+# ---- 1. kill -9 at each stage of a local-merge run; a plain rerun ends done, one merge, one record of each run
+for at in item-check build check finish-merge; do
+  it="k-$at"; item "$it" "$it"
+  killrun "$at" test; ok "killed at $at" $?
+  [ "$(jget "$it" state)" = running ] && [ ! -e "$S/inbox/$it.md" ] && [ -f "$S/items/$it/item.md" ]; ok "$at: journal unfinished, the item in its home (not lost)" $?
+  run test
+  [ "$(jget "$it" state)" = done ]; ok "$at: rerun resumes it to done" $?
+  [ "$(merges "$it")" = 1 ]; ok "$at: exactly one merge commit" $?
+  [ "$(git -C "$R" show "main:stub-$it.txt" | grep -c 'attempt 1')" = 1 ]; ok "$at: the builder's work is in main once" $?
+  [ "$(jget "$it" budget_day)" = "$(date -u +%Y%m%d)" ]; ok "$at: budget day written (counted)" $?
+done
+grep -q "already merged" "$S/items/k-finish-merge/runs/"k-finish-merge-2*.md; ok "finish-merge: the rerun saw main already merged and did not merge again" $?
+grep -q "resumed after a stop at: building" "$S/items/k-build/runs/"k-build-2*.md; ok "the resumed record names the stage it redid" $?
+
+# ---- 2. budget counts a killed run: items_per_day 1, killed item resumed (not counted twice), next one over budget
+sed -i.bak 's/items_per_day: 100/items_per_day: 1/' "$S/recipe.md"
+mkdir -p "$H/old" && mv "$S/items" "$H/old/items-1" && mkdir "$S/items"  # (a test's own folder: a new day's count)
+item bud1 bud1; killrun build test; ok "budget: bud1 killed while building" $?
+item bud2 bud2; touch -t 200001010000 "$S/inbox/bud2.md"
+run test; [ "$(jget bud1 state)" = done ]; ok "budget: bud1 resumed to done (not counted again)" $?
+run test; [ "$(jget bud2 held_reason)" = over-budget ]; ok "budget: bud2 held over-budget (the killed run counted)" $?
+mv "$S/recipe.md.bak" "$S/recipe.md"; mv "$S/items" "$H/old/items-2"; mv "$H/old/items-1" "$S/items"
+
+# ---- 3. a stage killed 3 times is held stuck with a record
+item k3 k3; for i in 1 2 3; do killrun build test; done
+run test; [ "$(jget k3 state)" = held ] && [ "$(jget k3 held_reason)" = stuck ] && grep -q "started 3 times" "$S/items/k3/runs/"k3-2*.md; ok "killed 3 times at build: held stuck with a record" $?
+
+# ---- 4. export: kill after the export, rerun: done, the branch once, at the checked commit
+G() { git -c core.hooksPath=/dev/null -c user.name=T -c user.email=t@t -c commit.gpgsign=false "$@"; }
+SRC="$OUT/src"; mkdir -p "$SRC"; G -C "$SRC" init -q -b main; echo hi > "$SRC/a.txt"; G -C "$SRC" add a.txt; G -C "$SRC" commit -q -m one
+bin/site-new ex --source "$SRC" >/dev/null 2>&1; E="$H/sites/ex"
+sed 's/^# .*/# ex1/' tests/fixtures/item-clear.md > "$E/inbox/ex1.md"
+bin/site-run ex >>"$L" 2>&1; [ $? = 1 ] && [ "$(python3 -I -c "import json;print(json.load(open('$E/items/ex1/journal.json'))['held_reason'])")" = needs-approval ]; ok "export: held needs-approval" $?
+bin/site-approve ex ex1 >/dev/null; ok "export: approved" $?
+killrun finish-export ex ex1; ok "export: killed right after the export" $?
+T="$(git -C "$E/repo" rev-parse refs/factory/ex1)"
+[ "$(G -C "$SRC" rev-parse factory/ex1)" = "$T" ]; ok "export: the branch is in the source" $?
+bin/site-run ex >>"$L" 2>&1; ok "export: plain rerun resumes it" $?
+[ "$(python3 -I -c "import json;print(json.load(open('$E/items/ex1/journal.json'))['state'])")" = done ] && grep -q "already exported" "$E/items/ex1/runs/"ex1-2*.md; ok "export: done, and the rerun saw it already exported (not twice)" $?
+[ "$(G -C "$SRC" reflog show --format=%H factory/ex1 | wc -l | tr -d ' ')" = 1 ] && [ "$(G -C "$SRC" rev-parse main)" = "$(G -C "$SRC" rev-parse main@{0})" ]; ok "export: the branch was written once; source main untouched" $?
+ls "$E/items/ex1/"approved-used-* >/dev/null 2>&1 && [ ! -e "$E/items/ex1/approved" ]; ok "export: the approval is kept as approved-used-<time>" $?
+
+# ---- 5. name clash, re-add after drop, re-add during a run, not logged in, a bad name: every file kept, all run
+item clash clash1; run test; item clash clash2; run test
+[ "$(jget clash state)" = done ] && [ "$(jget clash-2 state)" = done ] && grep -q '"item": "clash-2".*the name clash was in use' "$H/events/test.jsonl"; ok "a clashing name gets a new id (clash-2), told in an event; both ran" $?
+grep -q "# clash1" "$S/items/clash/item.md" && grep -q "# clash2" "$S/items/clash-2/item.md"; ok "both files kept, nothing overwritten" $?
+item dr dr1; FACTORY_STUB_CHECKER=fail run test; bin/site-drop test dr >/dev/null 2>&1; ok "drop dr" $?
+item dr dr2; run test; [ "$(jget dr-2 state)" = done ] && [ -f "$S/archive/dropped/dr/"*/item.md ]; ok "re-add after a drop: a new id that runs; the dropped one stays archived" $?
+item busy busy1; killrun build test; ok "busy killed while building (unfinished)" $?
+python3 -I -c "
+import fcntl,os,sys,time
+f=open(sys.argv[1],'w'); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2],'w').close(); time.sleep(30)" "$S/locks/busy.lock" "$H/locked" & HOLD=$!
+for i in $(seq 50); do [ -e "$H/locked" ] && break; sleep 0.1; done
+item busy busy2; run test
+[ "$(jget busy-2 state)" = done ] && [ "$(jget busy state)" = running ]; ok "re-add during a run (lock held): the new file runs as busy-2, the running one is left alone" $?
+kill $HOLD; wait $HOLD 2>/dev/null
+run test; [ "$(jget busy state)" = done ]; ok "...and the first one resumes once its lock is free" $?
+cat > "$H/nologin.sh" <<'SH'
+#!/bin/sh
+echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in"}'; exit 1
+SH
+chmod +x "$H/nologin.sh"
+tests/make-stub-claude.sh "$H/claude-nologin" "$H/nologin.sh"
+item lg lg; (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-nologin" bin/site-run test >"$H/lg.out" 2>&1); rc=$?
+[ $rc = 3 ] && [ "$(jget lg state)" = stopped ] && [ ! -e "$S/inbox/lg.md" ] && ! grep -q '"item": "lg".*"held"' "$H/events/test.jsonl"; ok "not logged in: exit 3, not held, the item waits in its home" $?
+run test; [ "$(jget lg state)" = done ]; ok "not logged in: the next run (logged in) resumes it" $?
+printf '# Odd name\n\n## Done when\n- [ ] The file odd.txt exists in the repo root.\n' > "$S/inbox/odd name!.md"; run test
+[ "$(jget odd-name- state)" = done ]; ok "a file name with spaces runs under a plain id (odd-name-)" $?
+item hd hd; killrun build test; echo 1 > "$H/kill-after"; ( python3 -I tests/drop_kill.py test hd ) >/dev/null 2>&1; rm -f "$H/kill-after"
+item next next; run test; [ "$(jget next state)" = done ] && [ -f "$S/items/hd/drop.json" ]; ok "a half-done drop does not block the queue" $?
+bin/site-drop test hd >/dev/null 2>&1; [ -f "$S/archive/dropped/hd/"*/item.md ]; ok "...and site-drop finishes it later" $?
+[ -z "$(ls "$S/inbox")" ]; ok "inbox is empty: every file became an item" $?
+n_items="$(ls "$S/items" | wc -l | tr -d ' ')"; held_or_done="$(cat "$S"/items/*/journal.json | grep -cE '"state": "(done|held)"')"
+[ "$n_items" = "$held_or_done" ]; ok "every item ended done or held ($held_or_done of $n_items)" $?
+
+# ---- 6. a stage over its time limit is stopped and held stuck; an old inbox file is reported once
+cat > "$H/slow.sh" <<'SH'
+#!/bin/sh
+case "$*" in *agent-factory:builder*) exec sleep 47.25;; esac
+printf '%s\n' '{"type":"result","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
+SH
+chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
+printf 'stage_minutes:\n  building: 0.05\n' >> "$S/site.yaml"
+item slow slow; t0=$(date +%s)
+(unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-slow" bin/site-run test >"$H/slow.out" 2>&1); rc=$?; t1=$(date +%s)
+[ $rc = 1 ] && [ "$(jget slow held_reason)" = stuck ] && grep -q "time limit: building" "$S/items/slow/runs/"slow-2*.md; ok "a builder over its limit (3 s): held stuck, 'time limit' in the record" $?
+[ $((t1 - t0)) -lt 40 ] && ! pgrep -f "sleep 47.25" >/dev/null; ok "the stage was stopped (its process is gone; took $((t1 - t0)) s)" $?
+item old old; touch -t 200001010000 "$S/inbox/old.md"
+bin/site-run test no-such-item >"$H/w1" 2>&1; bin/site-run test no-such-item >"$H/w2" 2>&1
+grep -q "waiting: old.md has waited" "$H/w1" && [ "$(grep -c '"file": "old.md"' "$S/notify-outbox.jsonl")" = 1 ]; ok "an inbox file older than wait_hours is reported, written once to notify-outbox.jsonl" $?
+[ $fail = 0 ] || { echo "---- log"; cat "$L" "$H/k.out" "$H/slow.out"; }
+exit $fail

@@ -6,7 +6,8 @@ usage: item-check <site> <item-file>      (home: $AGENT_FACTORY_HOME, default ~/
 The agent restates what changes, where, and how done is checked, and lists every question or
 contradiction. Zero questions: the item passes (events: checking-item at start and again with
 "ready to build"; the run driver moves it on to building). Otherwise: event `held` with the
-reasons. Either way a run record is written to <site>/runs/<item>-<time>.md.
+reasons. Either way a record is written: items/<id>/runs/<id>-check-<time>.md for an item in its
+home (<site>/items/<id>/item.md), else <site>/checks/<file name>-check-<time>.md.
 
 The agent runs INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, model from
 `factory-config <site> models.item_check`, no tools, no MCP, no skills.
@@ -210,7 +211,11 @@ def main(argv):
             None,
             f"The recipe is refused, so no Checks can be applied: {e}",
         )
-    item = item_path.stem
+    home_of = item_path.resolve().parent  # an item in its home (items/<id>/item.md) is checked as <id>
+    if item_path.name == "item.md" and home_of.parent == (site_dir / "items").resolve():
+        item, records_dir = home_of.name, home_of / "runs"
+    else:  # a file that is not (yet) an item: its check record goes to <site>/checks/
+        item, records_dir = item_path.stem, site_dir / "checks"
     now = datetime.now(UTC)
 
     event(site, item, "checking-item", "checking the item before work starts")
@@ -260,7 +265,7 @@ def main(argv):
         questions = [*questions, why]
 
     passed = not questions
-    runs = site_dir / "runs"
+    runs = records_dir
     runs.mkdir(parents=True, exist_ok=True)
     lines = [
         f"# Item check: {item}",

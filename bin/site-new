@@ -11,6 +11,9 @@ Sessions work in throwaway clones under <site>/work/; <site>/repo (the trusted r
 sandbox) is outside every allow list. An older site with a working-tree repo/ is upgraded: a bare copy
 with the same history becomes repo/ and the old one is kept as repo-old-<date>/ (never deleted).
 
+An older site's inbox/taken/, runs/ and drops/ are moved into items/<id>/ (one folder per item: item.md,
+journal.json, runs/, approved) and what is left of them is archived in archive/layout-<time>/ (docs/item-home.md).
+
 A site may name a SOURCE (site.yaml `source: /abs/path` with `finish: export`; --source writes both when the site.yaml is first made): the
 trusted repo is then a bare clone of the source's main (no hooks, safe git options; the source's own
 config is treated as untrusted) instead of an empty repo. `site-run` fast-forwards it from the source
@@ -35,6 +38,11 @@ _spec.loader.exec_module(wall)
 _sspec = importlib.util.spec_from_file_location("source", ROOT / "lib" / "source.py")
 source = importlib.util.module_from_spec(_sspec)
 _sspec.loader.exec_module(source)
+_load = {}
+for _n in ("items", "journal", "records", "lock"):
+    _ls = importlib.util.spec_from_file_location(_n, ROOT / "lib" / f"{_n}.py")
+    _load[_n] = importlib.util.module_from_spec(_ls)
+    _ls.loader.exec_module(_load[_n])
 _fspec = importlib.machinery.SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config"))
 _fmod = importlib.util.spec_from_loader("factory_config", _fspec)
 fc = importlib.util.module_from_spec(_fmod)
@@ -189,7 +197,7 @@ def main():
             print(f"site-new: {site}/site.yaml already exists: put `source: {flag_src}` in it yourself", file=sys.stderr)
             return 2
     made = []
-    for d in ("config", "inbox", "runs", "work", "shell", "gh"):
+    for d in ("config", "inbox", "items", "work", "shell", "gh"):
         if not (site / d).is_dir():
             (site / d).mkdir(parents=True)
             made.append(d + "/")
@@ -260,6 +268,14 @@ def main():
     rc = ensure_bare_repo(site, repo, name, made, src)
     if rc:
         return rc
+    try:  # the layout before item 21 (inbox/taken/, runs/, drops/) moves into items/<id>/ (docs/item-home.md)
+        made += _load["items"].migrate(site, _load["lock"].valid, _load["records"], _load["journal"])
+    except (OSError, ValueError) as e:
+        print(
+            f"site-new: could not finish moving the old layout into items/ ({e}); nothing was deleted: run site-new {name} again",
+            file=sys.stderr,
+        )
+        return 1
 
     print(f"site {name}: {site}" + (f" (source: {src})" if src else ""))
     print("made: " + (", ".join(made) if made else "nothing (already complete)"))

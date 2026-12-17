@@ -77,13 +77,11 @@ import importlib.util
 import json
 import os
 import re
-import secrets
 import shutil
 import signal
 import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 from datetime import UTC, datetime
@@ -92,31 +90,30 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "bin"
-_spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
-wall = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(wall)
-_ospec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
-ontology = importlib.util.module_from_spec(_ospec)
-_ospec.loader.exec_module(ontology)
-_kspec = importlib.util.spec_from_file_location("lock", ROOT / "lib" / "lock.py")
-lock = importlib.util.module_from_spec(_kspec)
-_kspec.loader.exec_module(lock)
-_rspec = importlib.util.spec_from_file_location("records", ROOT / "lib" / "records.py")
-records = importlib.util.module_from_spec(_rspec)
-_rspec.loader.exec_module(records)
-_cspec = importlib.util.spec_from_file_location("source", ROOT / "lib" / "source.py")
-source = importlib.util.module_from_spec(_cspec)
-_cspec.loader.exec_module(source)
-_kspec = importlib.util.spec_from_file_location("kinds", ROOT / "lib" / "kinds.py")
-kinds = importlib.util.module_from_spec(_kspec)
-_kspec.loader.exec_module(kinds)
-_rspec = importlib.util.spec_from_file_location("recipe", ROOT / "lib" / "recipe.py")
-recipe_lib = importlib.util.module_from_spec(_rspec)
-_rspec.loader.exec_module(recipe_lib)
-_sspec = importlib.util.spec_from_file_location("sandbox", ROOT / "lib" / "sandbox.py")
-sandbox = importlib.util.module_from_spec(_sspec)
-_sspec.loader.exec_module(sandbox)
-REPLY_CAP = 20000  # characters of one agent reply kept in the markdown record
+
+
+def _load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+wall, ontology, lock, records = (
+    _load("wall", "lib/wall.py"),
+    _load("ontology", "core/ontology.py"),
+    _load("lock", "lib/lock.py"),
+    _load("records", "lib/records.py"),
+)
+source, kinds, recipe_lib, sandbox = (
+    _load("source", "lib/source.py"),
+    _load("kinds", "lib/kinds.py"),
+    _load("recipe", "lib/recipe.py"),
+    _load("sandbox", "lib/sandbox.py"),
+)
+items, journal = _load("items", "lib/items.py"), _load("journal", "lib/journal.py")
+stamp = records.stamp
+JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
 TOOLS_CHECKER = "Read,Grep,Glob,Skill"  # the tools the checker has; what it may use is path-scoped below
 
 
@@ -137,15 +134,11 @@ def die(msg, code=2):
     sys.exit(code)
 
 
-def stamp(t=None):
-    return (t or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def config(site, key):
-    return subprocess.run(
-        [sys.executable, "-I", str(BIN / "factory-config"), site, key],
-        capture_output=True, text=True, check=True,
-    ).stdout.strip()  # fmt: skip
+def config(site, key, _cache={}):  # noqa: B006  one factory-config call per site, then cached
+    if site not in _cache:
+        _cache[site] = json.loads(subprocess.run([sys.executable, "-I", str(BIN / "factory-config"), site, "--all"],
+                                                 capture_output=True, text=True, check=True).stdout)  # fmt: skip
+    return _cache[site][key]
 
 
 def event(site, item, stage, doing, actor="builder", **extra):
@@ -155,12 +148,15 @@ def event(site, item, stage, doing, actor="builder", **extra):
     subprocess.run(cmd, check=True)
 
 
-def group_run(cmd, env, timeout, input=None):
-    """Run cmd in its own process group; on a timeout (or any end) kill the whole group, so a child
-    such as index-pack never outlives it. Raises subprocess.TimeoutExpired / OSError."""
-    p = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+def group_run(cmd, env, timeout, input=None, cwd=None, track=False):
+    """Run cmd in its own process group; on a timeout, a time limit (or any end) kill the whole group, so a
+    child never outlives it. track: write its pid in the item's journal (a resume after a kill stops it).
+    Raises subprocess.TimeoutExpired / OSError."""
+    p = subprocess.Popen(cmd, env=env, cwd=cwd, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)  # fmt: skip
     try:
+        if track and JOURNAL is not None:
+            JOURNAL.child(p.pid)
         out, err = p.communicate(input, timeout=timeout)
     finally:
         try:
@@ -280,9 +276,8 @@ def claude_session(site_dir, site, role, prompt, cwd, extra):
     """One fresh `claude -p` inside the site. Returns (result_text, tokens)."""
     cmd, env = session_plan(site_dir, config(site, f"models.{role}"), prompt, extra)
     try:
-        r = subprocess.run(
-            cmd, check=False, env=env, cwd=cwd, capture_output=True, text=True, timeout=3600
-        )  # fmt: skip
+        r = group_run(cmd, env, 3600, cwd=cwd, track=True)
+        r.stdout, r.stderr = r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
         raise Unreadable(f"the {role} session timed out") from None
     except FileNotFoundError:
@@ -405,36 +400,6 @@ def verify(run, repo, item_id, marker=None):
             raise RuntimeError(f"the approval names {approved[:10]}, not {tip[:10]}")
 
 
-def records_today(site_dir):
-    """How many items this site has taken today (UTC): run records started today, not counting
-    over-budget holds, resumes after approval, or runs that stopped for a login. Read from each
-    record's sidecar .json (the factory's own); a record without one counts (its time is in its name).
-    A runs/ folder or sidecar that cannot be read raises ValueError (the item is held)."""
-    today, n = datetime.now(UTC).strftime("%Y%m%d"), 0
-    runs = site_dir / "runs"
-    try:
-        names = sorted(os.listdir(runs)) if os.path.lexists(runs) else []  # raises if unreadable
-        for name in names:
-            m = re.fullmatch(r"[A-Za-z0-9_.-]+?-(\d{8})T\d{12}Z(?:-run\d+)?\.md", name)
-            if not m:
-                continue
-            if not (runs / name).read_text(encoding="utf-8").startswith("# Run:"):
-                continue
-            state = records.read_state(runs / name)
-            if state is None:
-                if m.group(1) == today:
-                    n += 1
-                continue
-            if str(state.get("started", ""))[:10].replace("-", "") != today:
-                continue
-            if state.get("held_reason") == "over-budget" or state.get("resumed") is True or state.get("outcome_kind") == "stopped":
-                continue
-            n += 1
-    except (OSError, ValueError) as e:  # UnicodeDecodeError and bad JSON are ValueErrors
-        raise ValueError(f"cannot count today's records: {e}") from e
-    return n
-
-
 def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None):
     """Run each keeps_working command in a fresh checkout of `ref` (from the trusted repo) made and used
     only inside sandbox-exec (never unsandboxed: RuntimeError if there is none); return the SEND BACK
@@ -462,8 +427,8 @@ def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None
         env = {"PATH": sandbox.path_value(), "HOME": str(shell), "TMPDIR": str(tmp)}
         for cmd in commands:
             code, out = sandbox.run(
-                ["/bin/sh", "-c", cmd], write=[kw, tmp], read=[shell], hidden=hidden(),
-                cwd=kw, env=env, timeout=timeout, work=scratch, swept=swept, left=left,
+                ["/bin/sh", "-c", cmd], write=[kw, tmp], read=[shell], hidden=hidden(), cwd=kw, env=env, timeout=timeout,
+                work=scratch, swept=swept, left=left, on_start=JOURNAL and JOURNAL.child,
             )  # fmt: skip
             if code != 0:
                 why = f"timed out after {timeout} seconds" if code is None else f"exit {code}"
@@ -477,59 +442,37 @@ def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None
 # ---------------------------------------------------------------- the run
 
 
-def oneline(text):
-    """Agent text or anything else on one line, so it can never start a line of its own."""
-    return " ".join(str(text).split())
-
-
-def fenced(items, empty):
-    """Agent text for the human record: one code block (each reply whole, up to REPLY_CAP characters),
-    any fence inside the text neutralised.
-    Decisions never read this; they read the record's sidecar .json."""
-    lines = [re.sub(r"`{3,}|~{3,}", "'" * 3, str(v))[:REPLY_CAP] for v in items] or [empty]
-    return "```\n" + "\n".join(lines) + "\n```"
-
-
 class Run:
-    def __init__(self, site, site_dir, item_id):
-        self.site, self.site_dir, self.item = site, site_dir, item_id
+    def __init__(self, site, site_dir, item_id, j):
+        self.site, self.site_dir, self.item, self.j = site, site_dir, item_id, j  # j: the item's journal (lib/journal.py)
+        self.home = items.home(site_dir, item_id)  # items/<id>/: item.md, journal.json, runs/, approved
         self.start = datetime.now(UTC)
         self.stages = []  # dicts: stage, start, end, minutes, tokens, result
-        self.verdicts = []
-        self.builder_said = []
+        self.verdicts, self.builder_said, self.told = [], [], []
         self.outcome = "unfinished"
-        self.recipe_version = "unknown"
-        self.recipe_sha256 = ""
-        self.held_reason = ""
-        self.item_check_record = ""
+        self.recipe_version, self.recipe_sha256 = "unknown", ""
+        self.held_reason = self.item_check_record = ""
         self.kind = ""  # the kind of work, from the item check's JSON sidecar
         self.tmp = None  # scratch folder of this run (profiles, the bundle); removed at the end
         self.work = site_dir / "work" / item_id  # the throwaway clone the sessions work in
         self.base = ""  # the trusted main the clone was made from
-        self.archive = ""
-        self.waiting = ""  # "merge (red): site-approve <site> <item>" while held for approval
-        self.passed_sha = ""
-        self.finish = ""  # the finish step in force: local-merge or export
-        self.source = ""  # the site's source repo ("" if none)
-        self.exported = ""  # "<source> factory/<item> <sha>" once exported
-        self.resumed = False
-        self.told = []
+        self.archive = self.waiting = self.passed_sha = ""  # waiting: "merge (red): site-approve ..." while held
+        self.finish = self.source = self.exported = ""  # finish step in force, the site's source, "<src> factory/<id> <sha>"
+        self.resumed = False  # an approved item going straight to finish
+        self.recovered = ""  # the stage this run redoes after a kill or stop
+        self.renamed = ""  # the file name asked for, when its id was in use
         self.left = []  # processes found under the run's folders that the factory did not start
         self.swept = []  # processes a sandboxed command left running that were killed (lib/sandbox.py sweep)
-        self.binary = "(stub: no claude)"
-        self.plugin = "(stub: none)"
+        self.binary, self.plugin = "(stub: no claude)", "(stub: none)"
+
+    def limit(self, stage):
+        """The stage's time limit (site.yaml stage_minutes, else the core's): past it, TimeLimit (held stuck)."""
+        return journal.limit(float(config(self.site, f"stage_minutes.{stage}")), stage)
 
     def timed(self, stage, fn):
         """Run fn() -> (text, tokens); record the stage. Returns (text, tokens, minutes)."""
         t0, s = time.monotonic(), datetime.now(UTC)
-        row = {
-            "stage": stage,
-            "start": stamp(s),
-            "end": "",
-            "minutes": 0,
-            "tokens": 0,
-            "result": "started",
-        }
+        row = {"stage": stage, "start": stamp(s), "end": "", "minutes": 0, "tokens": 0, "result": "started"}
         self.stages.append(row)
         try:
             text, tokens = fn()
@@ -540,183 +483,68 @@ class Run:
         row.update(end=stamp(), minutes=minutes, tokens=tokens, result="ok")
         return text, tokens, minutes
 
+    def hold(self, reason, why, doing=None, actor="finisher"):
+        """Held: outcome, reason and a held event. Returns exit status 1."""
+        self.outcome, self.held_reason = f"held: {why}"[:500], reason
+        event(self.site, self.item, "held", (doing or why)[:500], actor=actor, reason=reason)
+        print(f"HELD {self.item}: {why}")
+        return 1
+
     def write(self):
-        runs = self.site_dir / "runs"
-        runs.mkdir(parents=True, exist_ok=True)
-        base = f"{self.item}-{self.start.strftime(records.STAMP)}"
-        path, n = runs / f"{base}.md", 1
-        total_m = round(sum(s["minutes"] for s in self.stages), 2)
-        total_t = sum(s["tokens"] for s in self.stages)
-        L = [
-            f"# Run: {self.item}", "",
-            f"- site: {self.site}",
-            f"- item: {self.item}",
-            f"- recipe version: {self.recipe_version}",
-            f"- recipe sha256: {self.recipe_sha256}",
-            f"- claude binary: {self.binary}",
-            f"- plugin version: {self.plugin}",
-            f"- started: {stamp(self.start)}",
-            f"- ended: {stamp()}",
-            f"- outcome: {oneline(self.outcome)}",
-            *([f"- held reason: {self.held_reason}"] if self.held_reason else []),
-            f"- item check record: {self.item_check_record or '(none)'}",
-            f"- kind of work: {self.kind or '(none)'}",
-            *([f"- passed sha: {self.passed_sha}"] if self.passed_sha else []),
-            *([f"- exported: {self.exported}"] if self.exported else []),
-            *([f"- work clone archived: {self.archive}"] if self.archive else []),
-            *([f"- waiting for approval: {self.waiting}"] if self.waiting else []),
-            *(["- resumed: yes"] if self.resumed else []),
-            *([f"- processes under the run's folders, not ours, left alone: {'; '.join(self.left)}"[:1000]] if self.left else []),
-            *([f"- processes left running and killed: {'; '.join(self.swept)}"[:1000]] if self.swept else []),
-            "",
-            "## Stages", "",
-            "| stage | start | end | minutes | tokens | result |",
-            "| --- | --- | --- | --- | --- | --- |",
-        ]  # fmt: skip
-        for s in self.stages:
-            L.append(f"| {s['stage']} | {s['start']} | {s['end']} | {s['minutes']} | {s['tokens']} | {s['result']} |")
-        L += [f"| total | | | {total_m} | {total_t} | |", "", "## Checker verdicts", ""]
-        L += [fenced(self.verdicts, "(none)")]
-        L += ["", "## Builder said", "", fenced(self.builder_said, "(nothing; stub or no attempt)")]
-        L += ["", "## Told the owner", ""] + ([f"- {x}" for x in self.told] or ["- (nothing)"])
-        L += ["", "## Outcome", "", oneline(self.outcome), ""]
-        while True:  # created exclusively: an existing record is never overwritten
-            try:
-                with path.open("x", encoding="utf-8") as fh:
-                    fh.write("\n".join(L))
-            except FileExistsError:
-                n += 1
-                path = runs / f"{base}-run{n}.md"
-                continue
-            try:  # no record without state: if the sidecar cannot be written, the markdown goes too
-                state = {
-                    "site": self.site, "item": self.item, "record": path.name,
-                    "started": stamp(self.start), "ended": stamp(), "outcome": oneline(self.outcome),
-                    "outcome_kind": self.outcome.split(":", 1)[0], "held_reason": self.held_reason,
-                    "passed_sha": self.passed_sha, "exported": self.exported, "finish": self.finish, "resumed": self.resumed, "recipe_sha256": self.recipe_sha256,
-                    "recipe_version": self.recipe_version, "kind": self.kind, "tokens": total_t, "minutes": total_m,
-                    "stages": self.stages,
-                }  # fmt: skip
-                write_sidecar(records.sidecar(path), state)
-                return path
-            except BaseException:
-                path.unlink(missing_ok=True)
-                raise
+        return records.write_run(self, self.home / "runs")
 
 
-def write_sidecar(side, state):
-    """Atomic and never over an existing file: write a temp file in runs/, then hard-link it into place
-    (link fails if the name exists) and drop the temp. A reader sees no sidecar or the whole one."""
-    tmp = side.with_name(f".{side.name}.{secrets.token_hex(8)}.tmp")
+def ref_exists(repo, item):
+    return git(repo, "rev-parse", "--verify", "-q", f"refs/factory/{item}", check=False).returncode == 0
+
+
+def acquire(site_dir, item):
     try:
-        with tmp.open("x", encoding="utf-8") as fh:
-            json.dump(state, fh, indent=1)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.link(tmp, side)
-    finally:
-        tmp.unlink(missing_ok=True)
+        return lock.acquire(site_dir, item)
+    except lock.Locked as e:
+        die(str(e))
 
 
-def pick_item(site_dir, arg):
+def choose(site_dir, repo, arg):
+    """(id, its lock, the file name asked for) of the item to run: a named id or file; else an unfinished
+    item whose lock is free (resume); else the oldest inbox file (taken: lib/items.py). Exit 0 if none."""
+    exists = partial(ref_exists, repo)
+    if arg and not Path(arg).is_file():
+        if not lock.valid(arg):
+            die(f"no item file {arg!r} and not a plain item id")
+        if not items.home(site_dir, arg).is_dir():
+            if (site_dir / "archive" / "dropped" / arg).is_dir():
+                die(f"{arg} was dropped by a person; to run it again, put its file in inbox/ (it gets a new id)")
+            die(f"no item {arg!r} in {site_dir / 'items'} and no such file")
+        return arg, acquire(site_dir, arg), arg
     if arg:
-        p = Path(arg)
-        if not p.is_file():
-            die(f"no item file {arg!r}")
-        return p
-    inbox = site_dir / "inbox"
-    files = sorted((f for f in inbox.glob("*.md") if f.is_file()), key=lambda f: (f.stat().st_mtime, f.name))
-    for f in files:  # a refused file is skipped (and said), never left to block the ones behind it
+        return items.take(site_dir, Path(arg), lock, exists, journal)
+    for item in items.unfinished(site_dir, journal):
         try:
-            st = lock.drop_state(site_dir, f.stem) if lock.valid(f.stem) else {"state": "dropping"}
-        except (OSError, ValueError):
-            st = {"state": "dropping"}
-        if (not st or st.get("state") != "dropping") and not (inbox / "taken" / f.name).exists():
-            return f
-        print(f"site-run: skipping {f.name}: bad name, unfinished drop (site-drop <site> <item>), or inbox/taken/ has it", file=sys.stderr)
-    die(f"nothing to run in {inbox}", 0)
+            return item, lock.acquire(site_dir, item), item
+        except lock.Locked:
+            continue
+    for f in items.inbox_files(site_dir):
+        try:
+            return items.take(site_dir, f, lock, exists, journal)
+        except FileNotFoundError:  # gone meanwhile (a person moved it)
+            continue
+    die(f"nothing to run in {site_dir / 'inbox'}", 0)
 
 
-def take(site_dir, path):
-    """Move an inbox item to inbox/taken/ (an item named from elsewhere stays where it is)."""
-    inbox = (site_dir / "inbox").resolve()
-    if path.resolve().parent != inbox:
-        return path
-    taken = inbox / "taken"
-    taken.mkdir(exist_ok=True)
-    dest = taken / path.name
-    if dest.exists():
-        die(f"{dest} already exists; refusing to overwrite it (item left in inbox/)")
-    shutil.move(str(path), str(dest))
-    return dest
-
-
-def untake(site_dir, path):
-    """Put an item that stopped (exit 3 or 4) back in inbox/ so the next run finds it."""
-    taken = (site_dir / "inbox" / "taken").resolve()
-    if path and path.exists() and path.resolve().parent == taken:
-        dest = site_dir / "inbox" / path.name
-        shutil.move(str(path), str(dest))
-        return dest
-    return path
-
-
-def resume_check(site_dir, repo, item_id, marker):
-    """An approved item may skip to finish only if refs/factory/<id> is exactly what the checker passed
-    and the person approved it. Anything else: refuse (exit 2), nothing changes."""
+def approval_check(j, repo, item_id, marker):
+    """An approved item may go to finish only if refs/factory/<id> is exactly the commit the journal says the
+    checker passed and was held for approval, and the person approved that commit. Else refuse (exit 2)."""
     try:
         approved = approved_sha(marker)
-        _, state = records.latest(site_dir / "runs", item_id)
         tip = gout(repo, "rev-parse", "--verify", f"refs/factory/{item_id}^{{commit}}")
     except (OSError, ValueError, RuntimeError) as e:
         die(f"cannot resume {item_id}: {e}")
     if approved != tip:
-        die(
-            f"cannot resume {item_id}: the approval ({approved[:10]}) does not match refs/factory/{item_id} ({tip[:10]}); "
-            f"delete runs/{item_id}.approved and run site-approve again"
-        )
-    if state is None:
-        die(f"cannot resume {item_id}: the latest record has no sidecar .json (an older record): not approvable")
-    if not records.held_for_approval(state, tip):
-        die(f"cannot resume {item_id}: the latest record does not show a PASS on this commit held for approval")
-
-
-def remove_tree(path):
-    """Delete a throwaway folder a builder wrote in (it may have chmod'ed things); never raises."""
-
-    def fix(func, p, _exc):
-        try:
-            os.chmod(os.path.dirname(p), 0o700)
-            os.chmod(p, 0o700)
-            func(p)
-        except OSError:
-            pass
-
-    if os.path.lexists(path):
-        if os.path.islink(path):
-            os.unlink(path)
-        else:
-            shutil.rmtree(path, onerror=fix)
-
-
-def archive_work(run):
-    """Archive a held item's work clone to runs/<item>-work.tar.gz (-2, -3 ... if that exists) so a person
-    can look. Returns the archive's name, or '' if there was nothing to archive or it failed."""
-    if not os.path.isdir(run.work) or os.path.islink(run.work):
-        return ""
-    runs = run.site_dir / "runs"
-    n = 1
-    while True:
-        dest = runs / (f"{run.item}-work.tar.gz" if n == 1 else f"{run.item}-work-{n}.tar.gz")
-        try:
-            with dest.open("xb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
-                tar.add(run.work, arcname=run.item)
-            return dest.name
-        except FileExistsError:
-            n += 1
-        except (OSError, tarfile.TarError) as e:
-            print(f"site-run: could not archive the work clone: {e}", file=sys.stderr)
-            return ""
+        die(f"cannot resume {item_id}: the approval ({approved[:10]}) does not match refs/factory/{item_id} ({tip[:10]}); "
+            f"move items/{item_id}/approved aside and run site-approve again")  # fmt: skip
+    if not records.held_for_approval(j.d, tip):
+        die(f"cannot resume {item_id}: its journal does not show a PASS on this commit held for approval")
 
 
 NO_PLUGIN = "the plugin is not installed: run factory-install (sessions load the installed copy, never the dev folder)"
@@ -745,6 +573,7 @@ def print_session(site_dir, site):
 
 
 def main(argv):
+    global JOURNAL
     show = "--print-session" in argv
     argv = [a for a in argv if a != "--print-session"]
     if not argv or len(argv) > 2 or argv[0] in ("-h", "--help"):
@@ -764,11 +593,12 @@ def main(argv):
     if show:
         print_session(site_dir, site)
         return 0
+    if items.old_layout(site_dir):
+        die(f"site {site!r} has the layout from before item 21 (inbox/taken/, runs/, drops/): run site-new {site} to move it into items/")
     finish = config(site, "finish")
     if finish not in ("local-merge", "export"):
         die(f"finish step {finish!r} is not built yet; only local-merge and export are")
-    run_source = config(site, "source")
-    send_backs = int(config(site, "send_backs"))
+    run_source, send_backs = config(site, "source"), int(config(site, "send_backs"))
     recipe_path = site_dir / "recipe.md"
     try:
         recipe_text = recipe_path.read_text(encoding="utf-8")  # read once: checked, hashed, used
@@ -782,75 +612,71 @@ def main(argv):
         recipe = recipe_lib.load(recipe_text)  # the one parser; the recipe-check above ran the same one
     except recipe_lib.RecipeError as e:
         die(f"the recipe is refused; no run, item left in inbox/: {e}")
-    pol = policy(recipe)
-    arg = argv[1] if len(argv) == 2 else None
-    guess = (Path(arg).stem if Path(arg).is_file() else arg) if arg else ""
-    if lock.valid(guess) and not Path(arg or "").is_file():
-        lock.guard(site_dir, guess, None, die)  # a bare id: a dropped one says so; otherwise "no item file"
-    marker = site_dir / "runs" / f"{guess}.approved"
-    resuming = lock.valid(guess) and marker.exists()
-    if resuming:
-        flock, readded = lock.guard(site_dir, guess, None, die)
-        item_id, item_path, item_text = guess, None, ""
-        resume_check(site_dir, repo, item_id, marker)
-    else:
-        picked = pick_item(site_dir, arg)
-        flock, readded = lock.guard(site_dir, picked.stem, picked, die)  # held until the record is written; before the item moves
-        item_path = take(site_dir, picked)
-        item_id = item_path.stem
-        item_text = item_path.read_text(encoding="utf-8")
-    run = Run(site, site_dir, item_id)
-    run.flock, run.readded = flock, readded  # the item's lock: held until the record is written (the OS frees it if we die)
-    run.pol, run.resumed, run.finish, run.source = pol, resuming, finish, run_source
+    for line in items.overdue(site_dir, float(config(site, "wait_hours"))):
+        print(f"site-run: waiting: {line}", file=sys.stderr)  # also in notify-outbox.jsonl (item 20 sends it)
+    item_id, flock, asked = choose(site_dir, repo, argv[1] if len(argv) == 2 else None)
+    h = items.home(site_dir, item_id)
+    try:
+        data = journal.read(h)
+    except ValueError as e:  # kept aside for a person; the item is held stuck with a new journal
+        os.rename(h / "journal.json", h / f"journal-unreadable-{datetime.now(UTC).strftime(records.STAMP)}.json")
+        data = {"item": item_id, "state": "running", "stage": "unreadable", "broken": str(e)}
+    j = journal.Journal(h, data or journal.new(item_id, "(taken before its journal was written)"))
+    marker = h / "approved"
+    approving = marker.exists()
+    if approving:
+        approval_check(j, repo, item_id, marker)
+    elif j.get("state") not in journal.UNFINISHED:
+        die(
+            f"{item_id} is {j.get('state')} {j.get('held_reason') or ''}: nothing to run (to run it again, put its file in inbox/: a new id)"
+        )
+    run = Run(site, site_dir, item_id, j)
+    JOURNAL, run.flock = j, flock  # the item's lock: held until the record is written (the OS frees it if we die)
+    run.pol, run.resumed, run.finish, run.source = policy(recipe), approving, finish, run_source
+    run.renamed = asked if items.plain(asked) != item_id else ""
+    stage = j.get("stage")
+    if j.get("tries") or stage not in ("queued",):
+        run.recovered = "" if approving else f"{stage} (attempt {j.get('attempt')})"
     run.tmp = Path(tempfile.mkdtemp(prefix="run-")).resolve()
     if not stub:
-        run.binary = claude_or_die()
-        run.plugin = wall.installed_version(home())
-    run.recipe_sha256 = hashlib.sha256(recipe_text.encode("utf-8")).hexdigest()
-    run.recipe_version = recipe.version
+        run.binary, run.plugin = claude_or_die(), wall.installed_version(home())
+    run.recipe_sha256, run.recipe_version = hashlib.sha256(recipe_text.encode("utf-8")).hexdigest(), recipe.version
     branch = f"item-{item_id}"
-    title = next(
-        (ln.lstrip("# ").strip() for ln in item_text.splitlines() if ln.startswith("#")),
-        item_id,
-    )
-    code = 0
+    code = None
     try:
-        if resuming:
-            run.passed_sha = gout(repo, "rev-parse", "--verify", f"refs/factory/{item_id}^{{commit}}")
-            code = do_finish(run, site, repo, branch, item_id, marker)
+        j.reap()  # a session left running by a killed run is stopped before its stage is redone
+        if "broken" in j.d or not (h / "item.md").is_file():
+            raise RuntimeError(j.d.get("broken") or f"items/{item_id}/item.md is missing")
+        item_text = (h / "item.md").read_text(encoding="utf-8")
+        title = next((ln.lstrip("# ").strip() for ln in item_text.splitlines() if ln.startswith("#")), item_id)
+        if approving or stage in ("finish-merge", "finish-export"):
+            run.passed_sha = j.get("passed_sha") or ""
+            code = do_finish(run, site, repo, branch, item_id, marker if approving else None)
         else:
-            code = drive(
-                run, site, site_dir, repo, item_path, item_id, item_text, recipe, branch, stub,
-                send_backs, title,
-            )  # fmt: skip
+            code = drive(run, site, site_dir, repo, h / "item.md", item_id, item_text, recipe, branch, stub, send_backs, title)
     except NotLoggedIn:
-        item_path = untake(site_dir, item_path)
-        run.outcome = "stopped: the site is not logged in (nothing held; item back in inbox/)"
-        print(
-            f"site-run: site {site!r} is not logged in. The item was NOT held and is back in inbox/.\n"
-            "Log in, then run it again:\n"
-            f"  CLAUDE_CONFIG_DIR={site_dir / 'config'} claude    # then type /login\n"
-            f"  site-run {site}",
-            file=sys.stderr,
-        )
+        run.outcome = "stopped: the site is not logged in (nothing held; the item waits in its home)"
+        j.set(state="stopped", tries=max(0, int(j.get("tries") or 0) - 1))  # a login stop is not a try
+        print(f"site-run: site {site!r} is not logged in. The item was NOT held; it waits in {h}.\n"
+              f"Log in, then run it again:\n  CLAUDE_CONFIG_DIR={site_dir / 'config'} claude    # then type /login\n"
+              f"  site-run {site}", file=sys.stderr)  # fmt: skip
         code = 3
     except Unreadable as e:
-        item_path = untake(site_dir, item_path)
-        run.outcome = f"stopped: {e} (item back in inbox/)"
+        run.outcome = f"stopped: {e} (the item waits in its home; the next run redoes the stage)"
+        j.set(state="stopped")
         print(f"site-run: {e}", file=sys.stderr)
         code = 4
-    except Exception as e:  # noqa: BLE001  anything unexpected holds the item: never a traceback, never a pass
-        reason = (str(e) if isinstance(e, RuntimeError) else f"{type(e).__name__}: {e}")[:500]
-        run.outcome, run.held_reason = f"held: {reason}", "stuck"
-        event(site, item_id, "held", f"stopped by a git problem: {reason}"[:500], reason="stuck")
-        print(f"HELD {item_id}: {reason}")
-        code = 1
+    except (Exception, journal.TimeLimit) as e:  # noqa: BLE001  anything unexpected holds the item: never a traceback, never a pass
+        reason = (str(e) if isinstance(e, (RuntimeError, journal.TimeLimit, journal.TooManyTries)) else f"{type(e).__name__}: {e}")[:500]
+        code = run.hold("stuck", reason, f"stopped by a problem: {reason}")
     finally:
         if code in (1, None):  # held (or crashed): keep the work clone for a person to look at
-            run.archive = archive_work(run)
-        remove_tree(run.work)
+            run.archive = items.archive_work(run.work, h / "runs", item_id)
+        items.remove_tree(run.work)
         shutil.rmtree(run.tmp, ignore_errors=True)
         rec = run.write()
+        if code in (0, 1):  # the record first: a kill before this line redoes the stage, and finish is idempotent
+            j.end("done" if code == 0 else "held", held_reason=run.held_reason, passed_sha=run.passed_sha)
     print(f"Record: {rec}")
     return code
 
@@ -894,7 +720,7 @@ def collect(run, repo, branch, item_id):
     builder made no commits. RuntimeError (held stuck) for a missing or invalid bundle, one that is
     not built on the main the clone was made from, or a branch that is gone."""
     work, out = run.work, run.tmp / "out"
-    remove_tree(out)
+    items.remove_tree(out)
     out.mkdir()
     bundle = out / "item.bundle"
     _, tip = sgit(run, work, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}", write=[work])
@@ -907,7 +733,7 @@ def collect(run, repo, branch, item_id):
     # the sandbox can still write `out`, so what is there may have been swapped for a link or a gitdir: file:
     # copy a plain bundle file into a folder no sandbox can write, and verify and fetch only that copy
     safe = run.tmp / "safe"
-    remove_tree(safe)
+    items.remove_tree(safe)
     safe.mkdir()
     copy = safe_copy(bundle, safe / "item.bundle")
     git(repo, "bundle", "verify", str(copy))
@@ -924,178 +750,163 @@ def collect(run, repo, branch, item_id):
     return got
 
 
-def drive(
-    run,
-    site,
-    site_dir,
-    repo,
-    item_path,
-    item_id,
-    item_text,
-    recipe,
-    branch,
-    stub,
-    send_backs,
-    title,
-):
-    # 1. item check (bin/item-check sends the checking-item events and holds a vague item)
-    event(site, item_id, "queued", "taken from the inbox", title=title, actor="person", reason="readded" if run.readded else None)
+def check_item(site, item_path):
+    """bin/item-check in its own process group (recorded in the journal): (exit code, stdout, stderr)."""
+    try:
+        r = group_run([sys.executable, "-I", str(BIN / "item-check"), site, str(item_path)], dict(os.environ), 3600, track=True)
+    except subprocess.TimeoutExpired:
+        raise Unreadable("the item check timed out") from None
+    return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+
+
+def gate(run, site, site_dir, repo):
+    """Before any Claude call of a new item: the budget (counted in the journal, so a killed run counts),
+    then a refresh from the source. Returns 1 if held over budget, else 0."""
     per_day = run.pol[2]
-    if per_day is not None:
+    if per_day is not None and not run.j.get("budget_day"):
         try:
-            over = "" if records_today(site_dir) < per_day else f"{per_day} item(s) a day already taken today"
+            over = "" if journal.counted_today(site_dir) < per_day else f"{per_day} item(s) a day already taken today"
         except ValueError as e:
             over = f"{e} (held, not counted as 0)"
         if over:
-            run.outcome, run.held_reason = f"held: over budget: {over}"[:500], "over-budget"
-            event(site, item_id, "held", f"over budget: {over}"[:500], actor="finisher", reason="over-budget")
-            print(f"HELD {item_id}: over budget: {over}")
-            return 1
-    src = run.source
-    if src:  # refresh from the owner's repo before anything is built (fast-forward only, else held stuck)
-        bad = source.problems(wall, site_dir, src, home()) or [source.refresh(wall, site_dir, repo, src)]
+            return run.hold("over-budget", f"over budget: {over}")
+    run.j.set(budget_day=journal.today())
+    if run.source:  # refresh from the owner's repo before anything is built (fast-forward only, else held stuck)
+        bad = source.problems(wall, site_dir, run.source, home()) or [source.refresh(wall, site_dir, repo, run.source)]
         if bad[0]:
             raise RuntimeError("cannot refresh from the source: " + bad[0])
+    return 0
+
+
+def item_check(run, site, item_path, item_id, recipe):
+    """The item check stage. Returns 1 if held, else 0 (the kind is in run.kind)."""
+    run.j.begin("checking-item")
     t0, s = time.monotonic(), datetime.now(UTC)
-    r = subprocess.run(
-        [sys.executable, "-I", str(BIN / "item-check"), site, str(item_path)],
-        capture_output=True, text=True, env=os.environ, check=False,
-    )  # fmt: skip
-    mins = round((time.monotonic() - t0) / 60, 2)
-    m = re.search(r"Record: (\S+)", r.stdout)
+    with run.limit("checking-item"):
+        rc, out, err = check_item(site, item_path)
+    m = re.search(r"Record: (\S+)", out)
     run.item_check_record = m.group(1) if m else ""
     try:  # the kind comes from the factory-written sidecar of the item check record, never from agent text
         run.kind = (
             str(json.loads(Path(run.item_check_record).with_suffix(".json").read_text(encoding="utf-8")).get("kind") or "")
-            if r.returncode == 0
+            if rc == 0
             else ""
         )
     except (OSError, ValueError, AttributeError):
         raise Unreadable("the item check left no readable sidecar (kind unknown)") from None
-    mt = re.search(r"Tokens: (\d+)\.", r.stdout)
-    check_tokens = int(mt.group(1)) if mt else 0
-    run.stages.append(
-        {"stage": "checking-item", "start": stamp(s), "end": stamp(), "minutes": mins, "tokens": check_tokens,
-         "result": {0: "passed", 1: "held"}.get(r.returncode, f"stopped (exit {r.returncode})")}
-    )  # fmt: skip
-    sys.stdout.write(r.stdout)
-    if r.returncode == 3:
-        sys.stderr.write(r.stderr)
+    mt = re.search(r"Tokens: (\d+)\.", out)
+    run.stages.append({"stage": "checking-item", "start": stamp(s), "end": stamp(), "minutes": round((time.monotonic() - t0) / 60, 2),
+                       "tokens": int(mt.group(1)) if mt else 0, "result": {0: "passed", 1: "held"}.get(rc, f"stopped (exit {rc})")})  # fmt: skip
+    sys.stdout.write(out)
+    if rc == 3:
+        sys.stderr.write(err)
         raise NotLoggedIn
-    if r.returncode == 1:
-        run.outcome = "held: the item check had questions (see the item check record)"
-        run.held_reason = "unclear"
+    if rc == 1:
+        run.outcome, run.held_reason = "held: the item check had questions (see the item check record)", "unclear"
         return 1
-    if run.kind not in recipe.kinds and r.returncode == 0:  # no kind, or the recipe changed since: never run without Checks
-        run.outcome, run.held_reason = "held: the item's kind is not in the recipe (no Checks to apply)", "unclear"
-        event(site, item_id, "held", run.outcome, reason="unclear")
-        return 1
-    if r.returncode != 0:
-        raise Unreadable(f"item-check failed (exit {r.returncode}): {r.stderr.strip()[:300]}")
+    if rc != 0:
+        raise Unreadable(f"item-check failed (exit {rc}): {err.strip()[:300]}")
+    if run.kind not in recipe.kinds:  # no kind, or the recipe changed since: never run without Checks
+        return run.hold("unclear", "the item's kind is not in the recipe (no Checks to apply)", actor="builder")
+    run.j.set(kind=run.kind)
+    return 0
 
-    # 2. clone the trusted repo (inside the sandbox), then build / check / send back
+
+def fresh_clone(run, repo, branch, item_id, tip):
+    """The throwaway work clone (git only inside the sandbox): main, then branch at `tip` (the last checked
+    work of this item, fetched from refs/factory/<id>) or at the base."""
     work = run.work
-    run.base = gout(repo, "rev-parse", "--verify", "refs/heads/main^{commit}")
-    remove_tree(work)  # a leftover from a crashed run: throwaway by design
+    items.remove_tree(work)  # a leftover from a killed run: throwaway by design
     work.mkdir(parents=True)  # the sandbox may write only inside it (not create it)
-    sgit(run, work, "clone", "-q", "--no-local", "--no-hardlinks", "--template=", "-b", "main",
-         str(repo), ".", write=[work], read=[repo])  # fmt: skip
-    sgit(run, work, "checkout", "-q", "-b", branch, write=[work])
+    sgit(run, work, "clone", "-q", "--no-local", "--no-hardlinks", "--template=", "-b", "main", str(repo), ".", write=[work], read=[repo])
+    if tip:
+        sgit(run, work, "fetch", "-q", "--no-tags", str(repo), f"refs/factory/{item_id}", write=[work], read=[repo])
+    sgit(run, work, "checkout", "-q", "-b", branch, tip or run.base, write=[work])
     sgit(run, work, "remote", "remove", "origin", write=[work])  # nothing in the clone points back
-    reasons = ""
-    attempt = 0
-    while True:
-        attempt += 1
-        label = f"attempt {attempt}"
-        event(
-            site,
-            item_id,
-            "building",
-            f"builder working on {branch} ({label})",
-            actor="builder",
-        )
-        if stub:
-            fn = partial(stub_builder, run, item_id, work, attempt, reasons, item_text, recipe, branch, run.kind)
-        else:
-            fn = partial(real_builder, site_dir, site, item_id, item_text, recipe, work, branch, reasons, run.kind)
-        said, tokens, minutes = run.timed(f"building ({label})", fn)
-        run.builder_said.append(f"{label}: " + str(said))
-        event(
-            site,
-            item_id,
-            "building",
-            f"builder finished ({label})",
-            actor="builder",
-            minutes=minutes,
-            tokens=tokens,
-        )
 
-        # the work leaves the clone only as a bundle (made inside the sandbox) fetched into the trusted repo
-        tip = collect(run, repo, branch, item_id)
-        failed = (
-            keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left) if tip else ""
-        )
-        diff = ""
-        if tip:
-            base = gout(repo, "merge-base", "main", f"refs/factory/{item_id}")
-            diff = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", f"{base}..refs/factory/{item_id}"
-                       ).stdout.decode("utf-8", "replace")  # fmt: skip
-        event(
-            site,
-            item_id,
-            "checking-work",
-            f"checker judging the diff ({label})",
-            actor="checker",
-        )
-        if not diff.strip():
-            fn = partial(tuple, ("SEND BACK\n\nThe builder made no commits: the diff is empty.", 0))
-        elif failed:
-            fn = partial(tuple, (failed, 0))
-        elif stub:
-            fn = partial(stub_checker, item_text, attempt, recipe, run.kind, diff)
+
+def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, branch, stub, send_backs, title):
+    """Item check, then build / check / send back, then finish. A resumed item starts at its journal's stage."""
+    j = run.j
+    if j.get("stage") in ("queued", "checking-item"):
+        doing = "taken from the inbox" + (f" as {item_id} (the name {run.renamed} was in use)" if run.renamed else "")
+        event(site, item_id, "queued", doing if not run.recovered else f"resumed at {run.recovered}", title=title, actor="person")
+        if gate(run, site, site_dir, repo) or item_check(run, site, item_path, item_id, recipe):
+            return 1
+        attempt, at_check, tip = 1, False, ""
+        run.base = gout(repo, "rev-parse", "--verify", "refs/heads/main^{commit}")
+        j.set(base=run.base, tip="", attempt=1)
+    else:  # building or checking-work: redo it from a fresh clone at the last checked work
+        event(site, item_id, "queued", f"resumed at {run.recovered}", title=title, actor="person")
+        run.kind, run.base, tip = j.get("kind") or "", j.get("base") or "", j.get("tip") or ""
+        attempt, at_check = int(j.get("attempt") or 1), j.get("stage") == "checking-work"
+        if not re.fullmatch(r"[0-9a-f]{40}", run.base) or (tip and not re.fullmatch(r"[0-9a-f]{40}", tip)):
+            raise RuntimeError("the journal has no base or tip to resume from")
+        if tip:  # back to the last checked work (a kill during a fetch leaves nothing unchecked behind)
+            git(repo, "update-ref", f"refs/factory/{item_id}", tip)
         else:
-            fn = partial(real_checker, site_dir, site, item_id, item_text, recipe, run.kind, diff, work)
-        answer, tokens, minutes = run.timed(f"checking-work ({label})", fn)
+            git(repo, "update-ref", "-d", f"refs/factory/{item_id}", check=False)
+    fresh_clone(run, repo, branch, item_id, tip)
+    sb = run.home / "send-back.txt"  # the last send-back, given to the next builder (data, never a decision)
+    reasons = sb.read_text(encoding="utf-8") if sb.is_file() else ""
+    while True:
+        label = f"attempt {attempt}"
+        if not at_check:
+            j.begin("building", attempt)
+            event(site, item_id, "building", f"builder working on {branch} ({label})", actor="builder")
+            if stub:
+                fn = partial(stub_builder, run, item_id, run.work, attempt, reasons, item_text, recipe, branch, run.kind)
+            else:
+                fn = partial(real_builder, site_dir, site, item_id, item_text, recipe, run.work, branch, reasons, run.kind)
+            with run.limit("building"):
+                said, tokens, minutes = run.timed(f"building ({label})", fn)
+                run.builder_said.append(f"{label}: " + str(said))
+                event(site, item_id, "building", f"builder finished ({label})", actor="builder", minutes=minutes, tokens=tokens)
+                tip = collect(run, repo, branch, item_id)  # the work leaves the clone only as a checked bundle
+            j.set(tip=tip)
+        at_check = False
+        j.begin("checking-work", attempt)
+        with run.limit("checking-work"):
+            failed = (
+                keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left)
+                if tip
+                else ""
+            )
+            diff = ""
+            if tip:
+                base = gout(repo, "merge-base", "main", f"refs/factory/{item_id}")
+                diff = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", f"{base}..refs/factory/{item_id}").stdout.decode(
+                    "utf-8", "replace"
+                )
+            event(site, item_id, "checking-work", f"checker judging the diff ({label})", actor="checker")
+            if not diff.strip():
+                fn = partial(tuple, ("SEND BACK\n\nThe builder made no commits: the diff is empty.", 0))
+            elif failed:
+                fn = partial(tuple, (failed, 0))
+            elif stub:
+                fn = partial(stub_checker, item_text, attempt, recipe, run.kind, diff)
+            else:
+                fn = partial(real_checker, site_dir, site, item_id, item_text, recipe, run.kind, diff, run.work)
+            answer, tokens, minutes = run.timed(f"checking-work ({label})", fn)
         verdict = verdict_of(answer)
         if verdict is None:
             raise Unreadable("the checker's first line was neither PASS nor SEND BACK")
         short = " ".join(answer.split())[:300]
         run.verdicts.append(f"{label}: {verdict}: " + " ".join(answer.split())[:3000])  # the whole verdict (not the 300-char event text)
-        event(
-            site,
-            item_id,
-            "checking-work",
-            f"checker said {verdict} ({label})",
-            actor="checker",
-            minutes=minutes,
-            tokens=tokens,
-        )
+        event(site, item_id, "checking-work", f"checker said {verdict} ({label})", actor="checker", minutes=minutes, tokens=tokens)
         if verdict == "PASS":
             run.passed_sha = tip
             verify(run, repo, item_id)
+            j.set(passed_sha=tip)
             break
         reasons = answer.strip()
         if attempt > send_backs:
-            reason = f"still sent back after {send_backs} send-back(s): {short}"[:500]
-            run.outcome, run.held_reason = f"held: {reason}", "sent-back-limit"
-            event(
-                site,
-                item_id,
-                "held",
-                f"held after {send_backs} send-back(s): {short}"[:500],
-                actor="checker",
-                reason="sent-back-limit",
-            )
-            print(f"HELD {item_id}: {reason}")
-            return 1
-        event(
-            site,
-            item_id,
-            "sent-back",
-            f"sent back to the builder ({attempt} of {send_backs})",
-            actor="checker",
-            reason=short,
-        )
+            reason = f"still sent back after {send_backs} send-back(s): {short}"
+            return run.hold("sent-back-limit", reason, f"held after {send_backs} send-back(s): {short}", actor="checker")
+        event(site, item_id, "sent-back", f"sent back to the builder ({attempt} of {send_backs})", actor="checker", reason=short)
+        sb.write_text(reasons, encoding="utf-8")
+        attempt += 1
+        j.set(attempt=attempt)
 
     # 3. finish: local-merge, or export for a site with a source
     return do_finish(run, site, repo, branch, item_id, None)
@@ -1123,39 +934,51 @@ def merge_main(repo, branch, item_id):
     return ""
 
 
+def used(marker):
+    """An approval is kept after its finish, renamed approved-used-<time> (never deleted, never used twice)."""
+    if marker and marker.exists():
+        os.rename(marker, marker.with_name(f"approved-used-{datetime.now(UTC).strftime(records.STAMP)}"))
+
+
+def finish_row(run, stage, t0, s, result):
+    run.stages.append({"stage": stage, "start": stamp(s), "end": stamp(), "minutes": round((time.monotonic() - t0) / 60, 2),
+                       "tokens": 0, "result": result})  # fmt: skip
+
+
 def do_finish(run, site, repo, branch, item_id, marker):
     """The script's own action: merge into main, at the core's level or the recipe's if higher.
-    marker: the approval file when resuming (consumed after the merge), else None.
+    marker: the approval file when resuming (kept as approved-used-<time> after the merge), else None.
+    Idempotent: a main that already holds the checked commit is done, never merged twice.
     Finish step `export` (a site with a source): the action is export, not merge; see export_item."""
+    if not re.fullmatch(r"[0-9a-f]{40}", run.passed_sha):
+        raise RuntimeError("the journal has no passed commit to finish")
     verify(run, repo, item_id, marker)  # right before the action: nothing moved since the PASS
-    if run.finish == "export":
-        return export_item(run, site, repo, branch, item_id, marker)
-    level = ontology.effective_level(run.pol[0], run.pol[1], "merge")
-    if level == "red" and not marker:
-        clear = f"site-approve {site} {item_id}"
-        run.waiting = f"merge (red): run `{clear}`, then `site-run {site} {item_id}`"
-        run.outcome, run.held_reason = f"held: merge is red; waiting for `{clear}`", "needs-approval"
-        event(site, item_id, "held", f"needs approval: merge {branch} into main (red). Clear it with: {clear}",
-              actor="finisher", reason="needs-approval")  # fmt: skip
-        print(f"HELD {item_id}: needs approval to merge (red). Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
-        return 1
-    t0, s = time.monotonic(), datetime.now(UTC)
-    mr = merge_main(repo, branch, item_id)
-    row = {"stage": "finish (local-merge)", "start": stamp(s), "end": stamp(),
-           "minutes": round((time.monotonic() - t0) / 60, 2), "tokens": 0, "result": "merged"}  # fmt: skip
-    run.stages.append(row)
-    if mr:
-        row["result"] = "merge failed"
-        reason = f"local-merge failed: {mr}"[:500]
-        run.outcome, run.held_reason = f"held: {reason}", "stuck"
-        event(site, item_id, "held", f"the merge into main failed: {reason}"[:500], actor="finisher", reason="stuck")
-        print(f"HELD {item_id}: {reason}")
-        return 1
-    if marker:
-        marker.unlink(missing_ok=True)
-    if level == "amber":
-        run.told.append(f"merged {branch} into main (merge is amber)")
-        print(f"Told the owner: merged {branch} into main (merge is amber)")
+    run.j.begin("finish-export" if run.finish == "export" else "finish-merge")
+    with run.limit("finish"):
+        if run.finish == "export":
+            return export_item(run, site, repo, branch, item_id, marker)
+        level = ontology.effective_level(run.pol[0], run.pol[1], "merge")
+        t0, s = time.monotonic(), datetime.now(UTC)
+        if git(repo, "merge-base", "--is-ancestor", run.passed_sha, "refs/heads/main", check=False).returncode == 0:
+            finish_row(run, "finish (local-merge)", t0, s, "already merged")  # a rerun after a kill: nothing to do twice
+        elif level == "red" and not marker:
+            clear = f"site-approve {site} {item_id}"
+            run.waiting = f"merge (red): run `{clear}`, then `site-run {site} {item_id}`"
+            print(f"Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
+            return run.hold(
+                "needs-approval",
+                f"merge is red; waiting for `{clear}`",
+                f"needs approval: merge {branch} into main (red). Clear it with: {clear}",
+            )
+        else:
+            mr = merge_main(repo, branch, item_id)
+            finish_row(run, "finish (local-merge)", t0, s, "merge failed" if mr else "merged")
+            if mr:
+                return run.hold("stuck", f"local-merge failed: {mr}", f"the merge into main failed: local-merge failed: {mr}")
+            if level == "amber":
+                run.told.append(f"merged {branch} into main (merge is amber)")
+                print(f"Told the owner: merged {branch} into main (merge is amber)")
+        used(marker)
     run.outcome = f"done: {branch} merged into main"
     event(site, item_id, "done", f"{branch} merged into main", actor="finisher")
     print(f"DONE {item_id}: {branch} merged into main.")
@@ -1164,32 +987,26 @@ def do_finish(run, site, repo, branch, item_id, marker):
 
 def export_item(run, site, repo, branch, item_id, marker):
     """Finish step `export`: red (core), so held `needs-approval` until a person runs site-approve; then the
-    checked commit is fetched into the source as factory/<id> (lib/source.py). The trusted main is not touched."""
+    checked commit is fetched into the source as factory/<id> (lib/source.py). The trusted main is not touched.
+    Idempotent: a source branch already at the checked commit is done, never exported twice."""
     level = ontology.effective_level(run.pol[0], run.pol[1], "export")
-    if level == "red" and not marker:
+    t0, s = time.monotonic(), datetime.now(UTC)
+    if source.exported(wall, run.site_dir, run.source, item_id, run.passed_sha):
+        finish_row(run, "finish (export)", t0, s, "already exported")
+    elif level == "red" and not marker:
         clear = f"site-approve {site} {item_id}"
         run.waiting = f"export (red): run `{clear}`, then `site-run {site} {item_id}`"
-        run.outcome, run.held_reason = f"held: export is red; waiting for `{clear}`", "needs-approval"
-        event(site, item_id, "held", f"needs approval: export {branch} to the source as factory/{item_id} (red). Clear it with: {clear}",
-              actor="finisher", reason="needs-approval")  # fmt: skip
-        print(f"HELD {item_id}: needs approval to export (red). Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
-        return 1
-    t0, s = time.monotonic(), datetime.now(UTC)
-    why = source.problems(wall, run.site_dir, run.source, home()) or source.export(
-        wall, run.site_dir, repo, run.source, item_id, run.passed_sha
-    )
-    row = {"stage": "finish (export)", "start": stamp(s), "end": stamp(),
-           "minutes": round((time.monotonic() - t0) / 60, 2), "tokens": 0, "result": "exported"}  # fmt: skip
-    run.stages.append(row)
-    if why:
-        row["result"] = "export failed"
-        reason = f"export failed: {why}"[:500]
-        run.outcome, run.held_reason = f"held: {reason}", "stuck"
-        event(site, item_id, "held", reason, actor="finisher", reason="stuck")
-        print(f"HELD {item_id}: {reason}")
-        return 1
-    if marker:
-        marker.unlink(missing_ok=True)
+        print(f"Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
+        return run.hold("needs-approval", f"export is red; waiting for `{clear}`",
+                        f"needs approval: export {branch} to the source as factory/{item_id} (red). Clear it with: {clear}")  # fmt: skip
+    else:
+        why = source.problems(wall, run.site_dir, run.source, home()) or source.export(
+            wall, run.site_dir, repo, run.source, item_id, run.passed_sha
+        )
+        finish_row(run, "finish (export)", t0, s, "export failed" if why else "exported")
+        if why:
+            return run.hold("stuck", f"export failed: {why}")
+    used(marker)
     run.exported = f"{run.source} factory/{item_id} {run.passed_sha}"
     run.outcome = f"done: {run.passed_sha[:10]} exported to the source as factory/{item_id}"
     event(site, item_id, "done", f"exported to the source as factory/{item_id}", actor="finisher")
