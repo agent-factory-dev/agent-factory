@@ -12,7 +12,7 @@ committed). Nothing lists areas and no area knows another. Holds the area's setu
 
 Safe to run twice (or after a kill): existing files (recipe, site.yaml, repo history) are never rewritten; only
 what is missing is filled in. A settings.json is upgraded in place: wall settings that are missing are added (an
-area's own additions stay). --rebind archives the old path and settings.json in archive/rebind-<time>/ and writes
+area's own additions stay). --rebind archives the old path, settings.json and shell/.zshrc in archive/rebind-<time>/ and writes
 them for the area's new place (the id stays; log in again if the login was tied to the old path).
 Sessions work in throwaway clones under .factory/work/; .factory/repo (no working tree, so no builder file is
 ever on disk outside a sandbox) is outside every allow list. An older working-tree repo/ is upgraded: a bare copy
@@ -195,7 +195,7 @@ def rebind(site, now, made):
     """Archive the old path and settings (never deleted); the caller writes them anew for the area's new place."""
     dest = site / "archive" / f"rebind-{datetime.now().strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}"
     dest.mkdir(parents=True)
-    for f in (site / "path", site / "config" / "settings.json"):
+    for f in (site / "path", site / "config" / "settings.json", site / "shell" / ".zshrc"):  # .zshrc names the label
         if f.exists():
             os.rename(f, dest / f.name)
     made.append(f"rebound to {now} (old path and settings kept in archive/{dest.name}/)")
