@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""ONE-TIME tool (item 27e): move an old site (before areas) into a new area. Never run against anything twice over.
+
+usage: site-migrate <old-home> <site> <area>                       step 1: make the area
+       site-migrate <old-home> <site> <area> --copy-state [--notify]    step 2: copy the old site's state in
+
+The old layout is <old-home>/sites/<site>/ (site.yaml, recipe.md, repo/ the trusted repo, items/, inbox/, archive/,
+notify.json). <old-home> is the folder that held `sites/` (it was ~/.agent-factory). The new area is `<area>`.
+
+Step 1 makes a git repo at <area> (the folder must not exist, or be empty) seeded from the old site's trusted repo
+main (a clone, no hardlinks, the old repo as the only source, no remote kept), writes factory.md = the old recipe.md
+plus the settings of site.yaml in front-matter `settings:` form, checks it as recipe-check does (printable ASCII
+only; the same one parser, lib/recipe.py), commits it on main, and runs site-new on the area. It never approves the
+site file: a person types its sha256. It stops there and prints the exact command and the next steps.
+site.yaml is read by a small strict reader here (the old parser, bin/factory-config before item 27b, is no longer in
+the tree): `key: value`, one level of nesting, `#` comments; an unknown key, a duplicate or an odd value refuses.
+A site with a `source:` is refused (not migrated by this tool). A recipe.md that has its own `settings:` or that
+holds a character factory.md may not hold is refused with the line: nothing in the old home is changed to fix it.
+The area is built in <area>.migrating-<random> next to it and renamed into place when complete, so a kill leaves no
+half-written factory.md on any area; a left-over .migrating-* folder is only listed, never touched. If a kill comes
+after the rename, run `site-new <area>` (safe to repeat) and carry on.
+
+Step 2 (after the owner approved the site file) COPIES, never moves: items/ (item homes: journal, records, approved,
+notified), inbox/ (queued items), archive/dropped/ and the item refs refs/factory/* (fetched into the area's trusted
+repo; no ref is ever moved or forced), so an item held needs-approval stays held and `site-approve <area> <item>` works.
+The old notify.json is copied only with --notify (default: not copied; the owner decides). The login (config/), locks,
+work clones and the events log are not copied. Every file copied is listed in .factory/archive/migrate-<site>-<time>.txt
+with its sha256; the count of old files and copied files is printed, and a difference is an error. A rerun skips what
+is already there when it is identical, and refuses (exit 1) when it differs. Stop every run in the old home first.
+
+The old home is never written, renamed or deleted by this tool (a test hashes every file before and after). Archiving
+it (rename to ~/.agent-factory-archive-<date>) is a manual step for later: docs/how-to/migrate-a-site.md.
+Exit status: 0 done, 1 refused or failed (nothing half-made is left in an area), 2 bad use.
+"""
+
+import hashlib
+import importlib.util
+import os
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _lib(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "lib" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+wall, area, sitefile, recipe_lib = _lib("wall"), _lib("area"), _lib("sitefile"), _lib("recipe")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+KNOWN = {"send_backs", "finish", "source", "wait_hours", "models.builder", "models.checker", "models.item_check"}
+STAGES = re.compile(r"stage_minutes\.[a-z][a-z_-]*")
+VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+GIT_ENV = {
+    **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+    "LC_ALL": "C",
+    "GIT_AUTHOR_NAME": "Agent Factory",
+    "GIT_AUTHOR_EMAIL": "factory@localhost",
+    "GIT_COMMITTER_NAME": "Agent Factory",
+    "GIT_COMMITTER_EMAIL": "factory@localhost",
+}
+
+
+class Refuse(Exception):
+    """One plain line; nothing half-made is left behind."""
+
+
+def git(*args, cwd=None):
+    r = subprocess.run(["git", *wall.GIT_SAFE, *args], cwd=cwd, check=False, capture_output=True, env=GIT_ENV, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise Refuse(f"git {args[0]} failed: " + r.stderr.decode("utf-8", "replace").strip()[:300])
+    return r.stdout.decode("utf-8", "replace").strip()
+
+
+# ---------------------------------------------------------------- reading the old site (read only)
+def old_site(old_home, site):
+    if not NAME.fullmatch(site):
+        raise Refuse(f"{site!r} is not a site name (letters, digits, - and _)")
+    home = Path(old_home)
+    d = home / "sites" / site
+    if not home.is_dir() or home.is_symlink() or not d.is_dir() or d.is_symlink():
+        raise Refuse(f"no old site {site}: {d} is not a folder")
+    for n in ("recipe.md", "site.yaml"):
+        if not (d / n).is_file() or (d / n).is_symlink():
+            raise Refuse(f"{d / n} is missing or not a plain file")
+    repo = d / "repo"
+    if not repo.is_dir() or repo.is_symlink() or not ((repo / "HEAD").is_file() or (repo / ".git").is_dir()):
+        raise Refuse(f"{repo} is not a git repo (the old trusted repo)")
+    return d
+
+
+def read_site_yaml(path):
+    """The settings of an old site.yaml as {dotted key: value}. The old parser (bin/factory-config before 27b) took
+    `key: value` lines and one level of nesting; this reader takes the same and refuses anything else."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise Refuse(f"{path} cannot be read as UTF-8: {e}") from None
+    out, parent = {}, None
+    for n, raw in enumerate(text.split("\n"), 1):
+        line = re.split(r"[ \t]#", raw, maxsplit=1)[0].rstrip("\r")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if "\t" in line or not all(" " <= c <= "~" for c in line):
+            raise Refuse(f"site.yaml line {n}: a tab or a character that is not printable ASCII")
+        indent = len(line) - len(line.lstrip(" "))
+        key, sep, value = line.strip().partition(":")
+        key, value = key.strip(), value.strip().strip("\"'")
+        if not sep or not key:
+            raise Refuse(f"site.yaml line {n}: expected 'key: value'")
+        if indent == 0:
+            parent = key if value == "" else None
+            full = key
+        elif parent is None:
+            raise Refuse(f"site.yaml line {n}: an indented line with no section above it")
+        else:
+            full = f"{parent}.{key}"
+        if indent == 0 and value == "":
+            continue  # a section header (models:)
+        if full in out:
+            raise Refuse(f"site.yaml line {n}: {full} is set twice")
+        if full == "source":
+            raise Refuse("site.yaml has a `source:` (an exported-to repo): this tool does not migrate those; make the area by hand")
+        if full not in KNOWN and not STAGES.fullmatch(full):
+            raise Refuse(f"site.yaml line {n}: unknown setting {full!r}")
+        if not VALUE.fullmatch(value):
+            raise Refuse(f"site.yaml line {n}: the value of {full} is {value!r}: plain letters, digits, . _ - only")
+        out[full] = value
+    return out
+
+
+def site_file_text(recipe_path, settings):
+    """factory.md: the old recipe.md with a `settings:` block added at the end of its front matter."""
+    try:
+        text = Path(recipe_path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise Refuse(f"{recipe_path} cannot be read as UTF-8: {e}") from None
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(nl)
+    if not lines or lines[0].rstrip() != "---":
+        raise Refuse("recipe.md has no front matter (a --- block)")
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        raise Refuse("recipe.md's front matter is not closed")
+    if any(re.match(r"settings\s*:", ln) for ln in lines[1:end]):
+        raise Refuse("recipe.md already has a `settings:` block: remove it or merge it with site.yaml by hand")
+    if settings:
+        block = ["settings:", *(f"  {k}: {v}" for k, v in settings.items())]
+        lines[end:end] = block
+    return nl.join(lines)
+
+
+def check_text(text, staging_state):
+    """The same checks site-new and site-approve make: recipe-check's check() through sitefile.usable()."""
+    try:
+        sitefile.usable(text.encode("utf-8"), staging_state)
+    except sitefile.SiteFileError as e:
+        raise Refuse(f"the new factory.md would not pass recipe-check: {e}") from None
+    except UnicodeEncodeError as e:
+        raise Refuse(f"the new factory.md would not pass recipe-check: {e}") from None
+
+
+# ---------------------------------------------------------------- step 1
+def target_problem(target, old_home):
+    """Why `target` cannot be the new area ('' = fine): the rules site-new and the wall have, checked before anything is made."""
+    t = Path(target)
+    if t.is_symlink():
+        return f"{t} is a symbolic link"
+    if t.exists() and (not t.is_dir() or any(t.iterdir())):
+        return (
+            f"{t} exists and is not empty: give a new or empty folder (if an earlier run was killed after making it, run  "
+            f"site-new {shlex.quote(str(t))}  and carry on)"
+        )
+    if not t.parent.is_dir():
+        return f"{t.parent} is not a folder: make it first"
+    now = t.parent.resolve() / t.name
+    if now == Path("/") or now == Path.home().resolve() or area.STATE in now.parts:
+        return f"{now} cannot be an area (/, your home folder and a {area.STATE} folder never are)"
+    old = Path(old_home).resolve()
+    if now == old or old in now.parents or now in old.parents:
+        return f"{now} and the old home {old} hold each other: the area must be a separate folder"
+    if wall.uncovered(now):
+        return wall.uncovered(now)
+    return area.path_problem(now)
+
+
+def make_area(old_home, site, target):
+    d = old_site(old_home, site)
+    why = target_problem(target, old_home)
+    if why:
+        raise Refuse(why)
+    target = Path(target)
+    now = target.parent.resolve() / target.name
+    settings = read_site_yaml(d / "site.yaml")
+    text = site_file_text(d / "recipe.md", settings)
+    stage = target.parent.resolve() / f".{target.name}.migrating-{secrets.token_hex(4)}"
+    check_text(text, stage / area.STATE)  # before anything is made: a file recipe-check refuses never gets a folder
+    left = sorted(p.name for p in target.parent.glob(f".{target.name}.migrating-*"))
+    if left:
+        print(f"site-migrate: left from an earlier run (look at them, then move them aside): {', '.join(left)}", file=sys.stderr)
+    try:
+        git(
+            "clone",
+            "-q",
+            "--no-local",
+            "--no-hardlinks",
+            "--template=",
+            "--single-branch",
+            "--no-tags",
+            "-b",
+            "main",
+            str(d / "repo"),
+            str(stage),
+        )
+        git("remote", "remove", "origin", cwd=stage)
+        if (stage / sitefile.NAME).exists() or os.path.lexists(stage / sitefile.NAME):
+            raise Refuse(f"the old repo's main already has a {sitefile.NAME}: this is not an old-layout site")
+        (stage / sitefile.NAME).write_bytes(text.encode("utf-8"))
+        git("add", "--", sitefile.NAME, cwd=stage)
+        git("commit", "-q", "-m", f"27e: factory.md from the old site {site} (recipe.md + site.yaml)", cwd=stage)
+        if target.exists():
+            target.rmdir()  # empty (checked above); rename then needs no overwrite
+        os.rename(stage, target)
+    except BaseException:
+        if stage.exists():
+            os.rename(stage, stage.with_name(stage.name + "-failed"))  # archive, never delete
+        raise
+    r = subprocess.run([str(ROOT / "bin" / "site-new"), str(now)], check=False)
+    if r.returncode != 0:
+        raise Refuse(f"site-new failed (exit {r.returncode}); fix what it says, then run  site-new {shlex.quote(str(now))}")
+    q = shlex.quote(str(now))
+    sha = sitefile.digest(text.encode("utf-8"))
+    print(
+        f"\nsite-migrate: the area {now} is made from the old site {site}; factory.md is committed on its main.\n"
+        f"NOT approved. Read factory.md above, then type its hash yourself:\n"
+        f"  site-new {q} --approve-site-file {sha}\n"
+        f"Then, as in docs/how-to/set-up-a-site.md:\n"
+        f"  1. CLAUDE_CONFIG_DIR={shlex.quote(str(now / area.STATE / 'config'))} claude   (/login, /exit)   2. site-check-wall {q}\n"
+        f"  3. site-migrate {shlex.quote(str(old_home))} {site} {q} --copy-state [--notify]   (copies the old state in)"
+    )
+    return 0
+
+
+# ---------------------------------------------------------------- step 2
+def sha_of(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def tree(path):
+    """{relative path: sha256} of a file or folder; Refuse on a link or anything but plain files and folders."""
+    path = Path(path)
+    out = {}
+    if path.is_symlink():
+        raise Refuse(f"{path} is a symbolic link: not copied (look at it first)")
+    if path.is_file():
+        return {"": sha_of(path)}
+    for d, dirs, files in os.walk(path):
+        for n in [*dirs, *files]:
+            p = Path(d) / n
+            if p.is_symlink() or not (p.is_dir() or p.is_file()):
+                raise Refuse(f"{p} is a link or not a plain file: not copied (look at it first)")
+        for n in files:
+            out[str((Path(d) / n).relative_to(path))] = sha_of(Path(d) / n)
+    return out
+
+
+def units(old, with_notify):
+    """The things copied, as (relative path of the unit in both homes, is_file)."""
+    out = []
+    for sub in ("items", "inbox", "archive/dropped"):
+        base = old / sub
+        if base.is_symlink():
+            raise Refuse(f"{base} is a symbolic link")
+        if base.is_dir():
+            out += [(f"{sub}/{p.name}", p.is_file() and not p.is_symlink()) for p in sorted(base.iterdir())]
+    if with_notify and (old / "notify.json").exists():
+        out.append(("notify.json", True))
+    return out
+
+
+def copy_unit(src, dest, stagedir):
+    """Copy src to dest through stagedir (a temp name on the same disk, renamed into place). Returns 'copied' or
+    'same' (already there and identical); Refuse if dest is there and differs."""
+    want = tree(src)
+    if os.path.lexists(dest):
+        if tree(dest) == want:
+            return "same", want
+        raise Refuse(f"{dest} already exists and differs from the old one: nothing was changed there; look at both")
+    tmp = stagedir / f"{dest.name}.{secrets.token_hex(4)}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_dir():
+        shutil.copytree(src, tmp, symlinks=False)
+    else:
+        shutil.copy2(src, tmp)
+    if tree(tmp) != want:
+        raise Refuse(f"{src} changed while it was copied (is a run going in the old home?): stop it and run again")
+    os.rename(tmp, dest)
+    return "copied", want
+
+
+def copy_state(old_home, site, target, with_notify):
+    d = old_site(old_home, site)
+    now = Path(target).resolve()
+    if not area.is_area(now):
+        raise Refuse(f"{now} is not an area: run step 1 first")
+    site_dir = area.state(now)
+    bad = area.refusals(wall, now)
+    if bad:
+        raise Refuse(bad[0])
+    try:
+        if sitefile.approved(site_dir) is None:
+            raise Refuse(
+                f"the site file is not approved yet: type its hash first:  site-new {shlex.quote(str(now))} --approve-site-file <sha256>"
+            )
+    except ValueError as e:
+        raise Refuse(str(e)) from None
+    todo = units(d, with_notify)
+    stagedir = site_dir / "archive" / ".migrating"
+    stagedir.mkdir(parents=True, exist_ok=True)
+    for left in sorted(stagedir.iterdir()):  # a kill left it: archive it, never delete
+        os.rename(
+            left, site_dir / "archive" / f"migrate-leftover-{datetime.now().strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}-{left.name}"
+        )
+    # the item refs first: a held item needs its ref to be approvable
+    repo = site_dir / "repo"
+    before = git("for-each-ref", "--format=%(refname) %(objectname)", "refs/factory/", cwd=repo).split("\n")
+    git("-c", "core.alternateRefsCommand=", "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+        str(d / "repo"), "refs/factory/*:refs/factory/*", cwd=repo)  # fmt: skip
+    after = dict(
+        ln.split(" ") for ln in git("for-each-ref", "--format=%(refname) %(objectname)", "refs/factory/", cwd=repo).split("\n") if ln
+    )
+    old_refs = dict(ln.split(" ") for ln in git("--git-dir", str(d / "repo" if (d / "repo" / "HEAD").is_file() else d / "repo" / ".git"),
+                                                "for-each-ref", "--format=%(refname) %(objectname)", "refs/factory/").split("\n") if ln)  # fmt: skip
+    missing = [r for r, sha in old_refs.items() if after.get(r) != sha]
+    if missing:
+        raise Refuse(f"these refs are not the old ones in the area's repo: {', '.join(missing[:5])}")
+    say = [f"refs: {len(old_refs)} old, {sum(1 for r in old_refs if r in after)} in the area (was {len([x for x in before if x])} before)"]
+    manifest, copied, skipped = [], 0, 0
+    old_total = 0
+    for rel, _ in todo:
+        src, dest = d / rel, site_dir / rel
+        how, files = copy_unit(src, dest, stagedir)
+        old_total += len(files)
+        copied += len(files) if how == "copied" else 0
+        skipped += len(files) if how == "same" else 0
+        manifest += [f"{sha}  {rel}{'/' + f if f else ''}" for f, sha in sorted(files.items())]
+    # count check: every old file must be in the area, with the same bytes
+    got = 0
+    for line in manifest:
+        sha, rel = line.split("  ", 1)
+        p = site_dir / rel
+        if p.is_file() and not p.is_symlink() and sha_of(p) == sha:
+            got += 1
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    out = site_dir / "archive" / f"migrate-{site}-{stamp}.txt"
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(f"copied from {d} at {stamp}\n" + "\n".join(manifest) + "\n", encoding="utf-8")
+    os.rename(tmp, out)
+    print("\n".join(say))
+    print(f"files: old {old_total} / now in the area {got} ({copied} copied this time, {skipped} already there); list: {out}")
+    if with_notify:
+        print("notify.json: " + ("copied (mode kept)" if (d / "notify.json").exists() else "the old site has none"))
+    elif (d / "notify.json").exists():
+        print("notify.json: NOT copied (pass --notify to copy it; the old hook then also sends for this area)")
+    if got != old_total:
+        raise Refuse(f"count check failed: {old_total} old files, {got} in the area")
+    print(
+        f"next: site-approve {shlex.quote(str(now))} <item> for each held item; see them with  factory-dashboard  or in items/*/journal.json"
+    )
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv else 2
+    flags = [a for a in argv if a.startswith("--")]
+    pos = [a for a in argv if not a.startswith("--")]
+    if len(pos) != 3 or any(f not in ("--copy-state", "--notify") for f in flags) or len(set(flags)) != len(flags):
+        print("usage: site-migrate <old-home> <site> <area> [--copy-state [--notify]]", file=sys.stderr)
+        return 2
+    if "--notify" in flags and "--copy-state" not in flags:
+        print("site-migrate: --notify belongs to --copy-state", file=sys.stderr)
+        return 2
+    try:
+        if "--copy-state" in flags:
+            return copy_state(pos[0], pos[1], pos[2], "--notify" in flags)
+        return make_area(pos[0], pos[1], pos[2])
+    except Refuse as e:
+        print(f"site-migrate: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"site-migrate: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
