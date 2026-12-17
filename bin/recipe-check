@@ -104,6 +104,8 @@ def problems_in_recipe(o, text):
     kw = fm.get("keeps_working")
     if kw is not None and not isinstance(kw, list):
         out.append("keeps_working: must be a list of commands ('- command' lines)")
+    if not kinds(body):
+        out.append("kinds: the recipe has no kinds of work (add a '## Kinds of work' section with a '### <name>' kind that has a '- Checks:' line)")
     for name, text_ in kinds(body).items():
         if not checks_of(text_):
             out.append(f"kind {name!r}: no Checks (add a '- Checks:' line saying what the checker looks at)")

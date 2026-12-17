@@ -985,6 +985,10 @@ def drive(
         run.outcome = "held: the item check had questions (see the item check record)"
         run.held_reason = "unclear"
         return 1
+    if run.kind not in kinds.kinds(recipe) and r.returncode == 0:  # no kind, or the recipe changed since: never run without Checks
+        run.outcome, run.held_reason = "held: the item's kind is not in the recipe (no Checks to apply)", "unclear"
+        event(site, item_id, "held", run.outcome, reason="unclear")
+        return 1
     if r.returncode != 0:
         raise Unreadable(
             f"item-check failed (exit {r.returncode}): {r.stderr.strip()[:300]}"

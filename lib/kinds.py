@@ -61,10 +61,13 @@ def item_kind(item_text):
 
 def resolve(recipe, named, picked=""):
     """(kind, question): the item's named kind, else the one the item check picked. Strict: the name must be
-    exactly one of the recipe's kinds, else a question (unclear). A recipe with no kinds gives ('', '')."""
+    exactly one of the recipe's kinds, else a question (unclear). A recipe with no kinds is unclear too."""
     known = kinds(recipe)
     if not known:
-        return "", ""
+        return (
+            "",
+            "This recipe has no kinds of work, so no Checks can be applied. Add a '## Kinds of work' section with at least one kind.",
+        )
     if named:
         return (
             (named, "")
