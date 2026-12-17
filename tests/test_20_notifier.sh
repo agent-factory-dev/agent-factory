@@ -74,15 +74,16 @@ bin/site-run test "$S/inbox/amber.md" >/dev/null 2>&1; rc=$?
 # ---- time limit
 cat > "$H/slow.sh" <<'SH'
 #!/bin/sh
-case "$*" in *agent-factory:builder*) exec sleep 47.SLEEPTAG;; esac
+case "$*" in *agent-factory:builder*) echo $$ > "SLOWPID"; exec sleep 47.SLEEPTAG;; esac
 printf '%s\n' '{"type":"result","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
 SH
-sed -i "" "s/SLEEPTAG/$$/" "$H/slow.sh"; chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
+T47="$$$RANDOM"; sed -i "" -e "s/SLEEPTAG/$T47/" -e "s|SLOWPID|$H/slow.pid|" "$H/slow.sh"; chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
 cp "$S/site.yaml" "$H/site.good"
 fresh; : > "$LOG"; printf 'stage_minutes:\n  building: 0.05\n' >> "$S/site.yaml"; item slow
 (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-slow" bin/site-run test "$S/inbox/slow.md" >/dev/null 2>&1); rc=$?
 [ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: slow time-limit (stuck)" "$LOG"; ok "a stage over its time limit: one time-limit line, exit 1" $?
-pkill -f "sleep 47.$$" 2>/dev/null; cp "$H/site.good" "$S/site.yaml"  # the 3 s limit must not leak into the slower tests
+P47="$(cat "$H/slow.pid" 2>/dev/null)"; [ -n "$P47" ] && ps -o command= -p "$P47" | grep -q "sleep 47.$T47" && kill -9 "$P47"  # only the pid it recorded
+cp "$H/site.good" "$S/site.yaml"  # the 3 s limit must not leak into the slower tests
 
 # ---- no title or record text in a message
 fresh; : > "$LOG"; edit "  merge: amber" "  merge: red"; item zebra

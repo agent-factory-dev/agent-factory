@@ -8,10 +8,14 @@ ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 H="$AGENT_FACTORY_HOME"
+U="$$$RANDOM"  # in every process tag: two copies of this test never match each other's processes
 gone() { ! pgrep -f "$1" >/dev/null; }
-G3='[Pp]ython[^ ]* -c import os,time'  # the setsid grandchild of point 3
-reap_all() { pkill -9 -f '^sleep 317[0-9]' 2>/dev/null; pkill -9 -f "$G3" 2>/dev/null; true; }
-trap 'reap_all; rm -rf "${H:?}"' EXIT
+rec() { pgrep -f "$1" >> "$H/pids"; true; }  # remember the pids of processes this run started (its own tag)
+reap_mine() {  # kill only pids this run recorded, and only while they still carry its tag (never by pattern)
+  [ -f "$H/pids" ] || return 0
+  while read -r p; do ps -o command= -p "$p" 2>/dev/null | grep -q "$U" && kill -9 "$p" 2>/dev/null; done < "$H/pids"; true; }
+G3="[Pp]ython[^ ]* -c import os,time; os.fork.*3173.$U"  # the setsid grandchild of point 3
+trap 'reap_mine; rm -rf "${H:?}"' EXIT
 export FACTORY_STUB=1
 unset FACTORY_STUB_CHECKER
 fail=0
@@ -75,40 +79,59 @@ killbuild() {  # leave an item unfinished at building (killed right after the st
 
 # ---- 1. reap(): ps fails -> the recorded group is killed anyway, and the item is held stuck (fail closed)
 item p1 p1 "$S"; killbuild test
-( python3 -I -c "import os; os.setsid(); os.execv('/bin/sleep', ['sleep', '3171'])" & )
-for i in $(seq 50); do P1="$(pgrep -f '^sleep 3171')" && break; sleep 0.1; done
+( python3 -I -c "import os; os.setsid(); os.execv('/bin/sleep', ['sleep', '3171.$U'])" & )
+for i in $(seq 50); do P1="$(pgrep -f "^sleep 3171.$U$")" && break; sleep 0.1; done; echo "$P1" >> "$H/pids"
 jset "$S" p1 "{\"child\": {\"pid\": $P1, \"started\": \"$(LC_ALL=C ps -o lstart= -p "$P1")\"}}"
 wrap ps-broken test; sleep 0.3
-gone '^sleep 3171'; ok "1: ps cannot run: the recorded child's group is killed anyway" $?
+gone "^sleep 3171.$U$"; ok "1: ps cannot run: the recorded child's group is killed anyway" $?
 [ "$(jget "$S" p1 state)" = held ] && [ "$(jget "$S" p1 held_reason)" = stuck ] && grep -q "process table" "$S/items/p1/runs/"p1-2*.md; ok "1: ...and the item is held stuck (survivors cannot be ruled out)" $?
 
 # ---- 2. a child is recorded before it runs: killed between its start and the record, it never ran, and is gone
 bin/site-new kw >/dev/null; K="$H/sites/kw"
 sed -i '' 's/items_per_day: 5/items_per_day: 100/' "$K/recipe.md"
-sed -i '' 's|  - git status --short|  - sh -c "sleep 3172 \& exit 0"|' "$K/recipe.md"
+keeps() { python3 -I -c "import sys; p, c = sys.argv[1:]; t = open(p).read().split('keeps_working:\n  - ', 1); open(p, 'w').write(t[0] + 'keeps_working:\n  - ' + c + '\n' + t[1].split('\n', 1)[1])" "$K/recipe.md" "$1"; }
+keeps "sh -c \"sleep 3172.$U & exit 0\""
 item p2 p2 "$K"; wrap kill-child=2 kw   # call 1: item-check; call 2: the keeps_working command
 grep -q "^rc=137" <(tail -1 "$L"); ok "2: killed at the keeps_working command's record" $?
-sleep 1; P2="$(pgrep -f '^sleep 3172')"; [ -z "$P2" ]; ok "2: the unrecorded child did not run (it was still stopped)" $?
+sleep 1; P2="$(pgrep -f "^sleep 3172.$U$")"; echo "$P2" >> "$H/pids"; [ -z "$P2" ]; ok "2: the unrecorded child did not run (it was still stopped)" $?
 run kw; sleep 0.3
-[ "$(jget "$K" p2 state)" = done ] && gone '^sleep 3172'; ok "2: the rerun killed it and finished the item; nothing left running" $?
-[ -n "$P2" ] && kill -9 $P2 2>/dev/null
+[ "$(jget "$K" p2 state)" = done ] && gone "^sleep 3172.$U$" && gone "kill -STOP.*sleep 3172.$U"; ok "2: the rerun killed it and finished the item; nothing left running" $?
+rec "^sleep 3172.$U$"
+item p2d p2d "$K"; wrap kill-child=2 kw; rec "kill -STOP.*sleep 3172.$U"; rec "^sleep 3172.$U$"
+pgrep -f "kill -STOP.*sleep 3172.$U" >/dev/null; ok "drop: an item killed at its child's record has a stopped child" $?
+bin/site-drop kw p2d >>"$L" 2>&1; rc=$?; sleep 0.3
+[ $rc = 0 ] && [ -d "$K/archive/dropped/p2d" ] && gone "kill -STOP.*sleep 3172.$U" && gone "^sleep 3172.$U$"; ok "drop: site-drop kills it (it holds the marker) before archiving; nothing of the item runs or waits" $?
 
 # ---- 3. setsid grandchildren and processes in work/<id> are swept before work/<id> is used again
-sed -i '' 's|  - sh -c "sleep 3172 \& exit 0"|  - test -e '"$H"'/go \|\| { python3 -c "import os,time; os.fork() or (os.setsid(), time.sleep(3173))"; sleep 3174; }|' "$K/recipe.md"
+keeps "test -e $H/go || { python3 -c \"import os,time; os.fork() or (os.setsid(), time.sleep(3173.$U))\"; sleep 3174.$U; }"
 item p3 p3 "$K"; bin/site-run kw >>"$L" 2>&1 & SR=$!
-for i in $(seq 300); do pgrep -f '^sleep 3174' >/dev/null && break; sleep 0.1; done
+for i in $(seq 300); do pgrep -f "^sleep 3174.$U$" >/dev/null && break; sleep 0.1; done; rec "$G3"; rec "^sleep 3174.$U$"
 pgrep -f "$G3" >/dev/null; ok "3: a keeps_working command left a setsid grandchild" $?
 kill -9 $SR; wait $SR 2>/dev/null; touch "$H/go"
 run kw; sleep 0.3
-gone "$G3" && gone '^sleep 3174'; ok "3: kill -9 of site-run, rerun: the setsid grandchild (it holds the run's marker) is gone" $?
+gone "$G3" && gone "^sleep 3174.$U$"; ok "3: kill -9 of site-run, rerun: the setsid grandchild (it holds the run's marker) is gone" $?
 [ "$(jget "$K" p3 state)" = done ]; ok "3: ...and the item resumed to done" $?
 item p3b p3b "$S"; killbuild test
-( cd "$S/work/p3b" && exec sleep 3175 & )
-for i in $(seq 50); do pgrep -f '^sleep 3175' >/dev/null && break; sleep 0.1; done
-pgrep -f '^sleep 3175' >/dev/null; ok "3: a process runs in the killed run's work/p3b" $?
-sleep 2  # older than every command of the rerun (a sandboxed command's own sweep takes only what started after it)
+( cd "$S/work/p3b" && exec sleep 3175.$U & )  # like a person's shell or editor in the work clone
+for i in $(seq 50); do P3B="$(pgrep -f "^sleep 3175.$U$")" && break; sleep 0.1; done; echo "$P3B" >> "$H/pids"
+[ -n "$P3B" ]; ok "3: a process runs in the killed run's work/p3b" $?
 run test; sleep 0.3
-gone '^sleep 3175' && [ "$(jget "$S" p3b state)" = done ]; ok "3: a process left with its cwd in work/<id> is killed before the clone is made again" $?
+[ "$(jget "$S" p3b state)" = held ] && [ "$(jget "$S" p3b held_reason)" = stuck ] && grep -q "$P3B sleep 3175.$U" "$S/items/p3b/runs/"p3b-2*.md; ok "3: a process found only by its cwd in work/p3b: held stuck, its pid and command in the record" $?
+! gone "^sleep 3175.$U$" && [ -d "$S/work/p3b" ]; ok "3: ...it is not killed, and its folder is left as it is" $?
+python3 -I - "$ROOT" <<'PY'; ok "3: lsof exiting non-zero (even with output), printing an unknown line or nothing is never trusted" $?
+import importlib.util, os, sys
+s = importlib.util.spec_from_file_location("sandbox", sys.argv[1] + "/lib/sandbox.py"); sb = importlib.util.module_from_spec(s); s.loader.exec_module(sb)
+real = sb.subprocess.run
+class R:
+    def __init__(self, rc, out): self.returncode, self.stdout, self.stderr = rc, out, b""
+good = f"p{os.getpid()}\nf3\nn/tmp/x\n".encode()
+for rc, out in ((1, good), (0, good + b"zjunk\n"), (0, b"")):
+    sb.subprocess.run = lambda cmd, *a, _r=R(rc, out), **k: _r if cmd[0] == "/usr/sbin/lsof" else real(cmd, *a, **k)
+    assert sb._lsof_under(["/tmp/x"]) is None, (rc, out)
+    killed, why = sb.leftovers("/tmp/x", [])
+    assert killed == [] and "process table" in why, why
+sb.subprocess.run = real
+PY
 
 # ---- 4. too many tries at finish, but main already has the checked commit: done, not held
 item p4 p4 "$S"; wrap kill-at=finish-merge test
