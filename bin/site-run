@@ -110,7 +110,7 @@ source, kinds, recipe_lib, sandbox = (
     _load("sandbox", "lib/sandbox.py"),
 )
 items, journal, sitefile = _load("items", "lib/items.py"), _load("journal", "lib/journal.py"), _load("sitefile", "lib/sitefile.py")
-notify, area = _load("notify", "lib/notify.py"), _load("area", "lib/area.py")
+notify, area, denypaths = _load("notify", "lib/notify.py"), _load("area", "lib/area.py"), _load("denypaths", "lib/denypaths.py")
 stamp = records.stamp
 SITE_TEXT = ""  # factory.md from the trusted main, read once by main() (its hash checked)
 JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
@@ -273,8 +273,9 @@ def session_plan(site_dir, model, prompt, extra):
     return cmd, env
 
 
-def builder_extra(repo):
-    return ["--agent", "agent-factory:builder", "--allowedTools", wall.builder_allowed(repo)]
+def builder_extra(repo, deny=()):  # deny: the deny paths' Edit/Write rules (lib/denypaths.py), a second layer
+    extra = ["--disallowedTools", ",".join(deny)] if deny else []
+    return ["--agent", "agent-factory:builder", "--allowedTools", wall.builder_allowed(repo), *extra]
 
 
 def checker_extra(repo):
@@ -317,7 +318,7 @@ def real_builder(site_dir, site, item_id, item_text, recipe, repo, branch, reaso
     prompt = kinds.build_prompt(item_id, item_text, recipe, repo, branch, reasons, kind)
     return claude_session(
         site_dir, site, "builder", prompt, str(repo),
-        builder_extra(repo),
+        builder_extra(repo, denypaths.session_rules(repo, denypaths.effective(recipe))),
     )  # fmt: skip
 
 
@@ -621,6 +622,7 @@ def main(argv):
             recipe = recipe_lib.load(SITE_TEXT)
         except recipe_lib.RecipeError as e:
             die(f"the site file is refused; no run, item left in inbox/: {e}")
+        notify.save_words(site_dir, kinds.recipe_words(recipe))  # display only: board, messages, dashboard (item 24a)
         finish, run_source, send_backs = config(site, "finish"), config(site, "source"), int(config(site, "send_backs"))
         if finish not in ("local-merge", "export"):
             die(f"finish step {finish!r} is not built yet; only local-merge and export are")
@@ -746,6 +748,12 @@ def collect(run, repo, branch, item_id):
     return got
 
 
+def denied(repo, item_id, recipe):
+    """SEND BACK text if the real change (git in the trusted repo, never agent text) touches a deny path, else ''."""
+    ref = f"refs/factory/{item_id}"
+    return denypaths.send_back(lambda *a: git(repo, *a).stdout, gout(repo, "merge-base", "main", ref), ref, denypaths.effective(recipe))
+
+
 def check_item(site, item_path):
     """bin/item-check in its own process group (recorded in the journal): (exit code, stdout, stderr)."""
     try:
@@ -865,7 +873,8 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
         j.begin("checking-work", attempt)
         with run.limit("checking-work"):
             failed = (
-                keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left)
+                denied(repo, item_id, recipe)
+                or keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left)
                 if tip
                 else ""
             )

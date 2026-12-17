@@ -131,7 +131,8 @@ def site_state(site, site_dir, now=None):
             if ended is not None and ended >= since:
                 done.append((h, j, side))
     lanes["done"] = [i for _, i in sorted(finished, reverse=True)]  # newest first
-    return {"waiting": waiting, "unreadable": unreadable, "scores": _scores(done), "lanes": lanes}
+    words = notify.area_words(site_dir)  # display only (item 24a)
+    return {"waiting": waiting, "unreadable": unreadable, "scores": _scores(done), "lanes": lanes, "words": words}
 
 
 def _avg(xs):
@@ -171,11 +172,13 @@ def _scores(done):
 
 
 def read_all(now=None):
-    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...]} for the area (site_dirs)."""
-    waiting, scores, unreadable = [], {}, []
+    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...], 'words': {core term: area word}} for the area
+    (site_dirs)."""
+    waiting, scores, unreadable, words = [], {}, [], {}
     for name, d in site_dirs():
         s = site_state(name, d, now)
+        words = s["words"]
         waiting += s["waiting"]
         scores[name] = s["scores"]
         unreadable += [f"{name}/{i}" for i in s["unreadable"]]
-    return {"waiting": waiting, "scores": scores, "unreadable": unreadable}
+    return {"waiting": waiting, "scores": scores, "unreadable": unreadable, "words": words}

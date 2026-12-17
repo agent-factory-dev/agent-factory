@@ -42,6 +42,8 @@ class Recipe:
     kinds: dict = field(default_factory=dict)  # name -> Kind
     extra_rules: str = ""
     settings: dict = field(default_factory=dict)  # setting -> value, as written (bin/factory-config checks the values)
+    rules: tuple = ()  # the area's plain rules (## Conventions "- Rule:" lines), as written: data for the agents
+    deny_paths: tuple = ()  # the area's own deny globs (## Deny paths); the core's floor is added by lib/denypaths.py
 
 
 def _check_chars(text):
@@ -95,7 +97,10 @@ def _sections(lines):
             kind = None
             if len(m.group(1)) == 2:
                 cur = m.group(2)
-                if cur in ("Kinds of work", "Extra rules") and cur in sections:
+                near = re.sub(r"[^a-z]", "", cur.lower())
+                if near in ("denypaths", "denypath", "conventions", "convention") and cur not in ("Deny paths", "Conventions"):
+                    raise RecipeError(f"'## {cur}' is not read: write '## Deny paths' or '## Conventions' exactly")
+                if cur in ("Kinds of work", "Extra rules", "Conventions", "Deny paths") and cur in sections:
                     raise RecipeError(f"the recipe has more than one '## {cur}' section")
                 sections[cur] = []
             else:
@@ -110,7 +115,7 @@ def _sections(lines):
         elif kind is not None:
             kind.append((fenced, ln))
         elif cur is not None:
-            sections[cur].append(ln)
+            sections[cur].append((fenced, ln))
     return sections, kinds
 
 
@@ -132,6 +137,96 @@ def _kind(name, lines):
     if not re.search(r"[^\W\d_]", checks):
         raise RecipeError(f"kind {name!r}: no Checks (add a '- Checks:' line with words saying what the checker looks at)")
     return Kind(name, checks, for_line, text)
+
+
+AREA_WORD = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,39}")  # one word: letters, digits, hyphens (shown in messages as is)
+GLOB_CHARS = re.compile(r"[A-Za-z0-9._@+=*?/-]+")  # no space, comma, bracket, brace, backslash: plain, and safe in a tool rule
+_WORD_LINE = re.compile(r"^[-*][ \t]+Word:[ \t]*([^=]*?)[ \t]*=[ \t]*(.*?)[ \t]*$")
+_RULE_LINE = re.compile(r"^[-*][ \t]+Rule:[ \t]*(.*?)[ \t]*$")
+_DENY_LINE = re.compile(r"^[-*][ \t]+`?([^`]*?)`?[ \t]*$")
+
+
+def core_terms(o):
+    """The core terms an area may give its own word: the core words and the core actions (ship -> merge)."""
+    return [*o["words"], *o["actions"]]
+
+
+def reserved(o):
+    """Lower-case core names an area word may not take -> what kind of name it is."""
+    out = {}
+    for kind, names in (("word", o["words"]), ("stage", [*o["lanes"], *o["side"]]), ("held reason", o["held_reasons"]),
+                        ("level", o["levels"]), ("action", o["actions"])):  # fmt: skip
+        for n in names:
+            out.setdefault(str(n).lower(), kind)
+    return out
+
+
+def check_glob(p, where="## Deny paths"):
+    """One deny-path glob, as docs/site-recipe.md says: relative to the area's root, '/'-separated, '*' and '?' within
+    one name, '**' (a whole name) for any number of folders. Refused: empty, absolute, '..' or '.', an empty name, a
+    '!' (an area adds deny paths, never removes one), '**' inside a name, and any character outside GLOB_CHARS."""
+    if not p:
+        raise RecipeError(f"{where}: an empty pattern")
+    if p.startswith(("/", "~")):
+        raise RecipeError(f"{where}: {p!r} is absolute: write it relative to the area's root (e.g. infra/**)")
+    if p.startswith("!"):
+        raise RecipeError(f"{where}: {p!r}: a '!' pattern would remove a deny path; an area can only add them")
+    if not GLOB_CHARS.fullmatch(p):
+        raise RecipeError(f"{where}: {p!r}: only letters, digits, . _ - @ + = / * ? are allowed (no spaces, [ ] {{ }} , or \\)")
+    for part in p.removesuffix("/").split("/"):
+        if part in ("", ".", ".."):
+            raise RecipeError(f"{where}: {p!r}: an empty, '.' or '..' part is not allowed")
+        if "**" in part and part != "**":
+            raise RecipeError(f"{where}: {p!r}: '**' must be a whole part (like infra/** or **/secrets)")
+    return p.removesuffix("/")
+
+
+def _conventions(lines, o, front_words):
+    """({core term: area word}, [rule]) from '## Conventions'. Every line is '- Word: <core term> = <area word>' or
+    '- Rule: <text>' (or blank). An unknown core term, a clash with a core name, or a duplicate is refused."""
+    words, rules, used = {}, [], {}
+    terms, names = core_terms(o), reserved(o)
+    for fenced, ln in lines:
+        if not ln.strip():
+            continue
+        w = None if fenced else _WORD_LINE.match(ln)
+        r = None if fenced else _RULE_LINE.match(ln)
+        if w:
+            term, word = w.group(1), w.group(2)
+            if term not in terms:
+                raise RecipeError(f"## Conventions: {term!r} is not a core term (core terms: {', '.join(terms)})")
+            if not AREA_WORD.fullmatch(word):
+                raise RecipeError(f"## Conventions: the word for {term} is {word!r}: one word of letters, digits or hyphens")
+            if term in words or term in front_words:
+                raise RecipeError(f"## Conventions: {term} is given a word twice")
+            clash = names.get(word.lower())
+            if clash and word.lower() != term:
+                raise RecipeError(f"## Conventions: the word {word!r} for {term} is a core {clash}: pick another")
+            if word.lower() in used:
+                raise RecipeError(f"## Conventions: {word!r} is the word for both {used[word.lower()]} and {term}")
+            words[term], used[word.lower()] = word, term
+        elif r:
+            if not re.search(r"[A-Za-z]", r.group(1)):
+                raise RecipeError("## Conventions: a '- Rule:' line has no words")
+            rules.append(r.group(1))
+        else:
+            raise RecipeError(f"## Conventions: {ln.strip()[:80]!r} is not '- Word: <core term> = <area word>' or '- Rule: <text>'")
+    return words, rules
+
+
+def _deny(lines):
+    """The area's deny globs from '## Deny paths': one '- <glob>' per line (backticks allowed), checked by check_glob."""
+    out = []
+    for fenced, ln in lines:
+        if not ln.strip():
+            continue
+        m = None if fenced else _DENY_LINE.match(ln)
+        if not m:
+            raise RecipeError(f"## Deny paths: {ln.strip()[:80]!r} is not a '- <glob>' line")
+        p = check_glob(m.group(1))
+        if p not in out:
+            out.append(p)
+    return tuple(out)
 
 
 def _front(lines):
@@ -194,6 +289,7 @@ def load(text):
         if not value:
             raise RecipeError(f"settings: {key} has no value")
     sections, raw_kinds = _sections(_lines(body))
+    terms, rules = _conventions(sections.get("Conventions", []), ontology.load(), words)
     if not raw_kinds:
         raise RecipeError(
             "the recipe has no kinds of work (add a '## Kinds of work' section with a '### <name>' kind that has a '- Checks:' line)"
@@ -202,11 +298,13 @@ def load(text):
         text=text,
         site=fm["site"],
         version=fm["version"],
-        words=words,
+        words={**words, **terms},
         approvals=approvals,
         items_per_day=per_day,
         keeps_working=keeps,
         kinds={n: _kind(n, ls) for n, ls in raw_kinds.items()},
-        extra_rules="\n".join(sections.get("Extra rules", [])).strip(),
+        extra_rules="\n".join(ln for _, ln in sections.get("Extra rules", [])).strip(),
         settings=settings,
+        rules=tuple(rules),
+        deny_paths=_deny(sections.get("Deny paths", [])),
     )

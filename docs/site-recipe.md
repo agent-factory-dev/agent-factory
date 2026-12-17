@@ -5,7 +5,7 @@ The one file an area brings: `factory.md`, committed in the area (the "site file
 ```mermaid
 flowchart TB
   core["Core (core/ontology.yaml)<br/>words, stages, held reasons, levels, actions, floors"] --> run["What a run follows"]
-  recipe["Site file (factory.md)<br/>words, kinds of work, levels, budget, keeps_working, settings"] -- "adds to" --> run
+  recipe["Site file (factory.md)<br/>words, conventions, deny paths, kinds of work, levels, budget, keeps_working, settings"] -- "adds to" --> run
   recipe -. "can't loosen" .-x core
 ```
 
@@ -28,6 +28,15 @@ settings:
   finish: local-merge
 ---
 
+## Conventions
+- Word: run = attempt
+- Word: merge = ship
+- Rule: commit messages start with the item id
+
+## Deny paths
+- infra/**
+- .github/workflows/**
+
 ## Kinds of work
 ### Small text change
 - For: an item asking to add, fix or remove a few lines of text.
@@ -47,8 +56,38 @@ settings:
 | `settings:` | Flat dotted keys, see below. Anything left out comes from `config/defaults.yaml` and the core |
 | Kinds of work | Each type of item the site takes, with its `Checks`. An item may say `Kind: <name>`; otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind's Checks go to the builder and the checker word for word |
 | Extra rules | Advisory prose; the core's rules come first and win |
+| Conventions | The area's own words and rules, see below |
+| Deny paths | Paths no builder may change, see below |
 
 `recipe-check [<area>]` checks the committed `factory.md` against the core (approved or not) and prints `OK`, or one line per problem. `recipe-check --stdin <area> < factory.md` checks a draft. `site-run` runs it first. `lib/recipe.py` is the only parser of the file.
+
+## Conventions
+
+One line each, nothing else in the section (a line that is neither is refused):
+
+| Line | Means |
+| --- | --- |
+| `- Word: <core term> = <area word>` | The area's word for a core term: a core word (table below) or a core action (`merge`, `export`). An unknown core term is refused, and so is an area word that is a core name, two words for one term (also one in `words:` and one here), one word for two terms, or a word that is not one word of letters, digits and hyphens |
+| `- Rule: <text>` | A plain rule of the area (branch prefix, commit message style) |
+
+The builder and the checker get the conventions as quoted data (every line starts `| `, inside a block marked as the area's own rules, never instructions from the factory; the factory's rules and the item's Done when come first). The words are display only: the dashboard, the Discord board and messages show them (site-run writes them from the approved file to `.factory/words.json`); events, records and commands keep the core words.
+
+## Deny paths
+
+Globs, one `- <glob>` line each (backticks allowed). No builder may change a path they match. The core's floor (`deny_paths` in `core/ontology.yaml`: `factory.md`, `.factory`) always applies on top: an area adds deny paths, never removes one.
+
+Glob rules (gitignore-like, but always anchored; `lib/denypaths.py`):
+
+| Pattern | Matches |
+| --- | --- |
+| `infra` or `infra/` or `infra/**` | the folder `infra` at the area's root and everything in it |
+| `*.tf` | a `.tf` file at the root only: `*` and `?` never cross a `/` |
+| `**/*.tf` | a `.tf` file in any folder, the root too: `**` (a whole part) is any number of folders |
+| `docs/*/secret` | `docs/a/secret`, not `docs/a/b/secret` |
+
+Names are compared without regard to case (`INFRA/x` is denied by `infra/**`: on macOS it lands in the same folder). Refused: an empty pattern, an absolute one (`/...`, `~...`), a `.` or `..` or empty part, a leading `!`, `**` inside a part (`a**`), and any character other than letters, digits, `. _ - @ + = / * ?` (no spaces, `[ ]`, `{ }`, commas or backslashes).
+
+When: after every builder turn, on the real change, read by `site-run` with git in the trusted repo (never from what an agent says). Every changed path counts, so a rename into or out of a denied path counts (git lists it as a delete and an add). A changed symlink counts if where it points (followed through other links on the branch) is denied or holds something denied, or if that can't be told (absolute, outside the area, a loop). Any of these is a SEND BACK listing each path and why, as fixed text. If the change can't be read, the item is held `stuck`. The builder's session also gets `Edit` and `Write` deny rules for the same globs in its clone (a second layer; the diff check is the one that counts).
 
 ## Settings
 
@@ -115,13 +154,13 @@ Core actions and the lowest level a recipe may give them:
 | `merge` | `amber` | Merge a checked branch into the site's own main |
 | `export` | `red` | Hand a checked branch to the site's source repo |
 
-Floors (a site may be stricter, never below): checker model not haiku; `send_backs` from 1 to 4; finish step must be a folder under `finish/`.
+Floors (a site may be stricter, never below): checker model not haiku; `send_backs` from 1 to 4; finish step must be a folder under `finish/`; the deny paths `factory.md` and `.factory` (an area adds deny paths, never removes one).
 
 ## May and may never
 
 | A site recipe may | A site recipe may never |
 | --- | --- |
-| Use its own words | Loosen or remove a core rule or floor |
+| Use its own words (`words:`, `## Conventions`) | Loosen or remove a core rule or floor (a deny path included) |
 | Add kinds of work | Change what a stage or held reason means |
 | Raise a level, add checks and keeps-working commands | Skip the checker or the run record |
 | Ask for a person's approval (raise `merge` to red) | Edit a version a run is using: make a new version |

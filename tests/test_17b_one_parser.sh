@@ -115,6 +115,18 @@ run_case "settings in range" "Good" accept
 st $'  send_backs: 1  # a comment\n'; run_case "a setting with a comment" "Good" accept
 [ "$(python3 -I bin/factory-config "$A" send_backs)" = 1 ]; ok "factory-config reads the approved site file's settings" $?
 
+# ---- 24a: ## Conventions and ## Deny paths (lib/recipe.py; recipe-check and site-run agree on every one)
+r $'## Conventions\n- Word: ticket = story\n\n'"$KIND"; run_case "conventions: an unknown core term" "Good" refuse
+r $'## Conventions\n- Word: item = queued\n\n'"$KIND"; run_case "conventions: a word that is a core stage" "Good" refuse
+r $'## Conventions\n- Word: item = a b\n\n'"$KIND"; run_case "conventions: a word with a space" "Good" refuse
+r $'## Conventions\n- ticket means item\n\n'"$KIND"; run_case "conventions: a line that is neither Word nor Rule" "Good" refuse
+r $'## Conventions\n- Rule: x\n## Conventions\n- Rule: y\n\n'"$KIND"; run_case "conventions: two sections" "Good" refuse
+for bad in '/etc' '~/x' '../up' 'a/../b' '``' '!factory.md' 'a**' 'two words' 'a,b' '[ab]'; do
+  r $'## Deny paths\n- '"$bad"$'\n\n'"$KIND"; run_case "deny paths: $bad" "Good" refuse
+done
+r $'## Conventions\n- Word: item = ticket\n- Word: merge = ship\n- Rule: branch names start with feat/\n\n## Deny paths\n- infra/**\n- `**/*.pem`\n\n'"$KIND"
+run_case "conventions and deny paths that are fine" "Good" accept
+
 # item-check on a refused recipe: held, no agent, exit 1; and kind_block/resolve treat empty Checks as unclear
 printf '%s%s---\n\n%s' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' "$KIND" | wsf
 item "Ghost kind" > "$H/i.md"

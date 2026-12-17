@@ -36,6 +36,8 @@ NTFY_URL = "https://ntfy.sh/"
 TIMEOUT = 5
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 WORD = re.compile(r"[a-z][a-z-]{0,39}")
+AREA_WORD = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,39}")  # an area's own word for a core term (lib/recipe.py AREA_WORD)
+WORDS = "words.json"  # <area>/.factory/words.json: {core term: area word}, display only (item 24a)
 TOPIC = re.compile(r"[A-Za-z0-9_-]{16,64}")
 WEBHOOK = re.compile(r"https://(?:discord|discordapp)\.com/api/webhooks/[0-9]{1,25}/[A-Za-z0-9_-]{1,200}")
 
@@ -72,6 +74,7 @@ class Event:
     state: str
     reason: str = ""
     file: str = ""
+    item_word: str = ""  # the area's word for "item" (display only), shown before the id
 
     def _file(self):
         parts = self.file.split("/")
@@ -105,7 +108,8 @@ class Event:
         state = self.state if self.state in STATES else "?"
         reason = self.reason if WORD.fullmatch(self.reason) else "none"
         nxt = Event(site, item, state, reason, self.file).next_command()
-        return f"{site}: {item} {state} ({reason}). Next: {nxt}"
+        word = f"{self.item_word} " if AREA_WORD.fullmatch(self.item_word) else ""
+        return f"{site}: {word}{item} {state} ({reason}). Next: {nxt}"
 
 
 def home():
@@ -307,7 +311,8 @@ def tell(site_dir, item_home, site, item, state, reason=""):
         stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
             _write_marker(marker, {"key": key, "status": "sending", "time": stamp, "kind": cfg["kind"]})
-            (LogNotifier(Path(site_dir) / "notify.log") if cfg["kind"] == "local" else notifier(cfg)).send(Event(site, item, state, reason))
+            ev = Event(site, item, state, reason, item_word=area_words(site_dir).get("item", ""))
+            (LogNotifier(Path(site_dir) / "notify.log") if cfg["kind"] == "local" else notifier(cfg)).send(ev)
             _write_marker(marker, {"key": key, "status": "sent", "time": stamp, "kind": cfg["kind"]})
         except Exception as e:  # noqa: BLE001  never fail a run; "sending" stays, so a later call tries again
             with contextlib.suppress(OSError):
@@ -315,6 +320,38 @@ def tell(site_dir, item_home, site, item, state, reason=""):
     finally:
         if lock is not None:
             os.close(lock)
+
+
+def save_words(site_dir, words):
+    """Write the area's words (from the approved site file, lib/kinds.py recipe_words) for display: atomic (a temp
+    file, then a rename), so a kill leaves the old file or the new one. Display only: a failure never fails a run."""
+    tmp = Path(site_dir) / f".{WORDS}.{secrets.token_hex(4)}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(words, fh, sort_keys=True)
+        os.replace(tmp, Path(site_dir) / WORDS)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        print(f"site-run: words: {type(e).__name__}", file=sys.stderr)
+
+
+def area_words(site_dir):
+    """The one reader of words.json: {core term: area word}, only entries that look right; {} if it is missing or
+    cannot be read (then the core words show). Never raises."""
+    try:
+        d = json.loads((Path(site_dir) / WORDS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(d, dict):
+        return {}
+    return {k: v for k, v in d.items() if isinstance(k, str) and WORD.fullmatch(k) and isinstance(v, str) and AREA_WORD.fullmatch(v)}
+
+
+def word(words, term):
+    """The area's word for a core term, else the core term."""
+    return words.get(term) or term
 
 
 _board_fails = 0  # consecutive failed board refreshes in this process: after 2, none for the rest of the run

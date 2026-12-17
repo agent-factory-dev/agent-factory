@@ -134,6 +134,7 @@ function build() {
   F.held_reasons.forEach(r => { const l = el("li"); l.append(el("b", "", r.name + ": "), document.createTextNode(r.meaning)); $("reasons").append(l); });
   const tb = $("floors").tBodies[0];
   Object.entries(F.floors).forEach(([k, v]) => { const r = tb.insertRow(); r.insertCell().textContent = k; r.insertCell().textContent = String(v); });
+  const dr = tb.insertRow(); dr.insertCell().textContent = "deny_paths (an area adds, never removes)"; dr.insertCell().textContent = F.deny_paths.join(", ");
   scen(0);
 }
 

@@ -8,7 +8,9 @@ not a run). --stdin takes the text from standard input instead (site-run checks 
 checks an edit before committing it with  recipe-check --stdin <area> < factory.md).
 Only exit 0 means the recipe is fine. Prints OK, or one line per problem, and exits 1. Exit 2 is bad use. Refuses: a word that is not
 a core word; an approval for an unknown action, an unknown level, or below the core level;
-a site word that is a core word, stage, held reason, level or action name; a missing site or version; a kind with no or empty Checks; a front-matter key that is not site, version, words, approvals, budget, keeps_working or settings; an unknown setting or one out of range; a
+a site word that is a core word, stage, held reason, level or action name; a "## Conventions" line that is not
+"- Word: <core term> = <area word>" or "- Rule: <text>", or names an unknown core term; a "## Deny paths" glob that is
+empty, absolute, holds "..", starts with "!" or uses a character outside the plain set (lib/recipe.py check_glob); a missing site or version; a kind with no or empty Checks; a front-matter key that is not site, version, words, approvals, budget, keeps_working or settings; an unknown setting or one out of range; a
 duplicate key; flow-style or otherwise unparsable front matter; a budget that is not a positive whole
 number (ASCII digits only); a checker model, send_backs or finish below the floor. Prose under "Extra rules" is
 advisory and never checked.
@@ -37,19 +39,7 @@ _fc = importlib.util.module_from_spec(_fspec)
 _fspec.loader.exec_module(_fc)
 
 
-def reserved(o):
-    """Lower-case core names a site word may not take -> what kind of name it is."""
-    out = {}
-    for kind, names in (
-        ("word", o["words"]),
-        ("stage", [*o["lanes"], *o["side"]]),
-        ("held reason", o["held_reasons"]),
-        ("level", o["levels"]),
-        ("action", o["actions"]),
-    ):
-        for n in names:
-            out.setdefault(str(n).lower(), kind)
-    return out
+reserved = recipe_lib.reserved  # one list of core names (lib/recipe.py)
 
 
 def problems_in_recipe(o, text):
@@ -60,8 +50,8 @@ def problems_in_recipe(o, text):
         return [str(e)]
     out = []
     for word, site_word in r.words.items():
-        if word not in o["words"]:
-            out.append(f"words: {word!r} is not a core word (core words: {', '.join(o['words'])})")
+        if word not in recipe_lib.core_terms(o):
+            out.append(f"words: {word!r} is not a core term (core terms: {', '.join(recipe_lib.core_terms(o))})")
         elif not site_word:
             out.append(f"words: {word!r} has no site word")
         else:

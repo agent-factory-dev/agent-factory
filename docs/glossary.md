@@ -52,6 +52,8 @@ flowchart TB
 | Approval | A person's `site-approve`, naming the exact commit the checker passed |
 | Ref guard | The check that holds an item `stuck` if the builder changed any git ref but its own branch |
 | Budget | `items_per_day` in the recipe, counted from journals (a killed run counts). Over it, new items are held `over-budget` |
+| Conventions | `## Conventions` in `factory.md`: the area's own words for core terms (`- Word: item = ticket`, `- Word: merge = ship`) and its plain rules (`- Rule: ...`). A core term the core does not have is refused. Builders and checkers get them as quoted data marked as the area's rules; the dashboard, the Discord board and messages show the area's words (from `.factory/words.json`, display only); events and records keep the core words |
+| Deny paths | Paths in the area no builder may change: the core floor (`factory.md`, `.factory`) plus the globs in `## Deny paths` (an area adds, never removes). Checked on the real diff after every builder turn; a touched one is a SEND BACK naming it |
 | Keeps-working | Commands in the recipe that must still pass after every builder turn |
 | Wall | What keeps a site apart: own config folder, throwaway clone, sandbox, allowlisted env, path-scoped tools |
 | Sandbox | macOS `sandbox-exec`: limits what a command may read, write and reach |
