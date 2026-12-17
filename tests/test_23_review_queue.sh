@@ -3,6 +3,7 @@
 # temp AGENT_FACTORY_HOME only; no Claude, no network.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 ROOT="$(pwd -P)"
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" || exit 1
 export AGENT_FACTORY_HOME="$(cd "$TMPD" && pwd -P)"

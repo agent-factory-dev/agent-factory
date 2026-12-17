@@ -151,6 +151,11 @@ SECRETS = (
     "credentials*",
     "*.p12",
     "*.keystore",
+    ".envrc",
+    "*.tfvars",
+    "secrets.*",
+    "*service-account*.json",
+    ".git-credentials",
 )
 
 
@@ -275,8 +280,6 @@ def main():
             return usage("--source needs a folder")
         if (site / "site.yaml").exists():
             return usage(f"{site}/site.yaml already exists: put `source: {flag_src}` in it yourself")
-    if wall.in_scratch(now):
-        print(f"site-new: warning: {wall.in_scratch(now)}", file=sys.stderr)
     site.mkdir(exist_ok=True)
     try:
         held = area.lock(now)  # the setup lock, before any other change; kept until the end
@@ -330,6 +333,12 @@ def setup(now, site, name, flag_src, rebinding):
         old = [x for x in fs.get("allowRead", []) if x in (str(site), str(site / "repo"))]
         if old:
             fs["allowRead"] = [x for x in fs["allowRead"] if x not in old]
+        # and the whole shell/ as writable (its zsh start files run in every later session): now only shell/tmp
+        perms = have.get("permissions", {})
+        for d, k in ((fs, "allowWrite"), (perms, "additionalDirectories")):
+            if isinstance(d.get(k), list) and str(site / "shell") in d[k]:
+                d[k] = [x for x in d[k] if x != str(site / "shell")]
+                old.append(k)
         if merge_missing(have, want) or old:
             sj.write_text(json.dumps(have, indent=2) + "\n")
             made.append("config/settings.json (added missing rules)")
@@ -346,6 +355,9 @@ def setup(now, site, name, flag_src, rebinding):
         made,
     )
     write_if_missing(site / "shell" / ".zshenv", "", made)
+    for f in (site / "shell" / ".zshrc", site / "shell" / ".zshenv"):  # factory-owned: read-only (the wall denies writes too)
+        if f.is_file() and not f.is_symlink() and f.stat().st_mode & 0o222:
+            f.chmod(0o444)
 
     try:
         src = fc.load(str(now))["source"]

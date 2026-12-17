@@ -3,6 +3,7 @@
 # (a fake `claude` stands in), and the installer's login is never used.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
@@ -53,7 +54,8 @@ checks = {
  "exclude CLAUDE.md above the site": any(x.endswith("/areas/CLAUDE.md") for x in ex),
  "denyRead other areas": all(x in sb["filesystem"]["denyRead"] for x in [H + "/Projects", H + "/.ssh", H + "/.config/gh", H + "/.aws", H + "/.agent-factory", home, area, H + "/.claude"]),
  "allowRead exactly work/, shell/, gitconfig, the plugin folder, the tool scratch and the tool folders": sb["filesystem"]["allowRead"] == [area + "/.factory/work", area + "/.factory/shell", area + "/.factory/gitconfig", home + "/plugin", "/private/tmp/claude-%d" % os.getuid(), "/opt/homebrew", "/private/etc", "/private/var/select"],
- "allowWrite exactly work/, shell/ and the tool scratch": sb["filesystem"].get("allowWrite") == [area + "/.factory/work", area + "/.factory/shell", "/private/tmp/claude-%d" % os.getuid()],
+ "allowWrite exactly work/, shell/tmp and the tool scratch (never shell/: its zsh start files)": sb["filesystem"].get("allowWrite") == [area + "/.factory/work", area + "/.factory/shell/tmp", "/private/tmp/claude-%d" % os.getuid()],
+ "additionalDirectories: shell/tmp and the plugin, never shell/": p.get("additionalDirectories") == [area + "/.factory/shell/tmp", home + "/plugin"],
  "no home/sites entry, no sibling-area list": not any("/sites" in x for x in sb["filesystem"]["denyRead"]) and not any("/areas/" in r and "/areas/test/.factory/repo/" not in r for r in p["deny"]),
 }
 bad = [k for k, v in checks.items() if not v]

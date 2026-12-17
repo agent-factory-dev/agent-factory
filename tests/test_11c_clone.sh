@@ -6,6 +6,7 @@
 # trusted repo changes only by a normal merge of the checked commit, and site-run never tracebacks.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
@@ -207,8 +208,8 @@ settings = json.load(open(site / "config" / "settings.json"))
 assert wall.repo_exposed(settings, site) == [], wall.repo_exposed(settings, site)
 fs = settings["sandbox"]["filesystem"]
 assert fs["allowRead"][:4] == [str(site / "work"), str(site / "shell"), str(site / "gitconfig"), str(h / "plugin")], fs["allowRead"]
-assert fs["allowWrite"] == [str(site / "work"), str(site / "shell"), f"/private/tmp/claude-{os.getuid()}"], fs["allowWrite"]
-assert settings["permissions"]["additionalDirectories"] == [str(site / "shell"), str(h / "plugin")]
+assert fs["allowWrite"] == [str(site / "work"), str(site / "shell" / "tmp"), f"/private/tmp/claude-{os.getuid()}"], fs["allowWrite"]
+assert settings["permissions"]["additionalDirectories"] == [str(site / "shell" / "tmp"), str(h / "plugin")]
 assert not any("/repo" in x for x in fs["allowRead"])
 assert str(site / "repo") in fs["denyRead"], "the trusted repo is not in denyRead"
 deny = settings["permissions"]["deny"]

@@ -64,7 +64,7 @@ each command takes the area's path, or finds the area from the folder it runs in
 ├── archive/      dropped items (`dropped/<item>/<time>/`, with drop.json), the old layout (`layout-<time>/`); never deleted
 ├── config/       the site's own Claude config folder (login, settings)
 ├── notify.json, notify.log   the area's own alert hook (no fallback anywhere); with none, alerts go to notify.log
-└── shell/ (shell/tmp), gh/, gitconfig   the site's own shell, gh and git settings
+└── shell/ (shell/tmp), gh/, gitconfig   the site's own shell (read-only .zshrc, .zshenv; sessions write only shell/tmp), gh and git settings
 ```
 
 `site-run` refuses (exit 2, one line with the next command) a moved or copied area, `.factory/` not excluded from

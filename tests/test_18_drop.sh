@@ -5,6 +5,7 @@
 # inbox/ is a new item (a new id). Stub mode only; temp AGENT_FACTORY_HOME; the "source" is a temp repo.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 ROOT="$(pwd -P)"
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }

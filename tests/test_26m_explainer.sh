@@ -3,6 +3,7 @@
 # build.py runs; flow.json equals a fresh build; every ontology name is in it; index.html is self-contained.
 set -u
 cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
 ROOT="$(pwd -P)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/t26m.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 E=docs/explainer

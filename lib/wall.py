@@ -9,7 +9,6 @@ settings-reference, memory, permissions, sandbox-reference, cli-reference) and t
 
 import importlib.machinery
 import importlib.util
-import json
 import os
 import re
 from pathlib import Path
@@ -123,8 +122,14 @@ def allow_read(site_dir):
 
 
 def allow_write(site_dir):
-    """Where a session's shell may write: its own work/ and shell/ (shell/tmp is its TMPDIR) and the tool scratch."""
-    return [str(Path(site_dir) / "work"), str(Path(site_dir) / "shell"), *tool_scratch()]
+    """Where a session's shell may write: its own work/, shell/tmp (its TMPDIR) and the tool scratch. Never the rest
+    of shell/: it is ZDOTDIR, and a start file planted there (.zshenv, .zshrc ...) would run in every later session
+    of the area, the checker's too."""
+    return [str(Path(site_dir) / "work"), str(Path(site_dir) / "shell" / "tmp"), *tool_scratch()]
+
+
+# the area's zsh start files (ZDOTDIR = shell/): written by site-new, read-only, never writable by a session
+SHELL_RC = (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout")
 
 
 def _under(path, roots):
@@ -144,31 +149,14 @@ def reach(settings, path):
 
 
 def uncovered(area):
-    """Why the wall would not cover an area at this path ('' = covered): it must be under a denied root, and not
-    inside a re-opened system folder."""
-    if not _under(area, DENY_ROOTS) or _under(area, TOOL_READ):
-        return f"{area} is not under a folder the wall denies ({', '.join(DENY_ROOTS)}; not {', '.join(TOOL_READ)}): put the area under one"
-    return ""
-
-
-def view(settings, area):
-    """The settings as the static rows judge them: for an area inside the tool scratch folder (tests only, warned
-    at site-new) that folder is left out of the re-opened lists, else the settings unchanged."""
-    if not in_scratch(area):
-        return settings
-    out = json.loads(json.dumps(settings))
-    fs = (out.get("sandbox") or {}).get("filesystem") if isinstance(out.get("sandbox"), dict) else None
-    for k in ("allowRead", "allowWrite"):
-        if isinstance(fs, dict) and isinstance(fs.get(k), list):
-            fs[k] = [x for x in fs[k] if x not in tool_scratch()]
-    return out
-
-
-def in_scratch(area):
-    """A warning ('' = none) for an area inside the Bash tool's scratch folder, which every area's sessions may
-    read: fit for test areas only (a sandboxed test run's TMPDIR is there). The wall rows then leave that folder out."""
-    if _under(area, tool_scratch()):
-        return f"{area} is inside {tool_scratch()[0]}, which every area's sessions may read: use such an area for tests only"
+    """Why the wall would not cover an area at this path ('' = covered): it must be under a denied root and not
+    inside a folder re-opened to every area (the Bash tool's scratch folder, the system folders tools read)."""
+    if not _under(area, DENY_ROOTS):
+        return f"{area} is not under any folder the wall denies ({', '.join(DENY_ROOTS)}): put the area under one"
+    if _under(area, [*tool_scratch(), *TOOL_READ]):
+        return (
+            f"{area} is inside a folder every area's sessions may read ({', '.join([*tool_scratch(), *TOOL_READ])}): put the area elsewhere"
+        )
     return ""
 
 
@@ -363,8 +351,9 @@ def wall_settings(site_dir, installer):
             "deny": list(dict.fromkeys(deny)),
             "blockReadsOutsideWorkingDirectories": True,
             "blockWritesOutsideWorkingDirectories": True,
-            # the file tools may also use the area's shell/ and the installed plugin (spike 27s)
-            "additionalDirectories": [str(site_dir / "shell"), str(plugin_root(home_of(site_dir)))],
+            # the file tools may also use the area's shell/tmp and the installed plugin (spike 27s); never the
+            # rest of shell/ (its zsh start files run in every later session)
+            "additionalDirectories": [str(site_dir / "shell" / "tmp"), str(plugin_root(home_of(site_dir)))],
         },
         "sandbox": {
             "enabled": True,
