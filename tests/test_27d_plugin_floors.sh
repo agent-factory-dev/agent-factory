@@ -82,6 +82,9 @@ bin/item-check "$A" tests/fixtures/item-clear.md >"$T/t1c" 2>&1; [ $? = 4 ] && g
 touch "$S/plugin/skills/extra.md"; git -C "$ROOT" show HEAD:agents/builder.md > "$S/plugin/agents/builder.md"
 bin/site-run "$A" >"$T/t2" 2>&1; [ $? = 2 ] && grep -q "not what" "$T/t2"; ok "an added file in the copy: refused" $?
 rm "$S/plugin/skills/extra.md"
+nl="$S/plugin/skills/a
+f - b"; touch "$nl"; bin/site-run "$A" >"$T/t2n" 2>&1; [ $? = 2 ] && grep -q "control character" "$T/t2n"; ok "a copy file name with a newline: refused (no hash framing collisions)" $?
+rm "$nl"
 chmod +x "$S/plugin/agents/builder.md"; bin/site-run "$A" >/dev/null 2>&1; [ $? = 2 ]; ok "a changed exec bit in the copy: refused" $?
 chmod -x "$S/plugin/agents/builder.md"
 ln -s /etc/hosts "$S/plugin/skills/link"; bin/site-run "$A" >"$T/t3" 2>&1; [ $? = 2 ] && grep -q "link" "$T/t3"; ok "a link in the copy: refused" $?

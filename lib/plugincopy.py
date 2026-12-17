@@ -77,6 +77,8 @@ def tree_hash(folder):
         for name in sorted(dirs + files):
             p = Path(top) / name
             rel = p.relative_to(folder).as_posix()
+            if any(ord(c) < 0x20 or c == "\x7f" for c in name):  # keeps one line per entry: no framing collisions
+                raise PluginCopyError(f"{folder} holds a name with a control character")
             count += 1
             if count > MAX_FILES:
                 raise PluginCopyError(f"{folder} holds over {MAX_FILES} entries")
