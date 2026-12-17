@@ -86,7 +86,7 @@ cp "$S/site-file.approved" "$H/appr2"
 bad_file() { # name python-expression-on-t: commit it, then recipe-check, show and typed approval all refuse
   git -C "$S/repo" cat-file blob main:factory.md | python3 -I -c "import sys; t=sys.stdin.buffer.read().decode(); sys.stdout.buffer.write(($2).encode())" > "$H/b-$1"
   commit_site_file "$A" "$H/b-$1"
-  bin/recipe-check --stdin "$A" < "$H/b-$1" >"$H/b-$1.rc" 2>&1; [ $? = 1 ] && grep -Eq "control, format or invisible|combining mark|byte order mark|empty|not UTF-8|not a core action|whole number" "$H/b-$1.rc"; ok "$1: recipe-check refuses it" $?
+  bin/recipe-check --stdin "$A" < "$H/b-$1" >"$H/b-$1.rc" 2>&1; [ $? = 1 ] && grep -Eq "not printable ASCII|byte order mark|empty|not UTF-8|not a core action|whole number" "$H/b-$1.rc"; ok "$1: recipe-check refuses it" $?
   bin/site-approve "$A" --site-file >"$H/b-$1.show" 2>&1; [ $? = 1 ] && ! grep -q "^sha256:" "$H/b-$1.show" && ! LC_ALL=C grep -q $'\x1b' "$H/b-$1.show"; ok "$1: site-approve --site-file refuses it, no hash given, no escape byte printed" $?
   bin/site-approve "$A" --site-file "$(site_sha "$A")" >/dev/null 2>&1; [ $? = 1 ] && cmp -s "$S/site-file.approved" "$H/appr2"; ok "$1: its typed hash is refused, nothing written" $?
   commit_site_file "$A" "$H/f2"
@@ -102,6 +102,13 @@ bad_file u2028-keeps 't.replace("keeps_working:\n", "keeps_working:\n  - ls\u202
 bad_file u2028-setting 't.replace("  send_backs: 1\n", "  send_backs: 1\u2028  send_backs: 4\n")'
 bad_file u2029 't + "# one\u2029two\n"'
 bad_file zw 't + "# zero\u200bwidth\n"'
+# 27b-r: the file is plain ASCII (printable ASCII 0x20-0x7E and tab). "Printable" lookalikes and fillers are refused too
+bad_file kind-twin-u034f 't.replace("## Kinds of work\n", "## Kinds of work\n### Task\n- Checks: one.\n### Task\u034f\n- Checks: two.\n", 1)'
+bad_file keeps-working-u3164 't.replace("keeps_working:\n", "keeps_working:\n  - ls\u3164-rf x\n", 1)'
+bad_file e-acute-prose 't + "\nA caf\u00e9 is a place.\n"'
+bad_file nbsp 't + "\n# a\u00a0b\n"'
+bad_file nbsp-indent 't.replace("  send_backs: 1\n", "\u00a0 send_backs: 1\n")'
+bad_file cyrillic-comment 't + "# \u043f\u0440\u0438\u0432\u0435\u0442\n"'
 bad_file combining-at-start 't + "  \u20d2 a line whose diff sign is drawn over\n"'
 # a file recipe-check refuses is never approvable either (site-approve calls recipe-check's own check)
 bad_file send-backs-9 't.replace("  send_backs: 1\n", "  send_backs: 9\n")'
@@ -134,7 +141,7 @@ cat "$H/f2" > "$H/nonutf"; printf '# \xff\xfe\n' >> "$H/nonutf"; unusable not-ut
 grep -q "over 1048576 bytes" "$H/u-too-big"; ok "too big: refused by size before it is loaded" $?
 N="$H/areas/nul area"; mkdir -p "$N"; printf '# n\n' > "$N/README.md"; bin/site-new "$N" >/dev/null 2>&1
 { git -C "$N/.factory/repo" cat-file blob main:factory.md; printf '# \x1b[2K\n'; } > "$H/nf"; commit_site_file "$N" "$H/nf"
-bin/site-new "$N" >"$H/nn" 2>&1; [ $? = 0 ] && grep -q "control, format or invisible" "$H/nn" && ! grep -q "^sha256:" "$H/nn" && ! LC_ALL=C grep -q $'\x1b' "$H/nn"; ok "bootstrap: site-new shows no hash for an unusable file and prints no escape byte" $?
+bin/site-new "$N" >"$H/nn" 2>&1; [ $? = 0 ] && grep -q "not printable ASCII" "$H/nn" && ! grep -q "^sha256:" "$H/nn" && ! LC_ALL=C grep -q $'\x1b' "$H/nn"; ok "bootstrap: site-new shows no hash for an unusable file and prints no escape byte" $?
 bin/site-new "$N" --approve-site-file "$(site_sha "$N")" >/dev/null 2>&1; [ $? = 1 ] && [ ! -e "$N/.factory/site-file.approved" ]; ok "bootstrap: the typed hash of an unusable file is refused" $?
 for v in send-backs-9 homoglyph-key; do  # recipe-check refuses it, so bootstrap shows no hash and approves nothing
   python3 -I - "$H/nf" "$v" <<'PY2'
@@ -202,6 +209,14 @@ bin/site-new "$G" >"$H/g1" 2>&1; [ $? = 0 ] && [ -f "$G/factory.md" ] && grep -q
 gq add factory.md && gq commit -qm "site file"
 bin/site-new "$G" >"$H/g2" 2>&1 && grep -qx "sha256: $(site_sha "$G")" "$H/g2"; ok "git area: after the commit, site-new brings it to the trusted main and shows its hash" $?
 approve_new "$G" && cp tests/fixtures/item-clear.md "$G/.factory/inbox/g.md" && bin/site-run "$G" >/dev/null 2>&1; ok "git area: approved, an item runs" $?
+# 27b-r: a non-UTF-8 locale cannot crash or mislabel what site-run passes to its children (SITE_TEXT is sent as UTF-8)
+if locale -a 2>/dev/null | grep -qx 'de_DE.ISO8859-1'; then
+  cp tests/fixtures/item-clear.md "$G/.factory/inbox/g2.md"
+  LC_ALL=de_DE.ISO8859-1 bin/site-run "$G" >"$H/g3" 2>&1; rc=$?
+  [ $rc = 0 ] && ! grep -q "Traceback" "$H/g3" && git -C "$G/.factory/repo" log --oneline main | grep -q "item-g2"; ok "LC_ALL=de_DE.ISO8859-1: site-run on a valid ASCII factory.md works, no traceback" $?
+else
+  echo "skip LC_ALL=de_DE.ISO8859-1 test: that locale is not installed"
+fi
 python3 -I - "$ROOT" <<'PY'; ok "core/ontology.yaml: site-file-changed is a held reason with its next command" $?
 import importlib.util, sys
 s = importlib.util.spec_from_file_location("o", sys.argv[1] + "/core/ontology.py"); o = importlib.util.module_from_spec(s); s.loader.exec_module(o)

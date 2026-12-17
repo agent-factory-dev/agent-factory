@@ -70,7 +70,7 @@ edit "version: 1" "version: 1
 models: x";                                              refuse "a models key in the recipe" "unknown front-matter key 'models'"
 edit "words:
   item: item" "words: {item: x}";                        refuse "flow-style words (no traceback)" "block style"
-edit "items_per_day: 5" "items_per_day: ٥";              refuse "a non-ASCII digit budget" "items_per_day"
+edit "items_per_day: 5" "items_per_day: ٥";              refuse "a non-ASCII digit budget" "not printable ASCII"
 printf -- '---\n\tbad: [\n---\n' > "$CUR"; put_site_file "$A" "$CUR"; refuse "unparsable front matter" "recipe-check:"
 printf '\xff\xfe not utf8' > "$CUR"; commit_site_file "$A" "$CUR"; refuse "a recipe that is not text" "not UTF-8 text"
 ! bin/recipe-check "$A" 2>&1 | grep -q Traceback;        ok "recipe-check never prints a traceback" $?

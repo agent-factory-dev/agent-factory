@@ -138,7 +138,7 @@ def die(msg, code=2):
 def config(site, key, _cache={}):  # noqa: B006  one factory-config call (on the checked site file text), then cached
     if site not in _cache:
         r = subprocess.run([sys.executable, "-I", str(BIN / "factory-config"), "--stdin", site, "--all"],
-                           input=SITE_TEXT, capture_output=True, text=True, check=False)  # fmt: skip
+                           input=SITE_TEXT, capture_output=True, text=True, encoding="utf-8", check=False)  # fmt: skip
         if r.returncode != 0:
             die("the site file's settings are refused; no run:\n" + r.stderr.strip()[:1000])
         _cache[site] = json.loads(r.stdout)
@@ -234,7 +234,7 @@ def preflight(site, recipe):
     """Refuse (exit 2) before any event unless the recipe text and the static wall rows are fine.
     Only exit 0 passes; exit 1 must come with a parsed OPEN row; anything else is a refusal."""
     r = subprocess.run([sys.executable, "-I", str(BIN / "recipe-check"), "--stdin", site],
-                       input=recipe, capture_output=True, text=True, check=False)  # fmt: skip
+                       input=recipe, capture_output=True, text=True, encoding="utf-8", check=False)  # fmt: skip
     if r.returncode != 0:
         die("the recipe is refused; no run, item left in inbox/:\n" + (r.stdout + r.stderr).strip()[:2000])
     w = subprocess.run([sys.executable, "-I", str(BIN / "site-check-wall"), "--static", site],

@@ -39,8 +39,8 @@ flowchart TB
 | Trusted repo | The site's own bare copy of its repo (no working files). Only the factory writes to it |
 | Throwaway clone | A fresh copy the builder works in, removed after the run |
 | Source | Your own git repo a site works on (its path is in `.factory/source`). The factory only fetches from it and exports a branch into it |
-| Site file | `factory.md`, committed in the area: the recipe plus a `settings:` block. The factory reads it only as committed on the trusted repo's main |
-| Site-file approval | The owner types the file's sha256 (`site-new <area> --approve-site-file <sha256>` the first time). A later change holds every item `site-file-changed` until the owner sees it with `site-approve <area> --site-file` and types its hash: `site-approve <area> --site-file <sha256>`. A file `recipe-check --stdin <area>` refuses (control, format or invisible characters, a BOM, a recipe that does not load, a value out of range) is never approved |
+| Site file | `factory.md`, committed in the area: the recipe plus a `settings:` block, in plain ASCII (printable ASCII and tab only, so what you approve is what the parser reads). The factory reads it only as committed on the trusted repo's main |
+| Site-file approval | The owner types the file's sha256 (`site-new <area> --approve-site-file <sha256>` the first time). A later change holds every item `site-file-changed` until the owner sees it with `site-approve <area> --site-file` and types its hash: `site-approve <area> --site-file <sha256>`. A file `recipe-check --stdin <area>` refuses (any character that is not printable ASCII or a tab: so no invisible or lookalike characters, whatever the language; a BOM, a recipe that does not load, a value out of range) is never approved |
 | Export | Handing a checked commit to the source as branch `factory/<item>`. Never main, never a push |
 | Stage | Where an item is: `queued`, `checking-item`, `building`, `checking-work`, `done`, or the side stages `sent-back`, `held`, `dropped` (terminal) |
 | Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget`, `stuck` or `site-file-changed` |

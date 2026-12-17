@@ -143,6 +143,7 @@ def ask_agent(site_dir, site, prompt):
         input=SITE_TEXT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.strip()
     try:

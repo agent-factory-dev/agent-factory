@@ -7,7 +7,6 @@ main (lib/sitefile.py), never from a working tree. Strict: anything odd raises R
 
 import importlib.util
 import re
-import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,18 +45,16 @@ class Recipe:
 
 
 def _check_chars(text):
-    """Refuse every character a person reading the file or its diff in a terminal may not see as it is: anything not
-    printable but tab (C0 and C1 controls, DEL, a lone \\r, bidi and other format characters, zero-width characters,
-    U+2028/U+2029 and every other line or paragraph separator, private-use and unassigned code points), and a line
-    whose first non-space character is a combining mark (it draws over the diff marker). Only \\n ends a line; a \\r
-    just before it is allowed."""
+    """One rule: every character is printable ASCII (0x20-0x7E) or a tab. Anything else is refused, naming the line and
+    the character (U+XXXX): controls, DEL, lookalikes, invisible or "printable" fillers (U+034F, U+3164), every
+    non-ASCII letter. What a person sees of the file is then all there is. Only \\n ends a line; a \\r just before it
+    is dropped (CRLF files)."""
     for n, ln in enumerate(text.split("\n"), 1):
         ln = ln.removesuffix("\r")
-        if m := next((c for c in ln if c != "\t" and not c.isprintable()), None):
-            raise RecipeError(f"line {n}: a control, format or invisible character (U+{ord(m):04X}) is not allowed in factory.md")
-        first = ln.lstrip(" \t")[:1]
-        if first and unicodedata.category(first).startswith("M"):
-            raise RecipeError(f"line {n}: a line may not start with a combining mark (U+{ord(first):04X}): it draws over what is before it")
+        if m := next((c for c in ln if c != "\t" and not " " <= c <= "~"), None):
+            raise RecipeError(
+                f"line {n}: a character that is not printable ASCII or a tab (U+{ord(m):04X}) is not allowed in factory.md"
+            )
 
 
 _HEAD = re.compile(r"^(#{1,6})(?!#)[ \t]*(.*?)[ \t]*$")

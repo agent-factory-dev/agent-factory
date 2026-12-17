@@ -73,6 +73,12 @@ run_case "CRLF line endings" "Good" accept
 printf '%s---\n\n## Kinds of work  \n###   Good   \n- Checks: be good.\n' "$FM" | wsf
 run_case "kind heading with trailing spaces" "Good" accept
 
+# ---- 27b-r: the file is plain ASCII; every non-ASCII character is refused alike by recipe-check, site-approve and site-run
+printf '%s---\n\n## Kinds of work\n### Good\n- Checks: be good.\n### Good\xcd\x8f\n- Checks: twin.\n' "$FM" | wsf
+run_case "a kind twin (U+034F)" "Good" refuse
+printf '%s---\n\n## Kinds of work\n### Good\n- Checks: be g\xc3\xb3od.\n' "$FM" | wsf
+run_case "an accented letter in a Checks line" "Good" refuse
+
 # ---- 17b send-back 1: loose parsing
 OPEN=$'---\nsite: test\nversion: 1\n---\n\n'
 r() { printf '%s' "$OPEN$1" | wsf; }
