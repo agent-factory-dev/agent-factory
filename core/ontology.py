@@ -23,7 +23,8 @@ def parse(text, where="yaml"):
     """Parse: `key: value`, `key:` + `- item` lines (list), or `key:` + `  k: v` lines (map).
     Returns a dict of str / list[str] / dict[str, str]. Raises ValueError with the line number."""
     out, cur = {}, None
-    for n, raw in enumerate(text.splitlines(), 1):
+    for n, raw in enumerate(text.split("\n"), 1):  # newline only, as lib/recipe.py (one notion of a line)
+        raw = raw.removesuffix("\r")
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
         indented = raw[0] in " \t"

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Check an item before work starts: a fresh agent sees only the item and the site recipe.
 
-usage: item-check [<area>] <item-file>      (no area: the one holding the current folder)
+usage: item-check [--stdin] [<area>] <item-file>      (no area: the one holding the current folder)
+
+The site recipe is the area's approved factory.md on the trusted main (lib/sitefile.py; a changed or unapproved one
+is refused and the item held). --stdin: its text from standard input (site-run passes the very text it checked).
 
 The agent restates what changes, where, and how done is checked, and lists every question or
 contradiction. Zero questions: the item passes (events: checking-item at start and again with
@@ -37,6 +40,10 @@ _spec.loader.exec_module(wall)
 _kspec = importlib.util.spec_from_file_location("kinds", ROOT / "lib" / "kinds.py")
 kinds = importlib.util.module_from_spec(_kspec)
 _kspec.loader.exec_module(kinds)
+_sfspec = importlib.util.spec_from_file_location("sitefile", ROOT / "lib" / "sitefile.py")
+sitefile = importlib.util.module_from_spec(_sfspec)
+_sfspec.loader.exec_module(sitefile)
+SITE_TEXT = None  # the site file text main() read (its settings name the model)
 _rspec = importlib.util.spec_from_file_location("recipe", ROOT / "lib" / "recipe.py")
 recipe_lib = importlib.util.module_from_spec(_rspec)
 _rspec.loader.exec_module(recipe_lib)
@@ -132,9 +139,11 @@ def parse_answer(text):
 
 def ask_agent(site_dir, site, prompt):
     model = subprocess.run(
-        [sys.executable, "-I", str(BIN / "factory-config"), site, "models.item_check"],
+        [sys.executable, "-I", str(BIN / "factory-config"), "--stdin", site, "models.item_check"],
+        input=SITE_TEXT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.strip()
     try:
@@ -191,8 +200,11 @@ def ask_agent(site_dir, site, prompt):
 
 
 def main(argv):
+    global SITE_TEXT
+    use_stdin = "--stdin" in argv
+    argv = [a for a in argv if a != "--stdin"]
     if len(argv) not in (1, 2):
-        die("usage: item-check [<area>] <item-file>")
+        die("usage: item-check [--stdin] [<area>] <item-file>")
     try:
         where, (item_file,) = area.split(argv, (1,))
     except area.NotArea as e:
@@ -202,11 +214,11 @@ def main(argv):
     if not item_path.is_file():
         die(f"no item file {item_file!r}")
     item_text = item_path.read_text(encoding="utf-8")
-    recipe_path = site_dir / "recipe.md"
     refused = ""  # why the recipe cannot be used: the item is held, no agent is asked
     try:
-        recipe = recipe_lib.load(recipe_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, recipe_lib.RecipeError) as e:
+        SITE_TEXT = sys.stdin.buffer.read().decode("utf-8") if use_stdin else sitefile.approved_text(wall, site_dir)
+        recipe = recipe_lib.load(SITE_TEXT)
+    except (OSError, UnicodeDecodeError, recipe_lib.RecipeError, sitefile.SiteFileError) as e:
         recipe, refused = (
             None,
             f"The recipe is refused, so no Checks can be applied: {e}",

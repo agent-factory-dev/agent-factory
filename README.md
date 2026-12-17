@@ -11,7 +11,7 @@ flowchart LR
     verify -- "PASS" --> fin{"finish step"}
     fin -- "no source" --> merge["merged into the site's own main"]
     fin -- "source" --> appr["wait for site-approve"] --> exp["branch factory/item<br/>in your repo"]
-    recipe["recipe.md<br/>words, kinds, levels, budget"] --> run
+    recipe["factory.md<br/>words, kinds, levels, budget, settings"] --> run
   end
 
   siteA ~~~ siteB["Area B (can't see A)"]
@@ -22,7 +22,7 @@ flowchart LR
 | Claude Code | Anthropic's program that runs Claude agents. A **plugin** is an add-on for it |
 | Site | One walled place with its own recipe, login, repo copy and rules. It can't see other sites |
 | Area | The folder a site lives in. Its state is `<area>/.factory/` (excluded from git in `.git/info/exclude`); every command takes the area's path, or runs from inside it |
-| Site recipe | The one file a site brings (`recipe.md`): its words, kinds of work, approval levels, budget |
+| Site file | The one file an area brings (`factory.md`, committed in the area): its recipe and settings. You approve it by its sha256 |
 | Item | One piece of work, a markdown file dropped in the site's `inbox/` |
 
 Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub board and pull requests.
@@ -34,7 +34,7 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | See how one item gets done | [How it works](docs/how-it-works.md), or the [animated explainer](docs/explainer/) (rebuild: `python3 -I docs/explainer/build.py`) |
 | Set up a site | [Set up a site](docs/how-to/set-up-a-site.md) |
 | Hand a site an item | [Run an item](docs/how-to/run-an-item.md) |
-| Write or change a recipe | [Site recipe](docs/site-recipe.md) |
+| Write or change a recipe or settings | [Site recipe](docs/site-recipe.md) |
 | See the folders and the config | [Structure](docs/structure.md) |
 | Know what a log line means | [Events](docs/events.md) |
 | See what was removed | [Cuts](docs/cuts.md) |

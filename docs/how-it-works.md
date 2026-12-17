@@ -64,7 +64,7 @@ A recipe may raise a level (a green/amber/red action) but never lower the core's
 | Keeps-working | `keeps_working:` commands run after every builder turn, in a fresh checkout, inside a sandbox, no network. Any failure is a SEND BACK |
 | Send-backs | At most `send_backs` (1 to 4, default 2). Then held `sent-back-limit` |
 | Agent text is data | Anything an agent writes is never state. The factory keeps state in a JSON file beside each run record; every decision reads that |
-| One parser per file | `site.yaml`, `recipe.md`, items and the JSON files each have one reader in `lib/`; no script reads the raw text for a decision |
+| One parser per file | `factory.md`, items and the JSON files each have one reader in `lib/`; no script reads the raw text for a decision |
 
 ## The wall around a site
 

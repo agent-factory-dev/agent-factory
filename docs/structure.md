@@ -9,7 +9,7 @@ flowchart LR
   B --> K[agents/checker.md<br>judges the work]
   K -- sent back, up to send_backs times --> B
   K -- passes --> F[finish/<br>local-merge or export]
-  CFG[(config/defaults.yaml<br>+ site.yaml + recipe.md)] -.-> C
+  CFG[(config/defaults.yaml<br>+ the area's factory.md)] -.-> C
   CFG -.-> B
   CFG -.-> K
   CFG -.-> F
@@ -25,23 +25,22 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 | `core/` | `ontology.yaml` (the words, stages, levels, floors) and its reader | Change the core, for every site |
 | `lib/` | One reader per file kind (recipe, records, kinds, source, wall, sandbox) | Replace one reader |
 | `agents/`, `skills/` | The builder and checker briefs; the steps every builder follows | Edit one brief |
-| `finish/` | What "done" does: `local-merge` or `export` (each has a README) | Change `finish` in `site.yaml` |
-| `config/defaults.yaml` | Settings every site starts with | A site's `site.yaml` wins |
-| `templates/` | The blank recipe and item `site-new` and people copy | Edit the template |
-| `sites/_template/` | A commented example `site.yaml` | Copy it |
+| `finish/` | What "done" does: `local-merge` or `export` (each has a README) | Change `finish` in `factory.md`'s `settings:` |
+| `config/defaults.yaml` | Settings every site starts with | The area's `factory.md` settings win |
+| `templates/` | The blank `factory.md` and item `site-new` and people copy | Edit the template |
 | `tests/` | One test script per item; `tests/test_14_docs.sh` checks these docs | Add a test |
 
 ## Settings
 
 | Setting | Where | Default | Allowed |
 | --- | --- | --- | --- |
-| `send_backs` | `site.yaml` | 2 | 1 to 4 |
-| `models.builder`, `models.checker`, `models.item_check` | `site.yaml` | sonnet, opus, sonnet | any model name; the checker is never haiku |
-| `finish` | `site.yaml` | `local-merge` | a folder under `finish/` |
-| `source` | `site.yaml` | none | an absolute local folder path; needs `finish: export` |
-| `words`, `approvals`, `budget`, `keeps_working` | `recipe.md` front matter | see [site recipe](site-recipe.md) | |
+| `send_backs` | `factory.md` settings | 2 | 1 to 4 |
+| `models.builder`, `models.checker`, `models.item_check` | `factory.md` settings | sonnet, opus, sonnet | any model name; the checker is never haiku |
+| `finish` | `factory.md` settings | `local-merge` | a folder under `finish/` |
+| source | `.factory/source` | none | an absolute local folder path (set once by `site-new --source`); needs `finish: export` |
+| `words`, `approvals`, `budget`, `keeps_working` | `factory.md` front matter | see [site recipe](site-recipe.md) | |
 
-`factory-config [<area>] <key>` prints the value in force. A value out of range, or a setting nobody reads, is refused with a message.
+`factory-config [<area>] <key>` prints the value in force (from the approved, committed `factory.md`). A value out of range, or a setting nobody reads, is refused with a message.
 
 ## An area's state
 
@@ -53,8 +52,8 @@ each command takes the area's path, or finds the area from the folder it runs in
 <area>/.factory/
 ├── id, path      a random id; the area's real path when it was made (a moved or copied area: runs refuse until
 │                 site-new --rebind <area>, which archives the old path and settings in archive/rebind-<time>/)
-├── recipe.md     the site recipe
-├── site.yaml     this site's settings
+├── source        the source repo's path (only if made with --source)
+├── (approved site file)  the approved factory.md: sha256, git blob, time
 ├── inbox/        new items from people (only); a taken one moves to items/<id>/
 ├── repo/         the trusted repo (bare): a clone of the area's main, or seeded from a plain folder's files
 ├── work/         throwaway clones, one per run

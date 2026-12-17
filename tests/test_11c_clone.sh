@@ -68,20 +68,21 @@ if ! tests/make-stub-claude.sh "$H/claude-stub" "$H/builder.sh"; then echo "SKIP
 export FACTORY_CLAUDE="$H/claude-stub"
 
 A="$H/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
-bin/site-new "$A" >/dev/null; ok "site-new test" $?
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new test" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
 S="$A/.factory"; EV="$H/events/$(cat "$A/.factory/id").jsonl"; REPO="$S/repo"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"; : > "$EV"
-cp "$S/recipe.md" "$H/recipe.good"
+_sfgit "$A" cat-file blob main:factory.md > "$H/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
-fresh() { cp "$H/recipe.good" "$S/recipe.md"; : > "$EV"; }
-edit() { python3 -I - "$S/recipe.md" "$1" "$2" <<'PY'
+fresh() { put_site_file "$A" "$H/recipe.good"; : > "$EV"; }
+edit() { _sfgit "$A" cat-file blob main:factory.md > "$H/recipe.edit"; python3 -I - "$H/recipe.edit" "$1" "$2" <<'PY'
 import sys
 p, old, new = sys.argv[1:]
 t = open(p).read(); assert old in t, old
 open(p, "w").write(t.replace(old, new, 1))
 PY
-}
+  put_site_file "$A" "$H/recipe.edit"; }
 rec() { ls "$(R "$1")/$1"-2*.md | tail -1; }
 # everything the trusted repo's own git would read: config, hooks, info (contents), and its tags
 fingerprint() { (cd "$REPO" && find config hooks info -type f | sort | xargs shasum | shasum | cut -c1-40; git -C "$REPO" tag -l | shasum | cut -c1-8); }

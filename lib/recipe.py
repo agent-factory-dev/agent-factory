@@ -1,7 +1,8 @@
-"""The one parser for a site's recipe.md. Standard library only; load by path.
+"""The one parser for an area's site file, factory.md (the recipe and its `settings:`). Standard library only; load by path.
 
-Every script that reads a recipe for a decision (recipe-check, item-check, site-run, lib/kinds.py)
-calls load() and nothing else reads the raw text. Strict: anything odd raises RecipeError.
+Every script that reads the site file for a decision (recipe-check, item-check, site-run, factory-config,
+lib/kinds.py) calls load() and nothing else reads the raw text. The text always comes from the trusted repo's
+main (lib/sitefile.py), never from a working tree. Strict: anything odd raises RecipeError.
 """
 
 import importlib.util
@@ -13,7 +14,8 @@ _spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolv
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
 
-FRONT_KEYS = ("site", "version", "words", "approvals", "budget", "keeps_working")
+FRONT_KEYS = ("site", "version", "words", "approvals", "budget", "keeps_working", "settings")
+SETTING = re.compile(r"[a-z_]+(\.[a-z_-]+)?")  # send_backs, models.builder, stage_minutes.checking-item
 
 
 class RecipeError(ValueError):
@@ -39,6 +41,20 @@ class Recipe:
     keeps_working: list = field(default_factory=list)
     kinds: dict = field(default_factory=dict)  # name -> Kind
     extra_rules: str = ""
+    settings: dict = field(default_factory=dict)  # setting -> value, as written (bin/factory-config checks the values)
+
+
+def _check_chars(text):
+    """One rule: every character is printable ASCII (0x20-0x7E) or a tab. Anything else is refused, naming the line and
+    the character (U+XXXX): controls, DEL, lookalikes, invisible or "printable" fillers (U+034F, U+3164), every
+    non-ASCII letter. What a person sees of the file is then all there is. Only \\n ends a line; a \\r just before it
+    is dropped (CRLF files)."""
+    lines = text.split("\n")
+    for n, ln in enumerate(lines, 1):
+        if n < len(lines):  # only a \r followed by \n is a line end; a last-line \r is refused below
+            ln = ln.removesuffix("\r")
+        if m := next((c for c in ln if c != "\t" and not " " <= c <= "~"), None):
+            raise RecipeError(f"line {n}: a character that is not printable ASCII or a tab (U+{ord(m):04X}) is not allowed in factory.md")
 
 
 _HEAD = re.compile(r"^(#{1,6})(?!#)[ \t]*(.*?)[ \t]*$")
@@ -121,7 +137,7 @@ def _kind(name, lines):
 def _front(lines):
     """(front matter lines, body text). The first line must be '---'; the next '---' line closes it."""
     if not lines or lines[0].rstrip() != "---":
-        raise RecipeError("recipe.md has no front matter (a --- block with site: and version:)")
+        raise RecipeError("factory.md has no front matter (a --- block with site: and version:)")
     for i in range(1, len(lines)):
         if lines[i].rstrip() == "---":
             return lines[1:i], "\n".join(lines[i + 1 :])
@@ -130,6 +146,9 @@ def _front(lines):
 
 def load(text):
     """Parse a recipe once. Returns a Recipe or raises RecipeError."""
+    if text.startswith("\ufeff"):
+        raise RecipeError("factory.md starts with a byte order mark (BOM): save it as plain UTF-8")
+    _check_chars(text)
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     front, body = _front(lines)
     for ln in front:
@@ -144,7 +163,7 @@ def load(text):
             raise RecipeError(f"missing {key}")
     for key in fm:
         if key not in FRONT_KEYS:
-            raise RecipeError(f"unknown front-matter key {key!r} (allowed: {', '.join(FRONT_KEYS)}; settings belong in site.yaml)")
+            raise RecipeError(f"unknown front-matter key {key!r} (allowed: {', '.join(FRONT_KEYS)})")
     words = fm.get("words") or {}
     approvals = fm.get("approvals") or {}
     if not isinstance(words, dict):
@@ -166,6 +185,14 @@ def load(text):
     keeps = fm.get("keeps_working") or []
     if not isinstance(keeps, list):
         raise RecipeError("keeps_working: must be a list of commands ('- command' lines)")
+    settings = fm.get("settings") or {}
+    if not isinstance(settings, dict):
+        raise RecipeError("settings: must be 'name: value' lines (e.g. '  send_backs: 2', '  models.builder: sonnet')")
+    for key, value in settings.items():
+        if not SETTING.fullmatch(key):
+            raise RecipeError(f"settings: {key!r} is not a setting name (like send_backs or models.builder)")
+        if not value:
+            raise RecipeError(f"settings: {key} has no value")
     sections, raw_kinds = _sections(_lines(body))
     if not raw_kinds:
         raise RecipeError(
@@ -181,4 +208,5 @@ def load(text):
         keeps_working=keeps,
         kinds={n: _kind(n, ls) for n, ls in raw_kinds.items()},
         extra_rules="\n".join(sections.get("Extra rules", [])).strip(),
+        settings=settings,
     )
