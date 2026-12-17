@@ -37,8 +37,8 @@ that is not migrated.
 The old home is never written, renamed or deleted by this tool (a test hashes every file before and after). Archiving
 it is a manual step for later (docs/how-to/migrate-a-site.md). The old home is also the factory home: it holds the
 installed plugin (plugin/current, which site-run needs) and events/ (the dashboard). After the rename run
-factory-install to make a new one; the archive keeps the old events and the dashboard starts empty. The lead's own tooling
-keeps notify-discord.json in the old home: copy it from the archive into the new home after factory-install (a cp, unread).
+factory-install to make a new one; the archive keeps the old events and the dashboard starts empty. Any other file kept in
+the old home (for example a notify-discord.json, if there is one) is copied back after factory-install (a cp, unread).
 Exit status: 0 done, 1 refused or failed (nothing half-made is left in an area), 2 bad use.
 """
 

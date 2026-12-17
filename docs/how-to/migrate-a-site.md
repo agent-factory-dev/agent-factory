@@ -60,7 +60,7 @@ factory-install                                                  # makes a new ~
 
 Compare the two counts straight across the rename: runs in the new areas add events afterwards. The archive keeps the old events; the dashboard starts empty.
 
-The lead's own tooling keeps its Discord webhook file in the old home. After `factory-install`, the owner or lead copies it without reading or printing it:
+If the old home holds other files you still use (for example a `notify-discord.json`, if there is one), copy them back after `factory-install`, without reading or printing them:
 
 ```sh
 cp ~/.agent-factory-archive-$(date +%Y%m%d)/notify-discord.json ~/.agent-factory/
