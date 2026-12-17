@@ -28,6 +28,12 @@ The tool never approves. It prints the sha256 and the exact command; read `facto
 site-new ~/factory-test-areas/test --approve-site-file <sha256>
 ```
 
+Then pin the area's own plugin copy (from the machine-wide install; see [Update the plugin](update-the-plugin.md)):
+
+```sh
+factory-install --area ~/factory-test-areas/test
+```
+
 ## 3. Log in, check the wall
 
 ```sh
