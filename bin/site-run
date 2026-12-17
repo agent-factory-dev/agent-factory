@@ -147,10 +147,8 @@ def config(site, key, _cache={}):  # noqa: B006  one factory-config call per sit
     return _cache[site][key]
 
 
-def tell(run, state, reason=""):  # the owner's phone (lib/notify.py): once per item+state, never fails or delays a run
-    msg = notify.tell(run.site_dir, run.home, run.site, run.item, state, reason)
-    if msg:
-        print(f"site-run: {msg}", file=sys.stderr)
+def tell(run, state, reason=""):  # the owner's phone (lib/notify.py): never fails or delays a run
+    notify.tell(run.site_dir, run.home, run.site, run.item, state, reason)
 
 
 def event(site, item, stage, doing, actor="builder", **extra):
@@ -650,6 +648,7 @@ def main(argv):
             f"{item_id} is {j.get('state')} {j.get('held_reason') or ''}: nothing to run (to run it again, put its file in inbox/: a new id)"
         )
     run = Run(site, site_dir, item_id, j)
+    notify.clear(run.home)  # the item moves on: its next held state is told again
     JOURNAL, run.flock = j, flock  # the item's lock: held until the record is written (the OS frees it if we die)
     run.pol, run.resumed, run.finish, run.source = policy(recipe), approving, finish, run_source
     run.renamed = asked if items.plain(asked) != item_id else ""

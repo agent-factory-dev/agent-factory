@@ -651,7 +651,7 @@ def main():
     settle(
         "ntfy reachable from a session",
         wall.ntfy_problems(settings, wall.builder_allowed(site / "work"), wall.checker_allowed(site / "work")),
-        "WebFetch and curl/wget/python3 naming ntfy.sh are denied; neither the builder nor the checker may fetch or use curl, wget, nc or ssh",
+        "the sandbox is on, strict, with no network setting (no host is reachable from a shell); no WebFetch or curl/wget/nc/ssh for builder or checker; string rules for ntfy.sh as extra",
         None,
         True,
     )

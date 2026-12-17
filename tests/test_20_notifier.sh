@@ -50,7 +50,7 @@ fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; item second; touc
 bin/site-run test "$S/inbox/first.md" >/dev/null 2>&1; : > "$LOG"
 bin/site-run test "$S/inbox/second.md" >"$H/o1" 2>&1; rc=$?
 [ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: second held (over-budget). Next: factory-dashboard$" "$LOG"; ok "held over-budget: exit 1, exactly one line with the fixed fields" $?
-N 'import os; r = n.tell(sys.argv[3], sys.argv[4], "test", "second", "held", "over-budget"); assert r == ""' "$S" "$S/items/second"
+N 'import os; r = n.tell(sys.argv[3], sys.argv[4], "test", "second", "held", "over-budget"); assert r is None' "$S" "$S/items/second"
 [ "$(lines)" = 1 ]; ok "the same item and state again: no second line" $?
 # two runs at once: one line
 N '
@@ -59,6 +59,28 @@ out = []
 ts = [threading.Thread(target=lambda: n.tell(sys.argv[3], sys.argv[4], "test", "second", "needs-approval", "needs-approval")) for _ in range(8)]
 [t.start() for t in ts]; [t.join() for t in ts]' "$S" "$S/items/second"
 [ "$(lines)" = 2 ]; ok "eight tells at once for one item and state: exactly one line" $?
+
+# ---- the key holds the reason; a kill mid-send is sent again; clear() lets the same state be told again
+: > "$LOG"; mkdir -p "$H/ih"
+N 'import json, os, pathlib
+ih = sys.argv[3]; tell = lambda s, r: n.tell(sys.argv[4], ih, "test", "kq", s, r)
+tell("held", "unclear"); tell("held", "unclear"); tell("held", "stuck"); tell("held", "stuck")' "$H/ih" "$S"
+[ "$(lines)" = 2 ] && grep -q "kq held (unclear)" "$LOG" && grep -q "kq held (stuck)" "$LOG"; ok "held again later for a new reason: a second message; same reason: none" $?
+: > "$LOG"; echo '{"key": "held:stuck", "status": "sending", "time": "2020-01-01T00:00:00Z"}' > "$H/ih/notified.json"
+N 'n.tell(sys.argv[4], sys.argv[3], "test", "kq", "held", "stuck")' "$H/ih" "$S"
+[ "$(lines)" = 1 ] && grep -q '"status": "sent"' "$H/ih/notified.json"; ok "killed between mark and send (marker says sending): sent on the next call" $?
+N 'n.tell(sys.argv[4], sys.argv[3], "test", "kq", "held", "stuck")' "$H/ih" "$S"
+[ "$(lines)" = 1 ]; ok "...and not again once it says sent" $?
+N 'n.clear(sys.argv[3]); n.tell(sys.argv[4], sys.argv[3], "test", "kq", "held", "stuck")' "$H/ih" "$S"
+[ "$(lines)" = 2 ] && ls "$H/ih" | grep -q "^notified-cleared-"; ok "item moved on (clear archives the marker): the same state is told again, nothing deleted" $?
+N 'import fcntl, os
+fd = os.open(sys.argv[3] + "/notified.lock", os.O_RDWR | os.O_CREAT); fcntl.flock(fd, fcntl.LOCK_EX)
+n.clear(sys.argv[3]); n.tell(sys.argv[4], sys.argv[3], "test", "kq", "held", "stuck")' "$H/ih" "$S"
+[ "$(lines)" = 2 ]; ok "another teller holds the lock: no second message from this one" $?
+# a rerun of a held item (resumed after approval) clears the marker, so it can be told again
+: > "$LOG"; fresh; edit "  merge: amber" "  merge: red"; item again
+bin/site-run test "$S/inbox/again.md" >/dev/null 2>&1; bin/site-approve test again >/dev/null; bin/site-run test again >/dev/null 2>&1
+ls "$S/items/again/" | grep -q "^notified-cleared-"; ok "site-run on a held item archives its marker when it runs again" $?
 
 # ---- needs-approval and amber, then approval writes no new line
 fresh; : > "$LOG"; edit "  merge: amber" "  merge: red"; item gated
@@ -96,7 +118,7 @@ ok "names, reason and state that do not look right become ? / none" $?
 # ---- a notifier that fails or a wrong config: exit code unchanged
 fresh; rm -f "$LOG"; mkdir "$LOG"; edit "  merge: amber" "  merge: red"; item brk
 bin/site-run test "$S/inbox/brk.md" >"$H/o5" 2>&1; rc=$?
-[ $rc = 1 ] && ls "$S/items/brk/" | grep -q "notified-needs-approval-failed-"; ok "a notifier that raises (notify.log is a folder): exit 1 unchanged, failure kept in the item home" $?
+[ $rc = 1 ] && grep -q '"failed": "IsADirectoryError"' "$S/items/brk/notified.json"; ok "a notifier that raises (notify.log is a folder): exit 1 unchanged, failure kept in the item home" $?
 rmdir "$LOG"
 for bad in 'not json' '{"kind": "carrier-pigeon"}' '{"kind": "ntfy"}'; do
   fresh; conf "$bad"; item cfg; bin/site-run test "$S/inbox/cfg.md" >"$H/o6" 2>&1; rc=$?
@@ -151,11 +173,21 @@ d["permissions"]["deny"] = [x for x in d["permissions"]["deny"] if "ntfy" not in
 json.dump(d, open(p, "w"))
 PY
 bin/site-check-wall --static test 2>&1 | grep -q "| ntfy reachable from a session .*| OPEN: .*lacks 'WebFetch(domain:ntfy.sh)'"; ok "wall check: ntfy row OPEN when the deny rules are gone" $?
+for case in 'd["sandbox"]["network"] = {"allowedDomains": ["ntfy.sh"]}|sandbox.network is set' 'd["sandbox"]["enabled"] = False|sandbox.enabled is not true' 'd["sandbox"]["allowUnsandboxedCommands"] = True|allowUnsandboxedCommands is not false' 'd["sandbox"]["network"] = {"allowedDomains": ["10.0.0.1"]}|sandbox.network is set'; do
+  bin/site-new test >/dev/null 2>&1
+  python3 -I - "$S/config/settings.json" "${case%%|*}" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); exec(sys.argv[2]); json.dump(d, open(p, "w"))
+PY
+  bin/site-check-wall --static test 2>&1 | grep "| ntfy reachable from a session" | grep -q "OPEN: .*${case##*|}"; ok "ntfy row OPEN: ${case%%|*}" $?
+done
+bin/site-new test >/dev/null 2>&1
 python3 -I - "$ROOT" <<'PY'
 import importlib.util, sys
 s = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
-assert not w.ntfy_problems({"permissions": {"deny": w.NTFY_DENY}}, w.builder_allowed("/x/work"), w.checker_allowed("/x/work"))
-assert w.ntfy_problems({"permissions": {"deny": w.NTFY_DENY}}, "Read,WebFetch", "Bash(curl *)")
+assert not w.ntfy_problems({"permissions": {"deny": w.NTFY_DENY}, "sandbox": {"enabled": True, "allowUnsandboxedCommands": False}}, w.builder_allowed("/x/work"), w.checker_allowed("/x/work"))
+assert w.ntfy_problems({"permissions": {"deny": w.NTFY_DENY}, "sandbox": {"enabled": True, "allowUnsandboxedCommands": False}}, "Read,WebFetch", "Bash(curl *)")
+assert w.ntfy_problems({"permissions": {"deny": w.NTFY_DENY}}, "Read", "Read"), "the string rules alone must not pass"
 PY
 ok "the builder's and checker's allow lists open no fetch or curl" $?
 exit $fail

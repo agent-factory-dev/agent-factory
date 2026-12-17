@@ -9,15 +9,18 @@ names are checked, the state comes from a short list, the reason is a held-reaso
 a record, anything an agent wrote never reaches a message (a field that does not look right becomes "?").
 
 The config (notify.json: kind, topic) is read in ONE place, load(), found in ONE place, config_path().
-Once per item and state: tell() claims <item home>/notified-<state>.json with O_EXCL (two runs cannot both
-win; a failed push renames the claim to notified-<state>-failed-<time>.json so a later run tries again).
+Once per item, state and reason: tell() keeps <item home>/notified.json ("sending" before the send, "sent"
+after it, under a lock), so a crash mid-send is sent again, never lost; clear() archives it when the item moves on.
 A push that fails never fails or delays a run (5 s at most); a config that is wrong is reported to the caller.
 """
 
+import contextlib
+import fcntl
 import json
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 import urllib.error
@@ -139,36 +142,71 @@ def notifier(cfg):
     return NtfyNotifier(cfg["topic"]) if cfg["kind"] == "ntfy" else LogNotifier(log_path())
 
 
+def _read_marker(path):
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_marker(path, data):
+    tmp = Path(path).with_name(f".notified.{secrets.token_hex(4)}.tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def clear(item_home):
+    """The item moves on (run again, resumed): keep the old marker aside (archive, never delete) so its next
+    state, even the same one, is told again."""
+    p = Path(item_home) / "notified.json"
+    try:
+        if os.path.lexists(p):
+            os.rename(p, p.with_name(f"notified-cleared-{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}.json"))
+    except OSError:
+        pass
+
+
 def tell(site_dir, item_home, site, item, state, reason=""):
-    """Send the event once per item and state. Returns "" or one line about a notifier CONFIG problem (the
-    caller prints it); a push or log failure is kept in the item's home and never raised."""
+    """Send the event once per item, state and reason. A config problem is printed to stderr (the run goes on);
+    a push or log failure is kept in the marker and never raised.
+    <item home>/notified.json {"key", "status"} is written "sending" BEFORE the send and "sent" AFTER it, under
+    a lock (one teller at a time, a crash frees it): a kill mid-send leaves "sending", which the next call
+    sends again. A duplicate after a crash is fine; a lost message is not."""
     if state == "held" and reason == "needs-approval":
         state = reason  # a held item waiting for a person has its own state (and its own approve command)
+    reason = reason if WORD.fullmatch(reason) else "none"
     try:
         cfg = load(config_path(site_dir))
     except ConfigError as e:
-        return f"notify: {e}"
-    claim = Path(item_home) / f"notified-{state}.json"
+        print(f"site-run: notify: {e}", file=sys.stderr)
+        return
+    key, marker = f"{state}:{reason}", Path(item_home) / "notified.json"
     try:
-        fd = os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except FileExistsError:
-        return ""  # already told (or another run is telling right now)
+        lock = os.open(Path(item_home) / "notified.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     except OSError:
-        return ""  # no item home to keep the claim in: nothing is sent twice by guessing; stay quiet
-    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        lock = None
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({"state": state, "time": stamp, "kind": cfg["kind"]}, fh)
-        notifier(cfg).send(Event(site, item, state, reason))
-    except Exception as e:  # noqa: BLE001  never fail a run; the claim is kept aside so a later run retries
-        why = type(e).__name__
+        if lock is None:
+            return
         try:
-            failed = claim.with_name(f"notified-{state}-failed-{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}.json")
-            claim.write_text(json.dumps({"state": state, "time": stamp, "failed": why}), encoding="utf-8")
-            os.rename(claim, failed)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            pass
-    return ""
+            return  # another process is telling this item right now
+        old = _read_marker(marker)
+        if old.get("key") == key and old.get("status") == "sent":
+            return
+        stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            _write_marker(marker, {"key": key, "status": "sending", "time": stamp, "kind": cfg["kind"]})
+            notifier(cfg).send(Event(site, item, state, reason))
+            _write_marker(marker, {"key": key, "status": "sent", "time": stamp, "kind": cfg["kind"]})
+        except Exception as e:  # noqa: BLE001  never fail a run; "sending" stays, so a later call tries again
+            with contextlib.suppress(OSError):
+                _write_marker(marker, {"key": key, "status": "sending", "time": stamp, "failed": type(e).__name__})
+    finally:
+        if lock is not None:
+            os.close(lock)
 
 
 def setup(path=None):

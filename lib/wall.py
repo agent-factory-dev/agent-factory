@@ -471,8 +471,17 @@ def notify_config_problems(settings, config_file, site_dir):
 
 def ntfy_problems(settings, builder_rules, checker_rules):
     """Why a session could reach ntfy.sh, or []: the deny rules are there and no allow rule opens the network."""
+    sb = settings.get("sandbox")
+    sb = sb if isinstance(sb, dict) else {}
+    out = []
+    if sb.get("enabled") is not True:
+        out.append("sandbox.enabled is not true")
+    if sb.get("allowUnsandboxedCommands") is not False:
+        out.append("sandbox.allowUnsandboxedCommands is not false")
+    if sb.get("network"):  # no allowedDomains or other network setting: the sandbox then opens no network at all
+        out.append("sandbox.network is set (a session's shell could reach a host)")
     deny = (settings.get("permissions") or {}).get("deny") or []
-    out = [f"permissions.deny lacks {x!r}" for x in NTFY_DENY if x not in deny]
+    out += [f"permissions.deny lacks {x!r}" for x in NTFY_DENY if x not in deny]  # extra, never enough alone
     for who, rules in (("builder", builder_rules), ("checker", checker_rules)):
         bad = [x for x in rules.split(",") if x.split("(")[0] in ("WebFetch", "WebSearch") or re.match(r"Bash\((curl|wget|nc|ssh)\b", x)]
         out += [f"the {who} may use {x}" for x in bad]
