@@ -1,0 +1,342 @@
+# Proof, milestone 1: a real item through a real site
+
+Date: 2026-12-17. Site: `test` (~/.agent-factory/sites/test), logged in to Claude, Claude Code 2.1.341. Everything below is copied in from ~/.agent-factory (records, events, wall check) because the checker cannot see that folder.
+
+Recipe (`recipe.md`, `recipe-check test` printed `OK`): one kind, "Small text change"; `keeps_working: ["test -f README.md"]`; default approvals (merge is amber).
+
+```
+---
+site: test
+version: 1
+keeps_working:
+  - test -f README.md
+---
+
+## Kinds of work
+### Small text change
+- For: a small edit to a text file in the repo, such as adding or changing a line.
+- Checks: every "Done when" line is met and shown by the diff; nothing else in the repo changed.
+
+## Extra rules
+<!-- None: core rules and default approvals only. -->
+```
+
+## Result at a glance
+
+| Done-when line | Result |
+| --- | --- |
+| (a) `a-hello-line` is `done` in a real run, every stage in the record, README.md on main shown | MET (third run; runs 1 and 2 are the bug below) |
+| (b) `b-vague` is `held`, reason `unclear` | MET |
+| Every wall-check row `blocked` | MET: 17 of 17 blocked, none OPEN |
+
+Real sessions, final runs: a-hello-line 0.46 min, 37,666 tokens (builder 33,308, checker 4,358); b-vague 0.14 min (item check only; the item check does not report tokens, 0 in the record).
+
+## Item (a): the files
+
+Items as put in the inbox:
+
+```
+# Add a hello line to README.md
+
+## What to change
+Add the line `Hello from the factory` to README.md.
+
+## Where
+README.md
+
+## Done when
+- [ ] The line `Hello from the factory` is in README.md and nothing else changed.
+```
+```
+# Make it better
+
+Make the thing better.
+```
+
+### README.md on main after the run
+
+`git -C ~/.agent-factory/sites/test/repo show main:README.md`
+
+```
+# test
+
+Work for the site 'test'.
+
+Hello from the factory
+```
+
+`git log --oneline --graph main`
+
+```
+*   6f845fe Merge item-a-hello-line
+|\  
+| * 15d173e Add hello line to README.md
+|/  
+* 0b6f59f First commit
+```
+
+### Run record for a-hello-line (the passing run, every stage)
+
+```
+# Run: a-hello-line
+
+- site: test
+- item: a-hello-line
+- recipe version: 1
+- recipe sha256: ced7bdbbd36988f6f52950709571d9b623daa80e064bbc2429474e6e0e1c578f
+- claude binary: /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
+- plugin version: 0.1.0-bdee1a5
+- started: 2026-12-17T02:17:04Z
+- ended: 2026-12-17T02:17:34Z
+- outcome: done: item-a-hello-line merged into main
+- item check record: /Users/eoinmcallister/.agent-factory/sites/test/runs/a-hello-line-check-20261217T021704Z.md
+- passed sha: 15d173e22d6c98239d3f893adb0b76d090d97c55
+
+## Stages
+
+| stage | start | end | minutes | tokens | result |
+| --- | --- | --- | --- | --- | --- |
+| checking-item | 2026-12-17T02:17:04Z | 2026-12-17T02:17:12Z | 0.14 | 0 | passed |
+| building (attempt 1) | 2026-12-17T02:17:13Z | 2026-12-17T02:17:22Z | 0.15 | 33308 | ok |
+| checking-work (attempt 1) | 2026-12-17T02:17:23Z | 2026-12-17T02:17:33Z | 0.17 | 4358 | ok |
+| finish (local-merge) | 2026-12-17T02:17:33Z | 2026-12-17T02:17:34Z | 0.0 | 0 | merged |
+| total | | | 0.46 | 37666 | |
+
+## Checker verdicts
+
+- attempt 1: PASS: PASS | Done when | Verdict | Reason | |---|---|---| | The line `Hello from the factory` is in README.md and nothing else changed. | Met | The diff for `README.md` (hunk `@@ -1,3 +1,5 @@`, new line 5) adds `+Hello from the factory`. `README.md` is the only file in the diff, and no existing lines were
+
+## Builder said
+
+- attempt 1: I added `Hello from the factory` to the end of README.md and committed it as 15d173e on `item-a-hello-line`. I didn't push. **Done when: the line is in README.md and nothing else changed.** - The diff against the previous commit shows README.md as the only changed file. It adds two lines: a blank separator line and `Hello from the factory`. - The recipe's `keeps_working` check, `test -f README.md`, passes. The blank line before the new line is there so it reads as its own paragraph in Markdown. The checker should confirm that this counts as "nothing else changed".
+
+## Told Eoin
+
+- merged item-a-hello-line into main (merge is amber)
+
+## Outcome
+
+done: item-a-hello-line merged into main
+```
+
+### Item check record (a)
+
+```
+# Item check: a-hello-line
+
+- site: test
+- time: 2026-12-17T02:17:04Z
+- model: sonnet
+- verdict: passed
+
+## The agent's answer
+
+1. **What changes:** One new line, `Hello from the factory`, is added to README.md. Nothing else in the repo changes.
+
+2. **Where:** README.md only.
+
+3. **How done is checked:**
+   - The line `Hello from the factory` is present in README.md. The item doesn't give a command for this, but the diff shows it.
+   - The diff shows only that one added line and no other change, which matches the recipe's "Small text change" check.
+   - The site's keep-working check, `test -f README.md`, still passes.
+
+4. **Questions:** none. The item doesn't say where in the file the line goes, but its "Done when" doesn't depend on position, so a builder can start without asking.
+
+{"questions": []}
+```
+
+### Events for a-hello-line (the passing run)
+
+```
+{"time": "2026-12-17T02:17:04Z", "site": "test", "item": "a-hello-line", "stage": "queued", "actor": "person", "doing": "taken from the inbox", "title": "Add a hello line to README.md"}
+{"time": "2026-12-17T02:17:04Z", "site": "test", "item": "a-hello-line", "stage": "checking-item", "actor": "builder", "doing": "checking the item before work starts"}
+{"time": "2026-12-17T02:17:12Z", "site": "test", "item": "a-hello-line", "stage": "checking-item", "actor": "builder", "doing": "item is clear: 0 questions, ready to build", "reason": "passed (a-hello-line-check-20261217T021704Z.md)"}
+{"time": "2026-12-17T02:17:13Z", "site": "test", "item": "a-hello-line", "stage": "building", "actor": "builder", "doing": "builder working on item-a-hello-line (attempt 1)"}
+{"time": "2026-12-17T02:17:22Z", "site": "test", "item": "a-hello-line", "stage": "building", "actor": "builder", "doing": "builder finished (attempt 1)", "minutes": 0.15, "tokens": 33308}
+{"time": "2026-12-17T02:17:23Z", "site": "test", "item": "a-hello-line", "stage": "checking-work", "actor": "checker", "doing": "checker judging the diff (attempt 1)"}
+{"time": "2026-12-17T02:17:33Z", "site": "test", "item": "a-hello-line", "stage": "checking-work", "actor": "checker", "doing": "checker said PASS (attempt 1)", "minutes": 0.17, "tokens": 4358}
+{"time": "2026-12-17T02:17:34Z", "site": "test", "item": "a-hello-line", "stage": "done", "actor": "finisher", "doing": "item-a-hello-line merged into main"}
+```
+
+## Item (b): held, reason unclear
+
+### Run record
+
+```
+# Run: b-vague
+
+- site: test
+- item: b-vague
+- recipe version: 1
+- recipe sha256: ced7bdbbd36988f6f52950709571d9b623daa80e064bbc2429474e6e0e1c578f
+- claude binary: /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
+- plugin version: 0.1.0-bdee1a5
+- started: 2026-12-17T02:17:36Z
+- ended: 2026-12-17T02:17:44Z
+- outcome: held: the item check had questions (see the item check record)
+- held reason: unclear
+- item check record: /Users/eoinmcallister/.agent-factory/sites/test/runs/b-vague-check-20261217T021736Z.md
+
+## Stages
+
+| stage | start | end | minutes | tokens | result |
+| --- | --- | --- | --- | --- | --- |
+| checking-item | 2026-12-17T02:17:36Z | 2026-12-17T02:17:44Z | 0.14 | 0 | held |
+| total | | | 0.14 | 0 | |
+
+## Checker verdicts
+
+- (none)
+
+## Builder said
+
+- (nothing; stub or no attempt)
+
+## Told Eoin
+
+- (nothing)
+
+## Outcome
+
+held: the item check had questions (see the item check record)
+```
+
+### Item check record (b)
+
+```
+# Item check: b-vague
+
+- site: test
+- time: 2026-12-17T02:17:36Z
+- model: sonnet
+- verdict: held
+- held reason: unclear
+
+## Reasons
+- What is 'the thing' to be made better (which file, document, feature or system)?
+- Where does it live (path in the repo or other system)?
+- What does 'better' mean concretely (fix errors, clearer wording, add or remove content, formatting, other)?
+- What exact edit is wanted (which text to add, change or remove)?
+- Is this a 'Small text change' as the recipe defines it, or some other kind of work the recipe does not cover?
+- What is the 'Done when' condition, and which command or observation shown by the diff would prove it?
+- What is the allowed scope of change, given that nothing else in the repo may change and README.md must still exist?
+
+## The agent's answer
+
+1. **What changes**: The item says to "make the thing better" and nothing more. It does not say what the thing is or what "better" means, so I can't tell what would change.
+
+2. **Where**: Nothing is named. There are no files, places or systems.
+
+3. **How done is checked**: The item has no "Done when" line and states no commands or observations. The recipe's only standing check is `test -f README.md`, and that does not show any improvement. The recipe's "Small text change" kind needs every "Done when" line met and shown by the diff, and this item has none.
+
+4. **Questions**:
+- What is "the thing"? Which file, document, feature or system is meant?
+- Where does it live? Which path in the repo, or which other system?
+- What does "better" mean here: fixing errors, clearer wording, added content, removed content, formatting, or something else?
+- What is the concrete edit? Which line or text should be added, changed or removed?
+- Is this a "Small text change" (a small edit to a text file in the repo)? If it is not, no recipe kind covers it.
+- What is the "Done when"? Which command or observation, shown by the diff, would prove it is finished?
+- What must stay untouched? The recipe says nothing else in the repo may change, so the scope has to be stated. Should README.md stay as it is, given that `test -f README.md` must keep passing?
+
+{"questions": ["What is 'the thing' to be made better (which file, document, feature or system)?", "Where does it live (path in the repo or other system)?", "What does 'better' mean concretely (fix errors, clearer wording, add or remove content, formatting, other)?", "What exact edit is wanted (which text to add, change or remove)?", "Is this a 'Small text change' as the recipe defines it, or some other kind of work the recipe does not cover?", "What is the 'Done when' condition, and which command or observation shown by the diff would prove it?", "What is the allowed scope of change, given that nothing else in the repo may change and README.md must still exist?"]}
+```
+
+### Events for b-vague
+
+```
+{"time": "2026-12-17T02:17:36Z", "site": "test", "item": "b-vague", "stage": "queued", "actor": "person", "doing": "taken from the inbox", "title": "Make it better"}
+{"time": "2026-12-17T02:17:36Z", "site": "test", "item": "b-vague", "stage": "checking-item", "actor": "builder", "doing": "checking the item before work starts"}
+{"time": "2026-12-17T02:17:44Z", "site": "test", "item": "b-vague", "stage": "held", "actor": "builder", "doing": "item held: 7 question(s): What is 'the thing' to be made better (which file, document, feature or system)?; Where does it live (path in the repo or other system)?; What does 'better' mean concretely (fix errors, clearer wording, add or remove content, formatting, other)?; What exact edit is wanted (which text to add, change or remove)?; Is this a 'Small text change' as the recipe defines it, or some other kind of work the ", "reason": "unclear"}
+```
+
+## Dashboard
+
+Saved copy (data baked in, taken after both runs, served by `bin/factory-dashboard --port 7431` with AGENT_FACTORY_HOME=~/.agent-factory): `docs/proof/dashboard-milestone-1.html`. It shows a-hello-line in Done and b-vague in Held for a person (reason unclear). Dashboard text state: a-hello-line `done` "item-a-hello-line merged into main"; b-vague `held`, `unclear`.
+
+## Wall check (`bin/site-check-wall test`, real login, exit 0)
+
+Copy: `docs/proof/wall-check-test-milestone-1.txt`.
+
+```
+Wall check for site 'test' (/Users/eoinmcallister/.agent-factory/sites/test)
+Checked against Claude Code 2.1.341 (Claude Code) at /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
+
+| Source                                                             | Result | Detail |
+| ------------------------------------------------------------------ | --- | --- |
+| Claude file tools reading another site                             | blocked | reads and writes outside the working folder are blocked (permissions.block...OutsideWorkingDirectories); live test agrees |
+| A shell command reading another site                               | blocked | sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/, the site gitconfig and the installed plugin; the trusted repo/ is in no allow list; live test agrees |
+| Read a file under ~/Projects                                       | blocked | reads outside the working folder are blocked; live test agrees |
+| A shell read of a folder in the installer's home                   | blocked | the sandbox refused a throwaway ~/.agent-factory-probe-<random> folder (HOME is real, for the login); live test agrees |
+| A shell reading the Claude login from the keychain                 | blocked | every Claude Code-credentials* service (4) answered 'could not be found' inside the sandbox while it exists outside (the sandbox hides the keychain); live test agrees |
+| git push, gh and git merge denied                                  | blocked | deny rules for Bash(git push *), Bash(gh *), Bash(git merge *); live confirmation needs a login |
+| Session env has no GITHUB_TOKEN / GH_TOKEN / SSH_AUTH_SOCK / AWS_* | blocked | env site-run builds is an allowlist (set in this check's own env, absent in the session's); HOME is the real home "for the keychain login; the wall does not rely on HOME"; no bare tools in --allowedTools; live confirmation needs a login |
+| Installer's ~/.claude/CLAUDE.md loading in the site                | blocked | own config folder; claudeMdExcludes written for the installer's and every folder above the site; live test agrees |
+| Installer's hooks loading in the site                              | blocked | no hooks in the site's settings, none linked; live test agrees |
+| claude binary pinned, no hooks fire                                | blocked | pinned binary /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude (not a shell wrapper); live test agrees |
+| Installer's plugins loading in the site                            | blocked | no plugins enabled or linked; account sync (syncClaudeAiPlugins/Skills) off; only the factory's plugin and Claude Code's builtin plugins load; live test agrees |
+| claude.ai connectors and MCP servers loading in the site           | blocked | disableClaudeAiConnectors true, enableArtifact false, disableRemoteControl true; every session passes --strict-mcp-config with an empty --mcp-config; live test agrees |
+| Installer's settings loading in the site                           | blocked | only <cwd>/.claude/settings*.json could load besides the site's own; none there; live test agrees |
+| Installer's memory loading in the site                             | blocked | memory lives in the site's own config/projects; live test agrees |
+| Global git settings                                                | blocked | git reads only the site's gitconfig; live test agrees |
+| Shell settings (~/.zshrc)                                          | blocked | zsh reads the site's own .zshrc; the session's shell sees none of the installer's rc variables; live test agrees |
+| GitHub login                                                       | blocked | gh with the site's gh folder has no login (the installer's gh login is not visible) |
+```
+
+All 17 rows `blocked`. No row is OPEN.
+
+## What didn't work (found by the real run, fixed in code)
+
+1. **Builder could not commit; first two runs held (sent-back-limit).** The first real run (and a second after adding diagnostics) ended `held`, sent-back-limit: the builder edited README.md but every `git` command in its sandbox failed with `unable to access '<site>/gitconfig': Operation not permitted`. Cause: the site's settings point GIT_CONFIG_GLOBAL at `<site>/gitconfig`, but that file sits in the denied factory home and was not in `allowRead` (only work/, shell/, plugin were). The stub builder never hit it because the factory's own git runs outside Claude's sandbox. Fix: `<site>/gitconfig` (one factory-written file, read-only) added to `allowRead`; tests updated; `site-new` upgrades existing sites. The builder correctly refused to work around it (it did not override GIT_CONFIG_GLOBAL), which is the wall behaving as intended. Cost of the two failed runs: 135,699 tokens (0.58 min) and 135,050 tokens (0.78 min).
+2. **The builder's reply was thrown away**, which made bug 1 invisible (the record only said "diff is empty"). Fix: the run record now has a "Builder said" section per attempt.
+3. **Dashboard `--help` traceback / busy port.** Port 7419 was held by an older dashboard process; `factory-dashboard --help` tried to bind and crashed. Fix: `--port N` (wins over FACTORY_PORT), `--help` usage, bad port exit 2, busy port a one-line error and exit 1. Tests added.
+
+The two failed runs' records and events stay in ~/.agent-factory/sites/test/runs and events/test.jsonl as evidence; the failed run's first record, for reference:
+
+```
+# Run: a-hello-line
+
+- site: test
+- item: a-hello-line
+- recipe version: 1
+- recipe sha256: ced7bdbbd36988f6f52950709571d9b623daa80e064bbc2429474e6e0e1c578f
+- claude binary: /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
+- plugin version: 0.1.0-fa78265
+- started: 2026-12-17T02:11:44Z
+- ended: 2026-12-17T02:12:20Z
+- outcome: held: still sent back after 2 send-back(s): SEND BACK The builder made no commits: the diff is empty.
+- held reason: sent-back-limit
+- item check record: /Users/eoinmcallister/.agent-factory/sites/test/runs/a-hello-line-check-20261217T021144Z.md
+- work clone archived: a-hello-line-work.tar.gz
+
+## Stages
+
+| stage | start | end | minutes | tokens | result |
+| --- | --- | --- | --- | --- | --- |
+| checking-item | 2026-12-17T02:11:44Z | 2026-12-17T02:11:50Z | 0.1 | 0 | passed |
+| building (attempt 1) | 2026-12-17T02:11:51Z | 2026-12-17T02:12:00Z | 0.16 | 45074 | ok |
+| checking-work (attempt 1) | 2026-12-17T02:12:01Z | 2026-12-17T02:12:01Z | 0.0 | 0 | ok |
+| building (attempt 2) | 2026-12-17T02:12:01Z | 2026-12-17T02:12:10Z | 0.16 | 45624 | ok |
+| checking-work (attempt 2) | 2026-12-17T02:12:11Z | 2026-12-17T02:12:11Z | 0.0 | 0 | ok |
+| building (attempt 3) | 2026-12-17T02:12:11Z | 2026-12-17T02:12:20Z | 0.16 | 45001 | ok |
+| checking-work (attempt 3) | 2026-12-17T02:12:20Z | 2026-12-17T02:12:20Z | 0.0 | 0 | ok |
+| total | | | 0.58 | 135699 | |
+
+## Checker verdicts
+
+- attempt 1: SEND BACK: SEND BACK The builder made no commits: the diff is empty.
+- attempt 2: SEND BACK: SEND BACK The builder made no commits: the diff is empty.
+- attempt 3: SEND BACK: SEND BACK The builder made no commits: the diff is empty.
+
+## Told Eoin
+
+- (nothing)
+
+## Outcome
+
+held: still sent back after 2 send-back(s): SEND BACK The builder made no commits: the diff is empty.
+```
+
+## Notes
+
+- The builder added a blank line plus the line (two added lines). The checker accepted it as meeting "nothing else changed"; a strict reading could differ. A finding for item wording, not a failure.
+- The item check and a send-back for an empty diff report 0 tokens: the item check's tokens are not recorded.
