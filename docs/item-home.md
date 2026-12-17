@@ -89,3 +89,14 @@ to `runs/`, and `runs/<id>.approved` to `approved`. Its journal comes from the n
 held (with its reason and passed sha) or done; with none, `migrated` (never resumed by itself).
 Then what is left of `inbox/taken/`, `runs/` and `drops/` moves to `archive/layout-<time>/`.
 Nothing is deleted; each move is a rename, and a rerun skips what is already moved.
+
+## Dashboard: waiting on you and scores (item 23, lib/review_queue.py)
+`factory-dashboard` shows, above the lanes, every held item with its reason and the exact next command (the
+text the notifier sends: `site-approve <site> <id>` for needs-approval, `factory-dashboard` for the rest). Under
+it, per site, the last 7 days (items whose journal ended `done` in that time): items done, done without help
+(no held record, no resumed record, no send-back), send-backs per done item (journal `attempt` - 1), inbox
+wait (`item.md` time to `taken`), held wait (a held record's end to the next record's start) and tokens per
+done item (sum of the run sidecars). It reads only journals and run sidecars, through one reader
+(`sites_dir()` and `site_dirs()` say where; item 27a changes only those). A file that cannot be read is listed
+as "unreadable — check". Only ids, fixed words and numbers are shown, never a title or a record's text, and
+everything is escaped. Needs-review and usage-limit rows come with their items.

@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 DAYS = 7
+APPROVAL = "needs-approval"  # the one held reason with its own notifier state and command
 UNREADABLE = "unreadable — check"
 
 
@@ -43,7 +44,7 @@ def site_dirs():
 
 def _time(text):
     try:
-        t = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+        t = datetime.fromisoformat(str(text))
     except ValueError:
         return None
     return t if t.tzinfo else t.replace(tzinfo=UTC)
@@ -59,9 +60,13 @@ def _sidecars(h):
         return out, bad
     except OSError:
         return out, 1
+    pat = records.pattern(h.name)
     for name in names:
+        md = name[: -len(".json")] + ".md"
+        if not pat.fullmatch(md):
+            continue  # not a run record of this item (an item-check record, a stray file)
         try:
-            st = records.read_state(runs / name.replace(".json", ".md"))
+            st = records.read_state(runs / md)
         except (OSError, ValueError):
             bad += 1
             continue
@@ -78,11 +83,11 @@ def _word(v):
 def _waiting_row(site, item, j, side):
     """One row for a held item: the reason (a word) and the exact command the notifier sends."""
     reason = _word(j.get("held_reason") or "none")
-    state = "needs-approval" if reason == "needs-approval" else "held"
+    state = "held" if reason != APPROVAL else reason
     last = str(side[-1].get("outcome", "")) if side else ""
     if reason == "stuck" and last.startswith("held: time limit:"):  # a prefix the factory itself writes
         reason, state = "time-limit", "time-limit"
-    name = lambda v: v if notify.NAME.fullmatch(v) else "?"  # noqa: E731
+    name = lambda v: v if notify.NAME.fullmatch(v) else "?"
     cmd = notify.Event(name(site), name(item), state, reason).next_command()
     return {"site": site, "item": item, "reason": reason, "command": cmd}
 
