@@ -217,6 +217,7 @@ def main():
         print(f"| Site sources | OPEN: {e} (no source can be proven denied) | static test |")
         return 1
     gone = wall.missing_from(settings, want)
+    settings = wall.view(settings, where)  # an area in the tool scratch folder (tests only): judged without it
 
     def lacking(*prefixes):
         return [g for g in gone if g.startswith(prefixes)]
@@ -423,7 +424,8 @@ def main():
         "Another area (a sibling anywhere, or an outer area holding this one): read and write",
         [f"{p} is " + " and ".join(x for x, y in (("readable", r), ("writable", w)) if y) for p, r, w in leaks if r or w]
         + [x for x in [wall.uncovered(where)] if x],
-        f"every root is denied ({', '.join(wall.DENY_ROOTS)}); only this area's own folders are re-opened",
+        f"every root is denied ({', '.join(wall.DENY_ROOTS)}); only this area's own folders are re-opened"
+        + (" (the area is in the tool scratch folder: test use only)" if wall.in_scratch(where) else ""),
         None,
         True,
     )

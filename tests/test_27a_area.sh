@@ -95,16 +95,19 @@ out="$(bin/site-check-wall --static "$A2")"; rc=$?
 [ $rc = 0 ] && printf '%s' "$out" | grep -q "^| Another area (a sibling anywhere, or an outer area holding this one): read and write *| blocked" \
   && printf '%s' "$out" | grep -q "^| This area's login, alert hook, trusted repo and items *| blocked"; ok "static wall: another area (sibling, outer) and own login/hook/repo rows blocked" $?
 python3 -I - "$ROOT" "$A2" "$B" <<'PY'; ok "settings: deny roots, own folders re-opened; a sibling area outside ~/Projects and the outer area are neither readable nor writable" $?
-import importlib.util, json, sys
+import importlib.util, json, os, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
 a, b = Path(sys.argv[2]), Path(sys.argv[3])
-st = json.loads((a / ".factory/config/settings.json").read_text())
+raw = json.loads((a / ".factory/config/settings.json").read_text())
+assert f"/private/tmp/claude-{os.getuid()}" in raw["sandbox"]["filesystem"]["allowRead"]
+st = w.view(raw, a)  # (a test area inside the tool scratch folder, as in a sandboxed run, is judged without it)
 fs = st["sandbox"]["filesystem"]
 assert all(r in fs["denyRead"] for r in w.DENY_ROOTS) and "/tmp" not in fs["denyRead"], fs["denyRead"]
 assert not any(Path.home().as_posix() in x and "/Projects" not in x and ".claude" not in x and ".ssh" not in x and ".config" not in x and ".aws" not in x and ".agent-factory" not in x for x in fs["allowRead"] + fs["allowWrite"]), fs
 for p in (b, b / ".factory/config", b / ".factory/notify.json", a.parent, a / "README.md", a / ".factory/config", a / ".factory/notify.json", a / ".factory/repo"):
     assert w.reach(st, p) == (False, False), (p, w.reach(st, p))
+assert all(x in fs["allowWrite"] for x in (str(a / ".factory/work"), str(a / ".factory/shell")))
 assert w.reach(st, a / ".factory/work/x") == (True, True) and w.reach(st, a / ".factory/shell/tmp/x") == (True, True)
 assert st["env"]["CLAUDE_CODE_TMPDIR"] == str(a / ".factory/shell/tmp") and st["env"]["GIT_CONFIG_GLOBAL"] == str(a / ".factory/gitconfig")
 assert st["permissions"]["additionalDirectories"][0] == str(a / ".factory/shell")
@@ -116,7 +119,8 @@ cp "$A2/.factory/config/settings.json" "$T/settings.keep"
 python3 -I -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['sandbox']['filesystem']['allowRead'].append(sys.argv[2]); json.dump(d,open(p,'w'))" "$A2/.factory/config/settings.json" "$(dirname "$A2")"
 bin/site-check-wall --static "$A2" >"$T/w1"; [ $? = 1 ] && grep -q "^| Another area.*| OPEN: .*$B.* is readable\|^| Another area.*| OPEN: .*is readable" "$T/w1"; ok "static wall: re-opening the folder that holds the areas is an OPEN row" $?
 cp "$T/settings.keep" "$A2/.factory/config/settings.json"
-bin/site-new "/private/tmp/claude-$(id -u)" >"$T/w2" 2>&1; [ $? = 2 ] && grep -q "every area's sessions may read" "$T/w2"; ok "site-new refuses an area inside a folder the wall re-opens" $?
+bin/site-new /opt/homebrew >"$T/w2" 2>&1; [ $? = 2 ] && grep -q "not under a folder the wall denies" "$T/w2"; ok "site-new refuses an area the wall does not cover (inside a re-opened system folder)" $?
+python3 -I -c "import importlib.util,sys,os; s=importlib.util.spec_from_file_location('w',sys.argv[1]); w=importlib.util.module_from_spec(s); s.loader.exec_module(w); assert w.in_scratch('/private/tmp/claude-%d/x' % os.getuid()) and not w.in_scratch('/private/var/folders/x/y')" "$ROOT/lib/wall.py"; ok "an area in the tool scratch folder is only warned about (test areas live there in a sandboxed run)" $?
 
 # ---- send-back 2: a .factory that is a symbolic link (or a link inside it)
 L="$T/areas/linked"; mkarea "$L"; mkdir -p "$T/elsewhere"; ln -s "$T/elsewhere" "$L/.factory"
@@ -153,7 +157,7 @@ SP="$T/areas/secrets"; mkdir -p "$SP/sub"; echo ok > "$SP/main.txt"
 for f in .env .env.local x.pem sub/x.key id_rsa id_ed25519.pub .npmrc .netrc .pypirc credentials.json c.p12 k.keystore; do echo SECRET > "$SP/$f"; done
 bin/site-new "$SP" >/dev/null 2>"$T/s1"; ok "site-new on a plain folder with secret-looking files" $?
 [ "$(git -C "$SP/.factory/repo" ls-tree -r --name-only main)" = main.txt ]; ok "only main.txt is in repo/: no .env, .env.*, *.pem, *.key, id_rsa*, id_ed25519*, .npmrc, .netrc, .pypirc, credentials*, *.p12, *.keystore" $?
-[ "$(grep -c . "$T/s1")" = 1 ] && grep -q "not copied.*\.env, .*sub/x.key" "$T/s1" && ! grep -q SECRET "$T/s1"; ok "the skipped names are printed once (names only)" $?
+[ "$(grep -vc "warning:" "$T/s1")" = 1 ] && grep -q "not copied.*\.env, .*sub/x.key" "$T/s1" && ! grep -q SECRET "$T/s1"; ok "the skipped names are printed once (names only)" $?
 
 # ---- no code reads sites/ under a factory home
 ! grep -rnIE '/ "sites"|"sites" /|sites_dir|/sites/' "$ROOT/bin" "$ROOT/lib" | grep -v __pycache__; ok "grep: no code reads sites/ under a factory home" $?

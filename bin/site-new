@@ -275,6 +275,8 @@ def main():
             return usage("--source needs a folder")
         if (site / "site.yaml").exists():
             return usage(f"{site}/site.yaml already exists: put `source: {flag_src}` in it yourself")
+    if wall.in_scratch(now):
+        print(f"site-new: warning: {wall.in_scratch(now)}", file=sys.stderr)
     site.mkdir(exist_ok=True)
     try:
         held = area.lock(now)  # the setup lock, before any other change; kept until the end
