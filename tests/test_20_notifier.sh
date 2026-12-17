@@ -151,7 +151,7 @@ mode="$(stat -f %Lp "$S/notify.json")"; cp "$S/notify.json" "$H/notify.before"
 [ $rc = 0 ] && [ "$mode" = 600 ] && grep -q "topic: " "$H/s1"; ok "setup: writes mode 600 with a random topic and prints the subscribe line" $?
 python3 -I -c "import json,sys; d=json.load(open('$S/notify.json')); assert d['kind']=='ntfy' and len(d['topic'])>=21"; ok "setup: kind ntfy, topic of 128 bits" $?
 bin/factory-notify setup --ntfy test >"$H/s2" 2>&1; rc=$?
-[ $rc = 1 ] && cmp -s "$S/notify.json" "$H/notify.before" && ! grep -qF "$(python3 -I -c "import json;print(json.load(open('$S/notify.json'))['topic'])")" "$H/s2"; ok "setup again: refuses, file unchanged, topic not printed" $?
+[ $rc = 1 ] && cmp -s "$S/notify.json" "$H/notify.before" && ! grep -qF -e "$(python3 -I -c "import json;print(json.load(open('$S/notify.json'))['topic'])")" "$H/s2"; ok "setup again: refuses, file unchanged, topic not printed" $?
 ln -s "$H/elsewhere" "$H/link.json"; python3 -I -c "
 import importlib.util
 s = importlib.util.spec_from_file_location('n', '$ROOT/lib/notify.py'); n = importlib.util.module_from_spec(s); s.loader.exec_module(n)

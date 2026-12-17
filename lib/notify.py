@@ -36,7 +36,7 @@ TIMEOUT = 5
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 WORD = re.compile(r"[a-z][a-z-]{0,39}")
 TOPIC = re.compile(r"[A-Za-z0-9_-]{16,64}")
-WEBHOOK = re.compile(r"https://(?:discord|discordapp)\.com/api/webhooks/\d{1,25}/[A-Za-z0-9_-]{1,200}")
+WEBHOOK = re.compile(r"https://(?:discord|discordapp)\.com/api/webhooks/[0-9]{1,25}/[A-Za-z0-9_-]{1,200}")
 
 
 class ConfigError(Exception):
