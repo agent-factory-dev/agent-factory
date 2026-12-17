@@ -657,10 +657,11 @@ def main(argv):
     branch = f"item-{item_id}"
     code = None
     try:  # what a killed run left running is stopped before its stage is redone; then this run's marker (docs/item-home.md)
-        j.reap(partial(sandbox.leftovers, h / "run.mark", [run.work], j.get("since") or time.time()))
-        sandbox.INHERIT = (os.open(h / "run.mark", os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600),)
+        mark = site_dir / "locks" / f"{item_id}.mark"
+        j.reap(partial(sandbox.leftovers, mark, [run.work], j.get("since") or time.time()))
+        sandbox.INHERIT = (os.open(mark, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600),)
         j.set(since=int(time.time()))
-        SWEEP = partial(sandbox.leftovers, h / "run.mark", [run.work], j.get("since"))
+        SWEEP = partial(sandbox.leftovers, mark, [run.work], j.get("since"))
         if "broken" in j.d or not (h / "item.md").is_file():
             raise RuntimeError(j.d.get("broken") or f"items/{item_id}/item.md is missing")
         item_text = (h / "item.md").read_text(encoding="utf-8")

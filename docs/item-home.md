@@ -15,11 +15,11 @@ Now a taken item has one home folder, and the factory writes where it is before 
     approved              approval marker written by site-approve (renamed approved-used-<time> after finish)
     send-back.txt         the last send-back, given to the next builder (data: no decision reads it)
     drop.json             only while a drop is under way (site-drop)
-    run.mark              an empty file every run holds open and every child it starts inherits (the sweep below)
   checks/                 item-check records for a file that is not an item (item-check run by hand)
   archive/dropped/<id>/<time>/   a dropped item's whole folder, plus item.bundle (its ref)
   archive/layout-<time>/  the old layout (inbox/taken, runs/, drops/) after migration
   locks/<id>.lock         lib/lock.py: one run or drop of an item at a time (the OS frees it on a kill)
+  locks/<id>.mark         an empty file each run holds open; every child it starts inherits it (the sweep below)
   work/<id>/              the throwaway clone of a running item (removed at the end; a leftover is redone)
   notify-outbox.jsonl     notices for people (inbox file waiting too long); item 20 sends them
 ```
@@ -48,7 +48,7 @@ Written before each stage starts, and at the end of a run. `running` and `stoppe
 Before taking a new inbox file the runner looks for an unfinished item whose lock is free and that has no
 `drop.json` (checked again once the lock is taken: a drop may have begun in between). Then the sweep: it kills
 the group of a recorded `child` that is still the same process (if `ps` cannot tell, it kills the group anyway
-and holds the item `stuck`), and every process an earlier run left: any process holding `run.mark` (a child
+and holds the item `stuck`), and every process an earlier run left: any process holding `locks/<id>.mark` (a child
 killed before it was recorded, a setsid grandchild) and any with its cwd or a file in `work/<id>/` that started
 after that run's `since`. A process in `work/<id>/` that is older, one that will not die, or a `ps`/`lsof` that
 cannot be read holds the item `stuck`: `work/<id>` is never made again while an old process uses it. The same
