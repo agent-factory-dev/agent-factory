@@ -43,6 +43,11 @@ the static rows of `site-check-wall --static <site>` must pass; any problem or O
 carries the recipe's sha256. Held events and records use a reason from core/ontology.yaml:
 unclear (item check), sent-back-limit, stuck (git, bundle or merge failure).
 
+A site with a source (site.yaml `source:`, lib/source.py): before each new item (not a resume after approval) the
+trusted repo's main is fast-forwarded from the source's main (fetch only, safe git options); if the two have
+diverged, or the fetch fails, the item is held `stuck`. Work goes back to the source only through
+`site-export` (never main, never a push).
+
 Governance (core/ontology.yaml, the recipe): the script's own action (merge) runs at the core's
 level or the recipe's if higher: green do, amber do and list under "Told Eoin" (record and
 summary), red hold `needs-approval` until a person runs `site-approve <site> <item>`; then
@@ -93,6 +98,9 @@ _ospec.loader.exec_module(ontology)
 _rspec = importlib.util.spec_from_file_location("records", ROOT / "lib" / "records.py")
 records = importlib.util.module_from_spec(_rspec)
 _rspec.loader.exec_module(records)
+_cspec = importlib.util.spec_from_file_location("source", ROOT / "lib" / "source.py")
+source = importlib.util.module_from_spec(_cspec)
+_cspec.loader.exec_module(source)
 _sspec = importlib.util.spec_from_file_location("sandbox", ROOT / "lib" / "sandbox.py")
 sandbox = importlib.util.module_from_spec(_sspec)
 _sspec.loader.exec_module(sandbox)
@@ -966,6 +974,11 @@ def drive(
             event(site, item_id, "held", f"over budget: {over}"[:500], actor="finisher", reason="over-budget")
             print(f"HELD {item_id}: over budget: {over}")
             return 1
+    src = config(site, "source")
+    if src:  # refresh from the owner's repo before anything is built (fast-forward only, else held stuck)
+        bad = source.problems(wall, site_dir, src, home()) or [source.refresh(wall, site_dir, repo, src)]
+        if bad[0]:
+            raise RuntimeError("cannot refresh from the source: " + bad[0])
     t0, s = time.monotonic(), datetime.now(UTC)
     r = subprocess.run(
         [sys.executable, "-I", str(BIN / "item-check"), site, str(item_path)],

@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Export a finished item into the site's SOURCE repo as branch factory/<item>: a person approved it first.
+
+usage: site-export <site> <item>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+
+`export` is red in core/ontology.yaml: it needs `site-approve <site> <item> --export` (a person) after the
+item is done. Refuses (exit 1, nothing changed) unless: the site has a `source:` in site.yaml, the
+trusted repo passes the wall's check, the item's latest record (JSON sidecar) says done on the commit
+refs/factory/<item> is at now, and runs/<item>.export-approved names exactly that commit.
+Then it runs, in the source, one command with the safe git options (no hooks, no fsmonitor, the site's
+own git config; the source's config is not trusted):
+
+  git fetch --no-tags <trusted repo> <sha>:refs/heads/factory/<item>
+
+Only a fetch: never a push, never a remote, never the source's main, working tree, index or checked-out
+branch (git refuses to fetch into a checked-out branch). The refspec has no `+`: if factory/<item> exists
+and the new commit is not a descendant of it, git refuses and so do we. Refused too if the source's
+config rewrites the trusted repo's address (url.*.insteadOf). The approval is used up on success; a record
+of the export is written to runs/<item>.exported.json. Exit status: 0 exported, 1 refused, 2 bad use.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+wall = load("wall", ROOT / "lib" / "wall.py")
+records = load("records", ROOT / "lib" / "records.py")
+source = load("source", ROOT / "lib" / "source.py")
+ontology = load("ontology", ROOT / "core" / "ontology.py")
+NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def refuse(msg, code=1):
+    print(f"site-export: {msg}", file=sys.stderr)
+    return code
+
+
+def main(argv):
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    if len(argv) != 2:
+        print(__doc__.strip())
+        return 2
+    site, item = argv
+    if not all(NAME.fullmatch(a) and not a.startswith(".") for a in argv):
+        return refuse("bad site or item name: use letters, digits, - _ . only", 2)
+    home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+    site_dir = home / "sites" / site
+    runs, repo = site_dir / "runs", site_dir / "repo"
+    if not (site_dir / "site.yaml").exists():
+        return refuse(f"no site {site!r} at {site_dir}", 2)
+    cfg = subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "factory-config"), site, "source"],
+                         capture_output=True, text=True, check=False)  # fmt: skip
+    src = cfg.stdout.strip() if cfg.returncode == 0 else ""
+    if not src:
+        return refuse(f"site {site!r} has no usable source in site.yaml: nothing to export to" + (f" ({cfg.stderr.strip()})" if cfg.returncode else ""))
+    bad = wall.repo_problems(repo)
+    if bad:
+        return refuse("the trusted repo is not as the factory left it: " + bad[0])
+    ref = f"refs/heads/factory/{item}"
+    if source.git(wall, site_dir, repo, "check-ref-format", ref).returncode != 0:
+        return refuse(f"{item!r} cannot be a branch name")
+    try:
+        tip = source.git(wall, site_dir, repo, "rev-parse", "--verify", f"refs/factory/{item}^{{commit}}").stdout.decode().strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", tip):
+            return refuse(f"no checked work for {item} in the trusted repo")
+        _, state = records.latest(runs, item)
+        if not records.done_at(state, tip):
+            return refuse(f"{item} is not done on its current commit {tip[:10]} (latest record's sidecar): not exportable")
+        marker = runs / f"{item}.export-approved"
+        if not marker.is_file() or marker.is_symlink():
+            return refuse(f"export is red: needs approval first. A person runs:  site-approve {site} {item} --export")
+        m = re.fullmatch(r"approved sha: ([0-9a-f]{40})\n.*", marker.read_text(encoding="utf-8"), re.DOTALL)
+        if not m or m.group(1) != tip:
+            return refuse(f"the export approval does not name {tip[:10]}: approve again")
+    except (OSError, ValueError, UnicodeDecodeError) as e:
+        return refuse(f"cannot read the records: {e}")
+    level = ontology.effective_level(ontology.load(), {}, "export")
+    if level != "red":
+        return refuse(f"core says export is {level!r}, expected red: refusing")
+    problems = source.problems(wall, site_dir, src, home)
+    if problems:
+        return refuse(problems[0])
+    src_p = Path(src)
+    url = source.git(wall, site_dir, src_p, "ls-remote", "--get-url", str(repo)).stdout.decode().strip()
+    if url != str(repo):
+        return refuse("the source's git config rewrites the trusted repo's address; refusing")
+    before = source.git(wall, site_dir, src_p, "rev-parse", "--verify", "-q", ref).stdout.decode().strip()
+    r = source.git(wall, site_dir, src_p, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+                   str(repo), f"{tip}:{ref}")  # fmt: skip
+    if r.returncode != 0:
+        return refuse(f"git refused to put {tip[:10]} at factory/{item} in the source (an existing branch that is not an ancestor, or a checked-out one?): {source.text(r)}")
+    got = source.git(wall, site_dir, src_p, "rev-parse", "--verify", f"{ref}^{{commit}}").stdout.decode().strip()
+    if got != tip:
+        return refuse(f"factory/{item} in the source is at {got[:10]}, not {tip[:10]}")
+    marker.unlink(missing_ok=True)
+    rec = runs / f"{item}.exported.json"
+    rec.write_text(json.dumps({"item": item, "sha": tip, "source": src, "branch": f"factory/{item}", "was": before,
+                               "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}, indent=1), encoding="utf-8")
+    print(f"Exported {item} ({tip[:10]}) to {src} as branch factory/{item}. Nothing was pushed; its main is untouched.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make a site's folder: $AGENT_FACTORY_HOME/sites/<name>/ (home defaults to ~/.agent-factory).
 
-usage: site-new <name>
+usage: site-new <name> [--source <absolute path of your own git repo>]
 
 Safe to run twice: existing files (recipe, site.yaml, repo history) are never rewritten; only
 what is missing is filled in. A site's settings.json is upgraded in place: wall settings that
@@ -10,8 +10,14 @@ writes outside the session's working directory are blocked (permissions.blockRea
 Sessions work in throwaway clones under <site>/work/; <site>/repo (the trusted repo, BARE: no working tree, so no builder file is ever on disk outside a
 sandbox) is outside every allow list. An older site with a working-tree repo/ is upgraded: a bare copy
 with the same history becomes repo/ and the old one is kept as repo-old-<date>/ (never deleted).
+
+A site may name a SOURCE (site.yaml `source: /abs/path`, or --source when the site.yaml is first made): the
+trusted repo is then a bare clone of the source's main (no hooks, safe git options; the source's own
+config is treated as untrusted) instead of an empty repo. `site-run` fast-forwards it from the source
+before each item; `site-export` sends approved work back as branch factory/<item> in the source.
 """
 
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -25,6 +31,13 @@ ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
 wall = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wall)
+_sspec = importlib.util.spec_from_file_location("source", ROOT / "lib" / "source.py")
+source = importlib.util.module_from_spec(_sspec)
+_sspec.loader.exec_module(source)
+_fspec = importlib.machinery.SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config"))
+_fmod = importlib.util.spec_from_loader("factory_config", _fspec)
+fc = importlib.util.module_from_spec(_fmod)
+_fspec.exec_module(fc)
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 GIT_ENV = {
     **os.environ,
@@ -102,7 +115,7 @@ def upgrade_old_repo(site, repo, made):
     return 0
 
 
-def ensure_bare_repo(site, repo, name, made):
+def ensure_bare_repo(site, repo, name, made, src=""):
     """<site>/repo is the trusted repo, BARE: no working tree, so no file a builder wrote is ever on disk
     outside a sandbox. Make it (first commit built with plumbing), or upgrade an older one."""
     if (repo / ".git").exists():
@@ -111,6 +124,12 @@ def ensure_bare_repo(site, repo, name, made):
             return rc
     elif os.path.lexists(repo) and not (repo / "HEAD").exists() and not any(repo.iterdir()):
         repo.rmdir()  # an empty folder from an older site-new
+    if src and not (repo / "HEAD").exists():
+        why = source.clone_bare(wall, site, src, repo)
+        if why:
+            print(f"site-new: {why}", file=sys.stderr)
+            return 1
+        made.append(f"repo (bare clone of {src})")
     if not (repo / "HEAD").exists():
         r = subprocess.run(["git", *wall.GIT_SAFE, "init", "-q", "--bare", "-b", "main", str(repo)],
                            check=False, env=GIT_ENV, capture_output=True, text=True)  # fmt: skip
@@ -132,10 +151,17 @@ def ensure_bare_repo(site, repo, name, made):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+    args = sys.argv[1:]
+    if args[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
-        return 0 if len(sys.argv) == 2 else 2
-    name = sys.argv[1]
+        return 0
+    flag_src = None
+    if len(args) == 3 and args[1] == "--source":
+        flag_src, args = args[2], args[:1]
+    if len(args) != 1:
+        print(__doc__.strip())
+        return 2
+    name = args[0]
     if not NAME.fullmatch(name):
         print(
             f"site-new: '{name}' is not a plain name (letters, digits, - and _)",
@@ -144,6 +170,18 @@ def main():
         return 2
     sites = factory_home() / "sites"
     site = sites / name
+    if flag_src is not None:
+        try:
+            fc.check_source(flag_src)
+        except fc.ConfigError as e:
+            print(f"site-new: {e}", file=sys.stderr)
+            return 2
+        if not flag_src:
+            print("site-new: --source needs a folder", file=sys.stderr)
+            return 2
+        if (site / "site.yaml").exists():
+            print(f"site-new: {site}/site.yaml already exists: put `source: {flag_src}` in it yourself", file=sys.stderr)
+            return 2
     made = []
     for d in ("config", "inbox", "runs", "work", "shell", "gh"):
         if not (site / d).is_dir():
@@ -169,7 +207,8 @@ def main():
             made.append("config/settings.json (added missing rules)")
     write_if_missing(
         site / "site.yaml",
-        "# Overrides for this site; empty to start. See sites/_template/site.yaml.\n",
+        "# Overrides for this site; empty to start. See sites/_template/site.yaml.\n"
+        + (f"source: {flag_src}\n" if flag_src else ""),
         made,
     )
     recipe = (
@@ -190,12 +229,22 @@ def main():
     )
     write_if_missing(site / "shell" / ".zshenv", "", made)
 
+    try:
+        src = fc.load(name)["source"]
+    except fc.ConfigError as e:
+        print(f"site-new: {e}", file=sys.stderr)
+        return 2
+    if src:
+        bad = source.problems(wall, site, src, factory_home())
+        if bad:
+            print("site-new: " + bad[0], file=sys.stderr)
+            return 1
     repo = site / "repo"
-    rc = ensure_bare_repo(site, repo, name, made)
+    rc = ensure_bare_repo(site, repo, name, made, src)
     if rc:
         return rc
 
-    print(f"site {name}: {site}")
+    print(f"site {name}: {site}" + (f" (source: {src})" if src else ""))
     print("made: " + (", ".join(made) if made else "nothing (already complete)"))
     return 0
 

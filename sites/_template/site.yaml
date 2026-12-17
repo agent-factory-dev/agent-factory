@@ -5,3 +5,8 @@
 # models:
 #   builder: opus
 # held_after_minutes: 120
+#
+# source: /Users/you/Projects/account/repo   # your own git repo (absolute local path, never a URL).
+#   site-new clones its main into the site's trusted repo; site-run fast-forwards from it before each
+#   item; `site-approve <site> <item> --export` then `site-export <site> <item>` sends approved work
+#   back as branch factory/<item> in that repo (never main, never a push).
