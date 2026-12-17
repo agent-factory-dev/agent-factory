@@ -66,13 +66,13 @@ and a temp dir, reads only the system folders plain tools need, the checkout and
 sandbox; anything it leaves running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a
 5-minute timeout; any failure is a SEND BACK naming the command and its last 20 lines.
 
-A session's result is read by lib/claude_result.py (fails closed): a usage limit holds the item `usage-limit` until
-its reset (else a fixed back-off); not logged in holds it `needs-login` (the login command is printed and sent);
-any other error, an empty result or no result holds it `stuck`. A session hold runs again with the next run after
-the reset (needs-login: the next run), at the stage it stopped in. The alert is sent after the record is written.
+A session's result is read by lib/claude_result.py (fails closed): a usage limit holds the item `usage-limit` until its reset (else a
+fixed back-off); not logged in holds it `needs-login` (the login command is printed and sent); an API error (an outage) stops the run
+(exit 4, not held; a stage started 3 times is held `stuck`); an empty or no result holds it `stuck`. A session hold runs again with the
+next run after the reset (needs-login: the next run), at the stage it stopped in. The alert is sent after the record is written.
 
 Exit status: 0 done, 1 held (--all: or an item waits on a changed site file), 2 bad use or a refused recipe or wall, 3 held
-needs-login (log in, then run site-run <site> --all), 4 an answer could not be read (the next run redoes the stage), 5 held
+needs-login (log in, then run site-run <site> --all), 4 an answer could not be read or an API error (the next run redoes the stage), 5 held
 usage-limit (or the area waits out one: nothing run), 6 another --all is running in this area, 7 over items_per_day today
 (nothing taken; run --all tomorrow).
 
@@ -327,7 +327,7 @@ def session_result(role, res):
     if res.kind == "needs-login":
         raise NotLoggedIn
     if res.kind != "ok":
-        raise RuntimeError(f"the {role} session failed: {res.why}")
+        raise (Unreadable if res.kind == "api-error" else RuntimeError)(f"the {role} session failed: {res.why}")  # outage: stopped
     runqueue.logged_in(JOURNAL, notify)
     return res.text, res.tokens
 
@@ -794,8 +794,8 @@ def item_check(run, site, item_path, item_id, recipe):
     if rc == 1:
         run.outcome, run.held_reason = "held: the item check had questions (see the item check record)", "unclear"
         return 1
-    if rc != 0:  # an error the factory does not know: held, never a pass
-        raise RuntimeError(f"item-check failed (exit {rc}): {err.strip()[:300]}")
+    if rc != 0:  # 6: an API error (outage): stopped, redone by the next run; else unknown: held, never a pass
+        raise (Unreadable if rc == 6 else RuntimeError)(f"item-check failed (exit {rc}): {err.strip()[:300]}")
     if run.kind not in recipe.kinds:  # no kind, or the recipe changed since: never run without Checks
         return run.hold("unclear", "the item's kind is not in the recipe (no Checks to apply)", actor="builder")
     run.j.set(kind=run.kind)

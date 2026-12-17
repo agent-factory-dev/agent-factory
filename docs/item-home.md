@@ -78,7 +78,9 @@ also holds it `stuck`.
 A session's result is read by lib/claude_result.py and fails closed. Not logged in (exit 3): held `needs-login`
 (this try not counted); the next run (after a login) redoes the stage. The plan's usage limit (exit 5): held
 `usage-limit` with `resume_after` (the reset in the result, else 60 minutes on); no other item of the area runs
-before then, and the first run after it redoes the stage. Any other error, an empty result or no result line: held
+before then, and the first run after it redoes the stage. Any other failed turn (an API error, e.g. an outage
+`529 Overloaded`): the run stops (exit 4, the item not held, `--all` takes nothing more), the next run redoes the stage
+(counts a try, so a third start holds it `stuck`). An empty result, an error subtype or no result line: held
 `stuck`. An answer that cannot be read as a verdict (exit 4): the item stays `stopped`, the next run redoes the stage
 (counts a try). A session hold can also be run at once by name: `site-run <area> <id>`.
 An unfinished item can also be named: `site-run <area> <id>`. A held or done one is not run again (a held

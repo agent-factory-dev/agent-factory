@@ -16,8 +16,9 @@ The agent runs INSIDE the site: CLAUDE_CONFIG_DIR=<area>/.factory/config, model 
 `factory-config <area> models.item_check`, no tools, no MCP, no skills.
 
 Exit status: 0 passes, 1 held, 2 bad use, 3 the site is not logged in (item NOT held; log in,
-rerun), 4 the agent's answer could not be read (or the session ended with an error the factory does not know),
-5 the plan's usage limit was hit (stdout: `USAGE-LIMIT reset=<epoch>|none`). The session's result is read by
+rerun), 4 the agent's answer could not be read (an empty or unreadable result; also any crash of item-check itself,
+never 1), 5 the plan's usage limit was hit (stdout: `USAGE-LIMIT reset=<epoch>|none`), 6 the session ended with an API
+error (an outage: the item was NOT judged; site-run stops and the next run redoes the check). The session's result is read by
 lib/claude_result.py, the one reader of a claude result.
 
 Environment:
@@ -55,7 +56,7 @@ _aspec.loader.exec_module(area)
 _cspec = importlib.util.spec_from_file_location("claude_result", ROOT / "lib" / "claude_result.py")
 claude_result = importlib.util.module_from_spec(_cspec)
 _cspec.loader.exec_module(claude_result)
-NOT_LOGGED_IN, USAGE_LIMIT = 3, 5
+NOT_LOGGED_IN, USAGE_LIMIT, API_ERROR = 3, 5, 6
 
 SYSTEM = (
     "You check work items for an automated software factory before any work starts. "
@@ -189,6 +190,8 @@ def ask_agent(site_dir, site, prompt):
     if res.kind == "usage-limit":
         print(f"USAGE-LIMIT reset={int(res.reset) if res.reset is not None else 'none'}")
         die("the plan's usage limit was hit; the item was NOT judged", USAGE_LIMIT)
+    if res.kind == "api-error":
+        die(f"the item was NOT judged: {res.why}", API_ERROR)
     if res.kind != "ok":
         die(f"the agent gave no answer: {res.why}", 4)
     return res.text, model, res.tokens
@@ -336,4 +339,8 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        code = main(sys.argv[1:])
+    except Exception as e:  # noqa: BLE001  a crash is 4 (nothing judged), never Python's 1 ("held: had questions")
+        die(f"crashed: {type(e).__name__}: {str(e)[:300]}", 4)
+    sys.exit(code)

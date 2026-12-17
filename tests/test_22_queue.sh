@@ -14,7 +14,8 @@ fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
 # the stub claude: by role. Per item (the builder's folder name): $H/limit-<id> holds a usage-limit reset (epoch, or
-# "+<seconds from now>" or "none"; used once), $H/mode-<id> one of nologin, weird, empty, slow. A session's env is an allowlist: files, not env.
+# "+<seconds from now>" or "none"; used once), $H/mode-<id> one of weird, outage, empty, error, slow, bg; $H/outage: every item
+# check answers 529 Overloaded (an API outage). A session's env is an allowlist: files, not env.
 cat > "$H/claude.sh" <<'SH'
 #!/bin/sh
 H="$AGENT_FACTORY_HOME"
@@ -32,13 +33,16 @@ case "$*" in
   fi
   case "$(cat "$H/mode-$n" 2>/dev/null)" in
   weird) echo '{"type":"result","subtype":"success","is_error":true,"result":"something the factory has never seen"}'; exit 1;;
+  outage) echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":529,"result":"API Error: 529 Overloaded"}'; exit 1;;
   empty) echo '{"type":"result","subtype":"success","is_error":false,"result":""}'; exit 0;;
+  error) echo '{"type":"result","subtype":"error_max_turns","is_error":false,"result":"PASS"}'; exit 0;;
   slow) : > "$H/slow-started"; sleep 3;;
   esac
   echo "built $n" > "built-$n.txt"; git add -A >/dev/null 2>&1; git -c user.name=a -c user.email=a@b commit -qm built >/dev/null 2>&1
   ok "built" ;;
 *agent-factory:checker*) ok 'PASS\n\nok' ;;
-*) ok '{\"questions\": [], \"kind\": \"Task\"}' ;;
+*) [ -e "$H/outage" ] && { echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":529,"result":"API Error: 529 Overloaded"}'; exit 1; }
+   ok '{\"questions\": [], \"kind\": \"Task\"}' ;;
 esac
 SH
 chmod +x "$H/claude.sh"
@@ -112,34 +116,58 @@ all; rc=$?
 rm -f "$H/nologin"; all; rc=$?
 [ $rc = 0 ] && [ "$(jget n1 state)" = done ] && [ "$(jget n2 state)" = done ]; ok "logged in again: the next --all resumes n1, then n2" $?
 
-# ---- 5. an unknown error result and an empty result are held, never passed; --all goes on to the next item
-add w1; echo weird > "$H/mode-w1"; add e1; echo empty > "$H/mode-e1"; add z1
+# ---- 5. an API error (is_error true, no known pattern) stops --all (exit 4), the item not held; an empty result and an
+# error subtype with is_error false (the agent's own runs) are held stuck, never passed, and --all goes on
+add w1; echo weird > "$H/mode-w1"; add e1; echo empty > "$H/mode-e1"; add x1; echo error > "$H/mode-x1"; add z1
 all; rc=$?
-[ $rc = 0 ] && [ "$(jget w1 state)" = held ] && [ "$(jget w1 held_reason)" = stuck ]; ok "an unknown error result: held stuck (never a pass)" $?
+[ $rc = 4 ] && [ "$(jget w1 state)" = stopped ] && [ -f "$S/inbox/e1.md" ] && [ -f "$S/inbox/z1.md" ]; ok "an unknown API error: --all stops (exit 4), w1 stopped (not held, never a pass), the rest untouched" $?
+rm -f "$H/mode-w1"; all; rc=$?
+[ $rc = 0 ] && [ "$(jget w1 state)" = done ]; ok "...the next --all redoes w1's stage: done" $?
 [ "$(jget e1 state)" = held ] && [ "$(jget e1 held_reason)" = stuck ] && ! git -C "$S/repo" log --oneline main | grep -q "item-e1"; ok "an empty result (is_error false): held stuck, nothing merged" $?
+[ "$(jget x1 state)" = held ] && [ "$(jget x1 held_reason)" = stuck ] && ! git -C "$S/repo" log --oneline main | grep -q "item-x1"; ok "an error subtype (is_error false): held stuck, nothing merged" $?
 [ "$(jget z1 state)" = done ]; ok "...and --all went on to the next item" $?
 
+# ---- 5b. an API outage (529 Overloaded) on the item check: --all stops (exit 4), o1 not held, o2 and o3 untouched;
+# after recovery --all runs all three; three outages in a row on one item end in the too-many-tries hold
+add o1; add o2; add o3; : > "$H/outage"; : > "$S/notify.log"; all; rc=$?
+[ $rc = 4 ] && [ "$(jget o1 state)" = stopped ] && [ "$(jget o1 held_reason)" != stuck ] && [ -f "$S/inbox/o2.md" ] && [ -f "$S/inbox/o3.md" ] \
+  && [ ! -e "$S/items/o2" ] && [ ! -e "$S/items/o3" ] && ! grep -q "held" "$S/notify.log"; ok "outage: --all stops (exit 4), o1 stopped (not held, no alert), o2 and o3 still in the inbox" $?
+rm -f "$H/outage"; all; rc=$?
+[ $rc = 0 ] && [ "$(jget o1 state)" = done ] && [ "$(jget o2 state)" = done ] && [ "$(jget o3 state)" = done ]; ok "...after recovery the next --all runs all three (exit 0)" $?
+add t1; : > "$H/outage"; for i in 1 2 3; do all; echo "$?" >> "$H/t1.rcs"; done
+[ "$(tr -d '\n' < "$H/t1.rcs")" = 444 ] && [ "$(jget t1 state)" = stopped ] && [ "$(jget t1 tries)" = 3 ]; ok "outage three times in a row on t1: stopped each time (exit 4), 3 tries counted" $?
+all; rc=$?; rm -f "$H/outage"
+[ $rc = 0 ] && [ "$(jget t1 state)" = held ] && [ "$(jget t1 held_reason)" = stuck ] && grep -q "started 3 times" "$S"/items/t1/runs/t1-2*.md; ok "...the next run holds t1 stuck (too many tries), never a pass" $?
+add g1; echo outage > "$H/mode-g1"; all; rc=$?
+[ $rc = 4 ] && [ "$(jget g1 state)" = stopped ] && [ "$(jget g1 stage)" = building ]; ok "an outage in the builder's session: stopped (exit 4) in the building stage, not held" $?
+rm -f "$H/mode-g1"; all; rc=$?
+[ $rc = 0 ] && [ "$(jget g1 state)" = done ]; ok "...the next --all redoes the build: done" $?
+
+# ---- 5c. an item-check crash is exit 4 (nothing judged), never 1 ("had questions")
+printf '# bad\n\377\376 not utf-8\n' > "$H/bad.md"; bin/item-check "$A" "$H/bad.md" >"$H/crash.out" 2>&1; rc=$?
+[ $rc = 4 ] && grep -q "item-check: crashed: UnicodeDecodeError" "$H/crash.out" && ! grep -q Traceback "$H/crash.out"; ok "item-check crash: exit 4 with one line, no traceback, never 1" $?
+
 # ---- 6. an alert left "sending" (killed mid-send) is sent by the next pass, naming the record
-python3 -I - "$S/items/w1/notified.json" <<'PY'
+python3 -I - "$S/items/e1/notified.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1])); d["status"] = "sending"; json.dump(d, open(sys.argv[1], "w"))
 PY
 : > "$S/notify.log"; all
-grep -q "w1 held (stuck). Next: in the area folder: read .factory/items/w1/runs/w1-2[0-9TZ]*\.md, then site-run w1" "$S/notify.log" \
-  && grep -q '"status": "sent"' "$S/items/w1/notified.json"; ok "a notification left sending is sent by the next pass; it names the record" $?
-all; [ "$(grep -c 'w1 held' "$S/notify.log")" = 1 ]; ok "...once (a sent one is not sent again)" $?
+grep -q "e1 held (stuck). Next: in the area folder: read .factory/items/e1/runs/e1-2[0-9TZ]*\.md, then site-run e1" "$S/notify.log" \
+  && grep -q '"status": "sent"' "$S/items/e1/notified.json"; ok "a notification left sending is sent by the next pass; it names the record" $?
+all; [ "$(grep -c 'e1 held' "$S/notify.log")" = 1 ]; ok "...once (a sent one is not sent again)" $?
 
 # ---- 7. a notify lock that cannot be opened is reported (stderr and the dashboard's list), never silent
 python3 -I - "$S" <<'PY' 2>"$H/lock.err"; ok "notify lock failure: reported on stderr and in notify-problems.jsonl" $?
 import importlib.util, os, pathlib, sys
 spec = importlib.util.spec_from_file_location("n", "lib/notify.py")
 n = importlib.util.module_from_spec(spec); spec.loader.exec_module(n)
-S = pathlib.Path(sys.argv[1]); h = S / "items" / "w1"
+S = pathlib.Path(sys.argv[1]); h = S / "items" / "e1"
 os.rename(h / "notified.lock", h / "notified.lock.bak"); os.symlink("/nonexistent/x", h / "notified.lock")
-n.tell(S, h, "test", "w1", "held", "unclear")
+n.tell(S, h, "test", "e1", "held", "unclear")
 os.unlink(h / "notified.lock"); os.rename(h / "notified.lock.bak", h / "notified.lock")
 p = n.problems(S)
-sys.exit(0 if p and p[-1]["item"] == "w1" and "notified.lock" in p[-1]["problem"] else 1)
+sys.exit(0 if p and p[-1]["item"] == "e1" and "notified.lock" in p[-1]["problem"] else 1)
 PY
 grep -q "cannot open notified.lock" "$H/lock.err"; ok "...the stderr line names the lock" $?
 
@@ -163,8 +191,8 @@ cases = [
     (P(R + '"is_error":false,"result":"Not logged in, please run /login: quoted"}').kind, "ok"),  # words in a good answer
     (P("").kind, "unknown"), (P("not json", 1).kind, "unknown"),
     (P('{"result":"PASS"}').kind, "unknown"),  # no type: not a result line
-    (P(R + '"result":"PASS"}').kind, "unknown"),  # is_error missing: not exactly false
-    (P(R + '"is_error":"false","result":"PASS"}').kind, "unknown"),
+    (P(R + '"result":"PASS"}').kind, "api-error"),  # is_error missing: not exactly false (stopped, never a pass)
+    (P(R + '"is_error":"false","result":"PASS"}').kind, "api-error"),
     (P(R + '"is_error":false,"result":"PASS"}', 1).kind, "unknown"),  # non-zero exit
     (P('{"type":"result","subtype":"error_max_turns","is_error":false,"result":"PASS"}').kind, "unknown"),  # an error subtype
     (P('{"type":"result","subtype":"error_during_execution","is_error":false,"result":"PASS"}').kind, "unknown"),
@@ -174,8 +202,11 @@ cases = [
     (P(R + '"is_error":true,"result":"You have hit your session limit"}', 1).kind, "usage-limit"),
     (P(R + '"is_error":true,"api_error_status":401}', 1).kind, "needs-login"),
     (P(R + '"is_error":true,"result":"Invalid API key · Fix external API key"}', 1).kind, "needs-login"),
-    (P(R + '"is_error":true,"result":"boom"}', 1).kind, "unknown"),
-    (P('noise\n' + R + '"is_error":false,"result":"first"}\n' + R + '"is_error":true,"result":"boom"}').kind, "unknown"),  # the LAST result line
+    (P(R + '"is_error":true,"result":"boom"}', 1).kind, "api-error"),
+    (P(R + '"is_error":true,"api_error_status":529,"result":"API Error: 529 Overloaded"}', 1).kind, "api-error"),  # an outage
+    (P(R + '"is_error":true,"api_error_status":500,"result":"PASS"}', 0).kind, "api-error"),  # PASS text in a failed turn
+    (P('noise\n' + R + '"is_error":false,"result":"first"}\n' + R + '"is_error":true,"result":"boom"}').kind, "api-error"),  # the LAST result line
+    (P(R + '"is_error":false,"result":"hi","usage":{"input_tokens":1e999,"output_tokens":2}}').tokens, 2),  # inf tokens: not a crash
 ]
 bad = [i for i, (got, want) in enumerate(cases) if got != want]
 e = int(now) + 600

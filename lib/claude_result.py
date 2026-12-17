@@ -4,7 +4,9 @@ Fails closed (docs/research: usage-limit-shape): the LAST line whose JSON has "t
 (a usage limit comes back as subtype "success" with is_error true, so is_error decides the error kinds).
 
   no result line, or it cannot be read        -> "unknown"     (the caller holds the item)
-  is_error not exactly false                  -> "usage-limit" | "needs-login" | "unknown"
+  is_error not exactly false                  -> "usage-limit" | "needs-login" | "api-error"
+    (api-error: any other failed turn, e.g. an outage (529 Overloaded) or a missing is_error: the caller stops the
+    run and leaves the item for the next run, never holds or passes it; three starts of one stage end in a stuck hold)
   is_error false, but a subtype other than "success" (or none), an empty result or a non-zero exit -> "unknown"
   is_error false, subtype success, a non-empty result, exit 0  -> "ok"
 
@@ -31,7 +33,7 @@ CLOCK_TEXT = re.compile(r"\bresets\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)?
 
 @dataclass
 class Result:
-    kind: str  # ok | usage-limit | needs-login | unknown
+    kind: str  # ok | usage-limit | needs-login | api-error | unknown
     text: str = ""  # the result text (agent text: data, never a decision)
     tokens: int = 0
     reset: float | None = None  # epoch seconds, usage-limit only, when it could be read
@@ -105,7 +107,7 @@ def tokens_of(d):
     for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
         try:
             n += int(u.get(k) or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # 1e999 is inf: int() overflows
             pass
     return n
 
@@ -125,14 +127,8 @@ def parse(stdout, stderr, code, now=None):
             return Result("usage-limit", result, tokens_of(d), reset_of(d, text, now), f"usage limit (exit {code})", d)
         if err in LOGIN_ERRORS or status in (401, 403) or LOGIN_TEXT.search(text):
             return Result("needs-login", result, tokens_of(d), None, f"not logged in (exit {code})", d)
-        return Result(
-            "unknown",
-            result,
-            tokens_of(d),
-            None,
-            f"the session ended with an error (exit {code}, is_error {d.get('is_error')!r}): {tail}",
-            d,
-        )
+        why = f"the session ended with an API error (exit {code}, is_error {str(d.get('is_error'))[:20]!r}, status {str(status)[:10]}): {tail}"
+        return Result("api-error", result, tokens_of(d), None, why, d)
     if d.get("subtype") not in (None, "success"):  # e.g. error_max_turns with is_error false: never a pass
         why = f"the session ended with subtype {str(d.get('subtype'))[:40]!r} (exit {code}): {tail}"
         return Result("unknown", result, tokens_of(d), None, why, d)
