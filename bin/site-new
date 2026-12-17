@@ -230,6 +230,17 @@ def main():
     )
     write_if_missing(site / "shell" / ".zshenv", "", made)
 
+    # every site's source must be unreadable from every site (this one too, as its site.yaml came after its settings)
+    for other in sorted(sites.glob("*/config/settings.json")):
+        osite = other.parent.parent
+        try:
+            have = json.loads(other.read_text())
+            want = {"sandbox": {"filesystem": {"denyRead": wall.deny_read(osite, installer)}}}
+            if merge_missing(have, want):
+                other.write_text(json.dumps(have, indent=2) + "\n")
+                made.append(f"{osite.name}'s denyRead (added sources)")
+        except (OSError, ValueError, AttributeError):
+            print(f"site-new: could not update {other}; run site-new {osite.name}", file=sys.stderr)
     try:
         src = fc.load(name)["source"]
     except fc.ConfigError as e:
@@ -245,17 +256,6 @@ def main():
     if rc:
         return rc
 
-    # every site's source must be unreadable from every site (this one too, as its site.yaml came after its settings)
-    for other in sorted(sites.glob("*/config/settings.json")):
-        osite = other.parent.parent
-        try:
-            have = json.loads(other.read_text())
-            want = {"sandbox": {"filesystem": {"denyRead": wall.deny_read(osite, installer)}}}
-            if merge_missing(have, want):
-                other.write_text(json.dumps(have, indent=2) + "\n")
-                made.append(f"{osite.name}'s denyRead (added sources)")
-        except (OSError, ValueError, AttributeError):
-            print(f"site-new: could not update {other}; run site-new {osite.name}", file=sys.stderr)
     print(f"site {name}: {site}" + (f" (source: {src})" if src else ""))
     print("made: " + (", ".join(made) if made else "nothing (already complete)"))
     return 0

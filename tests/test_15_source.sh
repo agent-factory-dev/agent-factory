@@ -18,7 +18,8 @@ fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 G() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c user.name=T -c user.email=t@t -c commit.gpgsign=false "$@"; }
 X="$AGENT_FACTORY_HOME/fake-evil"; mkdir -p "$X"
-S="$AGENT_FACTORY_HOME/src"; mkdir -p "$S"
+OUT="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-src.XXXXXX")" && pwd -P)"; trap 'rm -rf "${AGENT_FACTORY_HOME:?}" "${OUT:?}"' EXIT  # a source may not sit in the factory home
+S="$OUT/src"; mkdir -p "$S"
 G -C "$S" init -q -b main
 echo "hello" > "$S/a.txt"; G -C "$S" add a.txt; G -C "$S" commit -q -m "src one"
 # the source's own hooks and config are untrusted: a hook that would leave a marker if ever run

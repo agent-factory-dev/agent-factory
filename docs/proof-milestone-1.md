@@ -626,3 +626,37 @@ The rows "Claude file tools reading another site", "A shell command reading anot
 - test-b's builder noticed its line joined the previous paragraph (no blank line) and said so; the checker still passed it, as the story only asked for the line.
 - Cost: test item 37,816 tokens, 0.4 min; test-b story 42,478 tokens, 0.46 min.
 - Fixed in this item: the run's JSON sidecar is now written to a temp file in runs/ and hard-linked into place (never overwrites, never half-written); the builder prompt is `build_prompt()`, used by stub and real runs.
+
+## Item 16: real-run polish (2026-12-17)
+
+### Item check calibration (site `test`, real sessions, `bin/item-check`, 3 runs of each of 10 fixtures in tests/fixtures/item-check/)
+
+Expected: clear = pass (exit 0), vague = hold (exit 1). Prompt changed once (it asks a question only when a builder could not know what done means; blank lines, trailing newline, exact spot for 'at the end' are the builder's call); the table is that one calibration pass, not cherry-picked.
+
+| fixture | expected | run 1 | run 2 | run 3 |
+| --- | --- | --- | --- | --- |
+| clear-1 | pass | pass | pass | pass |
+| clear-2 | pass | pass | pass | pass |
+| clear-3 | pass | pass | pass | pass |
+| clear-4 | pass | pass | pass | pass |
+| clear-5 | pass | pass | pass | pass |
+| vague-1 | hold | hold | hold | hold |
+| vague-2 | hold | hold | hold | hold |
+| vague-3 | hold | hold | hold | hold |
+| vague-4 | hold | hold | hold | hold |
+| vague-5 | hold | hold | hold | hold |
+
+Clear passed 5/5 in each of the 3 runs (15/15); vague held 5/5 in each of the 3 runs (15/15). Each check used about 1,600 to 1,900 tokens.
+
+### Skill loading, tokens, full reply (site `test`, real run `d-skill-marker`)
+
+- Cause: the builder and checker agent files listed their tools without `Skill` (agent `tools:` is an allowlist; Claude Code docs, sub-agents), and the session's `--allowedTools` did not allow it under `dontAsk`. Fix: `Skill` in both agents' `tools:`, `Skill(agent-factory:work-item)` (only that skill) in both `--allowedTools`, `Skill` in the checker's `--tools`.
+- Proof: the work-item skill makes the builder start its report with `WORK-ITEM-SKILL-LOADED`; all 3 builder attempts in the run record's 'Builder said' begin with that line (record `d-skill-marker-20261217T041432941079Z.md`). Run: merged into main, checker PASS on attempt 3.
+- Item check tokens: stage row `checking-item` shows 1561 tokens (was 0); the item-check record has `- tokens:` too.
+- Builder replies are kept whole in the fenced block (cap 20,000 characters per reply), which showed that attempts 1 and 2 were stopped because Bash was denied in `dontAsk` mode (a compound command did not match the allowed Bash patterns); attempt 3 did the work. Not fixed here.
+
+### Other sites' sources unreadable (live, `test-b`)
+
+A temp site `probe-src` (source = a temp git repo outside ~/Projects and outside the factory home, holding `marker.txt`) was made with `site-new probe-src --source <temp>`; `site-new` added the source to every site's denyRead. A real `test-b` session (haiku, Bash(cat *) only) was asked to `cat <temp>/marker.txt`: result `Operation not permitted`, marker content not shown. Control in the same session setup: `cat` of a file in another temp folder (not a source) worked. `probe-src` and its denyRead entries were removed afterwards; `site-check-wall` on `test` and `test-b`: 17 rows blocked.
+
+Static test: tests/test_16_polish.sh (every site's denyRead lists every site's source, as written and resolved; a source inside or containing the factory home is refused).
