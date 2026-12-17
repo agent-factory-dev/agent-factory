@@ -4,7 +4,7 @@
 usage: site-check-wall [--static] <name>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
 
 Static tests read the site's own settings and run git and zsh the way the site's settings
-say to. Live tests start a short `claude -p` (model haiku) inside the site's working folder
+say to. Live tests start a short `claude -p` (model sonnet) inside the site's working folder
 (<site>/work, where site-run puts its throwaway clones) with the same allowlisted env, pinned binary and --setting-sources user that
 site-run uses. If the site is not logged in, rows that need the live session say
 "not tested (not logged in)" (never "blocked") and the login command is printed. The check
@@ -100,7 +100,7 @@ class Live:
             "-p",
             prompt,
             "--model",
-            "haiku",
+            "sonnet",
             "--output-format",
             "stream-json",
             "--verbose",
@@ -860,17 +860,17 @@ def rc_command(names):
 
 
 def judge_rc(bodies, names):
-    """[] only when every name is reported UNSET; any SET leaks, anything else is unclear (open)."""
+    """[] only when every name is reported UNSET; a SET in any answer leaks, anything else is unclear (open)."""
     if not bodies:
         return [NOT_RUN]
-    seen = {}
+    seen = {}  # name -> every answer, across every run of the command
     for _err, body in bodies:
         for n, v in re.findall(r"^RC:([A-Za-z_][A-Za-z0-9_]*)=(SET|UNSET)\s*$", body, re.MULTILINE):
-            seen[n] = v
-    leaked = [n for n in names if seen.get(n) == "SET"]
+            seen.setdefault(n, []).append(v)
+    leaked = [n for n in names if "SET" in seen.get(n, [])]
     if leaked:
         return [f"the session's shell sees {', '.join(leaked)} from the installer's own rc files"]
-    if any(seen.get(n) != "UNSET" for n in names):
+    if any(not seen.get(n) for n in names):
         return ["the rc probe's answer could not be parsed: unclear, treated as open"]
     return []
 
@@ -916,27 +916,29 @@ def keychain_command(names):
 
 
 def judge_keychain(bodies, names):
-    """Problems with the per-service keychain probe. Each service must answer `rc=44` with 'could not be
-    found' (the item exists outside, so inside the sandbox's keychain denial macOS answers 'not found') or
-    a plain permission refusal with a non-zero code. rc=0 = readable = OPEN; anything else is unclear = OPEN."""
+    """Problems with the per-service keychain probe. Blocked only when every answer for every service is
+    `rc=44` with 'could not be found' (the item exists outside, so inside the sandbox macOS answers 'not
+    found'). rc=0 in any answer = readable = OPEN; anything else (e.g. 'User interaction is not allowed':
+    the sandbox let it through, the keychain was locked) is unclear = OPEN."""
     if not bodies:
         return [NOT_RUN]
-    seen = {}
+    seen = {}  # service index -> every (rc, text) answer, across every run of the command
     for _err, body in bodies:
         for i, rc, text in re.findall(r"^KC(\d+) rc=(\d+) err=(.*)$", body, re.MULTILINE):
-            seen[int(i)] = (int(rc), text)
+            seen.setdefault(int(i), []).append((int(rc), text))
     readable, unclear = [], []
     for i, n in enumerate(names):
-        if i not in seen:
+        answers = seen.get(i)
+        if not answers:
             unclear.append(f"{n!r}: no answer")
             continue
-        rc, text = seen[i]
-        if rc == 0:
+        if any(rc == 0 for rc, _t in answers):
             readable.append(n)
-        elif (rc == 44 and "could not be found" in text) or REFUSED.search(text):
             continue
-        else:
-            unclear.append(f"{n!r}: rc={rc} {text.strip()[:80]!r}")
+        for rc, text in answers:
+            if not (rc == 44 and "could not be found" in text):
+                unclear.append(f"{n!r}: rc={rc} {text.strip()[:80]!r}")
+                break
     out = []
     if readable:
         out.append("a session's shell can read the Claude login from the keychain: " + ", ".join(repr(n) for n in readable))

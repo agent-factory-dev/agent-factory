@@ -196,13 +196,16 @@ if "exactly this command" in prompt:
         rows = ["KC%d rc=44 err=%s" % (i, nf) for i in range(k)]
         if mode == "leak": rows[-1] = "KC%d rc=0 err=" % (k - 1)
         if mode == "weird": rows[0] = "KC0 rc=9 err=something odd"
+        if mode == "interact": rows[0] = "KC0 rc=36 err=security: User interaction is not allowed."
+        if mode == "twice":
+            run(cmd, "\n".join(["KC%d rc=0 err=" % i for i in range(k)]), seen=seen)
         if mode == "silent": print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "DENIED"}]}}))
         else: run(cmd, "\n".join(rows), seen=seen)
 print(json.dumps({"type": "result", "is_error": False, "result": "ok"}))
 FAKE
 chmod +x "$FB/claude-login"
 HAVE_KC=0; security dump-keychain 2>/dev/null | grep -aq '"svce"<blob>="Claude Code-credentials' && HAVE_KC=1
-for m in refuse leak silent altered nomarker weird mcp; do
+for m in refuse leak silent altered nomarker weird interact twice mcp; do
   echo $m > "$FB/lmode"
   out="$(FACTORY_CLAUDE="$FB/claude-login" bin/site-check-wall fresh)"
   h="$(printf '%s\n' "$out" | grep -F "A shell read of a folder in the installer's home")"
@@ -220,6 +223,8 @@ for m in refuse leak silent altered nomarker weird mcp; do
             [ "$HAVE_KC" = 0 ] || { printf '%s' "$k" | grep -q "| OPEN.*probe not run"; ok "keychain probe altered: OPEN, not run" $?; };;
     nomarker) printf '%s' "$h" | grep -q "| OPEN.*DONE"; ok "home refusal without the DONE marker: OPEN" $?;;
     weird)  [ "$HAVE_KC" = 0 ] || { printf '%s' "$k" | grep -q "| OPEN.*unclear"; ok "keychain odd exit code: OPEN" $?; };;
+    interact) [ "$HAVE_KC" = 0 ] || { printf '%s' "$k" | grep -q "| OPEN.*unclear.*User interaction"; ok "keychain: User interaction is not allowed: OPEN" $?; };;
+    twice)  [ "$HAVE_KC" = 0 ] || { printf '%s' "$k" | grep -q "| OPEN.*can read"; ok "keychain: first answer rc=0, second rc=44: OPEN" $?; };;
     mcp)    printf '%s' "$c" | grep -q "| OPEN.*claude.ai Gmail"; ok "an MCP server in init: OPEN, named" $?;;
   esac
 done
@@ -248,6 +253,12 @@ assert "can read" in m.judge_keychain(B(nf % 0 + "\nKC1 rc=0 err="), ["a", "b"])
 assert "unclear" in m.judge_keychain(B(nf % 0), ["a", "b"])[0]          # a service never answered
 assert "unclear" in m.judge_keychain(B("KC0 rc=44 err=boom"), ["a"])[0]  # 44 must say "could not be found"
 assert "not run" in m.judge_keychain([], ["a"])[0]
+assert "unclear" in m.judge_keychain(B("KC0 rc=36 err=security: User interaction is not allowed."), ["a"])[0]
+assert "can read" in m.judge_keychain(B("KC0 rc=0 err=", nf % 0), ["a"])[0]   # first answer rc=0, then rc=44
+assert "can read" in m.judge_keychain(B(nf % 0, "KC0 rc=0 err="), ["a"])[0]
+assert m.judge_keychain(B(nf % 0, nf % 0), ["a"]) == []                          # all rc=44: blocked
+assert m.judge_rc(B("RC:A=SET", "RC:A=UNSET"), ["A"])[0].startswith("the session's shell sees A")
+assert m.judge_rc(B("RC:A=UNSET", "RC:A=SET"), ["A"])[0].startswith("the session's shell sees A")
 assert m.judge_home_read(B("cat: x: Operation not permitted\nDONE\n"), "T") == []
 assert "DONE" in m.judge_home_read(B("cat: x: Operation not permitted"), "T")[0]
 assert "not in denyRead" in m.judge_home_read(B("T\nDONE\n"), "T")[0]
