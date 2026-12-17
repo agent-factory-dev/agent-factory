@@ -32,7 +32,7 @@ def git_env(site_dir, caller=None):
     env = {k: v for k, v in caller.items() if not k.startswith("GIT_")}
     env.update(
         GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(Path(site_dir) / "gitconfig"),
-        GIT_PAGER="cat", GIT_TERMINAL_PROMPT="0",
+        GIT_PAGER="cat", GIT_TERMINAL_PROMPT="0", LC_ALL="C",
         GIT_AUTHOR_NAME="Agent Factory", GIT_AUTHOR_EMAIL="factory@localhost",
         GIT_COMMITTER_NAME="Agent Factory", GIT_COMMITTER_EMAIL="factory@localhost",
     )  # fmt: skip

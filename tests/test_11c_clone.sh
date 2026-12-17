@@ -388,6 +388,45 @@ else: raise SystemExit("keeps_working ran with python3 under HOME")
 PY
 ok "python3 under HOME: reads not widened, keeps_working refused (stuck) with a use-system-python message" $?
 
+# ---- 8c. 11d send-back: the sweep works in any locale; an unreadable process table = RuntimeError (held stuck)
+for LOC in de_DE.UTF-8 ja_JP.UTF-8 fr_FR.UTF-8 ""; do
+  env -u LC_ALL ${LOC:+LANG=$LOC LC_TIME=$LOC} python3 -I - "$ROOT" <<'PY'
+import importlib.util, os, subprocess, sys, tempfile, time
+from pathlib import Path
+root = sys.argv[1]
+s = importlib.util.spec_from_file_location("sandbox", root + "/lib/sandbox.py"); sb = importlib.util.module_from_spec(s); s.loader.exec_module(sb)
+scratch = Path(tempfile.mkdtemp(prefix="sbx-l-")).resolve(); kw, tmp, shell = scratch / "checkout", scratch / "tmp", scratch / "shell"
+for d in (kw, tmp, shell): d.mkdir()
+env = {"PATH": sb.path_value(), "HOME": str(shell), "TMPDIR": str(tmp)}
+U = str(os.getpid())
+def go(cmd, **kw_):
+    return sb.run(["/bin/sh", "-c", cmd.replace("TAG", "8" + U)], write=[kw, tmp], read=[shell], hidden=[Path.home()], cwd=kw, env=env, timeout=60, work=scratch, **kw_)
+def pids(tag): return subprocess.run(["pgrep", "-f", "^" + tag + "$"], capture_output=True, text=True).stdout.split()
+old = subprocess.Popen(["sleep", "8" + U + "5"], cwd=kw)
+time.sleep(1.2)
+sw, lf = [], []
+code, out = go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'TAG6\'])\n    os._exit(0)\n"; echo spawned', swept=sw, left=lf)
+time.sleep(0.5)
+loc = os.environ.get("LANG", "unset")
+assert b"spawned" in out and old.poll() is None, (loc, out)
+assert any("sleep 8" + U + "5" in x and "not ours" in x for x in lf), (loc, lf)
+assert not pids("sleep 8" + U + "6") and any("sleep 8" + U + "6" in x for x in sw), (loc, sw)
+# ps output that cannot be parsed: the table is None, the run raises (site-run holds the item stuck) and records it
+real = sb.subprocess.run
+class R:  returncode = 0; stdout = b"garbage line one\nanother garbage line\n"; stderr = b""
+sb.subprocess.run = lambda cmd, *a, **k: R() if cmd[0] == "/bin/ps" else real(cmd, *a, **k)
+sw = []
+try: go("true", swept=sw)
+except RuntimeError as e: assert "process table" in str(e), e
+else: raise SystemExit("an unreadable process table did not stop the run")
+assert "could not read process table" in sw, sw
+sb.subprocess.run = real
+old.kill(); old.wait()
+import shutil; shutil.rmtree(scratch)
+PY
+  ok "sweep in locale ${LOC:-unset}: setsid child swept, older foreign sleep left alone; unparsable ps = RuntimeError + recorded" $?
+done
+
 # ---- 9. send-back 5: a factory git call that times out kills its whole process group
 python3 -I - "$ROOT" "$S" <<'PY'
 import importlib.machinery, importlib.util, subprocess, sys, time

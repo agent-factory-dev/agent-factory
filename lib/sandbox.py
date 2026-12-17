@@ -40,6 +40,7 @@ LAUNCHERS = (
     "/usr/bin/pbpaste", "/usr/bin/screencapture", "/usr/bin/afplay", "/usr/sbin/screencapture",
 )  # fmt: skip
 SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+TOOL_ENV = {"PATH": ":".join(SYSTEM_PATH), "LC_ALL": "C"}  # system tools whose output is parsed: stable text in any locale
 # the only system places a plain tool reads (found by running sh, git, python3, test, grep, ls, cat)
 READ_SYSTEM = (
     "/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/etc", "/private/var/db/timezone",
@@ -65,7 +66,7 @@ def git_binary():
     found = shutil.which("git", path=":".join(SYSTEM_PATH + tool_dirs())) or "/usr/bin/git"
     if found == "/usr/bin/git":
         try:
-            r = subprocess.run(["/usr/bin/xcrun", "-f", "git"], capture_output=True, text=True, timeout=30, check=False)
+            r = subprocess.run(["/usr/bin/xcrun", "-f", "git"], capture_output=True, env=TOOL_ENV, text=True, timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired):
             return found
         real = r.stdout.strip()
@@ -82,7 +83,7 @@ def developer_dirs():
     """The developer tools folder the /usr/bin shims (python3, git ...) hand over to, if it is an app
     bundle (Xcode.app); the Command Line Tools are under /Library, already readable."""
     try:
-        r = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, timeout=30, check=False)
+        r = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, env=TOOL_ENV, text=True, timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return []
     parts = Path(r.stdout.strip()).parts
@@ -156,18 +157,21 @@ def _started(text):
 
 
 def _ps_table():
-    """{pid: (ppid, start time text, command)} of every process, from ps."""
+    """{pid: (ppid, start time text, command)} of every process, from ps, or None if ps failed or its
+    output could not be read (lines came back and none parsed): the caller must not trust an empty table."""
     try:
         r = subprocess.run(["/bin/ps", "-axww", "-o", "pid=,ppid=,lstart=,command="], capture_output=True,
-                           timeout=30, check=False)  # fmt: skip
+                           timeout=30, check=False, env=TOOL_ENV)  # fmt: skip
     except (OSError, subprocess.TimeoutExpired):
-        return {}
-    rows = {}
-    for ln in r.stdout.decode("utf-8", "replace").splitlines():
+        return None
+    if r.returncode != 0:
+        return None
+    rows, lines = {}, r.stdout.decode("utf-8", "replace").splitlines()
+    for ln in lines:
         m = re.match(r"\s*(\d+)\s+(\d+)\s+(\w{3}\s+(?:\w{3}\s+\d+|\d+\s+\w{3}) [\d:]{8} \d{4})\s+(.*)", ln)
         if m:
             rows[int(m.group(1))] = (int(m.group(2)), m.group(3), m.group(4))
-    return rows
+    return rows if rows else None
 
 
 def _descendants(root, rows):
@@ -191,7 +195,7 @@ class Watch(threading.Thread):
 
     def run(self):
         while not self.stop.is_set():
-            rows = _ps_table()
+            rows = _ps_table() or {}
             for pid in _descendants(self.root, rows):
                 self.seen.setdefault(pid, rows[pid][1])
             self.stop.wait(0.05)
@@ -201,7 +205,7 @@ def _lsof_under(dirs):
     """Pids (of this user) with a cwd, executable or any open file under one of dirs."""
     try:
         r = subprocess.run(["/usr/sbin/lsof", "-n", "-w", "-a", "-u", str(os.getuid()), "-F", "pn"],
-                           capture_output=True, timeout=60, check=False)  # fmt: skip
+                           capture_output=True, timeout=60, check=False, env=TOOL_ENV)  # fmt: skip
     except (OSError, subprocess.TimeoutExpired):
         return set()
     prefixes = tuple(str(Path(d).resolve()).encode() for d in dirs)
@@ -218,7 +222,8 @@ def _lsof_under(dirs):
 
 def _command_of(pid):
     try:
-        r = subprocess.run(["/bin/ps", "-o", "command=", "-p", str(pid)], capture_output=True, timeout=10, check=False)
+        r = subprocess.run(["/bin/ps", "-o", "command=", "-p", str(pid)], capture_output=True, timeout=10, check=False,
+                           env=TOOL_ENV)
     except (OSError, subprocess.TimeoutExpired):
         return "?"
     return r.stdout.decode("utf-8", "replace").strip()[:80] or "?"
@@ -229,10 +234,13 @@ def sweep(seen, dirs, since=0.0, left=None):
     process, or one with a cwd or open file under dirs that STARTED after the command did (since,
     epoch seconds; ps has whole seconds, so one started in the same second counts as ours). A process
     with files under dirs that was already running (a person's shell or editor) is not ours: it is
-    left alone and listed in left. Returns what was killed, as text."""
-    killed, floor = [], int(since)
+    left alone and listed in left. Returns (what was killed, as text; whether the process table could be
+    read). If it could not, only what the watch saw is killed (by pid) and the caller must hold the item."""
+    killed, floor, readable = [], int(since), True
     for _ in range(3):
         rows = _ps_table()
+        if rows is None:
+            readable, rows = False, {}
         mine = {p for p, started in seen.items() if p in rows and rows[p][1] == started}
         pids = set(mine)
         for pid in _lsof_under(dirs) - {os.getpid()} - mine:
@@ -252,7 +260,7 @@ def sweep(seen, dirs, since=0.0, left=None):
             except OSError:
                 pass
         time.sleep(0.2)
-    return killed
+    return killed, readable
 
 
 def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None):
@@ -276,7 +284,7 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
                 "cannot sandbox: " + probe.stderr.decode("utf-8", "replace").strip()[:200] + "; not run unsandboxed"
             )
         with (work / f"out-{os.urandom(4).hex()}.log").open("w+b") as out:  # a named file: a survivor holding it is found
-            began = time.time()
+            began, unreadable = time.time(), False
             try:
                 p = subprocess.Popen(
                     [SANDBOX_EXEC, "-f", str(prof), "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), *cmd],
@@ -298,9 +306,15 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
                     pass
                 p.wait()
                 watch.stop.set()
-                found = sweep(watch.seen, [*write, cwd, work], began, left)
+                found, readable = sweep(watch.seen, [*write, cwd, work], began, left)
                 if found and swept is not None:
                     swept.extend(found)
+                if not readable:
+                    if swept is not None:
+                        swept.append("could not read process table")
+                    unreadable = True
+            if unreadable:
+                raise RuntimeError("could not read process table (ps): leftover processes cannot be checked")
             size = out.seek(0, os.SEEK_END)
             out.seek(max(0, size - 65536))
             return code, out.read()
