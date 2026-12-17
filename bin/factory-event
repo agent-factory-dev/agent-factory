@@ -9,9 +9,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location(
-    "ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py"
-)
+_spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
 ONTOLOGY = ontology.load()

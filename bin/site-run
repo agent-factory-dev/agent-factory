@@ -232,10 +232,16 @@ def preflight(site, recipe):
     if w.returncode == 0 and not open_rows:
         return
     if w.returncode == 1 and open_rows:
-        die("the wall has OPEN rows; no run, item left in inbox/ (run site-new "
-            + site + " to refresh the site's settings):\n" + "\n".join(open_rows))
-    die(f"the wall check did not finish (exit {w.returncode}); no run, item left in inbox/:\n"
-        + (w.stderr.strip() or w.stdout.strip())[-1000:])
+        die(
+            "the wall has OPEN rows; no run, item left in inbox/ (run site-new "
+            + site
+            + " to refresh the site's settings):\n"
+            + "\n".join(open_rows)
+        )
+    die(
+        f"the wall check did not finish (exit {w.returncode}); no run, item left in inbox/:\n"
+        + (w.stderr.strip() or w.stdout.strip())[-1000:]
+    )
 
 
 # ---------------------------------------------------------------- real Claude sessions
@@ -267,7 +273,6 @@ def checker_extra(repo):
             "--allowedTools", wall.checker_allowed(repo)]  # fmt: skip
 
 
-
 def claude_session(site_dir, site, role, prompt, cwd, extra):
     """One fresh `claude -p` inside the site. Returns (result_text, tokens)."""
     cmd, env = session_plan(site_dir, config(site, f"models.{role}"), prompt, extra)
@@ -289,15 +294,9 @@ def claude_session(site_dir, site, role, prompt, cwd, extra):
     failed = r.returncode != 0 or data.get("is_error") or not result
     if failed:  # decide "not logged in" only on a failed turn
         text = r.stdout + r.stderr
-        if (
-            data.get("api_error") == "no_credential"
-            or "Not logged in" in text
-            or "/login" in text
-        ):
+        if data.get("api_error") == "no_credential" or "Not logged in" in text or "/login" in text:
             raise NotLoggedIn
-        raise Unreadable(
-            f"the {role} gave no answer (exit {r.returncode}): {text.strip()[:300]}"
-        )
+        raise Unreadable(f"the {role} gave no answer (exit {r.returncode}): {text.strip()[:300]}")
     u = data.get("usage") or {}
     tokens = sum(
         int(u.get(k) or 0)
@@ -328,9 +327,7 @@ def stub_builder(run, item_id, work, attempt, reasons, item_text="", recipe="", 
     kinds.build_prompt(item_id, item_text, recipe, work, branch, reasons, kind)
     f = work / f"stub-{item_id}.txt"
     with f.open("a", encoding="utf-8") as fh:
-        fh.write(
-            f"attempt {attempt}" + (f" after: {reasons}" if reasons else "") + "\n"
-        )
+        fh.write(f"attempt {attempt}" + (f" after: {reasons}" if reasons else "") + "\n")
     sgit(run, work, "add", f.name, write=[work])
     sgit(run, work, "commit", "-q", "-m", f"stub build of {item_id}, attempt {attempt}", write=[work])
     if re.search(r"^stub-builder:\s*dirty\s*$", item_text, re.MULTILINE):  # a change that clashes at finish
@@ -574,9 +571,7 @@ class Run:
             "| --- | --- | --- | --- | --- | --- |",
         ]  # fmt: skip
         for s in self.stages:
-            L.append(
-                f"| {s['stage']} | {s['start']} | {s['end']} | {s['minutes']} | {s['tokens']} | {s['result']} |"
-            )
+            L.append(f"| {s['stage']} | {s['start']} | {s['end']} | {s['minutes']} | {s['tokens']} | {s['result']} |")
         L += [f"| total | | | {total_m} | {total_t} | |", "", "## Checker verdicts", ""]
         L += [fenced(self.verdicts, "(none)")]
         L += ["", "## Builder said", "", fenced(self.builder_said, "(nothing; stub or no attempt)")]
@@ -671,8 +666,10 @@ def resume_check(site_dir, repo, item_id, marker):
     except (OSError, ValueError, RuntimeError) as e:
         die(f"cannot resume {item_id}: {e}")
     if approved != tip:
-        die(f"cannot resume {item_id}: the approval ({approved[:10]}) does not match refs/factory/{item_id} ({tip[:10]}); "
-            f"delete runs/{item_id}.approved and run site-approve again")
+        die(
+            f"cannot resume {item_id}: the approval ({approved[:10]}) does not match refs/factory/{item_id} ({tip[:10]}); "
+            f"delete runs/{item_id}.approved and run site-approve again"
+        )
     if state is None:
         die(f"cannot resume {item_id}: the latest record has no sidecar .json (an older record): not approvable")
     if not records.held_for_approval(state, tip):
@@ -681,6 +678,7 @@ def resume_check(site_dir, repo, item_id, marker):
 
 def remove_tree(path):
     """Delete a throwaway folder a builder wrote in (it may have chmod'ed things); never raises."""
+
     def fix(func, p, _exc):
         try:
             os.chmod(os.path.dirname(p), 0o700)
@@ -688,6 +686,7 @@ def remove_tree(path):
             func(p)
         except OSError:
             pass
+
     if os.path.lexists(path):
         if os.path.islink(path):
             os.unlink(path)
@@ -805,11 +804,7 @@ def main(argv):
     run.recipe_version = recipe.version
     branch = f"item-{item_id}"
     title = next(
-        (
-            ln.lstrip("# ").strip()
-            for ln in item_text.splitlines()
-            if ln.startswith("#")
-        ),
+        (ln.lstrip("# ").strip() for ln in item_text.splitlines() if ln.startswith("#")),
         item_id,
     )
     code = 0
@@ -964,7 +959,11 @@ def drive(
     m = re.search(r"Record: (\S+)", r.stdout)
     run.item_check_record = m.group(1) if m else ""
     try:  # the kind comes from the factory-written sidecar of the item check record, never from agent text
-        run.kind = str(json.loads(Path(run.item_check_record).with_suffix(".json").read_text(encoding="utf-8")).get("kind") or "") if r.returncode == 0 else ""
+        run.kind = (
+            str(json.loads(Path(run.item_check_record).with_suffix(".json").read_text(encoding="utf-8")).get("kind") or "")
+            if r.returncode == 0
+            else ""
+        )
     except (OSError, ValueError, AttributeError):
         raise Unreadable("the item check left no readable sidecar (kind unknown)") from None
     mt = re.search(r"Tokens: (\d+)\.", r.stdout)
@@ -986,9 +985,7 @@ def drive(
         event(site, item_id, "held", run.outcome, reason="unclear")
         return 1
     if r.returncode != 0:
-        raise Unreadable(
-            f"item-check failed (exit {r.returncode}): {r.stderr.strip()[:300]}"
-        )
+        raise Unreadable(f"item-check failed (exit {r.returncode}): {r.stderr.strip()[:300]}")
 
     # 2. clone the trusted repo (inside the sandbox), then build / check / send back
     work = run.work
@@ -1014,9 +1011,7 @@ def drive(
         if stub:
             fn = partial(stub_builder, run, item_id, work, attempt, reasons, item_text, recipe, branch, run.kind)
         else:
-            fn = partial(
-                real_builder, site_dir, site, item_id, item_text, recipe, work, branch, reasons, run.kind
-            )
+            fn = partial(real_builder, site_dir, site, item_id, item_text, recipe, work, branch, reasons, run.kind)
         said, tokens, minutes = run.timed(f"building ({label})", fn)
         run.builder_said.append(f"{label}: " + str(said))
         event(
@@ -1031,7 +1026,9 @@ def drive(
 
         # the work leaves the clone only as a bundle (made inside the sandbox) fetched into the trusted repo
         tip = collect(run, repo, branch, item_id)
-        failed = keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left) if tip else ""
+        failed = (
+            keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left) if tip else ""
+        )
         diff = ""
         if tip:
             base = gout(repo, "merge-base", "main", f"refs/factory/{item_id}")
@@ -1172,7 +1169,9 @@ def export_item(run, site, repo, branch, item_id, marker):
         print(f"HELD {item_id}: needs approval to export (red). Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
         return 1
     t0, s = time.monotonic(), datetime.now(UTC)
-    why = source.problems(wall, run.site_dir, run.source, home()) or source.export(wall, run.site_dir, repo, run.source, item_id, run.passed_sha)
+    why = source.problems(wall, run.site_dir, run.source, home()) or source.export(
+        wall, run.site_dir, repo, run.source, item_id, run.passed_sha
+    )
     row = {"stage": "finish (export)", "start": stamp(s), "end": stamp(),
            "minutes": round((time.monotonic() - t0) / 60, 2), "tokens": 0, "result": "exported"}  # fmt: skip
     run.stages.append(row)
@@ -1188,7 +1187,9 @@ def export_item(run, site, repo, branch, item_id, marker):
     run.exported = f"{run.source} factory/{item_id} {run.passed_sha}"
     run.outcome = f"done: {run.passed_sha[:10]} exported to the source as factory/{item_id}"
     event(site, item_id, "done", f"exported to the source as factory/{item_id}", actor="finisher")
-    print(f"DONE {item_id}: exported {run.passed_sha[:10]} to {run.source} as factory/{item_id}. Nothing was pushed; its main is untouched.")
+    print(
+        f"DONE {item_id}: exported {run.passed_sha[:10]} to {run.source} as factory/{item_id}. Nothing was pushed; its main is untouched."
+    )
     return 0
 
 

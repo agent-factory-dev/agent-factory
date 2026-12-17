@@ -102,8 +102,13 @@ def upgrade_old_repo(site, repo, made):
     for cmd in steps:
         r = subprocess.run(cmd, check=False, env=GIT_ENV, capture_output=True, text=True)
         if r.returncode != 0:
-            print("site-new: cannot make a bare copy of the old repo (it is left as it was, " + str(new)
-                  + " may be partly made): " + r.stderr.strip()[:300], file=sys.stderr)
+            print(
+                "site-new: cannot make a bare copy of the old repo (it is left as it was, "
+                + str(new)
+                + " may be partly made): "
+                + r.stderr.strip()[:300],
+                file=sys.stderr,
+            )
             return 1
     stamp = datetime.now().strftime("%Y%m%d")
     old, n = site / f"repo-old-{stamp}", 1
@@ -216,9 +221,7 @@ def main():
         + (f"source: {flag_src}\nfinish: export\n" if flag_src else ""),
         made,
     )
-    recipe = (
-        (ROOT / "templates" / "site-recipe.md").read_text().replace("{{site}}", name)
-    )
+    recipe = (ROOT / "templates" / "site-recipe.md").read_text().replace("{{site}}", name)
     write_if_missing(site / "recipe.md", recipe, made)
     write_if_missing(
         site / "gitconfig",
@@ -227,9 +230,7 @@ def main():
     )
     write_if_missing(
         site / "shell" / ".zshrc",
-        "# This site's own shell settings; the installer's ~/.zshrc is not read.\nexport FACTORY_SITE="
-        + name
-        + "\n",
+        "# This site's own shell settings; the installer's ~/.zshrc is not read.\nexport FACTORY_SITE=" + name + "\n",
         made,
     )
     write_if_missing(site / "shell" / ".zshenv", "", made)

@@ -105,24 +105,14 @@ def repo_exposed(settings, site_dir):
     the site folder, the factory home, / ... Anything but a plain list of strings counts as exposed."""
     repo = (Path(site_dir) / "repo").resolve()
     bad = []
-    fs = (
-        settings.get("sandbox", {}).get("filesystem", {})
-        if isinstance(settings.get("sandbox"), dict)
-        else {}
-    )
-    perms = (
-        settings.get("permissions", {})
-        if isinstance(settings.get("permissions"), dict)
-        else {}
-    )
+    fs = settings.get("sandbox", {}).get("filesystem", {}) if isinstance(settings.get("sandbox"), dict) else {}
+    perms = settings.get("permissions", {}) if isinstance(settings.get("permissions"), dict) else {}
     for name, entries in (
         ("sandbox.filesystem.allowRead", fs.get("allowRead", [])),
         ("sandbox.filesystem.allowWrite", fs.get("allowWrite", [])),
         ("permissions.additionalDirectories", perms.get("additionalDirectories", [])),
     ):
-        if not isinstance(entries, list) or not all(
-            isinstance(x, str) for x in entries
-        ):
+        if not isinstance(entries, list) or not all(isinstance(x, str) for x in entries):
             bad.append(f"{name} is not a list of paths")
             continue
         for x in entries:
@@ -158,9 +148,7 @@ def repo_problems(repo):
         if gd.is_symlink() or not gd.is_dir():
             return [f"{gd} is not a plain folder"]
         if os.path.lexists(gd / ".git"):
-            return [
-                f"{gd} is not a bare repository (it has a working tree): run site-new to upgrade it"
-            ]
+            return [f"{gd} is not a bare repository (it has a working tree): run site-new to upgrade it"]
         if not (gd / "HEAD").is_file() or (gd / "HEAD").is_symlink():
             return [f"{gd} is not a repository (no plain HEAD file)"]
         for name in (
@@ -198,28 +186,17 @@ def repo_problems(repo):
             h = _HEADER.fullmatch(s)
             if h:
                 section = h.group(1).decode().lower()
-                if section not in CONFIG_OK or (
-                    h.group(2) is not None and section != "branch"
-                ):
+                if section not in CONFIG_OK or (h.group(2) is not None and section != "branch"):
                     out.append(f"config line {n}: [{section}] is not allowed")
                     section = None
                 continue
             k = _KEYLINE.fullmatch(s)
             if not k or section is None:
                 out.append(f"config line {n} is not a plain setting")
-            elif (
-                section == "core"
-                and k.group(1).lower() == b"bare"
-                and k.group(2).strip().lower() == b"true"
-            ):
+            elif section == "core" and k.group(1).lower() == b"bare" and k.group(2).strip().lower() == b"true":
                 bare = True
-            elif (
-                CONFIG_OK[section] is not None
-                and k.group(1).decode().lower() not in CONFIG_OK[section]
-            ):
-                out.append(
-                    f"config line {n}: {section}.{k.group(1).decode()} is not allowed"
-                )
+            elif CONFIG_OK[section] is not None and k.group(1).decode().lower() not in CONFIG_OK[section]:
+                out.append(f"config line {n}: {section}.{k.group(1).decode()} is not allowed")
         if not bare:
             out.append("config does not say core.bare = true")
     except (OSError, ValueError) as e:
@@ -280,9 +257,7 @@ def site_sources(site_dir):
         "factory_config_wall",
         str(Path(__file__).resolve().parents[1].joinpath("bin", "factory-config")),
     )
-    fc = importlib.util.module_from_spec(
-        importlib.util.spec_from_loader(loader.name, loader)
-    )
+    fc = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(fc)
     out = []
     for yaml in sorted((home_of(site_dir) / "sites").glob("*/site.yaml")):
@@ -290,9 +265,7 @@ def site_sources(site_dir):
             src = fc.load_file(yaml)["source"]
             fc.check_source(src)
         except (OSError, UnicodeDecodeError, ValueError, fc.ConfigError) as e:
-            raise SourceError(
-                f"{yaml.parent.name}/site.yaml does not load: {str(e)[:150]}"
-            ) from e
+            raise SourceError(f"{yaml.parent.name}/site.yaml does not load: {str(e)[:150]}") from e
         if src:
             out += path_variants(src)
     return out
@@ -355,11 +328,7 @@ def wall_settings(site_dir, installer):
 def extra_allow_read(settings, site_dir):
     """allowRead entries the wall does not want (e.g. the whole site folder from an old site)."""
     have = settings.get("sandbox", {}).get("filesystem", {}).get("allowRead", [])
-    return (
-        [x for x in have if x not in allow_read(site_dir)]
-        if isinstance(have, list)
-        else []
-    )
+    return [x for x in have if x not in allow_read(site_dir)] if isinstance(have, list) else []
 
 
 def missing_from(settings, want, prefix=""):
@@ -372,10 +341,7 @@ def missing_from(settings, want, prefix=""):
         elif isinstance(v, list):
             gone = [x for x in v if not isinstance(have, list) or x not in have]
             if gone:
-                out.append(
-                    f"{prefix}{k} lacks {gone[0]!r}"
-                    + (f" (+{len(gone) - 1} more)" if len(gone) > 1 else "")
-                )
+                out.append(f"{prefix}{k} lacks {gone[0]!r}" + (f" (+{len(gone) - 1} more)" if len(gone) > 1 else ""))
         elif have != v:
             out.append(f"{prefix}{k} is not {v!r}")
     return out
@@ -407,8 +373,7 @@ def claude_binary(env_path=None):
             if not _is_script(real):
                 return str(real)
     raise NoClaude(
-        "no real claude binary found on PATH (only wrapper scripts or none). "
-        "Set FACTORY_CLAUDE to the path of the real claude binary."
+        "no real claude binary found on PATH (only wrapper scripts or none). Set FACTORY_CLAUDE to the path of the real claude binary."
     )
 
 

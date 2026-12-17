@@ -50,8 +50,4 @@ def latest(runs, item):
 
 def held_for_approval(state, tip):
     """True only if the sidecar says: held for approval on exactly this passed commit."""
-    return (
-        bool(state)
-        and state.get("held_reason") == "needs-approval"
-        and state.get("passed_sha") == tip
-    )
+    return bool(state) and state.get("held_reason") == "needs-approval" and state.get("passed_sha") == tip

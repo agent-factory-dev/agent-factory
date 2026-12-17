@@ -40,9 +40,7 @@ def kind_block(recipe, kind):
     k = recipe.kinds.get(kind)
     if k is None or not k.checks:  # an empty Checks is unclear, never a block
         return ""
-    return (
-        f"Kind of work: {kind}\nChecks (from the site recipe, verbatim): {k.checks}\n"
-    )
+    return f"Kind of work: {kind}\nChecks (from the site recipe, verbatim): {k.checks}\n"
 
 
 def kinds_menu(recipe):

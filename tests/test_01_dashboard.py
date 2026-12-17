@@ -19,11 +19,7 @@ failures = []
 
 
 def check(name, ok, detail=""):
-    print(
-        ("PASS " if ok else "FAIL ")
-        + name
-        + (f"  [{detail}]" if detail and not ok else "")
-    )
+    print(("PASS " if ok else "FAIL ") + name + (f"  [{detail}]" if detail and not ok else ""))
     if not ok:
         failures.append(name)
 
@@ -34,11 +30,7 @@ def get(path):
 
 
 def snapshot(d):
-    return {
-        str(p.relative_to(d)): p.read_bytes()
-        for p in sorted(Path(d).rglob("*"))
-        if p.is_file()
-    }
+    return {str(p.relative_to(d)): p.read_bytes() for p in sorted(Path(d).rglob("*")) if p.is_file()}
 
 
 def run_event(home, *args):
@@ -63,25 +55,15 @@ try:
     ok = r.returncode == 0 and len(lines) == 1
     if ok:
         e = json.loads(lines[0])
-        ok = (
-            e["site"] == "pseudo"
-            and e["item"] == "01"
-            and e["stage"] == "building"
-            and e["doing"] == "test"
-            and "T" in e["time"]
-        )
+        ok = e["site"] == "pseudo" and e["item"] == "01" and e["stage"] == "building" and e["doing"] == "test" and "T" in e["time"]
     check("factory-event adds one valid line", ok, r.stderr)
     r = run_event(ev_home, "pseudo", "01", "flying", "x")
     check(
         "bad stage refused with a message, nothing added",
-        r.returncode != 0
-        and "stage" in r.stderr
-        and len(f.read_text().splitlines()) == 1,
+        r.returncode != 0 and "stage" in r.stderr and len(f.read_text().splitlines()) == 1,
         r.stderr,
     )
-    r = run_event(
-        ev_home, "pseudo", "01", "done", "ok", "minutes=3", "tokens=100", "reason=fine"
-    )
+    r = run_event(ev_home, "pseudo", "01", "done", "ok", "minutes=3", "tokens=100", "reason=fine")
     check(
         "optional minutes/tokens/reason accepted",
         r.returncode == 0 and len(f.read_text().splitlines()) == 2,
@@ -128,23 +110,17 @@ try:
     check("items sit in the right stages", stage_of == want, str(stage_of))
     check(
         "lanes in order left to right",
-        [l["stage"] for l in state["lanes"]]
-        == ["queued", "checking-item", "building", "checking-work", "done"]
+        [l["stage"] for l in state["lanes"]] == ["queued", "checking-item", "building", "checking-work", "done"]
         and [l["stage"] for l in state["side"]] == ["sent-back", "held"],
     )
     check(
         "counts per stage",
-        state["counts"]["done"] == 1
-        and state["counts"]["building"] == 1
-        and state["counts"]["held"] == 1,
+        state["counts"]["done"] == 1 and state["counts"]["building"] == 1 and state["counts"]["held"] == 1,
     )
     item1 = next(i for i in state["items"] if i["item"] == "01")
     check(
         "numbers: minutes, tokens, send-backs",
-        item1["minutes"] == 35
-        and item1["tokens"] == 99000
-        and item1["send_backs"] == 1
-        and item1["outcome"] == "done",
+        item1["minutes"] == 35 and item1["tokens"] == 99000 and item1["send_backs"] == 1 and item1["outcome"] == "done",
         str(item1),
     )
     check(
@@ -153,8 +129,7 @@ try:
     )
     check(
         "feed: newest first, at most 30",
-        0 < len(state["feed"]) <= 30
-        and state["feed"][0]["time"] >= state["feed"][-1]["time"],
+        0 < len(state["feed"]) <= 30 and state["feed"][0]["time"] >= state["feed"][-1]["time"],
     )
     other = json.loads(get("/api/state?site=other"))
     check(
@@ -163,9 +138,7 @@ try:
     )
 
     # Check 4: read-only
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{PORT}/api/state", data=b"x", method="POST"
-    )
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/state", data=b"x", method="POST")
     try:
         urllib.request.urlopen(req, timeout=5)
         post_ok = False
@@ -191,9 +164,7 @@ try:
         str([b for b in banned if b in src]),
     )
     dash = str(ROOT / "bin" / "factory-dashboard")
-    r = subprocess.run(
-        ["python3", "-I", dash, "--help"], capture_output=True, text=True, check=False
-    )
+    r = subprocess.run(["python3", "-I", dash, "--help"], capture_output=True, text=True, check=False)
     check(
         "--help prints usage, no traceback",
         r.returncode == 0 and "--port" in r.stdout and not r.stderr,
@@ -205,9 +176,7 @@ try:
         env=env,
         check=False,
     )
-    check(
-        "bad port is a clean error", r.returncode == 2 and "Traceback" not in r.stderr
-    )
+    check("bad port is a clean error", r.returncode == 2 and "Traceback" not in r.stderr)
     r = subprocess.run(
         ["python3", "-I", dash, "--port", PORT],
         capture_output=True,

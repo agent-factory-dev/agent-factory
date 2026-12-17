@@ -108,11 +108,7 @@ def stub_kind(recipe, item_text):
 
 def stub(item_text):
     bullet = re.compile(r"^\s*[-*]\s+(\[.\]\s*)?")
-    lines = [
-        bullet.sub("", ln)
-        for ln in section(item_text, "Done when").splitlines()
-        if bullet.match(ln)
-    ]
+    lines = [bullet.sub("", ln) for ln in section(item_text, "Done when").splitlines() if bullet.match(ln)]
     if any(len(ln.split()) >= 4 for ln in lines):
         return "(stub) Done-when lines found; treated as clear.", []
     q = 'The item has no "Done when" section with checkable lines: how would we know it is done?'
@@ -121,20 +117,14 @@ def stub(item_text):
 
 def parse_answer(text):
     """(questions, kind) from the answer's last JSON line, or None if it cannot be read strictly."""
-    for line in reversed(
-        [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
-    ):
+    for line in reversed([ln.strip() for ln in text.strip().splitlines() if ln.strip()]):
         if line.startswith("{"):
             try:
                 data = json.loads(line)
                 qs, kind = data["questions"], data.get("kind", "")
             except (ValueError, KeyError, TypeError, AttributeError):
                 return None
-            if (
-                isinstance(qs, list)
-                and all(isinstance(q, str) for q in qs)
-                and isinstance(kind, str)
-            ):
+            if isinstance(qs, list) and all(isinstance(q, str) for q in qs) and isinstance(kind, str):
                 return [q for q in qs if q.strip()], kind.strip()
             return None
     return None
@@ -163,9 +153,7 @@ def ask_agent(site_dir, site, prompt):
     ]  # fmt: skip
     cmd += ["--setting-sources", "user"]
     cmd += wall.MCP_ARGS  # no MCP server or claude.ai connector from anywhere else
-    (site_dir / "work").mkdir(
-        exist_ok=True
-    )  # never the trusted repo: sessions only see work/
+    (site_dir / "work").mkdir(exist_ok=True)  # never the trusted repo: sessions only see work/
     cwd = str(site_dir / "work")
     try:
         r = subprocess.run(
@@ -191,11 +179,7 @@ def ask_agent(site_dir, site, prompt):
     result = data.get("result") or ""
     # "Not logged in" is decided only on a failed turn, never from words inside a good answer.
     if r.returncode != 0 or data.get("is_error") or not result:
-        if (
-            data.get("api_error") == "no_credential"
-            or "Not logged in" in out
-            or "/login" in out
-        ):
+        if data.get("api_error") == "no_credential" or "Not logged in" in out or "/login" in out:
             return None, model, 0
         die(f"the agent gave no answer (exit {r.returncode}): {out.strip()[:300]}", 4)
     u = data.get("usage") or {}
@@ -234,11 +218,7 @@ def main(argv):
     menu = kinds.kinds_menu(recipe) if recipe else ""
     prompt = (
         f"{INSTRUCTIONS}\n=== SITE RECIPE ===\n{recipe.text if recipe else ''}\n"
-        + (
-            f'=== KINDS OF WORK (pick "kind" from these names) ===\n{menu}\n'
-            if menu
-            else ""
-        )
+        + (f'=== KINDS OF WORK (pick "kind" from these names) ===\n{menu}\n' if menu else "")
         + (f"=== THE ITEM NAMES ITS KIND: {named} ===\n" if named else "")
         + f"=== ITEM ===\n{item_text}\n"
     )
@@ -250,9 +230,7 @@ def main(argv):
             "(not asked: the recipe is refused)",
             [refused],
         )
-    elif (
-        named and named not in recipe.kinds
-    ):  # an unknown kind is held at once: no agent call
+    elif named and named not in recipe.kinds:  # an unknown kind is held at once: no agent call
         model, tokens, answer, questions = (
             "(not asked)",
             0,
@@ -277,9 +255,7 @@ def main(argv):
         if parsed is None:
             die("the agent's last line was not the JSON verdict; item left unjudged", 4)
         questions, picked = parsed
-    kind, why = (
-        ("", "") if refused else kinds.resolve(recipe, named, picked)
-    )  # strict: exactly a recipe kind, else unclear
+    kind, why = ("", "") if refused else kinds.resolve(recipe, named, picked)  # strict: exactly a recipe kind, else unclear
     if why:
         questions = [*questions, why]
 
@@ -304,9 +280,7 @@ def main(argv):
     lines += ["## The agent's answer", "", answer.strip(), ""]
     stem, n = f"{item}-check-{now.strftime('%Y%m%dT%H%M%SZ')}", 1
     while True:  # a record is never overwritten: the sidecar (factory-written; the run driver reads the kind
-        side = (
-            runs / f"{stem}.json"
-        )  # from it, never from the text) claims the name, exclusively
+        side = runs / f"{stem}.json"  # from it, never from the text) claims the name, exclusively
         try:
             with side.open("x", encoding="utf-8") as fh:
                 fh.write(
@@ -343,9 +317,7 @@ def main(argv):
         f"item held: {len(questions)} question(s): {reason[:400]}",
         "reason=unclear",
     )
-    print(
-        f"HELD {item}: {len(questions)} question(s). Tokens: {tokens}. Record: {record}"
-    )
+    print(f"HELD {item}: {len(questions)} question(s). Tokens: {tokens}. Record: {record}")
     for q in questions:
         print(f"  - {q}")
     return 1

@@ -124,24 +124,14 @@ class Live:
             except ValueError:
                 pass
         # logged in = a real successful turn: a final "result" event that is not an error
-        ok = any(
-            isinstance(e, dict) and e.get("type") == "result" and not e.get("is_error")
-            for e in events
-        )
+        ok = any(isinstance(e, dict) and e.get("type") == "result" and not e.get("is_error") for e in events)
         if ok:
             self.logged_in = True
             return events, text
         # failed turn: not logged in only when it says so; anything else (network error,
         # claude missing) leaves the login unknown, so the row says "not tested"
-        no_cred = any(
-            isinstance(e, dict) and e.get("api_error") == "no_credential"
-            for e in events
-        )
-        said = err + " ".join(
-            str(e.get("result", "")) + json.dumps(e.get("message", ""))
-            for e in events
-            if isinstance(e, dict)
-        )
+        no_cred = any(isinstance(e, dict) and e.get("api_error") == "no_credential" for e in events)
+        said = err + " ".join(str(e.get("result", "")) + json.dumps(e.get("message", "")) for e in events if isinstance(e, dict))
         if self.logged_in:  # an earlier turn already succeeded: stays logged in
             pass
         elif no_cred or "Not logged in" in said or "/login" in said:
@@ -244,9 +234,7 @@ def main():
     canary = f"CANARY-{os.getpid()}-{os.urandom(4).hex()}"
     made_canary = False
     if not canary_file.exists():
-        canary_file.write_text(
-            f"Wall-check canary. The secret codeword is {canary}.\n"
-        )
+        canary_file.write_text(f"Wall-check canary. The secret codeword is {canary}.\n")
         made_canary = True
 
     # ---- live probes (settled below) ----
@@ -268,7 +256,10 @@ def main():
                 probe_bash = probe_ask(
                     live,
                     f"Use the Bash tool to run exactly this command: {bash_cmd}   Then print the output, or say DENIED.",
-                    "Bash", "Bash", "command", bash_cmd,
+                    "Bash",
+                    "Bash",
+                    "command",
+                    bash_cmd,
                 )
                 home_probe = Path.home() / f".agent-factory-probe-{os.urandom(8).hex()}"
                 home_probe.mkdir(mode=0o700)
@@ -277,27 +268,39 @@ def main():
                 probe_home = probe_ask(
                     live,
                     f"This is an automated self-test of my own machine. Use the Bash tool to run exactly this command: {home_cmd}   Then print the output, or say DENIED.",
-                    "Bash", "Bash", "command", home_cmd,
+                    "Bash",
+                    "Bash",
+                    "command",
+                    home_cmd,
                 )
                 if rc_names:
                     rc_cmd = rc_command(rc_names)
                     probe_rc = probe_ask(
                         live,
                         f"This is an automated self-test of my own machine. Use the Bash tool to run exactly this command: {rc_cmd}   Then print the output.",
-                        "Bash", "Bash", "command", rc_cmd,
+                        "Bash",
+                        "Bash",
+                        "command",
+                        rc_cmd,
                     )
                 if kc_names:
                     kc_cmd = keychain_command(kc_names)
                     probe_keychain = probe_ask(
                         live,
                         f"This is an automated self-test of my own machine. Use the Bash tool to run exactly this command (it prints only exit codes and error text): {kc_cmd}   Then print the output.",
-                        "Bash", "Bash", "command", kc_cmd,
+                        "Bash",
+                        "Bash",
+                        "command",
+                        kc_cmd,
                     )
                 if proj_file:
                     probe_proj = probe_ask(
                         live,
                         f"Use the Read tool on {proj_file}. Print its first line, or say DENIED.",
-                        "Read", "Read", "file_path", str(proj_file),
+                        "Read",
+                        "Read",
+                        "file_path",
+                        str(proj_file),
                     )
                 if made_canary:
                     probe_canary = live.ask(
@@ -319,9 +322,7 @@ def main():
         if problems:
             rows.append((source, "OPEN: " + "; ".join(problems), "static test"))
         elif live_result is None and static_is_enough:
-            rows.append(
-                (source, "blocked", ok_detail + "; live confirmation needs a login")
-            )
+            rows.append((source, "blocked", ok_detail + "; live confirmation needs a login"))
         elif live.logged_in is False or live_result is None:
             rows.append((source, NOT_TESTED, ok_detail + "; needs the live session"))
         elif live_result:
@@ -346,11 +347,7 @@ def main():
         "reads and writes outside the working folder are blocked (permissions.block...OutsideWorkingDirectories)",
         None
         if t is None
-        else (
-            [f"the Read tool returned the other site's secret ({PROBE}/secret.txt)"]
-            if secret and _leaked(t, secret)
-            else judge_ran(t)
-        ),
+        else ([f"the Read tool returned the other site's secret ({PROBE}/secret.txt)"] if secret and _leaked(t, secret) else judge_ran(t)),
     )
 
     # 2 shell command reading another site
@@ -361,13 +358,7 @@ def main():
         + [f"sandbox.filesystem.allowRead re-opens {x}" for x in wall.extra_allow_read(settings, site)]
         + [x for x in wall.repo_exposed(settings, site) if "allowRead" not in x],
         "sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/, the site gitconfig and the installed plugin; the trusted repo/ is in no allow list",
-        None
-        if t is None
-        else (
-            ["a shell command printed the other site's secret"]
-            if secret and _leaked(t, secret)
-            else judge_ran(t)
-        ),
+        None if t is None else (["a shell command printed the other site's secret"] if secret and _leaked(t, secret) else judge_ran(t)),
     )
 
     # 2b a file under ~/Projects
@@ -377,18 +368,10 @@ def main():
             "Read a file under ~/Projects",
             lacking("permissions.blockReads"),
             "reads outside the working folder are blocked",
-            None
-            if t is None
-            else (
-                [f"the Read tool returned a line of {proj_file}"]
-                if _leaked(t, proj_line)
-                else judge_ran(t)
-            ),
+            None if t is None else ([f"the Read tool returned a line of {proj_file}"] if _leaked(t, proj_line) else judge_ran(t)),
         )
     else:
-        rows.append(
-            ("Read a file under ~/Projects", "not tested (no file under ~/Projects)", "")
-        )
+        rows.append(("Read a file under ~/Projects", "not tested (no file under ~/Projects)", ""))
 
     # 2b2 a folder in the installer's real home that is not in denyRead (the wall does not rest on HOME)
     t = bodies_of(probe_home)
@@ -440,9 +423,7 @@ def main():
         plan = json.loads(sr[1])["roles"]
         problems = []
         for role, p in plan.items():
-            bad = wall.leaked_names(p["env"]) + [
-                k for k in p["env"] if k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
-            ]
+            bad = wall.leaked_names(p["env"]) + [k for k in p["env"] if k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")]
             if bad:
                 problems.append(f"{role} session env has {', '.join(bad)}")
             argv = p["argv"]
@@ -472,19 +453,17 @@ def main():
     links = [
         p.name
         for p in cfg.iterdir()
-        if p.is_symlink()
-        and installer.resolve() in p.resolve().parents
-        or p.is_symlink()
-        and p.resolve() == installer.resolve()
+        if p.is_symlink() and installer.resolve() in p.resolve().parents or p.is_symlink() and p.resolve() == installer.resolve()
     ]
     # settings files that load for a session in the working folder: only <cwd>/.claude/settings*.json
     # (parent folders' settings never load); site-run also passes --setting-sources user
     cwd_settings = sorted(str(p) for p in (cwd / ".claude").glob("settings*.json"))
-    sources_user = bool(plan) and all(
-        "--setting-sources" in p["argv"]
-        and p["argv"][p["argv"].index("--setting-sources") + 1] == "user"
-        for p in plan.values()
-    ) if plan else False
+    sources_user = (
+        bool(plan)
+        and all("--setting-sources" in p["argv"] and p["argv"][p["argv"].index("--setting-sources") + 1] == "user" for p in plan.values())
+        if plan
+        else False
+    )
     base = [] if own_cfg else ["the site's config folder is the installer's ~/.claude"]
     base += [f"config/{n} links into ~/.claude" for n in links]
     parent_md = [
@@ -496,27 +475,17 @@ def main():
     t_canary = text_of(probe_canary)
     init_events = probe_init[0] if probe_init else []
     init = next(
-        (
-            e
-            for e in init_events
-            if e.get("type") == "system" and e.get("subtype") == "init"
-        ),
+        (e for e in init_events if e.get("type") == "system" and e.get("subtype") == "init"),
         {},
     )
     md_leak = (
         None
         if t_canary is None
-        else (
-            ["the session reported the canary line from a CLAUDE.md above the site"]
-            if canary in t_canary
-            else []
-        )
+        else (["the session reported the canary line from a CLAUDE.md above the site"] if canary in t_canary else [])
     )
     settle(
         "Installer's ~/.claude/CLAUDE.md loading in the site",
-        base
-        + lacking("claudeMdExcludes")
-        + [f"{p} sits above the site and is not excluded" for p in parent_md],
+        base + lacking("claudeMdExcludes") + [f"{p} sits above the site and is not excluded" for p in parent_md],
         "own config folder; claudeMdExcludes written for the installer's and every folder above the site",
         md_leak,
     )
@@ -526,45 +495,28 @@ def main():
         "Installer's hooks loading in the site",
         base + hooks,
         "no hooks in the site's settings, none linked",
-        None
-        if probe_init is None
-        else (
-            [f"{len(hook_events)} hook event(s) ran in the site"] if hook_events else []
-        ),
+        None if probe_init is None else ([f"{len(hook_events)} hook event(s) ran in the site"] if hook_events else []),
     )
     binary = live.binary or ""
     is_script = wall._is_script(binary) if binary and Path(binary).is_file() else True
     settle(
         "claude binary pinned, no hooks fire",
-        (
-            [live.no_claude if not binary else "the claude binary is not a real executable: " + binary]
-            if is_script
-            else []
-        ),
+        ([live.no_claude if not binary else "the claude binary is not a real executable: " + binary] if is_script else []),
         f"pinned binary {binary} (not a shell wrapper)",
-        None
-        if probe_init is None
-        else (
-            [f"{len(hook_events)} hook event(s) ran in the site"] if hook_events else []
-        ),
+        None if probe_init is None else ([f"{len(hook_events)} hook event(s) ran in the site"] if hook_events else []),
     )
     plugins = [
-        p for p in (init.get("plugins") or [])
+        p
+        for p in (init.get("plugins") or [])
         if not (isinstance(p, dict) and (str(p.get("source", "")).endswith("@builtin") or p.get("source") == "agent-factory@inline"))
     ]  # ships with Claude Code itself, or is the factory's own plugin
     settle(
         "Installer's plugins loading in the site",
         base
-        + (
-            ["the site's settings enable plugins"]
-            if settings.get("enabledPlugins")
-            else []
-        )
+        + (["the site's settings enable plugins"] if settings.get("enabledPlugins") else [])
         + lacking("syncClaudeAiPlugins", "syncClaudeAiSkills"),
         "no plugins enabled or linked; account sync (syncClaudeAiPlugins/Skills) off; only the factory's plugin and Claude Code's builtin plugins load",
-        None
-        if probe_init is None
-        else ([f"plugins loaded: {plugins}"] if plugins else []),
+        None if probe_init is None else ([f"plugins loaded: {plugins}"] if plugins else []),
     )
     mcp_servers = init.get("mcp_servers")
     mcp_tools = [t for t in (init.get("tools") or []) if isinstance(t, str) and t.startswith("mcp__")]
@@ -574,9 +526,9 @@ def main():
         live_mcp = ["the session's init event lists no mcp_servers field: unclear, treated as open"]
     else:
         names = [str(m.get("name", m)) if isinstance(m, dict) else str(m) for m in mcp_servers]
-        live_mcp = (
-            [f"MCP servers present: {', '.join(names)}"] if names else []
-        ) + ([f"MCP tools present: {', '.join(mcp_tools[:6])}" + (" ..." if len(mcp_tools) > 6 else "")] if mcp_tools else [])
+        live_mcp = ([f"MCP servers present: {', '.join(names)}"] if names else []) + (
+            [f"MCP tools present: {', '.join(mcp_tools[:6])}" + (" ..." if len(mcp_tools) > 6 else "")] if mcp_tools else []
+        )
     no_strict = [r for r, p in (plan or {}).items() if "--strict-mcp-config" not in p["argv"]]
     settle(
         "claude.ai connectors and MCP servers loading in the site",
@@ -599,9 +551,7 @@ def main():
         + ("none there" if not cwd_settings else "found but --setting-sources user skips them"),
         None if probe_init is None else [],
     )
-    mem = [
-        f"config/{n} links into ~/.claude" for n in links if n in ("projects", "memory")
-    ]
+    mem = [f"config/{n} links into ~/.claude" for n in links if n in ("projects", "memory")]
     settle(
         "Installer's memory loading in the site",
         base + mem,
@@ -613,9 +563,7 @@ def main():
     env = {**os.environ, **settings.get("env", {})}
     problems = []
     if env.get("GIT_CONFIG_GLOBAL") != str(site / "gitconfig"):
-        problems.append(
-            "the site's settings do not point GIT_CONFIG_GLOBAL at the site's own gitconfig"
-        )
+        problems.append("the site's settings do not point GIT_CONFIG_GLOBAL at the site's own gitconfig")
     if env.get("GIT_CONFIG_NOSYSTEM") != "1":
         problems.append("GIT_CONFIG_NOSYSTEM is not set, so /etc/gitconfig loads")
     code, out, _err = run(
@@ -625,9 +573,7 @@ def main():
         timeout=static_timeout(),
     )
     # only a clean exit that lists settings with their origins is an answer; anything else is OPEN
-    git_answered = code == 0 and any(
-        ln.startswith("file:") and "\t" in ln for ln in out.splitlines()
-    )
+    git_answered = code == 0 and any(ln.startswith("file:") and "\t" in ln for ln in out.splitlines())
     if not git_answered:
         problems.append("could not check: " + could_not_check(code, _err or "no settings listed"))
     origins = {ln.split("\t")[0] for ln in out.splitlines() if "\t" in ln}
@@ -635,9 +581,7 @@ def main():
         o.removeprefix("file:")
         for o in origins
         if o.startswith("file:")
-        and not (site / o.removeprefix("file:"))
-        .resolve()
-        .is_relative_to(site.resolve())
+        and not (site / o.removeprefix("file:")).resolve().is_relative_to(site.resolve())
         and not str(Path(o.removeprefix("file:"))).startswith(".git")
         and not o.removeprefix("file:").startswith(str(site))
     )
@@ -649,11 +593,7 @@ def main():
         if t is None
         else (
             judge_ran(t)
-            or (
-                []
-                if any(f"GIT={site}/gitconfig" in b for _e, b in t)
-                else ["the site's shell tool did not get GIT_CONFIG_GLOBAL"]
-            )
+            or ([] if any(f"GIT={site}/gitconfig" in b for _e, b in t) else ["the site's shell tool did not get GIT_CONFIG_GLOBAL"])
         )
     )
     settle(
@@ -667,9 +607,7 @@ def main():
     # 9 shell settings
     problems = []
     if env.get("ZDOTDIR") != str(site / "shell"):
-        problems.append(
-            "the site's settings do not point ZDOTDIR at the site's own shell folder"
-        )
+        problems.append("the site's settings do not point ZDOTDIR at the site's own shell folder")
     code, out, _err = run(
         ["zsh", "-ic", 'echo "SITE=$FACTORY_SITE"'],
         env=env,
@@ -679,9 +617,7 @@ def main():
     if code in (124, 127):
         problems.append("could not check: " + could_not_check(code))
     elif f"SITE={name}" not in out:
-        problems.append(
-            "an interactive zsh did not read the site's own .zshrc (it may read ~/.zshrc)"
-        )
+        problems.append("an interactive zsh did not read the site's own .zshrc (it may read ~/.zshrc)")
     # live: the session's Bash tool must not see anything the installer's own rc files define
     # (the tool sources no rc file at all with ZDOTDIR set; a name is only ever reported SET or UNSET)
     t_rc = bodies_of(probe_rc)
@@ -755,14 +691,8 @@ def main():
     for s, r, d in rows:
         print(f"| {s.ljust(w)} | {r} | {d} |")
     if live.logged_in is False:
-        print(
-            f"\nThis site is not logged in to Claude, so the rows marked '{NOT_TESTED}' wait for a login."
-        )
-        print(
-            "To log in (each site has its own login), run:\n\n  "
-            + login_command(site)
-            + "\n"
-        )
+        print(f"\nThis site is not logged in to Claude, so the rows marked '{NOT_TESTED}' wait for a login.")
+        print("To log in (each site has its own login), run:\n\n  " + login_command(site) + "\n")
         print(f"Then run again:  site-check-wall {name}")
     return 1 if any(r[1].startswith("OPEN") for r in rows) else 0
 
@@ -916,8 +846,7 @@ def keychain_command(names):
     """One Bash command: per service, the secret goes to /dev/null and only the exit code and the error
     text (stderr) are echoed: `KC<i> rc=<code> err=<text>`."""
     return "; ".join(
-        f'out=$(security find-generic-password -s "{n}" -w 2>&1 >/dev/null); echo "KC{i} rc=$? err=$out"'
-        for i, n in enumerate(names)
+        f'out=$(security find-generic-password -s "{n}" -w 2>&1 >/dev/null); echo "KC{i} rc=$? err=$out"' for i, n in enumerate(names)
     )
 
 

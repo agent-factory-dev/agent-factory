@@ -9,9 +9,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location(
-    "ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py"
-)
+_spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
 
@@ -35,9 +33,7 @@ class Recipe:
     text: str  # the raw text as read (what is hashed and shown to agents)
     site: str
     version: str
-    words: dict = field(
-        default_factory=dict
-    )  # core word -> site word (may be '' if the recipe left it empty)
+    words: dict = field(default_factory=dict)  # core word -> site word (may be '' if the recipe left it empty)
     approvals: dict = field(default_factory=dict)  # action -> level, as written
     items_per_day: int | None = None
     keeps_working: list = field(default_factory=list)
@@ -67,9 +63,7 @@ def _lines(body):
                 fence = None
         else:
             if raw.rstrip() == "---":
-                raise RecipeError(
-                    "a second --- line below the front matter (only one front matter block is allowed)"
-                )
+                raise RecipeError("a second --- line below the front matter (only one front matter block is allowed)")
             out.append((False, raw))
     if fence is not None:
         raise RecipeError("a code fence (```) is never closed")
@@ -86,9 +80,7 @@ def _sections(lines):
             if len(m.group(1)) == 2:
                 cur = m.group(2)
                 if cur in ("Kinds of work", "Extra rules") and cur in sections:
-                    raise RecipeError(
-                        f"the recipe has more than one '## {cur}' section"
-                    )
+                    raise RecipeError(f"the recipe has more than one '## {cur}' section")
                 sections[cur] = []
             else:
                 cur = None
@@ -97,9 +89,7 @@ def _sections(lines):
             if not name:
                 raise RecipeError("a '###' kind heading has no name")
             if name.lower() in {k.lower() for k in kinds}:
-                raise RecipeError(
-                    f"kind {name!r} appears twice (names are compared without regard to case)"
-                )
+                raise RecipeError(f"kind {name!r} appears twice (names are compared without regard to case)")
             kind = kinds[name] = []
         elif kind is not None:
             kind.append((fenced, ln))
@@ -119,27 +109,19 @@ def _kind(name, lines):
             in_checks = False
         elif in_checks:
             checks.append(ln)
-        if (
-            not fenced
-            and not for_line
-            and (f := re.match(r"^[-*]\s*For:[ \t]*(.*)$", ln))
-        ):
+        if not fenced and not for_line and (f := re.match(r"^[-*]\s*For:[ \t]*(.*)$", ln)):
             for_line = f.group(1).strip()
     text = "\n".join(ln for _, ln in lines)
     checks = "\n".join(checks).strip()
     if not re.search(r"[^\W\d_]", checks):
-        raise RecipeError(
-            f"kind {name!r}: no Checks (add a '- Checks:' line with words saying what the checker looks at)"
-        )
+        raise RecipeError(f"kind {name!r}: no Checks (add a '- Checks:' line with words saying what the checker looks at)")
     return Kind(name, checks, for_line, text)
 
 
 def _front(lines):
     """(front matter lines, body text). The first line must be '---'; the next '---' line closes it."""
     if not lines or lines[0].rstrip() != "---":
-        raise RecipeError(
-            "recipe.md has no front matter (a --- block with site: and version:)"
-        )
+        raise RecipeError("recipe.md has no front matter (a --- block with site: and version:)")
     for i in range(1, len(lines)):
         if lines[i].rstrip() == "---":
             return lines[1:i], "\n".join(lines[i + 1 :])
@@ -152,9 +134,7 @@ def load(text):
     front, body = _front(lines)
     for ln in front:
         if ln.lstrip().startswith("##"):
-            raise RecipeError(
-                f"a heading inside the front matter: {ln.strip()!r} (kinds go below the closing ---)"
-            )
+            raise RecipeError(f"a heading inside the front matter: {ln.strip()!r} (kinds go below the closing ---)")
     try:
         fm = ontology.parse("\n".join(front), "recipe front matter")
     except ValueError as e:
@@ -164,9 +144,7 @@ def load(text):
             raise RecipeError(f"missing {key}")
     for key in fm:
         if key not in FRONT_KEYS:
-            raise RecipeError(
-                f"unknown front-matter key {key!r} (allowed: {', '.join(FRONT_KEYS)}; settings belong in site.yaml)"
-            )
+            raise RecipeError(f"unknown front-matter key {key!r} (allowed: {', '.join(FRONT_KEYS)}; settings belong in site.yaml)")
     words = fm.get("words") or {}
     approvals = fm.get("approvals") or {}
     if not isinstance(words, dict):
@@ -180,20 +158,14 @@ def load(text):
             raise RecipeError("budget: must hold 'items_per_day: <number>'")
         for key in budget:
             if key != "items_per_day":
-                raise RecipeError(
-                    f"budget: unknown setting {key!r} (only items_per_day)"
-                )
+                raise RecipeError(f"budget: unknown setting {key!r} (only items_per_day)")
         n = budget.get("items_per_day", "")
         if not re.fullmatch(r"[0-9]+", n) or int(n) < 1:
-            raise RecipeError(
-                f"budget: items_per_day is {n!r}: must be a whole number above 0"
-            )
+            raise RecipeError(f"budget: items_per_day is {n!r}: must be a whole number above 0")
         per_day = int(n)
     keeps = fm.get("keeps_working") or []
     if not isinstance(keeps, list):
-        raise RecipeError(
-            "keeps_working: must be a list of commands ('- command' lines)"
-        )
+        raise RecipeError("keeps_working: must be a list of commands ('- command' lines)")
     sections, raw_kinds = _sections(_lines(body))
     if not raw_kinds:
         raise RecipeError(

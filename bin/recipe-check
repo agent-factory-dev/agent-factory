@@ -26,9 +26,7 @@ _spec.loader.exec_module(ontology)
 _rspec = importlib.util.spec_from_file_location("recipe", ROOT / "lib" / "recipe.py")
 recipe_lib = importlib.util.module_from_spec(_rspec)
 _rspec.loader.exec_module(recipe_lib)
-_fspec = importlib.util.spec_from_loader(
-    "factory_config", SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config"))
-)
+_fspec = importlib.util.spec_from_loader("factory_config", SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config")))
 _fc = importlib.util.module_from_spec(_fspec)
 _fspec.loader.exec_module(_fc)
 
@@ -40,8 +38,13 @@ def home():
 def reserved(o):
     """Lower-case core names a site word may not take -> what kind of name it is."""
     out = {}
-    for kind, names in (("word", o["words"]), ("stage", [*o["lanes"], *o["side"]]),
-                        ("held reason", o["held_reasons"]), ("level", o["levels"]), ("action", o["actions"])):
+    for kind, names in (
+        ("word", o["words"]),
+        ("stage", [*o["lanes"], *o["side"]]),
+        ("held reason", o["held_reasons"]),
+        ("level", o["levels"]),
+        ("action", o["actions"]),
+    ):
         for n in names:
             out.setdefault(str(n).lower(), kind)
     return out

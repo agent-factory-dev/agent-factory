@@ -66,9 +66,7 @@ def git_binary():
     """The real git. /usr/bin/git is a shim that asks xcrun (which needs mach services and a cache
     file the sandbox rightly refuses), so name the binary it would run. Runs outside the sandbox,
     the system's own tool, and only ever names a path."""
-    found = (
-        shutil.which("git", path=":".join(SYSTEM_PATH + tool_dirs())) or "/usr/bin/git"
-    )
+    found = shutil.which("git", path=":".join(SYSTEM_PATH + tool_dirs())) or "/usr/bin/git"
     if found == "/usr/bin/git":
         try:
             r = subprocess.run(
@@ -106,12 +104,7 @@ def developer_dirs():
     except (OSError, subprocess.TimeoutExpired):
         return []
     parts = Path(r.stdout.strip()).parts
-    if (
-        r.returncode == 0
-        and len(parts) > 3
-        and parts[1] == "Applications"
-        and parts[2].endswith(".app")
-    ):
+    if r.returncode == 0 and len(parts) > 3 and parts[1] == "Applications" and parts[2].endswith(".app"):
         return [str(Path(*parts[:3]))]
     return []
 
@@ -160,11 +153,7 @@ def profile(write, read, hidden):
     own = [
         *read,
         *write,
-        *(
-            d
-            for d in [*tool_dirs(), *python_prefix(), *developer_dirs()]
-            if not _under_home(d)
-        ),
+        *(d for d in [*tool_dirs(), *python_prefix(), *developer_dirs()] if not _under_home(d)),
     ]
     return "\n".join([
         "(version 1)", "(allow default)",
@@ -180,9 +169,7 @@ def profile(write, read, hidden):
 def _started(text):
     """Epoch seconds of a ps lstart text, or None."""
     try:
-        t = (
-            text.split()
-        )  # "Sun  1 Nov 16:43:27 2026" on this macOS ("Sun Nov  1 ..." on others)
+        t = text.split()  # "Sun  1 Nov 16:43:27 2026" on this macOS ("Sun Nov  1 ..." on others)
         if len(t) == 5 and t[1].isdigit():
             t[1], t[2] = t[2], t[1]
         return time.mktime(time.strptime(" ".join(t), "%a %b %d %H:%M:%S %Y"))
@@ -289,11 +276,7 @@ def sweep(seen, dirs, since=0.0, left=None):
             t = _started(rows[pid][1]) if pid in rows else None
             if t is not None and t >= floor:
                 pids.add(pid)
-            elif (
-                left is not None
-                and pid in rows
-                and not any(x.startswith(f"{pid} ") for x in left)
-            ):
+            elif left is not None and pid in rows and not any(x.startswith(f"{pid} ") for x in left):
                 left.append(f"{pid} {rows[pid][2][:80]} (not ours, left alone)")
         pids -= {os.getpid()}
         if not pids:
@@ -309,9 +292,7 @@ def sweep(seen, dirs, since=0.0, left=None):
     return killed, readable
 
 
-def run(
-    cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None
-):
+def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None):
     """Run cmd (a list) in the sandbox with exactly env. Returns (exit code or None if it timed out,
     the last 64 KB of stdout+stderr as bytes). Everything it started is killed when it ends: its process
     group, then anything left over (see sweep), which is appended to the list swept if one is given;
@@ -328,14 +309,8 @@ def run(
         except (OSError, subprocess.TimeoutExpired) as e:
             raise RuntimeError(f"cannot sandbox ({e}); not run unsandboxed") from e
         if probe.returncode != 0:
-            raise RuntimeError(
-                "cannot sandbox: "
-                + probe.stderr.decode("utf-8", "replace").strip()[:200]
-                + "; not run unsandboxed"
-            )
-        with (work / f"out-{os.urandom(4).hex()}.log").open(
-            "w+b"
-        ) as out:  # a named file: a survivor holding it is found
+            raise RuntimeError("cannot sandbox: " + probe.stderr.decode("utf-8", "replace").strip()[:200] + "; not run unsandboxed")
+        with (work / f"out-{os.urandom(4).hex()}.log").open("w+b") as out:  # a named file: a survivor holding it is found
             began, unreadable = time.time(), False
             try:
                 p = subprocess.Popen(
@@ -366,9 +341,7 @@ def run(
                         swept.append("could not read process table")
                     unreadable = True
             if unreadable:
-                raise RuntimeError(
-                    "could not read process table (ps): leftover processes cannot be checked"
-                )
+                raise RuntimeError("could not read process table (ps): leftover processes cannot be checked")
             size = out.seek(0, os.SEEK_END)
             out.seek(max(0, size - 65536))
             return code, out.read()

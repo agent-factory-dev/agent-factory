@@ -13,9 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-_spec = importlib.util.spec_from_file_location(
-    "ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py"
-)
+_spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
 LANES = ontology.load()["lanes"]
