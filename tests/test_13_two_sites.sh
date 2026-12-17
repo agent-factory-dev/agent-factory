@@ -58,7 +58,7 @@ loader = importlib.machinery.SourceFileLoader("site_run", root + "/bin/site-run"
 spec = importlib.util.spec_from_loader("site_run", loader)
 m = importlib.util.module_from_spec(spec)
 loader.exec_module(m)
-ra, rb = open(a + "/recipe.md").read(), open(b + "/recipe.md").read()
+ra, rb = (m.recipe_lib.load(open(x + "/recipe.md").read()) for x in (a, b))
 pa = m.kinds.build_prompt("one", "# Item one\nDone when: x", ra, a + "/work/one", "item-one", "")
 pb = m.kinds.build_prompt("two", "# Item two\nDone when: y", rb, b + "/work/two", "item-two", "fix it")
 assert "story = " not in pa and "item = story" not in pa, "test prompt has test-b's word"

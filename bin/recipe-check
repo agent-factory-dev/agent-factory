@@ -23,10 +23,9 @@ ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
-_kspec = importlib.util.spec_from_file_location("kinds", ROOT / "lib" / "kinds.py")
-_kinds = importlib.util.module_from_spec(_kspec)
-_kspec.loader.exec_module(_kinds)
-kinds, checks_of = _kinds.kinds, _kinds.checks_of
+_rspec = importlib.util.spec_from_file_location("recipe", ROOT / "lib" / "recipe.py")
+recipe_lib = importlib.util.module_from_spec(_rspec)
+_rspec.loader.exec_module(recipe_lib)
 _fspec = importlib.util.spec_from_loader(
     "factory_config", SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config"))
 )
@@ -36,14 +35,6 @@ _fspec.loader.exec_module(_fc)
 
 def home():
     return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
-
-
-def split(text):
-    """(front matter dict, body) of a recipe; front matter is between the first two --- lines."""
-    m = re.match(r"---\n(.*?)\n---\n?(.*)\Z", text, re.DOTALL)
-    if not m:
-        return None, text
-    return ontology.parse(m.group(1), "recipe front matter"), m.group(2)
 
 
 def reserved(o):
@@ -56,24 +47,14 @@ def reserved(o):
     return out
 
 
-FRONT_KEYS = ("site", "version", "words", "approvals", "budget", "keeps_working")
-
-
 def problems_in_recipe(o, text):
-    out = []
+    """Structure comes from lib/recipe.py (the one parser); only the core-ontology rules are checked here."""
     try:
-        fm, body = split(text)
-    except ValueError as e:
+        r = recipe_lib.load(text)
+    except recipe_lib.RecipeError as e:
         return [str(e)]
-    if fm is None:
-        return ["recipe.md has no front matter (a --- block with site: and version:)"]
-    for key in fm:
-        if key not in FRONT_KEYS:
-            out.append(f"recipe: unknown front-matter key {key!r} (allowed: {', '.join(FRONT_KEYS)}; settings belong in site.yaml)")
-    for key in ("site", "version"):
-        if not fm.get(key) or not isinstance(fm[key], str):
-            out.append(f"recipe: missing {key}")
-    for word, site_word in (fm.get("words") or {}).items():
+    out = []
+    for word, site_word in r.words.items():
         if word not in o["words"]:
             out.append(f"words: {word!r} is not a core word (core words: {', '.join(o['words'])})")
         elif not site_word:
@@ -82,33 +63,13 @@ def problems_in_recipe(o, text):
             clash = reserved(o).get(site_word.strip().lower())
             if clash and not (clash == "word" and site_word.strip().lower() == word):
                 out.append(f"words: the site word {site_word!r} for {word!r} is a core {clash}: pick another")
-    approvals = fm.get("approvals") or {}
-    if not isinstance(approvals, dict):
-        out.append("approvals: must be 'action: level' lines")
-        approvals = {}
-    for action, level in approvals.items():
+    for action, level in r.approvals.items():
         if action not in o["actions"]:
             out.append(f"approvals: {action!r} is not a core action (core actions: {', '.join(o['actions'])})")
         elif level not in o["levels"]:
             out.append(f"approvals: {action} is {level!r}: not a level (use {', '.join(o['levels'])})")
         elif ontology.level_rank(o, level) < ontology.level_rank(o, o["actions"][action]):
             out.append(f"approvals: {action} is {level}, below the core level {o['actions'][action]}")
-    if "budget" in fm:
-        budget = fm["budget"]
-        n = budget.get("items_per_day", "") if isinstance(budget, dict) else ""
-        if not re.fullmatch(r"[0-9]+", n) or int(n) < 1:
-            out.append(f"budget: items_per_day is {n!r}: must be a whole number above 0")
-        for key in budget if isinstance(budget, dict) else ():
-            if key != "items_per_day":
-                out.append(f"budget: unknown setting {key!r} (only items_per_day)")
-    kw = fm.get("keeps_working")
-    if kw is not None and not isinstance(kw, list):
-        out.append("keeps_working: must be a list of commands ('- command' lines)")
-    if not kinds(body):
-        out.append("kinds: the recipe has no kinds of work (add a '## Kinds of work' section with a '### <name>' kind that has a '- Checks:' line)")
-    for name, text_ in kinds(body).items():
-        if not checks_of(text_):
-            out.append(f"kind {name!r}: no Checks (add a '- Checks:' line saying what the checker looks at)")
     return out
 
 

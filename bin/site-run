@@ -107,6 +107,9 @@ _cspec.loader.exec_module(source)
 _kspec = importlib.util.spec_from_file_location("kinds", ROOT / "lib" / "kinds.py")
 kinds = importlib.util.module_from_spec(_kspec)
 _kspec.loader.exec_module(kinds)
+_rspec = importlib.util.spec_from_file_location("recipe", ROOT / "lib" / "recipe.py")
+recipe_lib = importlib.util.module_from_spec(_rspec)
+_rspec.loader.exec_module(recipe_lib)
 _sspec = importlib.util.spec_from_file_location("sandbox", ROOT / "lib" / "sandbox.py")
 sandbox = importlib.util.module_from_spec(_sspec)
 _sspec.loader.exec_module(sandbox)
@@ -376,15 +379,8 @@ def verdict_of(text):
 
 
 def policy(recipe):
-    """(ontology, approvals, items_per_day or None, keeps_working commands) from the recipe text."""
-    m = re.match(r"---\n(.*?)\n---", recipe, re.DOTALL)
-    fm = ontology.parse(m.group(1), "recipe front matter")
-    budget = fm.get("budget")
-    per_day = int(budget["items_per_day"]) if isinstance(budget, dict) else None
-    keeps = fm.get("keeps_working") or []
-    if not isinstance(keeps, list):
-        raise TypeError("keeps_working is not a list")
-    return ontology.load(), fm.get("approvals") or {}, per_day, keeps
+    """(ontology, approvals, items_per_day or None, keeps_working commands) from the parsed recipe."""
+    return ontology.load(), recipe.approvals, recipe.items_per_day, recipe.keeps_working
 
 
 def approved_sha(marker):
@@ -772,17 +768,18 @@ def main(argv):
     send_backs = int(config(site, "send_backs"))
     recipe_path = site_dir / "recipe.md"
     try:
-        recipe = recipe_path.read_text(encoding="utf-8")  # read once: checked, hashed, used
+        recipe_text = recipe_path.read_text(encoding="utf-8")  # read once: checked, hashed, used
     except (OSError, UnicodeDecodeError) as e:
         die(f"cannot read the recipe {recipe_path}: {e}")
     bad = wall.repo_problems(repo)
     if bad:
         die("the trusted repo is not as the factory left it; no run, item left in inbox/:\n  " + "\n  ".join(bad[:10]))
-    preflight(site, recipe)
+    preflight(site, recipe_text)
     try:
-        pol = policy(recipe)
-    except (ValueError, KeyError, TypeError) as e:
-        die(f"cannot read the recipe's levels, budget or keeps_working: {e}")
+        recipe = recipe_lib.load(recipe_text)  # the one parser; the recipe-check above ran the same one
+    except recipe_lib.RecipeError as e:
+        die(f"the recipe is refused; no run, item left in inbox/: {e}")
+    pol = policy(recipe)
 
     arg = argv[1] if len(argv) == 2 else None
     guess = (Path(arg).stem if Path(arg).is_file() else arg) if arg else ""
@@ -804,9 +801,8 @@ def main(argv):
     if not stub:
         run.binary = claude_or_die()
         run.plugin = wall.installed_version(home())
-    run.recipe_sha256 = hashlib.sha256(recipe.encode("utf-8")).hexdigest()
-    m = re.search(r"^version:\s*(\S+)", recipe, re.MULTILINE)
-    run.recipe_version = m.group(1) if m else "unknown"
+    run.recipe_sha256 = hashlib.sha256(recipe_text.encode("utf-8")).hexdigest()
+    run.recipe_version = recipe.version
     branch = f"item-{item_id}"
     title = next(
         (
@@ -985,7 +981,7 @@ def drive(
         run.outcome = "held: the item check had questions (see the item check record)"
         run.held_reason = "unclear"
         return 1
-    if run.kind not in kinds.kinds(recipe) and r.returncode == 0:  # no kind, or the recipe changed since: never run without Checks
+    if run.kind not in recipe.kinds and r.returncode == 0:  # no kind, or the recipe changed since: never run without Checks
         run.outcome, run.held_reason = "held: the item's kind is not in the recipe (no Checks to apply)", "unclear"
         event(site, item_id, "held", run.outcome, reason="unclear")
         return 1

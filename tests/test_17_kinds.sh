@@ -37,8 +37,9 @@ item() { printf '# T\n%s\n\n## Done when\n- [ ] The line `Hello` is the last lin
 python3 -I - "$ROOT" "$S/recipe.md" <<'PY'; ok "kind + Checks verbatim in build_prompt and checker_prompt; Extra rules and diff in the checker's; real_* use them" $?
 import importlib.machinery, importlib.util, sys
 root, rpath = sys.argv[1:]
-recipe = open(rpath).read()
 k = importlib.util.module_from_spec(s := importlib.util.spec_from_file_location("k", root + "/lib/kinds.py")); s.loader.exec_module(k)
+r = importlib.util.module_from_spec(s := importlib.util.spec_from_file_location("r", root + "/lib/recipe.py")); s.loader.exec_module(r)
+recipe = r.load(open(rpath).read())
 b = k.build_prompt("x", "item text", recipe, "/w", "item-x", "", "Small text change")
 c = k.checker_prompt("x", "item text", recipe, "Small text change", "DIFFTEXT")
 for p in (b, c):
