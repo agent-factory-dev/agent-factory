@@ -168,3 +168,4 @@ def tell(notify, site_dir, item_home, item, state, reason=""):
     Never fails or delays a run."""
     name = label(Path(site_dir).parent)
     notify.tell(site_dir, item_home, name, item, state, reason)
+    notify.refresh_board(site_dir)

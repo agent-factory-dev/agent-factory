@@ -62,17 +62,17 @@ r = rq.read_all(now)
 rows = {w["item"]: w for w in r["waiting"]}
 ids = [w["item"] for w in r["waiting"]]
 ok("each held item listed once; done, running and old items are not", sorted(set(ids)) == ["a", "b", "c", "d", "e", "f", "m"] and ids.count("m") == 2 and len(ids) == 8, ids)
-ok("needs-approval: reason and the approve command", rows["a"]["reason"] == "needs-approval" and rows["a"]["command"] == "site-approve s1 a", rows["a"])
+ok("needs-approval: reason and the approve command", rows["a"]["reason"] == "needs-approval" and rows["a"]["command"] == "in the area folder: site-approve a", rows["a"])
 cmds = {w["item"]: w["command"] for w in r["waiting"] if w["reason"] != rq.UNREADABLE or w["item"] != "m"}
-ok("unclear: dashboard command", rows["b"]["reason"] == "unclear" and rows["b"]["command"] == "edit items/b/item.md, then site-run s1 b", rows["b"])
+ok("unclear: dashboard command", rows["b"]["reason"] == "unclear" and rows["b"]["command"] == "in the area folder: edit .factory/items/b/item.md, then site-run b", rows["b"])
 ok("time limit: read the record, then run again", rows["c"]["reason"] == "time-limit"
-   and rows["c"]["command"] == "read items/c/runs/c-20261210T000000000000Z.md, then site-run s1 c", rows["c"])
+   and rows["c"]["command"] == "in the area folder: read .factory/items/c/runs/c-20261210T000000000000Z.md, then site-run c", rows["c"])
 ok("stuck: read the newest record, then run again or drop", rows["d"]["reason"] == "stuck"
-   and rows["d"]["command"] == "read items/d/runs/, then site-run s1 d or site-drop s1 d", rows["d"])
+   and rows["d"]["command"] == "in the area folder: read .factory/items/d/runs/, then site-run d or site-drop d", rows["d"])
 ok("unreadable journal is listed, not hidden", rows["e"]["reason"] == rq.UNREADABLE and "s1/e" in r["unreadable"]
-   and rows["e"]["command"] == "read items/e/journal.json", rows["e"])
+   and rows["e"]["command"] == "in the area folder: read .factory/items/e/journal.json", rows["e"])
 bad_m = [w for w in r["waiting"] if w["item"] == "m" and w["reason"] == rq.UNREADABLE]
-ok("unreadable sidecar: read that file", len(bad_m) == 1 and bad_m[0]["command"] == "read items/m/runs/m-20261215T000000000000Z.json", bad_m)
+ok("unreadable sidecar: read that file", len(bad_m) == 1 and bad_m[0]["command"] == "in the area folder: read .factory/items/m/runs/m-20261215T000000000000Z.json", bad_m)
 allcmds = [w["command"] for w in r["waiting"]]
 ok("no command holds an absolute path or the home folder", not any(U in c or c.startswith("/") or " /" in c or str(home) in c for c in allcmds), allcmds)
 evil = [rq.notify.Event("s1", "a", st, rs, f).text() for st in ("held", "time-limit", "unreadable") for rs in ("stuck", "unclear") for f in (U + "/x/y.md", "../../etc/passwd", "runs/../x.md", str(home) + "/journal.json")]

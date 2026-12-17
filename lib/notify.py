@@ -16,6 +16,7 @@ A push that fails never fails or delays a run (5 s at most); a config that is wr
 
 import contextlib
 import fcntl
+import importlib.util
 import json
 import os
 import re
@@ -152,23 +153,31 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a redirect is a failure, never a second host
 
 
-def post_discord(url, text, timeout=TIMEOUT):
-    """The one HTTP send: POST {"content": text, "allowed_mentions": {"parse": []}} to url (no pings), no redirects.
-    Raises OSError("discord push failed: <HTTP code or error class>") on anything but 2xx; the URL is never in
-    the error. It does not check the URL (discord_url_ok does, when the config is loaded)."""
-    body = json.dumps({"content": text, "allowed_mentions": {"parse": []}}).encode("utf-8")
+def discord_call(method, url, payload, timeout=TIMEOUT):
+    """The one HTTP call to a webhook: method (POST or PATCH) with a JSON body, no redirects. Returns the response
+    body (bytes). Raises OSError("discord push failed: <HTTP code or error class>") on anything but 2xx; the URL is
+    never in the error. It does not check the URL (discord_url_ok does, when the config is loaded)."""
+    body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        url, data=body, method="POST",
+        url, data=body, method=method,
         headers={"Content-Type": "application/json", "User-Agent": "agent-factory"})  # fmt: skip
+    data = b""
     try:
         with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
             why = None if 200 <= r.status < 300 else f"HTTP {r.status}"
+            data = r.read(100000) if not why else b""
     except urllib.error.HTTPError as e:
         why = f"HTTP {e.code}"
     except Exception as e:  # noqa: BLE001  the text of a URL error could hold the URL: keep only the class
         why = type(e).__name__
     if why:
         raise OSError(f"discord push failed: {why}") from None
+    return data
+
+
+def post_discord(url, text, timeout=TIMEOUT):
+    """POST {"content": text, "allowed_mentions": {"parse": []}} (no pings)."""
+    discord_call("POST", url, {"content": text, "allowed_mentions": {"parse": []}}, timeout)
 
 
 class LogNotifier:
@@ -306,6 +315,17 @@ def tell(site_dir, item_home, site, item, state, reason=""):
     finally:
         if lock is not None:
             os.close(lock)
+
+
+def refresh_board(site_dir):
+    """Refresh the area's Discord board (lib/board.py), if its hook is a Discord one. Never raises or fails a run."""
+    try:
+        spec = importlib.util.spec_from_file_location("_board", Path(__file__).resolve().parent / "board.py")
+        board = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(board)
+        board.refresh(site_dir)
+    except Exception as e:  # noqa: BLE001
+        print(f"site-run: board: {type(e).__name__}", file=sys.stderr)
 
 
 def setup(path):

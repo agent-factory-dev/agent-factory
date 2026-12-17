@@ -153,10 +153,10 @@ def tell(run, state, reason=""):  # the area's own hook, else its notify.log (li
 
 
 def event(site, item, stage, doing, actor="builder", **extra):
-    cmd = [sys.executable, "-I", str(BIN / "factory-event"), site, item, stage, doing]
-    cmd.append(f"actor={actor}")
+    cmd = [sys.executable, "-I", str(BIN / "factory-event"), site, item, stage, doing, f"actor={actor}"]
     cmd += [f"{k}={v}" for k, v in extra.items() if v is not None]
     subprocess.run(cmd, check=True)
+    notify.refresh_board(area.state(site))  # the area's Discord board (lib/board.py), if it has one: never fails a run
 
 
 def group_run(cmd, env, timeout, input=None, cwd=None, track=False):
