@@ -52,7 +52,7 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 ├── inbox/        new items from people (only); a taken one moves to items/<id>/
 ├── repo/         the trusted repo (bare)
 ├── work/         throwaway clones, one per run
-├── items/<id>/   one item: item.md, journal.json (its state, factory-written), runs/ (records: .md for people,
+├── items/<id>/   one item: item.md, journal.json (its state, written by the factory), runs/ (records: .md for people,
 │                 .json the factory trusts), approved (docs/item-home.md)
 ├── locks/        one lock file per item: site-run and site-drop never touch an item at the same time
 ├── archive/      dropped items (`dropped/<item>/<time>/`, with drop.json), the old layout (`layout-<time>/`); never deleted
