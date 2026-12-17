@@ -126,7 +126,10 @@ def refusals(wall, area):
             out.append(f"{STATE}/ is not excluded from git ({EXCLUDE_LINE} missing in .git/info/exclude): run  site-new {now}")
         elif _git(wall, area, area, "check-ignore", "-q", "--no-index", f"{STATE}/id").returncode != 0:
             out.append(f"git does not ignore {STATE}/ (a rule un-ignores it?): fix it, then check with  git -C {now} check-ignore -v {STATE}/id")
-    r = _git(wall, area, state(area) / "repo", "ls-tree", "-r", "--name-only", "-z", "refs/heads/main", "--", STATE)
+    repo = state(area) / "repo"
+    if not (repo / "HEAD").is_file():  # (else git -C would find the area's own repo above it)
+        return [*out, f"the area has no trusted repo at {repo}: run  site-new {now}"]
+    r = _git(wall, area, repo, f"--git-dir={repo}", "ls-tree", "-r", "--name-only", "-z", "refs/heads/main", "--", STATE)
     if r.returncode != 0:
         out.append(f"cannot read the trusted repo's main: {r.stderr.decode('utf-8', 'replace').strip()[:200]} (run  site-new {now})")
     elif r.stdout.strip(b"\0"):
@@ -151,3 +154,16 @@ def lock(area):
         fh.close()
         raise Busy("another site-new is setting this area up right now; run it again when it has finished") from None
     return fh
+
+
+def tell(notify, site_dir, item_home, item, state, reason=""):
+    """Tell the owner through the area's own hook (lib/notify.py; .factory/notify.json, no fallback anywhere). With
+    no hook set up, the alert is a line in the area's own .factory/notify.log, and notify prints the warning.
+    Never fails or delays a run."""
+    name = label(Path(site_dir).parent)
+    if not notify.config_path(site_dir).exists():
+        try:
+            notify.LogNotifier(Path(site_dir) / "notify.log").send(notify.Event(name, item, state, reason))
+        except Exception:  # noqa: BLE001, S110  the warning below still says the area has no hook
+            pass
+    notify.tell(site_dir, item_home, name, item, state, reason)

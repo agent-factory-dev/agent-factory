@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Run one item through a site: check it, build it, check the work, send back, finish.
 
-usage: site-run [<area>] [item-file | item-id]      (no area: the one holding the current folder)
+usage: site-run [<area>] [item-file | item-id]      (no area: the one holding the current folder; state: <area>/.factory)
 
-The area's state is <area>/.factory/ (lib/area.py; "<site>" below). Refuses (exit 2, nothing touched) when the area
-was moved or copied (until site-new --rebind), .factory/ is not excluded from git, or the trusted repo tracks .factory/.
+Refuses (exit 2, nothing touched; lib/area.py) a moved or copied area (until site-new --rebind), .factory/ not excluded from git or tracked in repo/.
 First resumes an unfinished item (its journal says a stage started and never ended, e.g. after a kill, and
 its lock is free), else takes the oldest file in <site>/inbox/ (or the file named): it gets an id (the file
 name, made plain; a name in use gets -2, -3, ...) and MOVES to its home <site>/items/<id>/item.md (a file
@@ -149,13 +148,8 @@ def config(site, key, _cache={}):  # noqa: B006  one factory-config call per sit
     return _cache[site][key]
 
 
-def tell(run, state, reason=""):  # the area's own hook (lib/notify.py): never fails or delays a run
-    if not notify.config_path(run.site_dir).exists():  # no hook set up: the alert stays in the area's notify.log
-        try:
-            notify.LogNotifier(run.site_dir / "notify.log").send(notify.Event(area.label(run.site), run.item, state, reason))
-        except Exception:  # noqa: BLE001, S110
-            pass
-    notify.tell(run.site_dir, run.home, area.label(run.site), run.item, state, reason)
+def tell(run, state, reason=""):  # the area's own hook, else its notify.log (lib/area.py): never fails a run
+    area.tell(notify, run.site_dir, run.home, run.item, state, reason)
 
 
 def event(site, item, stage, doing, actor="builder", **extra):
@@ -604,11 +598,8 @@ def main(argv):
         where, argv = area.split(argv, (0, 1))
     except area.NotArea as e:
         die(str(e))
-    site, site_dir = str(where), area.state(where)  # site: the area's path (factory-config, checks and events take it)
-    repo = site_dir / "repo"
-    if not (repo / "HEAD").is_file():
-        die(f"the area has no trusted repo at {repo}: run  site-new {site}")
-    for why in area.refusals(wall, where):
+    site, site_dir, repo = str(where), area.state(where), area.state(where) / "repo"  # site: the area's path (as subcommands take it)
+    for why in area.refusals(wall, where):  # also: no trusted repo
         die(why)
     stub = os.environ.get("FACTORY_STUB") == "1"
     if not stub or show:
