@@ -305,7 +305,8 @@ def claude_session(site_dir, site, role, prompt, cwd, extra):
     return result, tokens
 
 
-def real_builder(site_dir, site, item_id, item_text, recipe, repo, branch, reasons):
+def build_prompt(item_id, item_text, recipe, repo, branch, reasons):
+    """The builder's whole prompt: built only from this site's recipe, item and work clone (stub and real runs)."""
     words = recipe_words(recipe)
     names = ("\nThis site's own words (use them when you write to people; they are display only): "
              + ", ".join(f"{k} = {v}" for k, v in words.items()) + "\n") if words else ""  # fmt: skip
@@ -319,6 +320,11 @@ def real_builder(site_dir, site, item_id, item_text, recipe, repo, branch, reaso
             "\n=== SENT BACK BY THE CHECKER: fix exactly these reasons, commit, report ===\n"
             + reasons + "\n"
         )  # fmt: skip
+    return prompt
+
+
+def real_builder(site_dir, site, item_id, item_text, recipe, repo, branch, reasons):
+    prompt = build_prompt(item_id, item_text, recipe, repo, branch, reasons)
     return claude_session(
         site_dir, site, "builder", prompt, str(repo),
         builder_extra(repo),
@@ -339,8 +345,10 @@ def real_checker(site_dir, site, item_id, item_text, diff, repo):  # repo: the w
 # ---------------------------------------------------------------- stub (no Claude calls)
 
 
-def stub_builder(run, item_id, work, attempt, reasons, item_text=""):
-    """The fake builder: a file committed in the work clone (git runs inside the sandbox)."""
+def stub_builder(run, item_id, work, attempt, reasons, item_text="", recipe="", branch=""):
+    """The fake builder: a file committed in the work clone (git runs inside the sandbox).
+    It builds the same prompt a real builder gets (and ignores it), so a bad prompt fails here too."""
+    build_prompt(item_id, item_text, recipe, work, branch, reasons)
     f = work / f"stub-{item_id}.txt"
     with f.open("a", encoding="utf-8") as fh:
         fh.write(
@@ -608,12 +616,25 @@ class Run:
                     "recipe_version": self.recipe_version, "tokens": total_t, "minutes": total_m,
                     "stages": self.stages,
                 }  # fmt: skip
-                with records.sidecar(path).open("x", encoding="utf-8") as fh:
-                    json.dump(state, fh, indent=1)
+                write_sidecar(records.sidecar(path), state)
                 return path
             except FileExistsError:
                 n += 1
                 path = runs / f"{base}-run{n}.md"
+
+
+def write_sidecar(side, state):
+    """Atomic and never over an existing file: write a temp file in runs/, then hard-link it into place
+    (link fails if the name exists) and drop the temp. A reader sees no sidecar or the whole one."""
+    tmp = side.with_name(f".{side.name}.{os.getpid()}.tmp")
+    try:
+        with tmp.open("x", encoding="utf-8") as fh:
+            json.dump(state, fh, indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(tmp, side)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def pick_item(site_dir, arg):
@@ -992,7 +1013,7 @@ def drive(
             actor="builder",
         )
         if stub:
-            fn = partial(stub_builder, run, item_id, work, attempt, reasons, item_text)
+            fn = partial(stub_builder, run, item_id, work, attempt, reasons, item_text, recipe, branch)
         else:
             fn = partial(
                 real_builder, site_dir, site, item_id, item_text, recipe, work, branch, reasons

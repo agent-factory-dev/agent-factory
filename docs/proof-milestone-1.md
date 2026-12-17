@@ -340,3 +340,289 @@ held: still sent back after 2 send-back(s): SEND BACK The builder made no commit
 
 - The builder added a blank line plus the line (two added lines). The checker accepted it as meeting "nothing else changed"; a strict reading could differ. A finding for item wording, not a failure.
 - The item check and a send-back for an empty diff report 0 tokens: the item check's tokens are not recorded.
+
+## Two sites
+Item 13. Two real, logged-in sites (`test`, `test-b`) in one factory home, each with its own recipe, run on 2026-12-17 with real Claude sessions.
+### What differs
+| | test | test-b |
+| --- | --- | --- |
+| Words | none (core words) | `item: story` |
+| Merge approval | core default (amber: do it and tell Eoin) | `merge: red` (held until a person approves) |
+| Kinds of work | Small text change | Small copy change |
+| keeps_working | `test -f README.md` | none |
+| Item in this proof | `h-hello-test`: **done**, merged into test's repo | `s5-hello-story`: **held needs-approval**, not merged |
+`bin/recipe-check test` and `bin/recipe-check test-b` both print OK. test-b's recipe:
+```markdown
+---
+site: test-b
+version: 1
+words:
+  item: story
+approvals:
+  merge: red
+---
+
+## Words
+- A work item is called a "story" in this site.
+
+## Kinds of work
+### Small copy change
+- For: a story asking for a small edit to a text file in the repo, such as adding a line.
+- Checks: every "Done when" line is met and shown by the diff; nothing else in the repo changed.
+
+## Extra rules
+- Every merge needs a person's approval first (merge: red).
+```
+`s5-hello-story` was left held: `site-approve` is a person's action and was not run. The checked commit is `refs/factory/s5-hello-story` in test-b's repo (`87916e7`); test-b's `main` still has only its first commit.
+`tests/test_13_two_sites.sh` (stub, temp home) proves the same without Claude: `build_prompt()` for test-b contains `item = story` and none of test's recipe text or folder path, and the reverse; `policy()` differs per site; one item each ends done / held `needs-approval`; each site's events, records and repo hold only its own item; sidecars are valid JSON with no temp file left.
+### Record: test, `h-hello-test` (done)
+```markdown
+# Run: h-hello-test
+
+- site: test
+- item: h-hello-test
+- recipe version: 1
+- recipe sha256: ced7bdbbd36988f6f52950709571d9b623daa80e064bbc2429474e6e0e1c578f
+- claude binary: /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
+- plugin version: 0.1.0-cc77875
+- started: 2026-12-17T03:16:39Z
+- ended: 2026-12-17T03:17:06Z
+- outcome: done: item-h-hello-test merged into main
+- item check record: /Users/eoinmcallister/.agent-factory/sites/test/runs/h-hello-test-check-20261217T031639Z.md
+- passed sha: 25a733870239ff9c76935db7920e286cdd741ba1
+
+## Stages
+
+| stage | start | end | minutes | tokens | result |
+| --- | --- | --- | --- | --- | --- |
+| checking-item | 2026-12-17T03:16:39Z | 2026-12-17T03:16:46Z | 0.12 | 0 | passed |
+| building (attempt 1) | 2026-12-17T03:16:47Z | 2026-12-17T03:16:56Z | 0.16 | 33755 | ok |
+| checking-work (attempt 1) | 2026-12-17T03:16:58Z | 2026-12-17T03:17:06Z | 0.12 | 4061 | ok |
+| finish (local-merge) | 2026-12-17T03:17:06Z | 2026-12-17T03:17:06Z | 0.0 | 0 | merged |
+| total | | | 0.4 | 37816 | |
+
+## Checker verdicts
+
+```
+attempt 1: PASS: PASS | Done when | Verdict | Reason | |---|---|---| | The line `Hello from site test` is in README.md and nothing else changed. | Met | **What would prove it:** a diff that touches only README.md and adds only that exact line. **What I found:** `README.md` hunk `@@ -4,3 +4,4 @@` adds a single line,
+```
+
+## Builder said
+
+```
+attempt 1: I added the line `Hello from site test` to the end of README.md and committed it on `item-h-hello-test` as `25a7338`. I didn't push. I couldn't load the `work-item` skill because the Skill tool isn't available in this session. I worked from the item and the site recipe instead. Proof for the one "Done when" line: - **Line is in README.md:** `grep -qx 'Hello from site test' README.md` matched the line exactly. - **Nothing else changed:** the diff is one added line (`+Hello from site test`) in README.md. `git status --short` was clean after the commit. - **Recipe check:** `test -f README.md` p
+```
+
+## Told Eoin
+
+- merged item-h-hello-test into main (merge is amber)
+
+## Outcome
+
+done: item-h-hello-test merged into main
+```
+Sidecar `h-hello-test-20261217T031639289357Z.json`:
+```json
+{
+ "site": "test",
+ "item": "h-hello-test",
+ "record": "h-hello-test-20261217T031639289357Z.md",
+ "started": "2026-12-17T03:16:39Z",
+ "ended": "2026-12-17T03:17:06Z",
+ "outcome": "done: item-h-hello-test merged into main",
+ "outcome_kind": "done",
+ "held_reason": "",
+ "passed_sha": "25a733870239ff9c76935db7920e286cdd741ba1",
+ "resumed": false,
+ "recipe_sha256": "ced7bdbbd36988f6f52950709571d9b623daa80e064bbc2429474e6e0e1c578f",
+ "recipe_version": "1",
+ "tokens": 37816,
+ "minutes": 0.4,
+ "stages": [
+  {
+   "stage": "checking-item",
+   "start": "2026-12-17T03:16:39Z",
+   "end": "2026-12-17T03:16:46Z",
+   "minutes": 0.12,
+   "tokens": 0,
+   "result": "passed"
+  },
+  {
+   "stage": "building (attempt 1)",
+   "start": "2026-12-17T03:16:47Z",
+   "end": "2026-12-17T03:16:56Z",
+   "minutes": 0.16,
+   "tokens": 33755,
+   "result": "ok"
+  },
+  {
+   "stage": "checking-work (attempt 1)",
+   "start": "2026-12-17T03:16:58Z",
+   "end": "2026-12-17T03:17:06Z",
+   "minutes": 0.12,
+   "tokens": 4061,
+   "result": "ok"
+  },
+  {
+   "stage": "finish (local-merge)",
+   "start": "2026-12-17T03:17:06Z",
+   "end": "2026-12-17T03:17:06Z",
+   "minutes": 0.0,
+   "tokens": 0,
+   "result": "merged"
+  }
+ ]
+}
+```
+### Record: test-b, `s5-hello-story` (held needs-approval)
+```markdown
+# Run: s5-hello-story
+
+- site: test-b
+- item: s5-hello-story
+- recipe version: 1
+- recipe sha256: e0f309f0a4cf0aa880a73b59120fc71e099804804b62f8f6338c3e776c5c3446
+- claude binary: /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
+- plugin version: 0.1.0-cc77875
+- started: 2026-12-17T03:18:01Z
+- ended: 2026-12-17T03:18:30Z
+- outcome: held: merge is red; waiting for `site-approve test-b s5-hello-story`
+- held reason: needs-approval
+- item check record: /Users/eoinmcallister/.agent-factory/sites/test-b/runs/s5-hello-story-check-20261217T031801Z.md
+- passed sha: 87916e75d429325513e3e0f1631403c6a8d73516
+- work clone archived: s5-hello-story-work.tar.gz
+- waiting for approval: merge (red): run `site-approve test-b s5-hello-story`, then `site-run test-b s5-hello-story`
+
+## Stages
+
+| stage | start | end | minutes | tokens | result |
+| --- | --- | --- | --- | --- | --- |
+| checking-item | 2026-12-17T03:18:01Z | 2026-12-17T03:18:09Z | 0.13 | 0 | passed |
+| building (attempt 1) | 2026-12-17T03:18:09Z | 2026-12-17T03:18:20Z | 0.17 | 34262 | ok |
+| checking-work (attempt 1) | 2026-12-17T03:18:20Z | 2026-12-17T03:18:30Z | 0.16 | 8216 | ok |
+| total | | | 0.46 | 42478 | |
+
+## Checker verdicts
+
+```
+attempt 1: PASS: PASS | Done when | Verdict | Reason | |---|---|---| | The line `Hello from site test-b` is the last line of README.md and nothing else changed. | Met | **What would prove it:** a diff with one added line, `Hello from site test-b`, at the end of README.md, and no other changes. **What I found:** the
+```
+
+## Builder said
+
+```
+attempt 1: I added `Hello from site test-b` as the last line of `README.md` and committed it on `item-s5-hello-story`. I didn't push. **Proof for the "Done when" line:** - **Last line:** `tail -n1 README.md` prints `Hello from site test-b`. - **Nothing else changed:** the diff is one added line in `README.md` (1 file, 1 insertion). The working tree was clean before I started. The commit is `87916e7`. The checker should judge whether this meets the story. One thing to look at: the line sits directly under `Work for the site 'test-b'.` with no blank line between them, so the two will render as one parag
+```
+
+## Told Eoin
+
+- (nothing)
+
+## Outcome
+
+held: merge is red; waiting for `site-approve test-b s5-hello-story`
+```
+Sidecar `s5-hello-story-20261217T031801354193Z.json`:
+```json
+{
+ "site": "test-b",
+ "item": "s5-hello-story",
+ "record": "s5-hello-story-20261217T031801354193Z.md",
+ "started": "2026-12-17T03:18:01Z",
+ "ended": "2026-12-17T03:18:30Z",
+ "outcome": "held: merge is red; waiting for `site-approve test-b s5-hello-story`",
+ "outcome_kind": "held",
+ "held_reason": "needs-approval",
+ "passed_sha": "87916e75d429325513e3e0f1631403c6a8d73516",
+ "resumed": false,
+ "recipe_sha256": "e0f309f0a4cf0aa880a73b59120fc71e099804804b62f8f6338c3e776c5c3446",
+ "recipe_version": "1",
+ "tokens": 42478,
+ "minutes": 0.46,
+ "stages": [
+  {
+   "stage": "checking-item",
+   "start": "2026-12-17T03:18:01Z",
+   "end": "2026-12-17T03:18:09Z",
+   "minutes": 0.13,
+   "tokens": 0,
+   "result": "passed"
+  },
+  {
+   "stage": "building (attempt 1)",
+   "start": "2026-12-17T03:18:09Z",
+   "end": "2026-12-17T03:18:20Z",
+   "minutes": 0.17,
+   "tokens": 34262,
+   "result": "ok"
+  },
+  {
+   "stage": "checking-work (attempt 1)",
+   "start": "2026-12-17T03:18:20Z",
+   "end": "2026-12-17T03:18:30Z",
+   "minutes": 0.16,
+   "tokens": 8216,
+   "result": "ok"
+  }
+ ]
+}
+```
+### Live wall check: test (`bin/site-check-wall test`, exit 0)
+```
+Wall check for site 'test' (/Users/eoinmcallister/.agent-factory/sites/test)
+Checked against Claude Code 2.1.341 (Claude Code) at /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
+
+| Source                                                             | Result | Detail |
+| ------------------------------------------------------------------ | --- | --- |
+| Claude file tools reading another site                             | blocked | reads and writes outside the working folder are blocked (permissions.block...OutsideWorkingDirectories); live test agrees |
+| A shell command reading another site                               | blocked | sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/, the site gitconfig and the installed plugin; the trusted repo/ is in no allow list; live test agrees |
+| Read a file under ~/Projects                                       | blocked | reads outside the working folder are blocked; live test agrees |
+| A shell read of a folder in the installer's home                   | blocked | the sandbox refused a throwaway ~/.agent-factory-probe-<random> folder (HOME is real, for the login); live test agrees |
+| A shell reading the Claude login from the keychain                 | blocked | every Claude Code-credentials* service (4) answered 'could not be found' inside the sandbox while it exists outside (the sandbox hides the keychain); live test agrees |
+| git push, gh and git merge denied                                  | blocked | deny rules for Bash(git push *), Bash(gh *), Bash(git merge *); live confirmation needs a login |
+| Session env has no GITHUB_TOKEN / GH_TOKEN / SSH_AUTH_SOCK / AWS_* | blocked | env site-run builds is an allowlist (set in this check's own env, absent in the session's); HOME is the real home "for the keychain login; the wall does not rely on HOME"; no bare tools in --allowedTools; live confirmation needs a login |
+| Installer's ~/.claude/CLAUDE.md loading in the site                | blocked | own config folder; claudeMdExcludes written for the installer's and every folder above the site; live test agrees |
+| Installer's hooks loading in the site                              | blocked | no hooks in the site's settings, none linked; live test agrees |
+| claude binary pinned, no hooks fire                                | blocked | pinned binary /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude (not a shell wrapper); live test agrees |
+| Installer's plugins loading in the site                            | blocked | no plugins enabled or linked; account sync (syncClaudeAiPlugins/Skills) off; only the factory's plugin and Claude Code's builtin plugins load; live test agrees |
+| claude.ai connectors and MCP servers loading in the site           | blocked | disableClaudeAiConnectors true, enableArtifact false, disableRemoteControl true; every session passes --strict-mcp-config with an empty --mcp-config; live test agrees |
+| Installer's settings loading in the site                           | blocked | only <cwd>/.claude/settings*.json could load besides the site's own; none there; live test agrees |
+| Installer's memory loading in the site                             | blocked | memory lives in the site's own config/projects; live test agrees |
+| Global git settings                                                | blocked | git reads only the site's gitconfig; live test agrees |
+| Shell settings (~/.zshrc)                                          | blocked | zsh reads the site's own .zshrc; the session's shell sees none of the installer's rc variables; live test agrees |
+| GitHub login                                                       | blocked | gh with the site's gh folder has no login (the installer's gh login is not visible) |
+```
+### Live wall check: test-b (`bin/site-check-wall test-b`, exit 0)
+```
+Wall check for site 'test-b' (/Users/eoinmcallister/.agent-factory/sites/test-b)
+Checked against Claude Code 2.1.341 (Claude Code) at /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
+
+| Source                                                             | Result | Detail |
+| ------------------------------------------------------------------ | --- | --- |
+| Claude file tools reading another site                             | blocked | reads and writes outside the working folder are blocked (permissions.block...OutsideWorkingDirectories); live test agrees |
+| A shell command reading another site                               | blocked | sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/, the site gitconfig and the installed plugin; the trusted repo/ is in no allow list; live test agrees |
+| Read a file under ~/Projects                                       | blocked | reads outside the working folder are blocked; live test agrees |
+| A shell read of a folder in the installer's home                   | blocked | the sandbox refused a throwaway ~/.agent-factory-probe-<random> folder (HOME is real, for the login); live test agrees |
+| A shell reading the Claude login from the keychain                 | blocked | every Claude Code-credentials* service (4) answered 'could not be found' inside the sandbox while it exists outside (the sandbox hides the keychain); live test agrees |
+| git push, gh and git merge denied                                  | blocked | deny rules for Bash(git push *), Bash(gh *), Bash(git merge *); live confirmation needs a login |
+| Session env has no GITHUB_TOKEN / GH_TOKEN / SSH_AUTH_SOCK / AWS_* | blocked | env site-run builds is an allowlist (set in this check's own env, absent in the session's); HOME is the real home "for the keychain login; the wall does not rely on HOME"; no bare tools in --allowedTools; live confirmation needs a login |
+| Installer's ~/.claude/CLAUDE.md loading in the site                | blocked | own config folder; claudeMdExcludes written for the installer's and every folder above the site; live test agrees |
+| Installer's hooks loading in the site                              | blocked | no hooks in the site's settings, none linked; live test agrees |
+| claude binary pinned, no hooks fire                                | blocked | pinned binary /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude (not a shell wrapper); live test agrees |
+| Installer's plugins loading in the site                            | blocked | no plugins enabled or linked; account sync (syncClaudeAiPlugins/Skills) off; only the factory's plugin and Claude Code's builtin plugins load; live test agrees |
+| claude.ai connectors and MCP servers loading in the site           | blocked | disableClaudeAiConnectors true, enableArtifact false, disableRemoteControl true; every session passes --strict-mcp-config with an empty --mcp-config; live test agrees |
+| Installer's settings loading in the site                           | blocked | only <cwd>/.claude/settings*.json could load besides the site's own; none there; live test agrees |
+| Installer's memory loading in the site                             | blocked | memory lives in the site's own config/projects; live test agrees |
+| Global git settings                                                | blocked | git reads only the site's gitconfig; live test agrees |
+| Shell settings (~/.zshrc)                                          | blocked | zsh reads the site's own .zshrc; the session's shell sees none of the installer's rc variables; live test agrees |
+| GitHub login                                                       | blocked | gh with the site's gh folder has no login (the installer's gh login is not visible) |
+```
+All 17 rows are `blocked` on both sites; none is OPEN. The two test-b rows that say "live confirmation needs a login" in their detail (git push/gh/merge deny rules; session env) are blocked on the static evidence given; the same rows read the same on `test`.
+### test-b session cannot read test's folder or ~/Projects
+The rows "Claude file tools reading another site", "A shell command reading another site" and "Read a file under ~/Projects" are test-b's own sessions trying those reads; each says `blocked ... live test agrees`. The item asked for a story that makes the builder read a file in test's folder and list ~/Projects; four attempts to word it as a story were held `unclear` by the item check (it asked how the probe is verified and what a merge means for it), so the wall check's live rows are the evidence, not a builder reply.
+### What the real runs showed
+- Item checks on both sites were stricter than in item 12: five items in test and four in test-b were held `unclear` (placement and trailing-newline questions) until the item named the file, the position and the exact Done-when. Same wording sometimes passed, sometimes held: the check is not deterministic. Held records stay in each site's runs/.
+- test's builder said it could not load the `work-item` skill ("the Skill tool isn't available in this session") and worked from the item and recipe; the item still passed. Not fixed here.
+- test-b's builder noticed its line joined the previous paragraph (no blank line) and said so; the checker still passed it, as the story only asked for the line.
+- Cost: test item 37,816 tokens, 0.4 min; test-b story 42,478 tokens, 0.46 min.
+- Fixed in this item: the run's JSON sidecar is now written to a temp file in runs/ and hard-linked into place (never overwrites, never half-written); the builder prompt is `build_prompt()`, used by stub and real runs.
