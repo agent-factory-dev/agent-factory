@@ -16,6 +16,9 @@ from urllib.parse import parse_qs, urlparse
 _spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
+_spec = importlib.util.spec_from_file_location("review_queue", Path(__file__).resolve().parent.parent / "lib" / "review_queue.py")
+review_queue = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(review_queue)
 LANES = ontology.load()["lanes"]
 SIDE = ontology.load()["side"]
 STAGES = LANES + SIDE
@@ -165,7 +168,11 @@ def build_state(site=None, now=None):
         "tokens": sum(i["tokens"] for i in out_items),
         "send_backs": sum(i["send_backs"] for i in out_items),
     }
+    queue = review_queue.read_all(now)
     return {
+        "waiting": queue["waiting"],
+        "scores": queue["scores"],
+        "unreadable": queue["unreadable"],
         "site": site,
         "sites": sites,
         "lanes": [{"stage": s, "label": LABELS[s]} for s in LANES],
@@ -220,6 +227,8 @@ li{padding:5px 8px;border-bottom:1px solid var(--line);font-size:13px}li:last-ch
 </style></head><body><main>
 <header><h1>Agent Factory</h1><span id="picker"></span>
 <span class="mute" id="stamp">loading...</span></header>
+<h2 id="waith">Waiting on you</h2><div class="wrap"><table id="wait"></table></div>
+<h2>Scores, last 7 days</h2><div class="wrap"><table id="scores"></table></div>
 <div class="flow" id="flow"></div>
 <div class="side" id="side"></div>
 <h2>Doing now</h2><div class="wrap"><table id="now"></table></div>
@@ -243,6 +252,19 @@ function render(d){
     'Site: <select id="sel">'+d.sites.map(function(s){return '<option'+(s===d.site?' selected':'')+'>'+esc(s)+'</option>';}).join("")+'</select>':
     (d.site?'Site: <b>'+esc(d.site)+'</b>':'');
   var sel=document.getElementById("sel");if(sel)sel.onchange=function(){site=sel.value;tick();};
+  var wr=(d.waiting||[]).map(function(w){
+    return '<tr><td>'+esc(w.site)+'</td><td>'+esc(w.item)+'</td><td>'+esc(w.reason)+'</td><td><code>'+esc(w.command)+'</code></td></tr>';}).join("");
+  document.getElementById("wait").innerHTML=wr?
+    '<tr><th>Site</th><th>Item</th><th>Why</th><th>Next command</th></tr>'+wr:
+    '<tr><td class="mute">Nothing is waiting on you.</td></tr>';
+  var sc=d.scores||{},num=function(v,u){return v==null?'-':esc(v)+(u||'');};
+  var sr=Object.keys(sc).sort().map(function(k){var c=sc[k];
+    return '<tr><td>'+esc(k)+'</td><td class="n">'+num(c.done)+'</td><td class="n">'+num(c.done_without_help_pct,' %')+
+      '</td><td class="n">'+num(c.send_backs_per_done)+'</td><td class="n">'+num(c.inbox_wait_min,' min')+
+      '</td><td class="n">'+num(c.held_wait_min,' min')+'</td><td class="n">'+num(c.tokens_per_done)+'</td></tr>';}).join("");
+  document.getElementById("scores").innerHTML=sr?
+    '<tr><th>Site</th><th>Done</th><th>Done without help</th><th>Send-backs per done</th><th>Inbox wait</th>'+
+    '<th>Held wait</th><th>Tokens per done</th></tr>'+sr:'<tr><td class="mute">No sites yet.</td></tr>';
   var by=function(s){return d.items.filter(function(i){return i.stage===s;});};
   document.getElementById("flow").innerHTML=d.lanes.map(function(l){
     return '<div class="lane '+l.stage+'" data-stage="'+l.stage+'"><h3>'+esc(l.label)+
@@ -301,7 +323,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "text/html; charset=utf-8", PAGE)
         elif url.path == "/api/state":
             site = (parse_qs(url.query).get("site") or [None])[0]
-            self._send(200, "application/json", json.dumps(build_state(site)))
+            self._send(200, "application/json", json.dumps(build_state(site)).replace("<", "\\u003c"))
         else:
             self._send(404, "text/plain", "not found")
 
