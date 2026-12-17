@@ -35,7 +35,7 @@ python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['state'
 git -C "$A/.factory/repo" cat-file -e main:stub-one.txt; ok "the work is on the trusted main" $?
 [ -z "$(git -C "$A" status --porcelain)" ] && [ "$(git -C "$A" rev-parse main)" = "$(git -C "$A" rev-parse HEAD)" ]; ok "the area's own repo is untouched (status clean)" $?
 [ "$(snap "$B")" = "$before" ]; ok "the second area is unchanged, byte for byte" $?
-grep -q '"site": "work"' "$AGENT_FACTORY_HOME/events/work.jsonl"; ok "events (factory home, until 27e) are named by the area's label" $?
+grep -q '"site": "work".*"area": "'"$(cat "$A/.factory/id")"'"' "$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl" && [ ! -e "$AGENT_FACTORY_HOME/events/work.jsonl" ]; ok "events are keyed by the area's id (file name); the label is display only" $?
 (cd "$A/.factory/items" && "$ROOT/bin/site-run" >"$T/o2" 2>&1); rc=$?; [ $rc = 0 ] && grep -q "nothing to run" "$T/o2"; ok "run from inside the area (no path): finds the area" $?
 (cd "$T" && "$ROOT/bin/site-run" >"$T/o3" 2>&1); [ $? = 2 ] && grep -q "site-new" "$T/o3"; ok "outside any area: exit 2 with the site-new command" $?
 
@@ -89,6 +89,71 @@ assert r.returncode == 1 and "another site-new" in r.stderr, (r.returncode, r.st
 PY
 E="$T/areas/killed"; mkarea "$E"; mkdir -p "$E/.factory"; head -c 16 /dev/urandom | xxd -p > "$E/.factory/id"  # killed right after the id
 bin/site-new "$E" >/dev/null && [ "$(cat "$E/.factory/path")" = "$E" ] && [ -d "$E/.factory/repo" ]; ok "site-new after a kill part-way: finishes the setup" $?
+
+# ---- send-back 1: the wall without a list (static rows; the live rows are 27c's)
+out="$(bin/site-check-wall --static "$A2")"; rc=$?
+[ $rc = 0 ] && printf '%s' "$out" | grep -q "^| Another area (a sibling anywhere, or an outer area holding this one): read and write *| blocked" \
+  && printf '%s' "$out" | grep -q "^| This area's login, alert hook, trusted repo and items *| blocked"; ok "static wall: another area (sibling, outer) and own login/hook/repo rows blocked" $?
+python3 -I - "$ROOT" "$A2" "$B" <<'PY'; ok "settings: deny roots, own folders re-opened; a sibling area outside ~/Projects and the outer area are neither readable nor writable" $?
+import importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
+a, b = Path(sys.argv[2]), Path(sys.argv[3])
+st = json.loads((a / ".factory/config/settings.json").read_text())
+fs = st["sandbox"]["filesystem"]
+assert all(r in fs["denyRead"] for r in w.DENY_ROOTS) and "/tmp" not in fs["denyRead"], fs["denyRead"]
+assert not any(Path.home().as_posix() in x and "/Projects" not in x and ".claude" not in x and ".ssh" not in x and ".config" not in x and ".aws" not in x and ".agent-factory" not in x for x in fs["allowRead"] + fs["allowWrite"]), fs
+for p in (b, b / ".factory/config", b / ".factory/notify.json", a.parent, a / "README.md", a / ".factory/config", a / ".factory/notify.json", a / ".factory/repo"):
+    assert w.reach(st, p) == (False, False), (p, w.reach(st, p))
+assert w.reach(st, a / ".factory/work/x") == (True, True) and w.reach(st, a / ".factory/shell/tmp/x") == (True, True)
+assert st["env"]["CLAUDE_CODE_TMPDIR"] == str(a / ".factory/shell/tmp") and st["env"]["GIT_CONFIG_GLOBAL"] == str(a / ".factory/gitconfig")
+assert st["permissions"]["additionalDirectories"][0] == str(a / ".factory/shell")
+# the static row reads the settings: re-opening the sibling (or the whole areas folder) is OPEN
+st2 = json.loads(json.dumps(st)); st2["sandbox"]["filesystem"]["allowRead"].append(str(a.parent))
+assert w.reach(st2, b) == (True, False)
+PY
+cp "$A2/.factory/config/settings.json" "$T/settings.keep"
+python3 -I -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['sandbox']['filesystem']['allowRead'].append(sys.argv[2]); json.dump(d,open(p,'w'))" "$A2/.factory/config/settings.json" "$(dirname "$A2")"
+bin/site-check-wall --static "$A2" >"$T/w1"; [ $? = 1 ] && grep -q "^| Another area.*| OPEN: .*$B.* is readable\|^| Another area.*| OPEN: .*is readable" "$T/w1"; ok "static wall: re-opening the folder that holds the areas is an OPEN row" $?
+cp "$T/settings.keep" "$A2/.factory/config/settings.json"
+bin/site-new "/private/tmp/claude-$(id -u)" >"$T/w2" 2>&1; [ $? = 2 ] && grep -q "every area's sessions may read" "$T/w2"; ok "site-new refuses an area inside a folder the wall re-opens" $?
+
+# ---- send-back 2: a .factory that is a symbolic link (or a link inside it)
+L="$T/areas/linked"; mkarea "$L"; mkdir -p "$T/elsewhere"; ln -s "$T/elsewhere" "$L/.factory"
+bin/site-new "$L" >"$T/l1" 2>&1; [ $? = 2 ] && [ "$(grep -c . "$T/l1")" = 1 ] && grep -q "symbolic link.*site-new" "$T/l1" && [ -z "$(ls -A "$T/elsewhere")" ]; ok "site-new: .factory a symlink -> exit 2, one line, nothing written through it" $?
+rm "$L/.factory"; bin/site-new "$L" >/dev/null && mv "$L/.factory/items" "$T/items-real" && ln -s "$T/items-real" "$L/.factory/items"
+bin/site-run "$L" >"$T/l2" 2>&1; [ $? = 2 ] && [ "$(grep -c . "$T/l2")" = 1 ] && grep -q ".factory/items is a symbolic link" "$T/l2"; ok "site-run: a link inside .factory -> exit 2, one line" $?
+bin/site-new "$L" >"$T/l3" 2>&1; [ $? = 2 ]; ok "site-new: a link inside .factory -> exit 2" $?
+mv "$L/.factory" "$T/factory-real"; ln -s "$T/factory-real" "$L/.factory"
+bin/site-run "$L" >"$T/l4" 2>&1; [ $? = 2 ] && grep -q "^site-run: .factory is a symbolic link" "$T/l4"; ok "site-run: .factory itself a symlink -> exit 2" $?
+
+# ---- send-back 3: a space, a quote and a $ in the area path
+for n in "with space" "it's \$HOME 'q\""; do
+  Q="$T/areas/$n"; mkarea "$Q" && bin/site-new "$Q" >/dev/null && cp tests/fixtures/item-clear.md "$Q/.factory/inbox/sp.md" \
+    && bin/site-run "$Q" >"$T/q" 2>&1 && python3 -I -c "import json,sys; assert json.load(open(sys.argv[1]))['state']=='done'" "$Q/.factory/items/sp/journal.json" \
+    && bin/site-approve "$Q" sp >/dev/null 2>&1; [ $? = 1 ]; ok "area path [$n]: an item runs to done (and site-approve finds it, nothing to approve)" $?
+done
+NL="$T/areas/new
+line"; mkdir -p "$NL"; bin/site-new "$NL" >/dev/null 2>&1; [ $? = 2 ] && [ ! -e "$NL/.factory" ]; ok "an area path with a newline is refused" $?
+
+# ---- send-back 4: two areas with the same folder name keep separate events
+S1="$T/one/same"; S2="$T/two/same"; mkarea "$S1"; mkarea "$S2"; bin/site-new "$S1" >/dev/null; bin/site-new "$S2" >/dev/null
+for x in "$S1" "$S2"; do cp tests/fixtures/item-clear.md "$x/.factory/inbox/e.md"; bin/site-run "$x" >/dev/null 2>&1; done
+i1="$(cat "$S1/.factory/id")"; i2="$(cat "$S2/.factory/id")"
+[ "$i1" != "$i2" ] && [ "$(grep -c '"item": "e"' "$AGENT_FACTORY_HOME/events/$i1.jsonl")" = "$(grep -c '"item": "e"' "$AGENT_FACTORY_HOME/events/$i2.jsonl")" ] \
+  && ! grep -q "$i2" "$AGENT_FACTORY_HOME/events/$i1.jsonl" && [ ! -e "$AGENT_FACTORY_HOME/events/same.jsonl" ]; ok "two areas named 'same': events/<id>.jsonl each, never shared" $?
+
+# ---- send-back 5: no-arg walk-up stops at the nearest .factory or .git
+N="$A2/sub/nested"; mkdir -p "$N"; G -C "$N" init -q -b main
+(cd "$N" && "$ROOT/bin/site-run" >"$T/n1" 2>&1); [ $? = 2 ] && grep -q "is a git repo but not an area: run  site-new $N" "$T/n1"; ok "inside a plain git repo nested in an area: refused, never the outer area" $?
+(cd "$A2/sub" && "$ROOT/bin/site-run" >"$T/n2" 2>&1); [ $? = 0 ] && grep -q "nothing to run" "$T/n2"; ok "a plain folder inside the area still finds the area" $?
+
+# ---- send-back 6: a plain folder's secret-looking files are not copied into repo/
+SP="$T/areas/secrets"; mkdir -p "$SP/sub"; echo ok > "$SP/main.txt"
+for f in .env .env.local x.pem sub/x.key id_rsa id_ed25519.pub .npmrc .netrc .pypirc credentials.json c.p12 k.keystore; do echo SECRET > "$SP/$f"; done
+bin/site-new "$SP" >/dev/null 2>"$T/s1"; ok "site-new on a plain folder with secret-looking files" $?
+[ "$(git -C "$SP/.factory/repo" ls-tree -r --name-only main)" = main.txt ]; ok "only main.txt is in repo/: no .env, .env.*, *.pem, *.key, id_rsa*, id_ed25519*, .npmrc, .netrc, .pypirc, credentials*, *.p12, *.keystore" $?
+[ "$(grep -c . "$T/s1")" = 1 ] && grep -q "not copied.*\.env, .*sub/x.key" "$T/s1" && ! grep -q SECRET "$T/s1"; ok "the skipped names are printed once (names only)" $?
 
 # ---- no code reads sites/ under a factory home
 ! grep -rnIE '/ "sites"|"sites" /|sites_dir|/sites/' "$ROOT/bin" "$ROOT/lib" | grep -v __pycache__; ok "grep: no code reads sites/ under a factory home" $?

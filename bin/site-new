@@ -26,6 +26,7 @@ the source's own config is treated as untrusted). `site-run` fast-forwards it fr
 an approved item is exported by `site-run` as branch factory/<item> in the source (finish/export/README.md).
 """
 
+import fnmatch
 import importlib.machinery
 import importlib.util
 import json
@@ -137,12 +138,29 @@ def upgrade_old_repo(site, repo, made):
     return 0
 
 
+SECRETS = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc", ".pypirc", "credentials*", "*.p12", "*.keystore")
+
+
+def secret_files(folder):
+    """Paths (relative) of secret-looking files in a plain folder (names in SECRETS), never under .factory or .git."""
+    out = []
+    for d, dirs, files in os.walk(folder):
+        dirs[:] = [x for x in dirs if not (Path(d) == Path(folder) and x == area.STATE) and x != ".git"]
+        out += [os.path.relpath(Path(d) / f, folder) for f in files if any(fnmatch.fnmatchcase(f, pat) for pat in SECRETS)]
+    return sorted(out)
+
+
 def seed_tree(repo, folder):
-    """The tree of `folder`'s files (not .factory/), written into the bare repo with a throwaway index. '' if git fails."""
+    """The tree of `folder`'s files (not .factory/, not secret-looking files: their names are printed once), written
+    into the bare repo with a throwaway index. '' if git fails."""
+    skip = secret_files(folder)
+    if skip:
+        print("site-new: not copied into repo/ (they look like secrets): " + ", ".join(skip), file=sys.stderr)
     with tempfile.TemporaryDirectory() as t:
         env = {**GIT_ENV, "GIT_INDEX_FILE": str(Path(t) / "index")}
         base = ["git", f"--git-dir={repo}", f"--work-tree={folder}", "-C", str(folder), *wall.GIT_SAFE]
-        add = subprocess.run([*base, "add", "-A", "--", ".", f":(exclude){area.STATE}"], check=False, env=env, capture_output=True)
+        ex = [f":(exclude){area.STATE}", *(f":(exclude,literal){x}" for x in skip)]
+        add = subprocess.run([*base, "add", "-A", "--", ".", *ex], check=False, env=env, capture_output=True)
         tree = subprocess.run([*base, "write-tree"], check=False, env=env, capture_output=True, text=True)
     return tree.stdout.strip() if add.returncode == 0 and tree.returncode == 0 else ""
 
@@ -227,6 +245,12 @@ def main():
         area.git_dir(now)
     except ValueError as e:
         return usage(str(e))
+    if wall.uncovered(now):  # the wall would not cover it (lib/wall.py DENY_ROOTS)
+        return usage(wall.uncovered(now))
+    if area.path_problem(now):
+        return usage(area.path_problem(now))
+    if area.symlinks(now):
+        return usage(f"{', '.join(area.symlinks(now))} is a symbolic link (the area's state must be real folders): move it aside, then run  site-new {now}")
     if flag_src is not None:
         try:
             fc.check_source(flag_src)

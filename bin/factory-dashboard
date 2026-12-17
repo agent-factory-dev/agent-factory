@@ -62,6 +62,8 @@ def load_events():
             if t is None or e.get("item") in (None, ""):
                 continue
             e["site"] = str(e.get("site") or path.stem)
+            if isinstance(e.get("area"), str):  # keyed by the area's id; the label is for display (two can share it)
+                e["site"] += f" ({e['area'][:6]})"
             e["item"] = str(e["item"])
             e["_t"] = t
             events.append(e)

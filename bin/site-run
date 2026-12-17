@@ -779,7 +779,7 @@ def item_check(run, site, item_path, item_id, recipe):
     t0, s = time.monotonic(), datetime.now(UTC)
     with run.limit("checking-item"):
         rc, out, err = check_item(site, item_path)
-    m = re.search(r"Record: (\S+)", out)
+    m = re.search(r"^(?:PASS|HELD) .*? Record: (/.+\.md)$", out, re.M)  # the first line: the area path may hold spaces
     run.item_check_record = m.group(1) if m else ""
     try:  # the kind comes from the factory-written sidecar of the item check record, never from agent text
         run.kind = (

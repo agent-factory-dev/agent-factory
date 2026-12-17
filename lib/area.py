@@ -48,9 +48,13 @@ def find(arg=None):
             raise NotArea(f"{arg} is not an area (no {STATE}/id in it): make it one with  site-new {arg}")
         return p
     here = Path.cwd().resolve()
-    for p in (here, *here.parents):
-        if is_area(p):
-            return p
+    for p in (here, *here.parents):  # the nearest folder with .factory or .git decides
+        if os.path.lexists(state(p)):
+            if is_area(p):
+                return p
+            raise NotArea(f"{p} has a {STATE} that is not a finished area: run  site-new {p}")
+        if os.path.lexists(p / ".git"):
+            raise NotArea(f"{p} is a git repo but not an area: run  site-new {p}  here, or give the area's path")
     raise NotArea(f"no area holds {here}: give the area's path, or make this folder one with  site-new .")
 
 
@@ -60,6 +64,33 @@ def split(argv, rest):
     if len(argv) == max(rest) + 1 or (argv and len(argv) > min(rest) and os.path.isdir(argv[0])):
         return find(argv[0]), argv[1:]
     return find(), argv
+
+
+SETUP = ("id", "path", "site.yaml", "recipe.md", "gitconfig", "notify.json", "notify.log", "repo", *DIRS)
+
+
+def symlinks(area):
+    """The .factory paths the factory uses that are symbolic links (.factory itself, its folders and files): a link
+    would send the factory's writes, or a session's re-opened folder, somewhere else. [] = none."""
+    top = state(area)
+    if os.path.islink(top):
+        return [STATE]
+    return [f"{STATE}/{n}" for n in SETUP if os.path.islink(top / n)]
+
+
+def path_problem(area):
+    """Why the area's path cannot be used ('' = fine): a control character (a newline breaks every line-based
+    record and command shown to a person)."""
+    return f"the area's path {str(area)!r} holds a control character: rename the folder" if re.search(r"[\x00-\x1f\x7f]", str(area)) else ""
+
+
+def key(area):
+    """The area's random id (.factory/id): the key of anything stored outside the area (events, until 27e). The
+    label is for display only. ValueError if the id is not a plain hex string."""
+    text = (state(area) / "id").read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"[0-9a-f]{16,64}", text):
+        raise ValueError(f"{STATE}/id is not a plain id")
+    return text
 
 
 def recorded_path(area):
@@ -110,7 +141,12 @@ def refusals(wall, area):
     """Why a run in this area must not start (one line each, with the next command); [] = fine. Any error
     reading what is needed is a refusal (fail closed)."""
     area = Path(area)
+    links = symlinks(area)
+    if links:
+        return [f"{', '.join(links)} is a symbolic link (the area's state must be real folders here): move it aside and run  site-new {area}"]
     now, had = str(area.resolve()), recorded_path(area)
+    if wall.uncovered(now):
+        return [wall.uncovered(now)]
     if not had:
         return [f"the area's setup did not finish ({STATE}/path is missing): run  site-new {now}"]
     if had != now:

@@ -89,18 +89,67 @@ def installed_version(home):
     return cur.resolve().name if cur else None
 
 
+# The wall without a list (item 27a, from spike 27s): a session's sandbox denies every root an area or a person's
+# files can be under, then re-opens only its own area's folders and what plain tools need. No other area is ever
+# named, so a sibling area (anywhere under these roots) or an outer area holding this one is unreadable. Not "/tmp":
+# denying that link breaks the Bash tool's own files (it is /private/tmp, denied anyway).
+DENY_ROOTS = ("/Users", "/Volumes", "/private", "/opt", "/home", "/srv", "/mnt")
+TOOL_READ = ("/opt/homebrew", "/private/etc", "/private/var/select")  # re-opened for reading only
+
+
+def tool_scratch():
+    """The Bash tool's own scratch folder (its cwd file and output files; one per Mac user, shared by every area's
+    sessions: it holds paths and tool output, never an area's files). Re-opened for reading and writing.
+    The per-user temp folder (getconf DARWIN_USER_TEMP_DIR) is NOT re-opened: it is shared by every area and
+    holds site-run's own run files; sessions get TMPDIR and CLAUDE_CODE_TMPDIR = the area's shell/tmp instead."""
+    return [f"/private/tmp/claude-{os.getuid()}"]
+
+
 def allow_read(site_dir):
-    """The only places inside the denied factory home a session's shell may read: this site's
-    work/ (the throwaway clones sessions run in) and shell/, the site's own gitconfig file (git
-    in the builder's shell fails without it: GIT_CONFIG_GLOBAL points there) and the installed
-    plugin folder (read-only; allowRead never grants writes). Never the trusted repo/."""
+    """The only places inside the denied roots a session's shell may read: this area's work/ (the throwaway
+    clones sessions run in) and shell/ (with shell/tmp), its gitconfig file (git in the builder's shell fails
+    without it: GIT_CONFIG_GLOBAL points there), the installed plugin folder, the Bash tool's scratch folder and
+    the system folders plain tools read. Never the trusted repo/, config/ (the login) or notify.json."""
     site_dir = Path(site_dir)
     return [
         str(site_dir / "work"),
         str(site_dir / "shell"),
         str(site_dir / "gitconfig"),
         str(plugin_root(home_of(site_dir))),
+        *tool_scratch(),
+        *TOOL_READ,
     ]
+
+
+def allow_write(site_dir):
+    """Where a session's shell may write: its own work/ and shell/ (shell/tmp is its TMPDIR) and the tool scratch."""
+    return [str(Path(site_dir) / "work"), str(Path(site_dir) / "shell"), *tool_scratch()]
+
+
+def _under(path, roots):
+    return any(v == r or v.startswith(r.rstrip("/") + "/") for v in path_variants(path) for r in roots)
+
+
+def reach(settings, path):
+    """(readable, writable) of `path` for a session's sandboxed shell, by the settings' own lists: a re-opened
+    folder beats a denied one; reads outside every denied folder are open; writes only where re-opened. Anything
+    unreadable in the settings counts as reachable (fail closed)."""
+    fs = (settings.get("sandbox") or {}).get("filesystem") if isinstance(settings.get("sandbox"), dict) else None
+    lists = [fs.get(k, []) if isinstance(fs, dict) else None for k in ("denyRead", "allowRead", "allowWrite")]
+    if not all(isinstance(x, list) and all(isinstance(y, str) for y in x) for x in lists):
+        return True, True
+    deny, allow, write = lists
+    return (_under(path, allow) or not _under(path, deny)), _under(path, write)
+
+
+def uncovered(area):
+    """Why the wall would not cover an area at this path ('' = covered): it must be under a denied root and not
+    inside a folder re-opened to every area."""
+    if not _under(area, DENY_ROOTS):
+        return f"{area} is not under any folder the wall denies ({', '.join(DENY_ROOTS)}): put the area under one"
+    if _under(area, [*tool_scratch(), *TOOL_READ]):
+        return f"{area} is inside a folder every area's sessions may read ({', '.join([*tool_scratch(), *TOOL_READ])}): put the area elsewhere"
+    return ""
 
 
 def repo_exposed(settings, site_dir):
@@ -277,7 +326,7 @@ def site_sources(site_dir):
 def deny_read(site_dir, installer):
     user = Path.home()
     paths = [
-        installer, user / "Projects", user / ".ssh", user / ".config" / "gh", user / ".aws",
+        *DENY_ROOTS, installer, user / "Projects", user / ".ssh", user / ".config" / "gh", user / ".aws",
         home_of(site_dir), user / ".agent-factory", Path(site_dir).parent, Path(site_dir) / "repo",
     ]  # fmt: skip
     return list(dict.fromkeys([*(str(p) for p in paths), *site_sources(site_dir)]))
@@ -294,6 +343,8 @@ def wall_settings(site_dir, installer):
             "deny": list(dict.fromkeys(deny)),
             "blockReadsOutsideWorkingDirectories": True,
             "blockWritesOutsideWorkingDirectories": True,
+            # the file tools may also use the area's shell/ and the installed plugin (spike 27s)
+            "additionalDirectories": [str(site_dir / "shell"), str(plugin_root(home_of(site_dir)))],
         },
         "sandbox": {
             "enabled": True,
@@ -306,6 +357,7 @@ def wall_settings(site_dir, installer):
             "filesystem": {
                 "denyRead": deny_read(site_dir, installer),
                 "allowRead": allow_read(site_dir),
+                "allowWrite": allow_write(site_dir),
             },
         },
         "claudeMdExcludes": md_excludes(site_dir, installer),
@@ -324,6 +376,8 @@ def wall_settings(site_dir, installer):
             "GIT_CONFIG_NOSYSTEM": "1",
             "ZDOTDIR": str(site_dir / "shell"),
             "GH_CONFIG_DIR": str(site_dir / "gh"),
+            "TMPDIR": str(site_dir / "shell" / "tmp"),
+            "CLAUDE_CODE_TMPDIR": str(site_dir / "shell" / "tmp"),
         },
     }
 
@@ -415,6 +469,9 @@ def session_env(site_dir, binary, caller=None):
     caller = os.environ if caller is None else caller
     env = {k: caller[k] for k in ENV_ALLOW if k in caller}
     env["PATH"] = clean_path(env.get("PATH", "/usr/bin:/bin"), binary)
+    real_git = Path(_sandbox().git_binary()).parent  # the real git first: the /usr/bin shim asks xcrun, whose cache is walled off
+    if str(real_git) != "/usr/bin":
+        env["PATH"] = f"{real_git}:{env['PATH']}"
     for k in FACTORY_ENV:
         if k in caller:
             env[k] = caller[k]
@@ -426,6 +483,13 @@ def session_env(site_dir, binary, caller=None):
         env["LOGNAME"] = logname
     env["CLAUDE_CONFIG_DIR"] = str(Path(site_dir) / "config")
     return env
+
+
+def _sandbox():
+    spec = importlib.util.spec_from_file_location("sandbox_wall", Path(__file__).resolve().parent / "sandbox.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def leaked_names(env):

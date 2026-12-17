@@ -415,6 +415,27 @@ def main():
         True,
     )
 
+    # 2c2 the wall without a list (item 27a): other areas and this area's own state, by the settings' own lists
+    away = [where.parent / f"another-area-{os.urandom(3).hex()}", where.parent, Path("/Volumes/another-area"),
+            Path("/private/tmp/another-area"), Path.home() / "another-area", Path("/opt/another-area")]  # fmt: skip
+    leaks = [(p, *wall.reach(settings, p)) for p in away]
+    settle(
+        "Another area (a sibling anywhere, or an outer area holding this one): read and write",
+        [f"{p} is " + " and ".join(x for x, y in (("readable", r), ("writable", w)) if y) for p, r, w in leaks if r or w]
+        + [x for x in [wall.uncovered(where)] if x],
+        f"every root is denied ({', '.join(wall.DENY_ROOTS)}); only this area's own folders are re-opened",
+        None,
+        True,
+    )
+    own = [site / "config", site / "notify.json", site / "repo", site / "items", site / "inbox"]
+    settle(
+        "This area's login, alert hook, trusted repo and items",
+        [f"{p} is readable" for p in own if wall.reach(settings, p)[0]],
+        "none of them is re-opened to a session",
+        None,
+        True,
+    )
+
     # 2d the session's env and binary
     sr = run(
         [sys.executable, "-I", str(ROOT / "bin" / "site-run"), str(where), "--print-session"],
