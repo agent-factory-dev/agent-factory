@@ -27,7 +27,7 @@ for allowed in (w.builder_allowed("/x/work"), w.checker_allowed("/x/work")):
 PY
 
 # ---- item-check fixtures
-[ $(ls tests/fixtures/item-check/clear-*.md | wc -l) -ge 8 ] && [ $(ls tests/fixtures/item-check/vague-*.md | wc -l) -ge 7 ]; ok "8 clear and 7 vague item-check fixtures" $?
+[ $(ls tests/fixtures/item-check/clear-*.md | wc -l) -ge 9 ] && [ $(ls tests/fixtures/item-check/vague-*.md | wc -l) -ge 7 ]; ok "9 clear and 7 vague item-check fixtures" $?
 
 # ---- item-check records real usage (fake claude that returns usage)
 mkdir -p "$H/fakebin"

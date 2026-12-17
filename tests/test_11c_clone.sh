@@ -59,7 +59,7 @@ case "$*" in
   printf '%s' "$2" > "$H/checker-prompt"
   if [ "$(cat "$H/checker-mode" 2>/dev/null)" = fail ]; then printf '%s\n' '{"result":"SEND BACK\n\nnot yet","usage":{}}'
   else printf '%s\n' '{"result":"PASS\n\nok","usage":{}}'; fi ;;
-*) printf '%s\n' '{"result":"{\"questions\": []}","usage":{}}' ;;
+*) printf '%s\n' '{"result":"{\"questions\": [], \"kind\": \"Task\"}","usage":{}}' ;;
 esac
 SH
 chmod +x "$H/builder.sh"

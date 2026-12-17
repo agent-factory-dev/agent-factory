@@ -45,6 +45,8 @@ sys.exit(1 if m.repo_problems(sys.argv[1]) else 0)" "$R"; ok "wall's repo check 
 bin/site-new test >/dev/null 2>&1; ok "site-new twice is fine" $?
 bin/site-new bad --source "https://example.com/x.git" >/dev/null 2>&1; [ $? = 2 ]; ok "a URL as source is refused (exit 2)" $?
 bin/site-new bad2 --source "$AGENT_FACTORY_HOME/nothing" >/dev/null 2>&1; [ $? = 1 ] && [ ! -e "$AGENT_FACTORY_HOME/sites/bad2/repo" ]; ok "a missing source folder is refused, no repo made" $?
+G -C "$S" worktree add -q "$OUT/wt" other >/dev/null 2>&1; bin/site-new bad4 --source "$OUT/wt" >/dev/null 2>"$AGENT_FACTORY_HOME/e4"; [ $? = 1 ] && grep -q "git worktree" "$AGENT_FACTORY_HOME/e4" && [ ! -e "$AGENT_FACTORY_HOME/sites/bad4/repo" ]; ok "a source that is a git worktree (.git is a file) is refused" $?
+G clone -q --shared "$S" "$OUT/alt"; bin/site-new bad5 --source "$OUT/alt" >/dev/null 2>"$AGENT_FACTORY_HOME/e5"; [ $? = 1 ] && grep -q "alternates" "$AGENT_FACTORY_HOME/e5"; ok "a source with alternates (clone --shared) is refused" $?
 bin/site-new bad3 --source "$AGENT_FACTORY_HOME/sites" >/dev/null 2>&1; [ $? = 1 ]; ok "a source inside the factory's sites folder is refused" $?
 
 # ---- config consistency: source needs finish: export, and the reverse
@@ -83,7 +85,7 @@ bin/site-run test >"$AGENT_FACTORY_HOME/o1" 2>&1; [ $? = 1 ]; ok "item one: PASS
 tip="$(git -C "$R" rev-parse refs/factory/one)"
 python3 -I - "$A/runs" "$tip" <<'PY'; ok "sidecar: needs-approval, passed sha, finish export" $?
 import glob, json, sys
-s = json.load(open(sorted(glob.glob(sys.argv[1] + "/one-*.json"))[-1]))
+s = json.load(open(sorted(glob.glob(sys.argv[1] + "/one-2*.json"))[-1]))
 assert s["held_reason"] == "needs-approval" and s["passed_sha"] == sys.argv[2] and s["finish"] == "export", s
 PY
 [ "$(G -C "$S" rev-parse main)" = "$main0" ] && ! G -C "$S" rev-parse -q --verify refs/heads/factory/one >/dev/null && [ "$(git -C "$R" rev-parse main)" = "$main0" ]; ok "nothing exported before approval; trusted main not merged into" $?
@@ -98,7 +100,7 @@ bin/site-run test one >"$AGENT_FACTORY_HOME/o2" 2>&1; ok "site-run <item> resume
 [ ! -e "$A/runs/one.approved" ] && [ "$(last_event one)" = "done " ]; ok "approval used up; event done" $?
 python3 -I - "$A/runs" "$tip" <<'PY'; ok "sidecar of the resume: done, exported sha" $?
 import glob, json, sys
-s = json.load(open(sorted(glob.glob(sys.argv[1] + "/one-*.json"))[-1]))
+s = json.load(open(sorted(glob.glob(sys.argv[1] + "/one-2*.json"))[-1]))
 assert s["outcome_kind"] == "done" and s["resumed"] and s["exported"].endswith(" factory/one " + sys.argv[2]), s
 PY
 [ -z "$(git -C "$R" log --oneline main | grep Merge)" ]; ok "trusted main has no merge commit" $?
@@ -132,7 +134,7 @@ import glob, json, sys
 ev = [json.loads(l) for l in open(sys.argv[1]) if json.loads(l)["item"] == "four"]
 assert ev[-1]["stage"] == "held" and ev[-1]["reason"] == "stuck", ev[-1]
 assert not any(e["stage"] == "building" for e in ev)
-s = [json.load(open(f)) for f in sorted(glob.glob(sys.argv[2] + "/four-*.json"))][-1]
+s = [json.load(open(f)) for f in sorted(glob.glob(sys.argv[2] + "/four-2*.json"))][-1]
 assert s["held_reason"] == "stuck" and "fast-forward" in s["outcome"], s
 PY
 git -C "$R" fsck --no-dangling >/dev/null 2>&1; ok "trusted repo still sound" $?
