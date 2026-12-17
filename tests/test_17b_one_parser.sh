@@ -10,6 +10,8 @@ trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 H="$AGENT_FACTORY_HOME"
+if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit 0; fi
+export FACTORY_CLAUDE="$H/claude-stub"
 bin/site-new test >/dev/null; bin/factory-install >/dev/null
 S="$H/sites/test"
 item() { printf '# T\nKind: %s\n\n## Done when\n- [ ] The line `Hello` is the last line of README.md.\n' "$1"; }
