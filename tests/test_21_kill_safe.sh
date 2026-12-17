@@ -113,5 +113,26 @@ item slow slow; t0=$(date +%s)
 item old old; touch -t 200001010000 "$S/inbox/old.md"
 bin/site-run test no-such-item >"$H/w1" 2>&1; bin/site-run test no-such-item >"$H/w2" 2>&1
 grep -q "waiting: old.md has waited" "$H/w1" && [ "$(grep -c '"file": "old.md"' "$S/notify-outbox.jsonl")" = 1 ]; ok "an inbox file older than wait_hours is reported, written once to notify-outbox.jsonl" $?
+
+# ---- 7. site-new moves an older site (inbox/taken/, runs/, drops/) into items/; a held item stays held and approvable
+bin/site-new mig >/dev/null; M="$H/sites/mig"; sed -i '' 's/  merge: amber/  merge: red/' "$M/recipe.md"
+sed 's/^# .*/# old held/' tests/fixtures/item-clear.md > "$M/inbox/oh.md"; bin/site-run mig >/dev/null 2>&1
+sed 's/^# .*/# old done/' tests/fixtures/item-clear.md > "$M/inbox/od.md"; sed -i '' 's/  merge: red/  merge: amber/' "$M/recipe.md"; bin/site-run mig >/dev/null 2>&1
+sed -i '' 's/  merge: amber/  merge: red/' "$M/recipe.md"
+mkdir -p "$M/inbox/taken" "$M/runs" "$M/drops" "$H/aside"; echo old > "$M/inbox/taken/lost.md"; echo '{}' > "$M/drops/x.drop.json"; echo junk > "$M/runs/notes.txt"
+for i in oh od; do mv "$M/items/$i/item.md" "$M/inbox/taken/$i.md"; mv "$M/items/$i/runs/"* "$M/runs/"; mv "$M/items/$i/journal.json" "$H/aside/$i.json"; rmdir "$M/items/$i/runs" "$M/items/$i"; done
+mv "$M/runs/oh-work.tar.gz" "$M/work/oh-work.tar.gz" 2>/dev/null; before="$(cd "$M" && find inbox/taken runs work drops -type f | wc -l | tr -d ' ')"
+TIP="$(git -C "$M/repo" rev-parse refs/factory/oh)"
+bin/site-run mig >"$H/m0" 2>&1; [ $? = 2 ] && grep -q "run site-new mig" "$H/m0"; ok "site-run refuses a site in the old layout (exit 2, says run site-new)" $?
+bin/site-new mig >"$H/m1" 2>&1; ok "site-new migrates (exit 0)" $?
+[ -f "$M/items/oh/item.md" ] && ls "$M/items/oh/runs/"oh-2*.json "$M/items/oh/runs/"oh-check-*.md >/dev/null && [ -f "$M/items/lost/item.md" ] && [ ! -e "$M/runs" ] && [ ! -e "$M/inbox/taken" ] && [ ! -e "$M/drops" ]; ok "items moved into items/<id>/; old folders gone from their places" $?
+after="$(cd "$M" && find items -type f ! -name journal.json | wc -l | tr -d ' ')"; arch="$(cd "$M" && find archive/layout-* -type f | wc -l | tr -d ' ')"
+[ $((after + arch)) = "$before" ] && [ -f "$M"/archive/layout-*/runs/notes.txt ] && [ -f "$M"/archive/layout-*/drops/x.drop.json ]; ok "every old file is in items/ or the layout archive ($after + $arch = $before)" $?
+mj() { python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));print(d['state'], d.get('held_reason',''))" "$M/items/$1/journal.json"; }
+[ "$(mj oh)" = "held needs-approval" ] && [ "$(mj od)" = "done " ] && [ "$(mj lost)" = "migrated " ]; ok "journals from the newest sidecar: held needs-approval, done; no record: migrated (never resumed by itself)" $?
+bin/site-new mig >"$H/m2" 2>&1 && grep -q "already complete" "$H/m2"; ok "site-new again: nothing to do" $?
+bin/site-approve mig oh >/dev/null 2>&1 && bin/site-run mig oh >"$H/m3" 2>&1; ok "the migrated held item is approved and finished" $?
+git -C "$M/repo" log --oneline main | grep -q "Merge item-oh" && [ "$(git -C "$M/repo" rev-parse 'main^2')" = "$TIP" ]; ok "...merged at the commit the checker passed" $?
+bin/site-run mig >"$H/m4" 2>&1; [ $? = 0 ] && grep -q "nothing to run" "$H/m4"; ok "a migrated item without a record is not run by itself" $?
 [ $fail = 0 ] || { echo "---- log"; cat "$L" "$H/k.out" "$H/slow.out"; }
 exit $fail
