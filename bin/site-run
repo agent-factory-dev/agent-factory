@@ -6,12 +6,14 @@ usage: site-run [<area>] [item-file | item-id | --all]      (no area: the one ho
 --all: run the queue, one item at a time, until nothing runnable is left (exit 0); see lib/runqueue.py. A second
 --all in the same area is refused (exit 6) while one runs.
 
-Refuses (exit 2, nothing touched; lib/area.py) a moved or copied area (until site-new --rebind), .factory/ not excluded from git or tracked in repo/.
-First resumes an unfinished item (its journal says a stage started and never ended, e.g. after a kill, and
-its lock is free), else takes the oldest file in <site>/inbox/ (or the file named): it gets an id (the file
-name, made plain; a name in use gets -2, -3, ...) and MOVES to its home <site>/items/<id>/item.md (a file
-from elsewhere is copied). Everything about the item lives there: journal.json (written before each stage),
-runs/, approved (docs/item-home.md). Steps, each sending an event (docs/events.md, "Order of a run"):
+Refuses (exit 2, nothing touched; lib/area.py) a moved or copied area (until site-new --rebind), .factory/ not excluded from git or
+tracked in repo/. The site file is factory.md on the trusted main (lib/sitefile.py), read ONCE as bytes: checked, hashed, parsed, used
+(never the working tree's). Never approved: refuse (exit 2). Not the approved sha256: the item is held `site-file-changed` before any
+stage, until a person approves it (`site-approve <area> --site-file`, then the same with the typed sha256); then `site-run <area> <item>` runs it from where it was. First resumes an unfinished
+item (its journal says a stage started and never ended, e.g. after a kill, and its lock is free), else takes the oldest file in
+<site>/inbox/ (or the file named): it gets an id (the file name, made plain; a name in use gets -2, -3, ...) and MOVES to its home
+<site>/items/<id>/item.md (a file from elsewhere is copied). Everything about the item lives there: journal.json (written before each
+stage), runs/, approved (docs/item-home.md). Steps, each sending an event (docs/events.md, "Order of a run"):
 
   item-check -> clone the trusted repo into <site>/work/<id>/ (inside sandbox-exec), branch
   item-<id> -> builder there -> bundle of its commits (made inside sandbox-exec) fetched into the
@@ -21,65 +23,58 @@ runs/, approved (docs/item-home.md). Steps, each sending an event (docs/events.m
   -> PASS: finish step export (see below) or local-merge (a no-ff merge of refs/factory/<id> made in the BARE trusted repo with merge-tree,
      commit-tree and a compare-and-swap update-ref: no working tree, a conflict = held stuck) -> event done
 
-Writes <site>/items/<id>/runs/<id>-<time>.md: item, recipe version, every stage with start and end
-times, minutes and tokens, checker verdicts, outcome. A resume redoes the journal's unfinished stage from a
-fresh clone; merge and export first check whether they already happened (never twice). Each stage has a time
-limit (site.yaml stage_minutes, else core/ontology.yaml): over it, its process group is stopped and the item
-is held stuck. A stage started 3 times without ending is held stuck. Inbox files older than wait_hours are
-reported (and written once to <site>/notify-outbox.jsonl).
+Writes <site>/items/<id>/runs/<id>-<time>.md: item, site file version, every stage with start and end times, minutes and tokens,
+checker verdicts, outcome. A resume redoes the journal's unfinished stage from a fresh clone; merge and export first check whether
+they already happened (never twice). Each stage has a time limit (settings stage_minutes, else core/ontology.yaml): over it, its
+process group is stopped and the item is held stuck. A stage started 3 times without ending is held stuck. Inbox files older than
+wait_hours are reported (and written once to <site>/notify-outbox.jsonl).
 
-The wall's rule: the factory runs no code a builder could have written, except inside a sandbox.
-The builder and checker sessions have the work clone as their working folder and cannot see
-<site>/repo (the trusted repo; only the factory writes to it). Every git command in a work clone
-(clone, checkout, bundle, the stub builder's commits) runs under sandbox-exec; the factory reads
-the work only as a bundle file: copied (a plain file under 200 MB starting `# v2 git bundle`) into a folder no sandbox
-can write, then `git bundle verify`-ed and fetched from that copy only.
-A missing or invalid bundle, or one that does not build on the main the clone was made from, holds
-the item `stuck`. Before every run the trusted repo's config, hooks and info are checked (lib/wall.py
-repo_problems): no hooks, drivers, filters, fsmonitor, hooksPath, attributesFile, commondir,
-worktrees; anything unexpected = refuse (exit 2). The work clone is removed after the run
-(held items: archived to <site>/items/<id>/runs/<id>-work.tar.gz first).
+The wall's rule: the factory runs no code a builder could have written, except inside a sandbox. The builder and checker sessions have
+the work clone as their working folder and cannot see <site>/repo (the trusted repo; only the factory writes to it). Every git command
+in a work clone (clone, checkout, bundle, the stub builder's commits) runs under sandbox-exec; the factory reads the work only as a
+bundle file: copied (a plain file under 200 MB starting `# v2 git bundle`) into a folder no sandbox can write, then `git bundle
+verify`-ed and fetched from that copy only. A missing or invalid bundle, or one that does not build on the main the clone was made
+from, holds the item `stuck`. Before every run the trusted repo's config, hooks and info are checked (lib/wall.py repo_problems): no
+hooks, drivers, filters, fsmonitor, hooksPath, attributesFile, commondir, worktrees; anything unexpected = refuse (exit 2). The work
+clone is removed after the run (held items: archived to <site>/items/<id>/runs/<id>-work.tar.gz first).
 
-Sessions run INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, the installer's real HOME, USER and
-LOGNAME (the login needs them; the wall does not rest on HOME), an env built
-from an allowlist (PATH, LANG, TERM, FACTORY_*; never a token, key or SSH agent from the caller),
---setting-sources user, path-scoped --allowedTools (no bare Read/Write/Edit/Bash), the plugin
-loaded with --plugin-dir <home>/plugin/current (made by factory-install), model per role from factory-config, and the real claude binary
-(FACTORY_CLAUDE, else the first non-wrapper `claude` on PATH), named in the run record.
-`site-run <site> --print-session` prints that env, binary and arguments as JSON and runs nothing.
+Sessions run INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, the installer's real HOME, USER and LOGNAME (the login needs them; the
+wall does not rest on HOME), an env built from an allowlist (PATH, LANG, TERM, FACTORY_*; never a token, key or SSH agent from the
+caller), --setting-sources user, path-scoped --allowedTools (no bare Read/Write/Edit/Bash), the plugin loaded with --plugin-dir
+<home>/plugin/current (made by factory-install), model per role from factory-config, and the real claude binary (FACTORY_CLAUDE, else
+the first non-wrapper `claude` on PATH), named in the run record. `site-run <site> --print-session` prints that env, binary and
+arguments as JSON and runs nothing.
 
-Before anything else (no event, item untouched in inbox/): the trusted repo check, `recipe-check <site>` and
-the static rows of `site-check-wall --static <site>` must pass; any problem or OPEN row = exit 2. The run record
-carries the recipe's sha256. Held events and records use a reason from core/ontology.yaml:
-unclear (item check), sent-back-limit, stuck (git, bundle or merge failure).
+Before anything else (no event, item untouched in inbox/): the trusted repo check, `recipe-check <site>` and the static rows of
+`site-check-wall --static <site>` must pass; any problem or OPEN row = exit 2. The run record carries the site file's sha256. Held
+events and records use a reason from core/ontology.yaml: unclear (item check), sent-back-limit, stuck (git, bundle or merge failure),
+site-file-changed.
 
-A site with a source (site.yaml `source:` and `finish: export`, lib/source.py): before each new item (not a resume
-after approval) the trusted repo's main is fast-forwarded from the source's main (fetch only, safe git options);
-if the source's main was rewritten (no fast-forward) or the fetch fails, the item is held `stuck`. The trusted
-main is never merged into locally. After PASS the finish step `export` holds the item `needs-approval` (export
-is red); once `site-approve` and `site-run <site> <item>` have run, the checked commit is fetched into the source
-as branch factory/<item> (never main, never a push, never its working tree), and the item is done.
+A site with a source (.factory/source and `finish: export`, lib/source.py): before each new item (not a resume after approval) the
+trusted repo's main is fast-forwarded from the source's main (fetch only, safe git options); if the source's main was rewritten (no
+fast-forward) or the fetch fails, the item is held `stuck`. The trusted main is never merged into locally. After PASS the finish step
+`export` holds the item `needs-approval` (export is red); once `site-approve` and `site-run <site> <item>` have run, the checked
+commit is fetched into the source as branch factory/<item> (never main, never a push, never its working tree), and the item is done.
 
-Governance (core/ontology.yaml, the recipe): the script's own action (merge) runs at the core's
-level or the recipe's if higher: green do, amber do and list under "Told the owner" (record and
-summary), red hold `needs-approval` until a person runs `site-approve <site> <item>`; then
-`site-run <site> <item>` goes straight to finish (refs/factory/<id> must still be the commit the
-checker passed, and the approval names it). `budget: items_per_day` in the recipe: that many
-records today -> the inbox waits (exit 7); a named file is held `over-budget` before any Claude call. Each
-`keeps_working:` command runs after every builder turn in a fresh checkout of refs/factory/<id> made inside
-sandbox-exec (no network, no mach-lookup so open/osascript/launchctl fail, writes only to the
-checkout and a temp dir, reads only the system folders plain tools need, the checkout and the
-site's shell; a command can signal only its own sandbox; anything it leaves running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a 5-minute timeout; any
-failure is a SEND BACK naming the command and its last 20 lines.
+Governance (core/ontology.yaml, the recipe): the script's own action (merge) runs at the core's level or the recipe's if higher: green
+do, amber do and list under "Told the owner" (record and summary), red hold `needs-approval` until a person runs `site-approve <site>
+<item>`; then `site-run <site> <item>` goes straight to finish (refs/factory/<id> must still be the commit the checker passed, and the
+approval names it). `budget: items_per_day` in the recipe: that many records today -> the inbox waits (exit 7); a named file is
+held `over-budget` before any Claude call. Each `keeps_working:` command runs after every builder turn in a fresh checkout of
+refs/factory/<id> made inside sandbox-exec (no network, no mach-lookup so open/osascript/launchctl fail, writes only to the checkout
+and a temp dir, reads only the system folders plain tools need, the checkout and the site's shell; a command can signal only its own
+sandbox; anything it leaves running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a
+5-minute timeout; any failure is a SEND BACK naming the command and its last 20 lines.
 
 A session's result is read by lib/claude_result.py (fails closed): a usage limit holds the item `usage-limit` until
 its reset (else a fixed back-off); not logged in holds it `needs-login` (the login command is printed and sent);
 any other error, an empty result or no result holds it `stuck`. A session hold runs again with the next run after
 the reset (needs-login: the next run), at the stage it stopped in. The alert is sent after the record is written.
 
-Exit status: 0 done, 1 held, 2 bad use or a refused recipe or wall, 3 held needs-login (log in, then run site-run <site> --all),
-4 an answer could not be read (the next run redoes the stage), 5 held usage-limit (or the area waits out one: nothing
-run), 6 another --all is running in this area, 7 over items_per_day today (nothing taken; run --all tomorrow).
+Exit status: 0 done, 1 held (--all: or an item waits on a changed site file), 2 bad use or a refused recipe or wall, 3 held
+needs-login (log in, then run site-run <site> --all), 4 an answer could not be read (the next run redoes the stage), 5 held
+usage-limit (or the area waits out one: nothing run), 6 another --all is running in this area, 7 over items_per_day today
+(nothing taken; run --all tomorrow).
 
 Environment:
   FACTORY_STUB=1          no Claude calls. The fake builder commits a file stub-<id>.txt in the work clone; the
@@ -87,7 +82,6 @@ Environment:
                           by a line "stub-checker: pass|fail|fail-once" in the item, else pass.
 """
 
-import hashlib
 import importlib.util
 import json
 import os
@@ -125,10 +119,11 @@ source, kinds, recipe_lib, sandbox = (
     _load("recipe", "lib/recipe.py"),
     _load("sandbox", "lib/sandbox.py"),
 )
-items, journal = _load("items", "lib/items.py"), _load("journal", "lib/journal.py")
+items, journal, sitefile = _load("items", "lib/items.py"), _load("journal", "lib/journal.py"), _load("sitefile", "lib/sitefile.py")
 claude_result, runqueue = _load("claude_result", "lib/claude_result.py"), _load("runqueue", "lib/runqueue.py")
 notify, area, stub_lib = _load("notify", "lib/notify.py"), _load("area", "lib/area.py"), _load("stub", "lib/stub.py")
 stamp = records.stamp
+SITE_TEXT = ""  # factory.md from the trusted main, read once by main() (its hash checked)
 JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
 SWEEP, SWEPT = None, []  # SWEEP(): kill what this run started that outlived its session (lib/sandbox.py leftovers)
 TOOLS_CHECKER = "Read,Grep,Glob,Skill"  # the tools the checker has; what it may use is path-scoped below
@@ -165,10 +160,13 @@ def die(msg, code=2):
     sys.exit(code)
 
 
-def config(site, key, _cache={}):  # noqa: B006  one factory-config call per site, then cached
+def config(site, key, _cache={}):  # noqa: B006  one factory-config call (on the checked site file text), then cached
     if site not in _cache:
-        _cache[site] = json.loads(subprocess.run([sys.executable, "-I", str(BIN / "factory-config"), site, "--all"],
-                                                 capture_output=True, text=True, check=True).stdout)  # fmt: skip
+        r = subprocess.run([sys.executable, "-I", str(BIN / "factory-config"), "--stdin", site, "--all"],
+                           input=SITE_TEXT, capture_output=True, text=True, encoding="utf-8", check=False)  # fmt: skip
+        if r.returncode != 0:
+            die("the site file's settings are refused; no run:\n" + r.stderr.strip()[:1000])
+        _cache[site] = json.loads(r.stdout)
     return _cache[site][key]
 
 
@@ -261,7 +259,7 @@ def preflight(site, recipe):
     """Refuse (exit 2) before any event unless the recipe text and the static wall rows are fine.
     Only exit 0 passes; exit 1 must come with a parsed OPEN row; anything else is a refusal."""
     r = subprocess.run([sys.executable, "-I", str(BIN / "recipe-check"), "--stdin", site],
-                       input=recipe, capture_output=True, text=True, check=False)  # fmt: skip
+                       input=recipe, capture_output=True, text=True, encoding="utf-8", check=False)  # fmt: skip
     if r.returncode != 0:
         die("the recipe is refused; no run, item left in inbox/:\n" + (r.stdout + r.stderr).strip()[:2000])
     w = subprocess.run([sys.executable, "-I", str(BIN / "site-check-wall"), "--static", site],
@@ -444,7 +442,7 @@ class Run:
         self.told_state, self.until = "", ""  # the alert to send once the record is written (state), a usage limit's reset
 
     def limit(self, stage):
-        """The stage's time limit (site.yaml stage_minutes, else the core's): past it, TimeLimit (held stuck)."""
+        """The stage's time limit (settings stage_minutes, else the core's): past it, TimeLimit (held stuck)."""
         return journal.limit(float(config(self.site, f"stage_minutes.{stage}")), stage)
 
     def timed(self, stage, fn):
@@ -571,7 +569,7 @@ def print_session(site_dir, site):
 
 
 def main(argv):
-    global JOURNAL, SWEEP
+    global JOURNAL, SWEEP, SITE_TEXT
     show = "--print-session" in argv
     argv = [a for a in argv if a != "--print-session"]
     if len(argv) > 2 or argv[:1] in (["-h"], ["--help"]):
@@ -584,11 +582,17 @@ def main(argv):
     site, site_dir, repo = str(where), area.state(where), area.state(where) / "repo"  # site: the area's path (as subcommands take it)
     for why in area.refusals(wall, where):  # also: no trusted repo
         die(why)
+    bad = wall.repo_problems(repo)
+    if bad:
+        die("the trusted repo is not as the factory left it; no run, item left in inbox/:\n  " + "\n  ".join(bad[:10]))
+    try:  # factory.md on the trusted main, read once: hashed against the approval, checked, parsed, used
+        SITE_TEXT, site_sha, changed = sitefile.current(wall, site_dir)
+    except sitefile.SiteFileError as e:
+        die(str(e))
     if argv == ["--all"] and not show:  # the queue: one plain run of this area at a time (lib/runqueue.py)
         child = [sys.executable, "-I", str(BIN / "site-run"), str(where)]
-        return runqueue.run_all(
-            where, site_dir, child, area=area, notify=notify, journal=journal, lock=lock, items=items, unstamp=claude_result.unstamp
-        )
+        return runqueue.run_all(where, site_dir, child, area=area, notify=notify, journal=journal, lock=lock, items=items,
+                                unstamp=claude_result.unstamp, site_changed=partial(sitefile.current, wall, site_dir))  # fmt: skip
     stub = os.environ.get("FACTORY_STUB") == "1"
     if not stub or show:
         claude_or_die()
@@ -598,26 +602,19 @@ def main(argv):
         return 0
     if items.old_layout(site_dir):
         die(f"site {site!r} has the layout from before item 21 (inbox/taken/, runs/, drops/): run site-new {site} to move it into items/")
-    finish = config(site, "finish")
-    if finish not in ("local-merge", "export"):
-        die(f"finish step {finish!r} is not built yet; only local-merge and export are")
-    run_source, send_backs = config(site, "source"), int(config(site, "send_backs"))
-    recipe_path = site_dir / "recipe.md"
-    try:
-        recipe_text = recipe_path.read_text(encoding="utf-8")  # read once: checked, hashed, used
-    except (OSError, UnicodeDecodeError) as e:
-        die(f"cannot read the recipe {recipe_path}: {e}")
-    bad = wall.repo_problems(repo)
-    if bad:
-        die("the trusted repo is not as the factory left it; no run, item left in inbox/:\n  " + "\n  ".join(bad[:10]))
-    preflight(site, recipe_text)
-    try:
-        recipe = recipe_lib.load(recipe_text)  # the one parser; the recipe-check above ran the same one
-    except recipe_lib.RecipeError as e:
-        die(f"the recipe is refused; no run, item left in inbox/: {e}")
-    for line in items.overdue(site_dir, float(config(site, "wait_hours"))):
-        print(f"site-run: waiting: {line}", file=sys.stderr)  # also in notify-outbox.jsonl (item 20 sends it)
-    item_id, flock, asked = choose(site_dir, repo, argv[0] if argv else None, recipe.items_per_day)
+    recipe, finish, run_source, send_backs = None, "", "", 0  # a changed site file: nothing of it is used, the item is held
+    if not changed:
+        preflight(site, SITE_TEXT)  # recipe-check: the recipe and the settings (the same parser and checks as below)
+        try:
+            recipe = recipe_lib.load(SITE_TEXT)
+        except recipe_lib.RecipeError as e:
+            die(f"the site file is refused; no run, item left in inbox/: {e}")
+        finish, run_source, send_backs = config(site, "finish"), config(site, "source"), int(config(site, "send_backs"))
+        if finish not in ("local-merge", "export"):
+            die(f"finish step {finish!r} is not built yet; only local-merge and export are")
+        for line in items.overdue(site_dir, float(config(site, "wait_hours"))):
+            print(f"site-run: waiting: {line}", file=sys.stderr)  # also in notify-outbox.jsonl (item 20 sends it)
+    item_id, flock, asked = choose(site_dir, repo, argv[0] if argv else None, recipe and recipe.items_per_day)
     h = items.home(site_dir, item_id)
     try:
         data = journal.read(h)
@@ -635,7 +632,7 @@ def main(argv):
         die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
     elif j.get("state") == "held" and j.get("held_reason") in runqueue.SESSION_HOLDS:
         runqueue.unhold(j, journal.now())  # named by a person: its stage is redone now
-    elif j.get("state") not in journal.UNFINISHED:
+    elif j.get("state") not in journal.UNFINISHED and (j.get("state"), j.get("held_reason")) != ("held", "site-file-changed"):
         die(
             f"{item_id} is {j.get('state')} {j.get('held_reason') or ''}: nothing to run (to run it again, put its file in inbox/: a new id)"
         )
@@ -644,7 +641,7 @@ def main(argv):
     if not runqueue.login_episode(j):  # back from needs-login: the same hold is not told again (one alert per episode)
         notify.clear(run.home)  # the item moves on: its next held state is told again
     JOURNAL, run.flock = j, flock  # the item's lock: held until the record is written (the OS frees it if we die)
-    run.pol, run.resumed, run.finish, run.source = policy(recipe), approving, finish, run_source
+    run.pol, run.resumed, run.finish, run.source = recipe and policy(recipe), approving, finish, run_source
     run.renamed = asked if items.plain(asked) != item_id else ""
     stage = j.get("stage")
     if j.get("tries") or stage not in ("queued",):
@@ -652,7 +649,7 @@ def main(argv):
     run.tmp = Path(tempfile.mkdtemp(prefix="run-")).resolve()
     if not stub:
         run.binary, run.plugin = claude_or_die(), wall.installed_version(home())
-    run.recipe_sha256, run.recipe_version = hashlib.sha256(recipe_text.encode("utf-8")).hexdigest(), recipe.version
+    run.recipe_sha256, run.recipe_version = site_sha, recipe.version if recipe else "unknown (the site file changed)"
     branch = f"item-{item_id}"
     code, busy = None, True  # busy: work/<id> may be in use by a process not ours (until the sweep passes): left as is
     try:  # what a killed run left running is stopped before its stage is redone; then this run's marker (docs/item-home.md)
@@ -665,7 +662,9 @@ def main(argv):
             raise RuntimeError(j.d.get("broken") or f"items/{item_id}/item.md is missing")
         item_text = (h / "item.md").read_text(encoding="utf-8")
         title = next((ln.lstrip("# ").strip() for ln in item_text.splitlines() if ln.startswith("#")), item_id)
-        if approving or stage in ("finish-merge", "finish-export"):
+        if changed:  # not the approved site file: held before any stage, nothing of it used (red: a person approves)
+            code = run.hold("site-file-changed", changed)
+        elif approving or stage in ("finish-merge", "finish-export"):
             run.passed_sha = j.get("passed_sha") or ""
             code = do_finish(run, site, repo, branch, item_id, marker if approving else None)
         else:
@@ -738,7 +737,8 @@ def collect(run, repo, branch, item_id):
 def check_item(site, item_path):
     """bin/item-check in its own process group (recorded in the journal): (exit code, stdout, stderr)."""
     try:
-        r = group_run([sys.executable, "-I", str(BIN / "item-check"), site, str(item_path)], dict(os.environ), 3600, track=True)
+        r = group_run([sys.executable, "-I", str(BIN / "item-check"), "--stdin", site, str(item_path)], dict(os.environ), 3600,
+                      input=SITE_TEXT.encode("utf-8"), track=True)  # fmt: skip
     except subprocess.TimeoutExpired:
         raise Unreadable("the item check timed out") from None
     return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")

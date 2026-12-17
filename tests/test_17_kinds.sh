@@ -15,9 +15,11 @@ H="$AGENT_FACTORY_HOME"
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit 0; fi
 export FACTORY_CLAUDE="$H/claude-stub"
 A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
-bin/site-new "$A" >/dev/null; bin/factory-install >/dev/null
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install >/dev/null
 S="$A/.factory"
-cat > "$S/recipe.md" <<'R'
+RF="$H/recipe.work"  # the site file is edited here, then committed and approved on the trusted main
+cat > "$RF" <<'R'
 ---
 site: test
 version: 1
@@ -33,10 +35,11 @@ words:
 ## Extra rules
 - Change only files the issue names. QUOKKA-RULE
 R
+put_site_file "$A" "$RF"
 item() { printf '# T\n%s\n\n## Done when\n- [ ] The line `Hello` is the last line of README.md.\n- [ ] Nothing else changed in the repo.\n' "$1"; }
 
 # ---- both prompts carry the kind's Check (checker_prompt is what the stub and the real checker both call)
-python3 -I - "$ROOT" "$S/recipe.md" <<'PY'; ok "kind + Checks verbatim in build_prompt and checker_prompt; Extra rules and diff in the checker's; real_* use them" $?
+python3 -I - "$ROOT" "$RF" <<'PY'; ok "kind + Checks verbatim in build_prompt and checker_prompt; Extra rules and diff in the checker's; real_* use them" $?
 import importlib.machinery, importlib.util, sys
 root, rpath = sys.argv[1:]
 k = importlib.util.module_from_spec(s := importlib.util.spec_from_file_location("k", root + "/lib/kinds.py")); s.loader.exec_module(k)
@@ -70,11 +73,12 @@ grep -q "does not have" "$H/o" && grep -q "Which kind of work" "$H/o"; ok "unkno
 grep -q "held reason: unclear" "$S"/checks/unknown-check-*.md && [ "$(side unknown)" = "" ]; ok "unknown Kind: held reason unclear, sidecar kind empty" $?
 grep -q '"reason": "unclear"' "$H/events/$(cat "$A/.factory/id").jsonl"; ok "unknown Kind: held event reason unclear" $?
 # two kinds, item matches neither by name: held unclear
-python3 -I - "$S/recipe.md" <<'PY'
+python3 -I - "$RF" <<'PY'
 import sys
 p = sys.argv[1]; t = open(p).read().replace("## Extra rules", "### Big rewrite\n- For: x.\n- Checks: y.\n\n## Extra rules")
 open(p, "w").write(t)
 PY
+put_site_file "$A" "$RF"
 [ "$(IC "$H/no-kind.md")" = 1 ] && grep -q "Which kind of work" "$H/o"; ok "several kinds, none picked: held unclear" $?
 
 # ---- two item checks in the same second never share a record
@@ -100,11 +104,12 @@ fake '"ok\n{\"questions\": []}"'; [ "$(FC)" = 1 ]; ok "real path: no kind given:
 grep -q "nothing else changed" bin/item-check && ! grep -q '"nothing else changed")' bin/item-check; ok "item-check prompt no longer uses 'nothing else changed' as uncheckable" $?
 
 # ---- stub run: the kind is in the run's sidecar and record
-python3 -I - "$S/recipe.md" <<'PY'
+python3 -I - "$RF" <<'PY'
 import sys
 p = sys.argv[1]; t = open(p).read().replace("### Big rewrite\n- For: x.\n- Checks: y.\n\n", "")
 open(p, "w").write(t)
 PY
+put_site_file "$A" "$RF"
 cp "$H/named.md" "$S/inbox/named.md"
 FACTORY_STUB=1 bin/site-run "$A" >"$H/o" 2>&1; ok "stub run of an item with a kind: exit 0" $?
 python3 -I -c "import json,glob; d=json.load(open(glob.glob('$S/items/named/runs/named-2*.json')[0])); assert d['kind']=='Small text change', d"; ok "run sidecar has the kind" $?
@@ -114,12 +119,14 @@ FACTORY_STUB=1 bin/site-run "$A" >"$H/o" 2>&1; [ $? = 1 ]; ok "stub run of an un
 ! git -C "$S/repo" log --oneline main | grep -q unknown2; ok "held item not merged" $?
 
 # ---- fail closed: no kind, or a kind the recipe lost, never reaches the builder or checker
-cp "$S/recipe.md" "$H/recipe.good"
-python3 -I - "$S/recipe.md" <<'PY'
+cp "$RF" "$H/recipe.good"
+python3 -I - "$RF" <<'PY'
 import re, sys
 p = sys.argv[1]; t = open(p).read()
 open(p, "w").write(re.sub(r"## Kinds of work.*?(?=## Extra rules)", "", t, flags=re.DOTALL))
 PY
+put_site_file "$A" "$RF" 2>/dev/null; [ $? != 0 ]; ok "site-approve never approves a recipe with no kinds" $?
+approved_before "$A"  # as an older plugin may have approved it: every reader must still refuse
 python3 -I bin/recipe-check "$A" >"$H/o" 2>&1; [ $? != 0 ] && grep -q "no kinds of work" "$H/o"; ok "recipe-check refuses a recipe with no kinds" $?
 [ "$(IC "$H/no-kind.md")" = 1 ] && grep -q "no kinds of work" "$H/o"; ok "item-check holds an item when the recipe has no kinds" $?
 [ "$(IC "$H/named.md")" = 1 ]; ok "a Kind line is not ignored when the recipe has no kinds" $?
@@ -127,22 +134,23 @@ cp "$H/named.md" "$S/inbox/nokinds.md"
 FACTORY_STUB=1 bin/site-run "$A" >"$H/o" 2>&1; [ $? = 2 ] && [ -f "$S/inbox/nokinds.md" ]; ok "site-run refuses (exit 2) a recipe with no kinds; the item stays in inbox" $?
 rm -f "$S/inbox/nokinds.md"
 ! git -C "$S/repo" log --oneline main | grep -q nokinds; ok "no-kinds item not merged" $?
-cp "$H/recipe.good" "$S/recipe.md"
-# the recipe changes between the item check and the run: held unclear, not a silently dropped kind block
+cp "$H/recipe.good" "$RF"; put_site_file "$A" "$RF"
+# the site file is committed AND approved anew between the item check and the run: site-run read it once and hands those same bytes
+# (--stdin) to the item check, so the run keeps using what it read: the item is checked and built under the old kind, never a mix
 W="$H/wrapped"; mkdir -p "$W"; for d in agents bin config core finish lib sites skills templates; do cp -R "$d" "$W/" 2>/dev/null; done
 mv "$W/bin/item-check" "$W/bin/item-check.real"
 cat > "$W/bin/item-check" <<WRAP
 #!/usr/bin/env python3
 import subprocess, sys, re
-p = "$S/recipe.md"; t = open(p).read()
-open(p, "w").write(t.replace("### Small text change", "### Renamed kind"))
+subprocess.run(["bash", "-c", 'cd "$ROOT" && . tests/site-file.sh && sed_site_file "$A" "s/### Small text change/### Renamed kind/"'], check=True)
 r = subprocess.run([sys.executable, "-I", "$W/bin/item-check.real", *sys.argv[1:]])
 sys.exit(r.returncode)
 WRAP
 chmod +x "$W/bin/item-check"
 cp "$H/no-kind.md" "$S/inbox/changed.md"
-FACTORY_STUB=1 python3 -I "$W/bin/site-run" "$A" >"$H/o" 2>&1; [ $? = 1 ]; ok "recipe changed under site-run (kind no longer in it): held" $?
-grep -q '"reason": "unclear"' "$H/events/$(cat "$A/.factory/id").jsonl" && grep -q "not in the recipe" "$H/events/$(cat "$A/.factory/id").jsonl"; ok "...with held reason unclear" $?
-! git -C "$S/repo" log --oneline main | grep -q changed; ok "...and nothing merged" $?
-cp "$H/recipe.good" "$S/recipe.md"
+FACTORY_STUB=1 python3 -I "$W/bin/site-run" "$A" >"$H/o" 2>&1; [ $? = 0 ]; ok "site file changed under site-run: the run keeps the bytes it read first (done, exit 0)" $?
+git -C "$S/repo" cat-file blob main:factory.md | grep -q "### Renamed kind" && ! grep -q "unclear" "$H/o"; ok "...the change really landed on the trusted main, and nothing was held unclear" $?
+python3 -I -c "import json,glob; d=json.load(open(sorted(glob.glob('$S/items/changed/runs/changed-2*.json'))[-1])); assert d['kind']=='Small text change', d"; ok "...the item's kind is the one from the bytes the run read" $?
+git -C "$S/repo" log --oneline main | grep -q changed; ok "...and it merged under them" $?
+cp "$H/recipe.good" "$RF"; put_site_file "$A" "$RF"
 exit $fail

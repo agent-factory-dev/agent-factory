@@ -28,7 +28,8 @@ chmod +x "$FB/claude-fake"
 CF="$FB/claude-fake"; HAVE_CC=
 if tests/make-stub-claude.sh "$FB/claude-bin" "$FB/claude-fake"; then CF="$FB/claude-bin"; HAVE_CC=1; fi
 
-bin/site-new "$A" >/dev/null; ok "site-new test" $?
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; ok "site-new test" $?; approve_new "$A"
 
 # ---- 1. a fresh site's settings hold every setting
 python3 -I - "$S/config/settings.json" "$AGENT_FACTORY_HOME" "$A" <<'PY'
@@ -65,7 +66,7 @@ PY
 ok "fresh site settings hold every wall setting" $?
 
 # ---- 2. an existing old-style site is upgraded in place, its own additions kept
-O="$AGENT_FACTORY_HOME/areas/old"; mkarea "$O"; bin/site-new "$O" >/dev/null
+O="$AGENT_FACTORY_HOME/areas/old"; mkarea "$O"; bin/site-new "$O" >/dev/null; approve_new "$O"
 python3 -I - "$O/.factory/config/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
@@ -157,7 +158,7 @@ grep -q '"held_reason": "stuck"' "$S/items/two/journal.json"; ok "...held stuck 
 fi
 
 # ---- 5. wall check on a fresh site with no login (a stand-in binary that gives no answer)
-F="$AGENT_FACTORY_HOME/areas/fresh"; mkarea "$F"; bin/site-new "$F" >/dev/null
+F="$AGENT_FACTORY_HOME/areas/fresh"; mkarea "$F"; bin/site-new "$F" >/dev/null; approve_new "$F"
 out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall "$F")"; code=$?
 [ "$code" = 0 ]; ok "wall check on a fresh site: exit 0" $?
 printf '%s\n' "$out" | grep -q "OPEN"; [ $? = 1 ]; ok "no row says OPEN" $?

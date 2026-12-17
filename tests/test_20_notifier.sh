@@ -19,18 +19,20 @@ unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$H/areas/test"; D="$H/areas/dtest"; mkdir -p "$A" "$D"; printf '# test\n' > "$A/README.md"
-bin/site-new "$A" >/dev/null; ok "site-new test" $?
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new test" $?
 bin/factory-install >/dev/null; ok "factory-install (temp home)" $?
 S="$A/.factory"; LOG="$H/notify.log"
-cp "$S/recipe.md" "$H/recipe.good"
+_sfgit "$A" cat-file blob main:factory.md > "$H/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
-fresh() { cp "$H/recipe.good" "$S/recipe.md"; mv "$S/items" "$(mktemp -d "$H/old-items.XXXXXX")/"; mkdir "$S/items"; }
-edit() { python3 -I - "$S/recipe.md" "$1" "$2" <<'PY'
+fresh() { put_site_file "$A" "$H/recipe.good"; mv "$S/items" "$(mktemp -d "$H/old-items.XXXXXX")/"; mkdir "$S/items"; }
+edit() { _sfgit "$A" cat-file blob main:factory.md > "$H/edit.md"; python3 -I - "$H/edit.md" "$1" "$2" <<'PY'
 import sys
 p, old, new = sys.argv[1:]
 t = open(p).read(); assert old in t, old
 open(p, "w").write(t.replace(old, new, 1))
 PY
+put_site_file "$A" "$H/edit.md"
 }
 lines() { if [ -f "$LOG" ]; then grep -c . "$LOG"; else echo 0; fi; }
 conf() { printf '%s\n' "$1" > "$S/notify.json"; chmod 600 "$S/notify.json"; }
@@ -106,12 +108,11 @@ case "$*" in *agent-factory:builder*) echo $$ > "SLOWPID"; exec sleep 47.SLEEPTA
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
 SH
 T47="$$$RANDOM"; sed -i "" -e "s/SLEEPTAG/$T47/" -e "s|SLOWPID|$H/slow.pid|" "$H/slow.sh"; chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
-cp "$S/site.yaml" "$H/site.good"
-fresh; : > "$LOG"; printf 'stage_minutes:\n  building: 0.05\n' >> "$S/site.yaml"; item slow
+fresh; : > "$LOG"; edit "  finish: local-merge" $'  finish: local-merge\n  stage_minutes.building: 0.05'; item slow
 (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-slow" bin/site-run "$A" "$S/inbox/slow.md" >/dev/null 2>&1); rc=$?
 [ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: slow time-limit (stuck)" "$LOG"; ok "a stage over its time limit: one time-limit line, exit 1" $?
 P47="$(cat "$H/slow.pid" 2>/dev/null)"; [ -n "$P47" ] && ps -o command= -p "$P47" | grep -q "sleep 47.$T47" && kill -9 "$P47"  # only the pid it recorded
-cp "$H/site.good" "$S/site.yaml"  # the 3 s limit must not leak into the slower tests
+fresh  # the 3 s limit must not leak into the slower tests
 
 # ---- no title or record text in a message
 fresh; : > "$LOG"; edit "  merge: amber" "  merge: red"; item zebra

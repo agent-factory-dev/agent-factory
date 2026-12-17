@@ -11,7 +11,9 @@ trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
+. tests/site-file.sh
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
+approve_new "$A"; ok "approve the site file" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
 EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"; mkdir -p "$(dirname "$EV")"
 R="$A/.factory/checks"  # a file that is not an item: its check records go here

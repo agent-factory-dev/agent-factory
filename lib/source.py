@@ -1,4 +1,4 @@
-"""A site's SOURCE repo (site.yaml `source:`, an absolute path to the owner's own repo). Loaded by path.
+"""A site's SOURCE repo (.factory/source, written once by site-new --source: an absolute path to the owner's own repo). Loaded by path.
 
 The source is the owner's own work, but its config and hooks are treated as untrusted anyway: every git
 command here runs with wall.GIT_SAFE (no hooks, no fsmonitor, ...) and the site's env, never through

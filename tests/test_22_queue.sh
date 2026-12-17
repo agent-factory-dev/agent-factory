@@ -46,8 +46,9 @@ if ! tests/make-stub-claude.sh "$H/claude-stub" "$H/claude.sh"; then echo "SKIP:
 export FACTORY_CLAUDE="$H/claude-stub"
 bin/factory-install >/dev/null
 A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
-bin/site-new "$A" >/dev/null; S="$A/.factory"
-sed -i '' 's/items_per_day: 5/items_per_day: 100/' "$S/recipe.md"
+. tests/site-file.sh  # the site file: factory.md on the trusted main, approved by its typed hash (item 27b)
+bin/site-new "$A" >/dev/null; approve_new "$A"; S="$A/.factory"
+sed_site_file "$A" 's/items_per_day: 5/items_per_day: 100/'
 src() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$H/$1.md"; }
 add() { src "$1"; bin/site-add "$A" "$H/$1.md" >/dev/null; }
 jget() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1])).get(sys.argv[2]))" "$S/items/$1/journal.json" "$2"; }
@@ -192,17 +193,19 @@ if bad or r1 != e or r2 != e or r3 != e or r4 is not None or not ok5 or past != 
 PY
 
 # ---- 10. items_per_day is optional: a recipe with no budget runs with no cap
-python3 -I - "$S/recipe.md" <<'PY'
+git -C "$S/repo" cat-file blob main:factory.md > "$H/f10"
+python3 -I - "$H/f10" <<'PY'
 import re, sys
 p = sys.argv[1]; t = open(p).read(); t2 = re.sub(r"(?m)^budget:\n(  .*\n)+", "", t)
 assert t2 != t, "no budget block found"; open(p, "w").write(t2)
 PY
+put_site_file "$A" "$H/f10"
 bin/recipe-check "$A" >/dev/null 2>&1; rc1=$?; add nb1; add nb2; all; rc=$?
 [ $rc1 = 0 ] && [ $rc = 0 ] && [ "$(jget nb1 state)" = done ] && [ "$(jget nb2 state)" = done ]; ok "no budget in the recipe: accepted, items run (no cap)" $?
 
 # ---- 11. over budget: the inbox waits (exit 7, nothing taken, no hold, no alert); a past reset in a real run: the back-off
-B="$H/areas/budget"; mkdir -p "$B"; printf '# budget\n' > "$B/README.md"; bin/site-new "$B" >/dev/null; SB="$B/.factory"
-sed -i '' 's/items_per_day: 5/items_per_day: 1/' "$SB/recipe.md"
+B="$H/areas/budget"; mkdir -p "$B"; printf '# budget\n' > "$B/README.md"; bin/site-new "$B" >/dev/null; approve_new "$B"; SB="$B/.factory"
+sed_site_file "$B" 's/items_per_day: 5/items_per_day: 1/'
 for i in ba bb bc; do src "$i"; bin/site-add "$B" "$H/$i.md" >/dev/null; done
 bin/site-run "$B" --all >"$H/b.out" 2>&1; rc=$?
 st=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['state'])" "$SB/items/ba/journal.json")
@@ -211,7 +214,7 @@ grep -q "over budget for today (1 items): the inbox waits; run site-run .* --all
 ! grep -qE "b[bc] " "$SB/notify.log" 2>/dev/null; ok "...and no alert for the waiting items" $?
 bin/site-run "$B" --all >"$H/b.out" 2>&1; rc=$?
 [ $rc = 7 ] && [ -f "$SB/inbox/bb.md" ]; ok "...a second --all the same day: exit 7 again, nothing taken" $?
-sed -i '' 's/items_per_day: 1/items_per_day: 5/' "$SB/recipe.md"; mkdir -p "$SB/items/broken"; printf 'not json' > "$SB/items/broken/journal.json"
+sed_site_file "$B" 's/items_per_day: 1$/items_per_day: 5/'; mkdir -p "$SB/items/broken"; printf 'not json' > "$SB/items/broken/journal.json"
 bin/site-run "$B" >"$H/b.out" 2>&1; rc=$?
 [ $rc = 7 ] && [ -f "$SB/inbox/bb.md" ] && grep -q "the count cannot be read" "$H/b.out"; ok "a journal the budget cannot read: the inbox waits (exit 7), not counted as 0" $?
 add p1; echo "$(( $(date +%s) - 3600 ))" > "$H/limit-p1"; all; rc=$?
@@ -233,6 +236,20 @@ bin/site-run "$A" --all >"$H/second.out" 2>&1; rc=$?
 for i in $(seq 100); do [ "$(jget k1 state)" = done ] && break; sleep 0.1; done
 for i in $(seq 50); do all; rc=$?; [ $rc != 6 ] && break; sleep 0.1; done
 [ $rc = 0 ] && [ "$(jget k1 state)" = done ]; ok "...once the child ends (k1 done), --all runs again (exit 0)" $?
+
+# ---- 13. a site file changed since its approval (item 27b): one item is held site-file-changed (with an alert), then
+# --all takes nothing more (exit 1); --all never releases that item; after the approval the inbox runs and the held
+# item runs by name
+git -C "$S/repo" cat-file blob main:factory.md | sed 's/  send_backs: 2/  send_backs: 1/' > "$H/f13"; commit_site_file "$A" "$H/f13"
+add c1; add c2; : > "$S/notify.log"; all; rc=$?
+[ $rc = 1 ] && [ "$(jget c1 state)" = held ] && [ "$(jget c1 held_reason)" = site-file-changed ] && [ -f "$S/inbox/c2.md" ] && [ ! -e "$S/items/c2" ]; ok "changed site file: --all holds one item site-file-changed and takes no other (exit 1)" $?
+grep -q "c1 is held site-file-changed: nothing more is taken" "$H/all.out" && grep -q "site-approve .* --site-file" "$H/all.out"; ok "...stderr names the held item and site-approve --site-file" $?
+all; rc=$?
+[ $rc = 1 ] && [ -f "$S/inbox/c2.md" ] && [ "$(grep -c 'c1 held (site-file-changed)' "$S/notify.log")" = 1 ]; ok "...a second --all: exit 1, nothing taken, the alert sent once" $?
+bin/site-approve "$A" --site-file "$(site_sha "$A")" >/dev/null 2>&1; all; rc=$?
+[ $rc = 0 ] && [ "$(jget c2 state)" = done ] && [ "$(jget c1 state)" = held ] && [ "$(jget c1 held_reason)" = site-file-changed ]; ok "approved: --all runs the inbox (c2 done) and never releases c1 (still held)" $?
+bin/site-run "$A" c1 >/dev/null 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(jget c1 state)" = done ]; ok "...c1 named by a person after the approval: done" $?
 
 [ "$(wc -l < bin/site-run | tr -d ' ')" -le 1030 ]; ok "bin/site-run is at most 1,030 lines" $?
 exit $fail

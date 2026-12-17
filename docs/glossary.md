@@ -17,7 +17,7 @@ flowchart TB
 | Word | Means |
 | --- | --- |
 | site | A walled place that runs the factory, with its own recipe, login, repo copy and rules. It can't see other sites. From ISA-88's Site |
-| recipe | What a site brings (`recipe.md`): its words, kinds of work, levels, budget. Added to the core without changing it. From ISA-88's Site recipe |
+| recipe | What a site brings (the body of `factory.md`): its words, kinds of work, levels, budget. Added to the core without changing it. From ISA-88's Site recipe |
 | kind | One type of item, such as "small text change", with the checks for it. Defined in the recipe |
 | item | One piece of work: a markdown file in the site's `inbox/` |
 | run | One try at an item, from start to done or held |
@@ -38,10 +38,12 @@ flowchart TB
 | Checker agent | A separate fresh Claude session that judges the diff. It can't change anything |
 | Trusted repo | The site's own bare copy of its repo (no working files). Only the factory writes to it |
 | Throwaway clone | A fresh copy the builder works in, removed after the run |
-| Source | Your own git repo a site works on (`source:` in `site.yaml`). The factory only fetches from it and exports a branch into it |
+| Source | Your own git repo a site works on (its path is in `.factory/source`). The factory only fetches from it and exports a branch into it |
+| Site file | `factory.md`, committed in the area: the recipe plus a `settings:` block, in plain ASCII (printable ASCII and tab only, so what you approve is what the parser reads). The factory reads it only as committed on the trusted repo's main |
+| Site-file approval | The owner types the file's sha256 (`site-new <area> --approve-site-file <sha256>` the first time). A later change holds every item `site-file-changed` until the owner sees it with `site-approve <area> --site-file` and types its hash: `site-approve <area> --site-file <sha256>`. A file `recipe-check --stdin <area>` refuses (any character that is not printable ASCII or a tab: so no invisible or lookalike characters, whatever the language; a BOM, a recipe that does not load, a value out of range) is never approved |
 | Export | Handing a checked commit to the source as branch `factory/<item>`. Never main, never a push |
 | Stage | Where an item is: `queued`, `checking-item`, `building`, `checking-work`, `done`, or the side stages `sent-back`, `held`, `dropped` (terminal) |
-| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget`, `stuck`, `usage-limit` or `needs-login` |
+| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget`, `stuck`, `usage-limit`, `needs-login` or `site-file-changed` |
 | Usage limit | The Claude plan's limit was hit: the item is held `usage-limit` until the reset (else 60 minutes) and `site-run --all` stops; the next `--all` after the reset resumes it |
 | Needs login | The area's own Claude login (its `CLAUDE_CONFIG_DIR`, `.factory/config`) is missing: held `needs-login` with the login command; the next run resumes it |
 | Queue runner | `site-run <area> --all`: runs the inbox one item at a time, oldest first, and exits 0 when nothing runnable is left. One at a time per area (an area lock) |

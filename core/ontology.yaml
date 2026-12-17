@@ -36,6 +36,13 @@ held_reasons:
   - stuck
   - usage-limit
   - needs-login
+  - site-file-changed
+
+# The person's next command for a held reason that has one ({area}, {item} are filled in). The notifier and the
+# dashboard show it. A reason not listed here has no single command (look at the item's record).
+next_commands:
+  needs-approval: site-approve {area} {item}
+  site-file-changed: site-approve {area} --site-file
 
 # Levels from lowest to highest.
 levels:
@@ -56,12 +63,12 @@ floors:
   finish_folder: finish
 
 # Time limits, in minutes, per stage (finish = the merge or export). A stage that runs longer is stopped
-# and the item held `stuck`. A site's site.yaml may set its own (stage_minutes: then building: 30).
+# and the item held `stuck`. A site's factory.md may set its own (under settings:, e.g. stage_minutes.building: 30).
 stage_minutes:
   checking-item: 20
   building: 90
   checking-work: 45
   finish: 15
 
-# An inbox file waiting longer than this many hours is reported (notify-outbox.jsonl). site.yaml may set it.
+# An inbox file waiting longer than this many hours is reported (notify-outbox.jsonl). factory.md settings: may set it.
 wait_hours: 24

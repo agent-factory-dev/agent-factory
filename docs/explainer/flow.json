@@ -77,6 +77,10 @@
   {
    "name": "needs-login",
    "meaning": "The area is not logged in to Claude; it runs again after a login."
+  },
+  {
+   "name": "site-file-changed",
+   "meaning": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it."
   }
  ],
  "levels": [
@@ -241,6 +245,25 @@
      "note": "The owner approves; the script exports the branch.",
      "action": "export",
      "approve": 1
+    }
+   ]
+  },
+  {
+   "id": "site-file",
+   "label": "The area's file changed",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives, but factory.md on the trusted main differs from the approved one."
+    },
+    {
+     "stage": "held",
+     "note": "Nothing runs until the owner reads the change and types its hash to approve it.",
+     "reason": "site-file-changed"
+    },
+    {
+     "stage": "queued",
+     "note": "The owner approves the new file; the item runs from where it was."
     }
    ]
   },

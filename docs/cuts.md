@@ -11,13 +11,25 @@ Things removed because nothing used them. Git history keeps them: `git show <com
 | Config key `item_source` | Only validated, never acted on | `b34fe52` |
 | Config keys `roles.requester`, `.builder`, `.checker`, `.finisher` | Only validated; no run asked a person to fill a role | `b34fe52` |
 
-A site's `site.yaml` that still sets one of these keys is now refused (`unknown setting`). No existing site did.
+A `factory.md` that still sets one of these keys is refused (`unknown setting`). No existing site did.
+
+## Moved in item 27b
+
+| Moved | Why |
+| --- | --- |
+| `sites/` (with `_template/site.yaml`) to `docs/archive/sites-before-27b/` | Settings are now the `settings:` block of the area's `factory.md` (template: `templates/factory.md`). Kept for history |
+
+## Known limits
+
+| Limit | Detail |
+| --- | --- |
+| Old areas | An area with `.factory/recipe.md` or `.factory/site.yaml` is refused until it is migrated (item 27e, not built) |
+| Later commits | After the first approval the factory does not pull the owner's later commits of a git area into the trusted main. Only a source is refreshed before each item |
 
 ## Kept because grep found them in use
 
 | Kept | Used by |
 | --- | --- |
 | `finish/` (with `local-merge/`, `export/`) | `finish:` setting, `recipe-check` floor (`finish_folder`), the export step |
-| `sites/_template/site.yaml` | Referenced by `site-new` and the config docs |
-| `agents/`, `skills/`, `config/`, `sites/` READMEs | Each folder holds real files |
+| `agents/`, `skills/`, `config/` READMEs | Each folder holds real files |
 | `models.item_check` | `bin/item-check` reads it |

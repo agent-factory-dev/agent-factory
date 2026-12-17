@@ -20,21 +20,25 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 S="$A/.factory"
 
+. tests/site-file.sh
 bin/site-new "$A" >/dev/null; ok "site-new exits 0" $?
+FACTORY_STUB=1 bin/site-run "$A" >/dev/null 2>&1; [ $? = 2 ]; ok "site-run before the owner approves the site file: exit 2" $?
+approve_new "$A"; ok "owner approves the site file" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-for p in config config/settings.json site.yaml recipe.md inbox repo/HEAD items; do
+for p in config config/settings.json site-file.approved inbox repo/HEAD items; do
   [ -e "$S/$p" ]; ok "has $p" $?
 done
+[ -f "$A/factory.md" ] && [ ! -e "$S/site.yaml" ] && [ ! -e "$S/recipe.md" ]; ok "the site file is <area>/factory.md; no recipe.md or site.yaml" $?
 [ "$(git -C "$S/repo" rev-list --count HEAD)" = 1 ]; ok "repo has one first commit" $?
 grep -q SendMessage "$S/config/settings.json" && grep -q ListAgents "$S/config/settings.json" \
   && grep -q '"enabled": true' "$S/config/settings.json"; ok "settings: sandbox on, SendMessage and ListAgents denied" $?
 grep -q "/.claude/" "$S/config/settings.json"; ok "settings deny the installer's ~/.claude" $?
-grep -q '^site: test' "$S/recipe.md"; ok "recipe copied from the template" $?
+grep -q '^site: test' "$A/factory.md" && [ "$(site_sha "$A")" = "$(shasum -a 256 "$A/factory.md" | cut -d' ' -f1)" ]; ok "site file copied from the template (and committed as is)" $?
 
 # rerun is safe: edit files, rerun, nothing changes
-echo "my recipe edit" >> "$S/recipe.md"; echo "send_backs: 3" > "$S/site.yaml"
+echo "my recipe edit" >> "$A/factory.md"
 [ "$(git -C "$S/repo" rev-parse --is-bare-repository)" = true ] && [ ! -e "$S/repo/.git" ]; ok "repo is bare (no working tree)" $?
-_b="$(echo extra | git -C "$S/repo" hash-object -w --stdin)"; _t="$(printf '100644 blob %s\twork.txt\n' "$_b" | git -C "$S/repo" mktree)"
+_b="$(echo extra | git -C "$S/repo" hash-object -w --stdin)"; _t="$( { git -C "$S/repo" ls-tree main; printf '100644 blob %s\twork.txt\n' "$_b"; } | git -C "$S/repo" mktree)"  # keeps factory.md
 _c="$(GIT_CONFIG_GLOBAL=/dev/null git -C "$S/repo" -c user.name=t -c user.email=t@t commit-tree "$_t" -p main -m second)"; git -C "$S/repo" update-ref refs/heads/main "$_c"
 before="$(cd "$S" && find . -path ./repo -prune -o -type f -print | sort | xargs shasum | shasum)"
 head_before="$(git -C "$S/repo" rev-parse HEAD)"
@@ -46,7 +50,7 @@ case "$out" in *"nothing (already complete)"*) ok "second run says nothing was m
 
 # a missing piece is filled in, the rest untouched
 rm -rf "$S/inbox"; bin/site-new "$A" >/dev/null
-[ -d "$S/inbox" ] && grep -q "my recipe edit" "$S/recipe.md"; ok "missing inbox refilled, recipe edit kept" $?
+[ -d "$S/inbox" ] && grep -q "my recipe edit" "$A/factory.md"; ok "missing inbox refilled, recipe edit kept" $?
 
 # a second site: since item 09 sites no longer list each other (reads outside the working
 # folder are blocked instead), so the first site's settings are left alone
@@ -83,7 +87,7 @@ done
 printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "login command printed" $?
 
 # an older site (a working-tree repo/) is upgraded: bare, same history, old one kept (never deleted)
-OA="$AGENT_FACTORY_HOME/areas/oldsite"; mkdir -p "$OA"; printf '# old\n' > "$OA/README.md"; bin/site-new "$OA" >/dev/null
+OA="$AGENT_FACTORY_HOME/areas/oldsite"; mkdir -p "$OA"; printf '# old\n' > "$OA/README.md"; bin/site-new "$OA" >/dev/null; approve_new "$OA"
 O="$OA/.factory"; rm -rf "$O/repo"
 git init -q -b main "$O/repo" && echo old > "$O/repo/f.txt" && git -C "$O/repo" add f.txt \
   && git -C "$O/repo" -c user.name=t -c user.email=t@t commit -qm "old history" \

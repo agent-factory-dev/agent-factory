@@ -49,6 +49,7 @@ A `held` event's `reason` is exactly one of these (the detail goes in `doing`). 
 | `stuck` | A git or merge problem stopped the run, or a session ended with an error the factory does not know |
 | `usage-limit` | A session hit the plan's usage limit; it runs again after the reset (`resume_after`) |
 | `needs-login` | The area is not logged in; it runs again after a login |
+| `site-file-changed` | The area's `factory.md` on the trusted main differs from the approved one; a person runs `site-approve <area> --site-file` (shows the diff and hash), then types `site-approve <area> --site-file <sha256>` |
 
 ## Writing one
 

@@ -32,8 +32,11 @@ unsent and lets a session hold run again when it is due. It stops at a usage lim
 or anything but done or held. A second `--all` in the same area is refused (exit 6) while one runs, also after the
 first was killed, until its last run ends. When today's `items_per_day` is used up, unfinished items still resume,
 but no inbox file is taken: the inbox waits (exit 7, no hold, no alert); run `site-run <area> --all` tomorrow.
+If `factory.md` on the trusted main changed since it was approved, the next run holds one item `site-file-changed`
+(with an alert); `--all` then takes nothing more (exit 1) until the change is approved (`site-approve <area> --site-file`).
+`--all` never releases that item: after the approval, run it by name (`site-run <area> <item>`).
 
-The file moves to its item home `items/<id>/item.md` (the id is the file name; if that is in use, `<name>-2`, and an event says so). Everything about the item stays there: `journal.json` (where it is; written before each stage), `runs/` (records), `approved`. If a run is killed, the next `site-run <area>` redoes the unfinished stage; a merge or export already made is not made twice. A stage over its time limit (`stage_minutes` in site.yaml, else the core's) is stopped and held `stuck`. See docs/item-home.md.
+The file moves to its item home `items/<id>/item.md` (the id is the file name; if that is in use, `<name>-2`, and an event says so). Everything about the item stays there: `journal.json` (where it is; written before each stage), `runs/` (records), `approved`. If a run is killed, the next `site-run <area>` redoes the unfinished stage; a merge or export already made is not made twice. A stage over its time limit (`stage_minutes.<stage>` in factory.md, else the core's) is stopped and held `stuck`. See docs/item-home.md.
 
 ## 3. Watch it
 

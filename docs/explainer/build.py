@@ -33,6 +33,7 @@ REASONS = {
     "stuck": "A stage ran over its time limit, or a guard tripped.",
     "usage-limit": "The Claude plan's usage limit was hit; the item runs again after the reset.",
     "needs-login": "The area is not logged in to Claude; it runs again after a login.",
+    "site-file-changed": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it.",
 }
 LEVELS = {
     "green": "Just do it; it is written in the record.",
@@ -94,6 +95,15 @@ SCEN = [
             ("checking-work", "PASS."),
             ("held", "Exporting is red, so the run stops and waits.", {"reason": "needs-approval", "action": "export"}),
             ("done", "The owner approves; the script exports the branch.", {"action": "export", "approve": 1}),
+        ],
+    ),
+    (
+        "site-file",
+        "The area's file changed",
+        [
+            ("queued", "An item arrives, but factory.md on the trusted main differs from the approved one."),
+            ("held", "Nothing runs until the owner reads the change and types its hash to approve it.", {"reason": "site-file-changed"}),
+            ("queued", "The owner approves the new file; the item runs from where it was."),
         ],
     ),
     (

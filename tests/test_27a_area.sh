@@ -14,12 +14,13 @@ bin/factory-install >/dev/null || { echo "FAIL factory-install into the temp hom
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 G() { git -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
-mkarea() { mkdir -p "$1" && G -C "$1" init -q -b main && printf '# %s\n' "$(basename "$1")" > "$1/README.md" && G -C "$1" add README.md && G -C "$1" commit -qm first; }
+mkarea() { mkdir -p "$1" && G -C "$1" init -q -b main && printf '# %s\n' "$(basename "$1")" > "$1/README.md" && sed "s/{{site}}/$(basename "$1")/" templates/factory.md > "$1/factory.md" && G -C "$1" add README.md factory.md && G -C "$1" commit -qm first; }
 snap() { (cd "$1" && find . -print0 | LC_ALL=C sort -z | xargs -0 -n 50 shasum -a 256 2>/dev/null; find . | LC_ALL=C sort) | shasum -a 256; }
 
 A="$T/areas/work"; B="$T/areas/side"; mkarea "$A"; mkarea "$B"
-bin/site-new "$A" >/dev/null; ok "site-new <area> exits 0" $?
-bin/site-new "$B" >/dev/null; ok "site-new on a second area exits 0" $?
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; ok "site-new <area> exits 0" $?; approve_new "$A"
+bin/site-new "$B" >/dev/null; ok "site-new on a second area exits 0" $?; approve_new "$B"
 for d in id path config items inbox locks work shell shell/tmp archive repo; do
   [ -e "$A/.factory/$d" ] || { echo "missing .factory/$d"; false; }
 done; ok "the area's .factory has id, path, config/, items/, inbox/, locks/, work/, shell/tmp, archive/, repo/" $?
@@ -66,7 +67,7 @@ bin/site-run "$C" >"$T/o9" 2>&1; [ $? = 2 ] && grep -q "moved or copied" "$T/o9"
 
 # ---- refusal: .factory tracked in the trusted repo
 D="$T/areas/tracked"; mkarea "$D"; mkdir "$D/.factory"; echo x > "$D/.factory/note"; G -C "$D" add -f .factory/note; G -C "$D" commit -qm oops
-rm -rf "${D:?}/.factory"; bin/site-new "$D" >/dev/null; ok "site-new on an area whose main tracks .factory/ (the run refuses)" $?
+rm -rf "${D:?}/.factory"; bin/site-new "$D" >/dev/null; ok "site-new on an area whose main tracks .factory/ (the run refuses)" $?; approve_new "$D"
 cp tests/fixtures/item-clear.md "$D/.factory/inbox/t.md"
 bin/site-run "$D" >"$T/o10" 2>&1; [ $? = 2 ] && grep -q "tracks .factory/.*git -C $D rm -r --cached .factory.*site-new $D" "$T/o10" && [ -f "$D/.factory/inbox/t.md" ]; ok ".factory tracked: exit 2 with the fix command, item left in inbox" $?
 G -C "$D" rm -rq --cached .factory && G -C "$D" commit -qm "drop .factory" && PATH="$ROOT/bin:$PATH" eval "$(sed -n 's/.*make a new one:  //p' "$T/o10")" >/dev/null \
@@ -74,7 +75,7 @@ G -C "$D" rm -rq --cached .factory && G -C "$D" commit -qm "drop .factory" && PA
 
 # ---- a plain folder (not git): seeded bare repo, no exclude needed
 P="$T/areas/plain"; mkdir -p "$P"; echo hello > "$P/notes.txt"
-bin/site-new "$P" >/dev/null; ok "site-new on a folder that is not a git repo" $?
+bin/site-new "$P" >/dev/null; ok "site-new on a folder that is not a git repo" $?; approve_new "$P"
 [ "$(git -C "$P/.factory/repo" show main:notes.txt)" = hello ] && ! git -C "$P/.factory/repo" ls-tree -r --name-only main | grep -q '^\.factory'; ok "its repo/ is seeded from its files, never .factory/" $?
 cp tests/fixtures/item-clear.md "$P/.factory/inbox/p.md"
 bin/site-run "$P" >"$T/o11" 2>&1; rc=$?; [ $rc = 0 ] || cat "$T/o11"; ok "a stub item runs to done in a plain-folder area" $rc
@@ -168,7 +169,7 @@ bin/site-run "$L" >"$T/l4" 2>&1; [ $? = 2 ] && grep -q "^site-run: .factory is a
 
 # ---- send-back 3: a space, a quote and a $ in the area path
 for n in "with space" "it's \$HOME 'q\""; do
-  Q="$T/areas/$n"; mkarea "$Q" && bin/site-new "$Q" >/dev/null && cp tests/fixtures/item-clear.md "$Q/.factory/inbox/sp.md" \
+  Q="$T/areas/$n"; mkarea "$Q" && bin/site-new "$Q" >/dev/null && approve_new "$Q" && cp tests/fixtures/item-clear.md "$Q/.factory/inbox/sp.md" \
     && bin/site-run "$Q" >"$T/q" 2>&1 && python3 -I -c "import json,sys; assert json.load(open(sys.argv[1]))['state']=='done'" "$Q/.factory/items/sp/journal.json" \
     && bin/site-approve "$Q" sp >/dev/null 2>&1; [ $? = 1 ]; ok "area path [$n]: an item runs to done (and site-approve finds it, nothing to approve)" $?
 done
@@ -191,7 +192,7 @@ N="$A2/sub/nested"; mkdir -p "$N"; G -C "$N" init -q -b main
 SP="$T/areas/secrets"; mkdir -p "$SP/sub"; echo ok > "$SP/main.txt"
 for f in .env .env.local x.pem sub/x.key id_rsa id_ed25519.pub .npmrc .netrc .pypirc credentials.json c.p12 k.keystore .envrc prod.tfvars secrets.yaml my-service-account-1.json .git-credentials; do echo SECRET > "$SP/$f"; done
 bin/site-new "$SP" >/dev/null 2>"$T/s1"; ok "site-new on a plain folder with secret-looking files" $?
-[ "$(git -C "$SP/.factory/repo" ls-tree -r --name-only main)" = main.txt ]; ok "only main.txt is in repo/: no .env, .env.*, *.pem, *.key, id_rsa*, id_ed25519*, .npmrc, .netrc, .pypirc, credentials*, *.p12, *.keystore, .envrc, *.tfvars, secrets.*, *service-account*.json, .git-credentials" $?
+[ "$(git -C "$SP/.factory/repo" ls-tree -r --name-only main | tr '\n' ' ')" = "factory.md main.txt " ]; ok "only main.txt (and the template factory.md) is in repo/: no .env, .env.*, *.pem, *.key, id_rsa*, id_ed25519*, .npmrc, .netrc, .pypirc, credentials*, *.p12, *.keystore, .envrc, *.tfvars, secrets.*, *service-account*.json, .git-credentials" $?
 [ "$(grep -c . "$T/s1")" = 1 ] && grep -q "not copied.*\.env, .*sub/x.key" "$T/s1" && ! grep -q SECRET "$T/s1"; ok "the skipped names are printed once (names only)" $?
 
 # ---- no code reads sites/ under a factory home

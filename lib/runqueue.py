@@ -6,8 +6,11 @@ needs-login items run again (release_due), and runs ONE item as its own `site-ru
 unfinished item whose lock is free, else the oldest inbox file: item 21's rules skip held, dropped and locked
 items). It stops with the child's exit status on anything but done (0) or held (1), and exits 0 when nothing
 runnable is left (or a run changed nothing). An area waiting out a usage limit runs nothing and exits 5; an area
-over its items_per_day for today leaves the inbox where it is and exits 7 (over_budget). The child inherits the
-queue lock's file, so a killed --all does not free the lock while its child still runs.
+over its items_per_day for today leaves the inbox where it is and exits 7 (over_budget). A site file changed since it
+was approved (item 27b): a plain run holds the next item `site-file-changed` (and tells the owner); once one item is
+held so, --all takes nothing more and exits 1 (the inbox waits for the approval). --all never releases such an item:
+after site-approve, a person runs it by name. The child inherits the queue lock's file, so a killed --all does not free
+the lock while its child still runs.
 """
 
 import os
@@ -140,7 +143,21 @@ def session_hold(run, site, site_dir, e, claude_result):
     return LOGIN
 
 
-def run_all(where, site_dir, child, *, area, notify, journal, lock, items, unstamp):
+def waiting_site_file(site_dir, journal, site_changed):
+    """An item held site-file-changed while the site file is still not the approved one, else None: nothing more is
+    taken. site_changed() is lib/sitefile.py current(); if it refuses, the child run refuses too (exit 2, the queue stops)."""
+    try:
+        why = site_changed()[2]
+    except Exception:  # noqa: BLE001  never approved or unreadable: the child says why and exits 2
+        return None
+    if why:
+        for h, d in _journals(site_dir, journal):
+            if d.get("state") == "held" and d.get("held_reason") == "site-file-changed":
+                return h.name
+    return None
+
+
+def run_all(where, site_dir, child, *, area, notify, journal, lock, items, unstamp, site_changed):
     """`site-run <area> --all`. child: the argv of one plain run of this area. Returns the exit status."""
     try:
         held_lock = area.run_lock(where)
@@ -157,6 +174,10 @@ def run_all(where, site_dir, child, *, area, notify, journal, lock, items, unsta
                 print(f"site-run: {wait[0]} is held usage-limit until {wait[1]}: nothing more runs before then. "
                       f"Run  site-run {where} --all  after it", file=sys.stderr)  # fmt: skip
                 return USAGE
+            if held := waiting_site_file(site_dir, journal, site_changed):
+                print(f"site-run --all: {held} is held site-file-changed: nothing more is taken until a person approves the "
+                      f"site file (site-approve {where} --site-file), then runs it:  site-run {where} {held}", file=sys.stderr)  # fmt: skip
+                return 1
             todo = runnable(site_dir, items, journal, lock)
             if not todo or todo == before:
                 print(f"site-run --all: nothing runnable left in {where} ({n} run(s))")

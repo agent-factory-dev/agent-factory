@@ -18,8 +18,9 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$H/claude-stub"
 A="$H/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
-bin/factory-install >/dev/null; bin/site-new "$A" >/dev/null; S="$A/.factory"
-sed -i '' 's/items_per_day: 5/items_per_day: 100/' "$S/recipe.md"
+bin/factory-install >/dev/null; . tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; S="$A/.factory"
+sed_site_file "$A" 's/items_per_day: 5/items_per_day: 100/'
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
 held() { item "$1"; FACTORY_STUB_CHECKER=fail bin/site-run "$A" "$S/inbox/$1.md" >/dev/null 2>&1; git -C "$S/repo" rev-parse -q --verify "refs/factory/$1" >/dev/null; }
 kill_after() { echo "$2" > "$H/kill-after"; ( python3 -I tests/drop_kill.py "$A" "$1" ) >/dev/null 2>&1; rc=$?; rm -f "$H/kill-after"; [ $rc = 137 ]; }

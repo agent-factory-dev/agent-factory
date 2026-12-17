@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Print the config value in force for a site: site.yaml override, else config/defaults.yaml.
+"""Print the config value in force for an area: its site file's `settings:`, else config/defaults.yaml.
 
-usage: factory-config [<area>] <key>      (key like send_backs, models.builder, stage_minutes.building; --all: JSON)
-The area's settings are <area>/.factory/site.yaml (no area given: the one holding the current folder).
-Refuses a value that is out of range, with a message and exit status 2.
+usage: factory-config [--stdin] [<area>] <key>      (key like send_backs, models.builder, stage_minutes.building; --all: JSON)
+The settings are the `settings:` block of factory.md as committed on the area's trusted main (<area>/.factory/repo,
+lib/sitefile.py), only when that is the approved file; parsed by lib/recipe.py (the one parser). The working tree's
+factory.md is never read. --stdin takes the site file's text from standard input (site-run passes the very bytes it
+checked against the approved hash). The source (if any) is <area>/.factory/source, written by site-new --source.
+No area given: the one holding the current folder. Refuses a value that is out of range or unknown: exit status 2.
 """
 
 import importlib.util
@@ -14,12 +17,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULTS = ROOT / "config" / "defaults.yaml"
-_spec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
-ontology = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(ontology)
-_aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
-area = importlib.util.module_from_spec(_aspec)
-_aspec.loader.exec_module(area)
+
+
+def _lib(name, rel):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+ontology, area, recipe_lib = _lib("ontology", "core/ontology.py"), _lib("area", "lib/area.py"), _lib("recipe", "lib/recipe.py")
+sitefile = _lib("sitefile", "lib/sitefile.py")
 FLOORS = ontology.load()["floors"]
 STAGE_MINUTES, WAIT_HOURS = ontology.load()["stage_minutes"], ontology.load()["wait_hours"]  # core defaults
 ROLES = {"builder", "checker", "item_check"}
@@ -39,7 +47,8 @@ class ConfigError(Exception):
 
 
 def parse(text, where):
-    """Parse simple YAML: 'key: value' and one level of nesting. Returns a flat dict."""
+    """config/defaults.yaml only (the plugin's own file; the site file is lib/recipe.py's): 'key: value' and one level
+    of nesting. Returns a flat dict."""
     out, parent = {}, None
     for n, raw in enumerate(text.splitlines(), 1):
         line = re.split(r"[ \t]#", raw, maxsplit=1)[0]  # a comment starts at space-# or tab-#
@@ -81,9 +90,11 @@ def check(cfg):
             raise ConfigError(f"{key} is {v!r}: must be a number above 0 (minutes, or hours for wait_hours)")
     check_source(cfg.get("source", ""))
     if cfg.get("source") and cfg.get("finish") != "export":
-        raise ConfigError("a site with a source must have `finish: export` (its trusted main only follows the source; no local merge)")
+        raise ConfigError(
+            "an area with a source must have `finish: export` in factory.md's settings (its trusted main only follows the source; no local merge)"
+        )
     if cfg.get("finish") == "export" and not cfg.get("source"):
-        raise ConfigError("`finish: export` needs a `source:` in site.yaml")
+        raise ConfigError("`finish: export` needs a source (site-new <area> --source <path>)")
     known = (
         {"send_backs", "finish", "source", "wait_hours"} | {f"models.{r}" for r in ROLES} | {f"stage_minutes.{s}" for s in STAGE_MINUTES}
     )
@@ -92,12 +103,50 @@ def check(cfg):
             raise ConfigError(f"unknown setting {key!r}")
 
 
-def load(where=None):
-    """The config in force for the area at `where` (a path; None: the area holding the current folder)."""
+def source(site_dir):
+    """The area's source (lib/source.py): the one line of <area>/.factory/source, '' if there is none. Checked."""
+    p = Path(site_dir) / "source"
     try:
-        return load_file(area.state(area.find(where)) / "site.yaml")
-    except area.NotArea as e:
+        lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigError(f"{p} cannot be read: {e}") from None
+    if len(lines) > 1:
+        raise ConfigError(f"{p} must hold one line (an absolute folder path)")
+    src = lines[0] if lines else ""
+    check_source(src)
+    return src
+
+
+def from_text(site_dir, text):
+    """The config in force: defaults, then the site file's settings (text: factory.md as read from the trusted main),
+    then the area's source. Checked."""
+    try:
+        settings = recipe_lib.load(text).settings
+    except recipe_lib.RecipeError as e:
+        raise ConfigError(f"factory.md: {e}") from None
+    cfg = defaults()
+    for key in settings:
+        if key == "source":
+            raise ConfigError(
+                "settings: source is not a site file setting (the area's source is given once:  site-new <area> --source <path>)"
+            )
+        if key not in cfg:
+            raise ConfigError(f"settings: unknown setting {key!r}")
+    cfg.update(settings, source=source(site_dir))
+    check(cfg)
+    return cfg
+
+
+def load(where=None, text=None):
+    """The config in force for the area at `where` (a path; None: the area holding the current folder). text: the site
+    file text the caller checked; else the approved factory.md of the trusted main (lib/sitefile.py; wall for safe git)."""
+    try:
+        site_dir = area.state(area.find(where))
+        if text is None:
+            text = sitefile.approved_text(_lib("wall", "lib/wall.py"), site_dir)
+    except (area.NotArea, sitefile.SiteFileError) as e:
         raise ConfigError(str(e)) from None
+    return from_text(site_dir, text)
 
 
 def defaults():
@@ -107,24 +156,19 @@ def defaults():
     return cfg
 
 
-def load_file(path):
-    """The config in force for the site.yaml at `path` (absent = defaults only), checked. The one parser
-    for site.yaml: wall.site_sources uses it too, so what is loaded is exactly what is denied."""
-    path = Path(path)
-    cfg = defaults()
-    if path.is_file():
-        cfg.update(parse(path.read_text(encoding="utf-8"), str(path)))
-    check(cfg)
-    return cfg
-
-
 def main(argv):
+    use_stdin = "--stdin" in argv
+    argv = [a for a in argv if a != "--stdin"]
     if len(argv) not in (1, 2):
-        print("usage: factory-config [<area>] <key>", file=sys.stderr)
+        print("usage: factory-config [--stdin] [<area>] <key>", file=sys.stderr)
         return 2
     where, key = (None, *argv) if len(argv) == 1 else argv
     try:
-        cfg = load(where)
+        try:
+            text = sys.stdin.buffer.read().decode("utf-8") if use_stdin else None
+        except UnicodeDecodeError as e:
+            raise ConfigError(f"the site file text is not UTF-8: {e}") from None
+        cfg = load(where, text)
         if key == "--all":  # every value in force, as JSON (site-run reads them once)
             print(json.dumps(cfg))
             return 0
