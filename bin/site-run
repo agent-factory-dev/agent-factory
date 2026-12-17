@@ -176,7 +176,7 @@ def group_run(cmd, env, timeout, input=None, cwd=None, track=False):
         except (ProcessLookupError, PermissionError):
             pass
         p.wait()
-    killed, why = SWEEP() if track and SWEEP else ([], "")  # a setsid grandchild (it holds the marker)
+    killed, why = SWEEP() if track and SWEEP and cwd else ([], "")  # after a session: a setsid grandchild (it holds the marker)
     SWEPT.extend(killed)
     if why:
         raise RuntimeError(why)
