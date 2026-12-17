@@ -9,6 +9,7 @@ and numbers. A file that cannot be read is listed as UNREADABLE (never hidden, n
 """
 
 import importlib.util
+import itertools
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -143,7 +144,7 @@ def _scores(done):
             arrived = None
         if taken and arrived:
             inbox.append(max(0.0, (taken - arrived).total_seconds() / 60))
-        for a, b in zip(side, side[1:], strict=False):
+        for a, b in itertools.pairwise(side):
             if a.get("outcome_kind") == "held" and (e := _time(a.get("ended"))) and (s := _time(b.get("started"))):
                 held.append(max(0.0, (s - e).total_seconds() / 60))
     return {
