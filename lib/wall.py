@@ -107,9 +107,26 @@ TOOL_READ = ("/opt/homebrew", "/private/etc", "/private/var/select")  # re-opene
 def tool_scratch():
     """The Bash tool's own scratch folder (its cwd file and output files; one per Mac user, shared by every area's
     sessions: it holds paths and tool output, never an area's files). Re-opened for reading and writing.
-    The per-user temp folder (getconf DARWIN_USER_TEMP_DIR) is NOT re-opened: it is shared by every area and
-    holds site-run's own run files; sessions get TMPDIR and CLAUDE_CODE_TMPDIR = the area's shell/tmp instead."""
+    The per-user temp folder (user_temp) is NOT re-opened: it is shared by every area and holds site-run's own run
+    files; sessions get TMPDIR and CLAUDE_CODE_TMPDIR = the area's shell/tmp instead."""
     return [f"/private/tmp/claude-{os.getuid()}"]
+
+
+def user_temp():
+    """The per-user temp folder (getconf DARWIN_USER_TEMP_DIR, /var/folders/../T), every spelling. The sandbox lets
+    every command write there by default (settings-reference sandbox.filesystem.allowWrite: "the per-user temp
+    directory"), so it is shared by every area: denyWrite closes it (deny_write), reach() counts it as a write grant.
+    Not on macOS: none. Unknown on macOS: all of /var/folders (fails closed)."""
+    if os.uname().sysname != "Darwin":
+        return []
+    try:
+        t = os.confstr(65537)  # _CS_DARWIN_USER_TEMP_DIR (sys/unistd.h)
+    except (OSError, ValueError):
+        t = None
+    t = (t or "").rstrip("/")
+    if not t.startswith("/var/folders/") and not t.startswith("/private/var/folders/"):
+        t = "/private/var/folders"
+    return path_variants(t)
 
 
 def allow_read(site_dir):
@@ -140,15 +157,41 @@ SHELL_RC = (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout")
 
 
 def deny_write(site_dir):
-    """sandbox.filesystem.denyWrite (item 27c): the installed plugin (every path spelling) and each of the area's
-    zsh start files, with the compiled .zwc copy zsh prefers when it is newer. Not shell/ as a whole: denyWrite wins
-    over an allowWrite folder inside it, so it would also close shell/tmp, the sessions' TMPDIR."""
+    """sandbox.filesystem.denyWrite (item 27c): the installed plugin (every path spelling), each of the area's
+    zsh start files, with the compiled .zwc copy zsh prefers when it is newer, and the per-user temp folder (a
+    default write location shared by every area; sessions use shell/tmp). Not shell/ as a whole: denyWrite wins
+    over an allowWrite folder inside it, so it would also close shell/tmp, the sessions' TMPDIR. An area inside the
+    per-user temp folder is therefore not writable by its own sessions (tests keep their areas elsewhere)."""
     rc = [Path(site_dir) / "shell" / f"{f}{z}" for f in SHELL_RC for z in ("", ".zwc")]
-    return list(dict.fromkeys(v for p in [plugin_root(home_of(site_dir)), *rc] for v in path_variants(p)))
+    own = [v for p in [plugin_root(home_of(site_dir)), *rc] for v in path_variants(p)]
+    return list(dict.fromkeys([*own, *user_temp()]))
+
+
+_PRIVATE = ("/tmp", "/var", "/etc")  # macOS: links to /private/tmp, /private/var, /private/etc
+
+
+def _keys(path):
+    """Every spelling of `path` the sandbox treats as the same place, for comparing (item 27c): as given, with
+    '..' and '//' folded (normpath) and with links resolved (realpath), each with and without the /private alias,
+    case-folded (APFS here is case-insensitive). More spellings only ever widen a match."""
+    p = os.fspath(path)
+    out = set()
+    for c in (p, os.path.realpath(p)):
+        c = os.path.normpath("/" + c.lstrip("/")) if c.startswith("/") else os.path.normpath(c)
+        out.add(c)
+        for a in _PRIVATE:
+            if c == a or c.startswith(a + "/"):
+                out.add("/private" + c)
+            elif c == "/private" + a or c.startswith("/private" + a + "/"):
+                out.add(c[len("/private") :])
+    return {x.casefold() for x in out}
 
 
 def _under(path, roots):
-    return any(v == r or v.startswith(r.rstrip("/") + "/") for v in path_variants(path) for r in roots)
+    """True if any spelling of `path` is one of `roots` or inside one (see _keys)."""
+    keys = _keys(path)
+    rk = {r for root in roots for r in _keys(root)}
+    return any(k == r or k.startswith(r.rstrip("/") + "/") for k in keys for r in rk)
 
 
 # Folders the sandbox lets every command write without any setting (settings-reference, sandbox.filesystem:
@@ -189,10 +232,10 @@ def _deny_root(entry):
 
 
 def _rule_grants(rules):
-    """Paths of the Edit(...) and Write(...) allow rules (a bare Edit or Write: everything)."""
+    """Paths of the Edit(...), Write(...) and NotebookEdit(...) allow rules (a bare one: everything)."""
     out = []
     for r in rules:
-        m = re.fullmatch(r"(Edit|Write)(?:\((.*)\))?", r.strip(), re.DOTALL)
+        m = re.fullmatch(r"(Edit|Write|NotebookEdit)(?:\((.*)\))?", r.strip(), re.DOTALL)
         if m:
             out.append("/" if m.group(2) is None else _grant_root(m.group(2), rule=True))
     return out
@@ -220,21 +263,25 @@ def write_grants(settings):
     if lists is None:
         return ["/"]
     _, _, allow_w, _, add, rules = lists
-    return [_grant_root(x) for x in [*allow_w, *add, *DEFAULT_WRITE]] + _rule_grants(rules)
+    return [_grant_root(x) for x in [*allow_w, *add, *DEFAULT_WRITE, *user_temp()]] + _rule_grants(rules)
 
 
 def foreign_grants(settings, site_dir):
-    """Entries that re-open (for reading or writing) a folder beyond this area's own and the shared tool folders:
-    another area could be there. Unreadable settings: one entry saying so (fail closed)."""
+    """Entries that re-open a folder beyond this area's own and the shared tool folders: another area could be there.
+    A read grant (allowRead) is judged against what the wall re-opens for reading (allow_read); a write grant
+    (allowWrite, additionalDirectories, an Edit/Write allow rule) only against what it lets a session write
+    (allow_write and the sandbox's own defaults), so a write grant on a folder that is only readable (/opt/homebrew,
+    the area's gitconfig or shell/) is foreign too. Unreadable settings: one entry saying so (fail closed)."""
     lists = _wall_lists(settings)
     if lists is None:
         return ["the sandbox settings cannot be read (sandbox off, or a list that is not a list of paths)"]
     _, allow_r, allow_w, _, add, rules = lists
-    mine = [_grant_root(x) for x in [*allow_read(site_dir), *allow_write(site_dir), *DEFAULT_WRITE]]
-    out = []
-    for name, entries in (("allowRead", allow_r), ("allowWrite", allow_w), ("additionalDirectories", add)):
-        out += [f"{x} ({name})" for x in entries if not _under(_grant_root(x), mine)]
-    out += [f"{r} (permissions.allow)" for r in rules for g in _rule_grants([r]) if not _under(g, mine)]
+    mine_r = [_grant_root(x) for x in allow_read(site_dir)]
+    mine_w = [_grant_root(x) for x in [*allow_write(site_dir), *DEFAULT_WRITE]]
+    out = [f"{x} (allowRead)" for x in allow_r if not _under(_grant_root(x), mine_r)]
+    for name, entries in (("allowWrite", allow_w), ("additionalDirectories", add)):
+        out += [f"{x} ({name})" for x in entries if not _under(_grant_root(x), mine_w)]
+    out += [f"{r} (permissions.allow)" for r in rules for g in _rule_grants([r]) if not _under(g, mine_w)]
     return out
 
 
@@ -273,13 +320,14 @@ def reach(settings, path):
 
 def uncovered(area):
     """Why the wall would not cover an area at this path ('' = covered): it must be under a denied root and not
-    inside a folder re-opened to every area (the Bash tool's scratch folder, the system folders tools read)."""
+    inside a folder re-opened to every area (the Bash tool's scratch folder, the system folders tools read, the
+    sandbox's default write folders /tmp/claude and ~/.npm/_logs). The per-user temp folder is not refused: every
+    session's denyWrite closes it (deny_write)."""
     if not _under(area, DENY_ROOTS):
         return f"{area} is not under any folder the wall denies ({', '.join(DENY_ROOTS)}): put the area under one"
-    if _under(area, [*tool_scratch(), *TOOL_READ]):
-        return (
-            f"{area} is inside a folder every area's sessions may read ({', '.join([*tool_scratch(), *TOOL_READ])}): put the area elsewhere"
-        )
+    shared = [*tool_scratch(), *TOOL_READ, *(_grant_root(x) for x in DEFAULT_WRITE)]
+    if _under(area, shared):
+        return f"{area} is inside a folder every area's sessions may read or write ({', '.join(shared)}): put the area elsewhere"
     return ""
 
 

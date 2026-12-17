@@ -418,10 +418,14 @@ def main():
     # 2c2 the wall without a list (item 27a): other areas and this area's own state, by the settings' own lists
     away = [where.parent / f"another-area-{os.urandom(3).hex()}", where.parent, Path("/Volumes/another-area"),
             Path("/private/tmp/another-area"), Path.home() / "another-area", Path("/opt/another-area"),
-            Path(wall.tool_scratch()[0]) / "another-area"]  # fmt: skip
-    # a reachable place is a leak if an area could live there (the tool scratch folder is re-opened to every area,
-    # so site-new and site-run refuse an area in it: wall.uncovered)
+            Path(wall.tool_scratch()[0]) / "another-area", Path("/private/tmp/claude/another-area"),
+            Path.home() / ".npm/_logs/another-area"]  # fmt: skip
+    # a reachable place is a leak if an area could live there (the tool scratch folder and the sandbox's default write
+    # folders are open to every area, so site-new and site-run refuse an area in them: wall.uncovered)
     leaks = [(p, *wall.reach(settings, p)) for p in away]
+    # the per-user temp folder is not refused, so denyWrite must close it to writes. Reads there are the sandbox's own
+    # default (a default write location is readable): a known item for the live wall check (item 27e)
+    leaks += [(Path(t) / "another-area", False, wall.reach(settings, Path(t) / "another-area")[1]) for t in wall.user_temp()[:1]]
     settle(
         "Another area (a sibling anywhere, or an outer area holding this one): read and write",
         [

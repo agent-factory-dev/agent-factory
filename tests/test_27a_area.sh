@@ -240,6 +240,103 @@ python3 -I -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['permissi
 bin/site-check-wall --static "$A2" >"$T/pl5"; [ $? = 1 ] && grep "^| Another area" "$T/pl5" | grep -q "OPEN: .*$B (additionalDirectories) re-opens a folder beyond"; ok "site-check-wall: a sibling area in additionalDirectories turns the Another area row OPEN" $?
 cp "$T/settings.keep" "$A2/.factory/config/settings.json"
 
+# ---- 27c send-back 1: shared default write folders, write grants judged as writes, path spellings, test temp folders
+UT="$(getconf DARWIN_USER_TEMP_DIR)"; UT="${UT%/}"
+if [ -d /private/tmp/claude ] && [ ! -L /private/tmp/claude ]; then
+  had=0; [ -e /private/tmp/claude/.factory ] && had=1
+  bin/site-new /private/tmp/claude >"$T/dw1" 2>&1; [ $? = 2 ] && grep -q "inside a folder every area's sessions may read or write" "$T/dw1" && { [ $had = 1 ] || [ ! -e /private/tmp/claude/.factory ]; }
+  ok "site-new refuses an area under /private/tmp/claude (the sandbox's default write folder): exit 2, nothing written" $?
+else
+  ok "site-new refuses an area under /private/tmp/claude (SKIP: no /private/tmp/claude folder here)" 0
+fi
+python3 -I - "$ROOT" "$A2" "$UT" <<'PY'; ok "uncovered: /tmp/claude, /private/tmp/claude, ~/.npm/_logs refused, the per-user temp folder not; denyWrite closes the per-user temp folder; TMPDIR stays shell/tmp" $?
+import importlib.util, json, os, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
+a, ut = Path(sys.argv[2]), sys.argv[3]
+for p in ("/private/tmp/claude/x", "/tmp/claude/x", "/tmp/claude", os.path.expanduser("~/.npm/_logs/x"), "/private/tmp/CLAUDE/x"):
+    assert "may read or write" in w.uncovered(p), p
+assert not w.uncovered(ut + "/x") and not w.uncovered(f"/private/tmp/claude-{os.getuid()}x/y".replace("x/y", "-other/y"))
+st = json.loads((a / ".factory/config/settings.json").read_text())
+dw = st["sandbox"]["filesystem"]["denyWrite"]
+assert all(v in dw for v in w.path_variants(ut)) and ("/private" + ut if ut.startswith("/var/") else ut) in dw, dw
+assert w.reach(st, ut + "/x")[1] is False and w.reach(st, ut + "/another-area/f")[1] is False
+s2 = json.loads(json.dumps(st)); s2["sandbox"]["filesystem"]["denyWrite"] = [x for x in dw if x not in w.path_variants(ut)]
+assert w.reach(s2, ut + "/x")[1] is True  # a default write location: writable unless denied
+assert st["env"]["TMPDIR"] == str(a / ".factory/shell/tmp") == st["env"]["CLAUDE_CODE_TMPDIR"]
+assert w.reach(st, a / ".factory/shell/tmp/x") == (True, True) and w.reach(st, a / ".factory/work/x") == (True, True)
+PY
+grep -q '"/private/tmp/claude/another-area"' bin/site-check-wall && grep -q '"\.npm/_logs/another-area"' bin/site-check-wall; ok "site-check-wall probes /private/tmp/claude and ~/.npm/_logs for another area" $?
+grep -q "^| Another area.*| blocked" "$T/pl2"; ok "site-check-wall: the Another area row is blocked with the per-user temp folder in denyWrite" $?
+python3 -I -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); fs=d['sandbox']['filesystem']; fs['denyWrite']=[x for x in fs['denyWrite'] if not x.rstrip('/').endswith(sys.argv[2].removeprefix('/private'))]; json.dump(d,open(p,'w'))" "$A2/.factory/config/settings.json" "$UT"
+bin/site-check-wall --static "$A2" >"$T/ut1"; [ $? = 1 ] && grep "^| Another area" "$T/ut1" | grep -q "OPEN: .*another-area is writable"; ok "site-check-wall: the per-user temp folder taken out of denyWrite turns the Another area row OPEN" $?
+cp "$T/settings.keep" "$A2/.factory/config/settings.json"
+for g in "allowWrite /opt/homebrew" "allowWrite $A2/.factory/gitconfig" "allowWrite $A2/.factory/shell" "allow Edit(//opt/homebrew/**)" "additionalDirectories /private/etc"; do
+  python3 -I -c "import json,sys; p=sys.argv[1]; k,v=sys.argv[2].split(' ',1); d=json.load(open(p))
+if k=='allow': d['permissions'].setdefault('allow',[]).append(v)
+elif k=='additionalDirectories': d['permissions'][k].append(v)
+else: d['sandbox']['filesystem'][k].append(v)
+json.dump(d,open(p,'w'))" "$A2/.factory/config/settings.json" "$g"
+  bin/site-check-wall --static "$A2" >"$T/fw"; [ $? = 1 ] && grep "^| Another area.*| OPEN: .*re-opens a folder beyond" "$T/fw" | grep -qF "${g#* } ("
+  ok "site-check-wall: a write grant on a read-only folder ($g) turns the Another area row OPEN" $?
+  cp "$T/settings.keep" "$A2/.factory/config/settings.json"
+done
+python3 -I - "$ROOT" "$A2" <<'PY'; ok "foreign_grants: allowRead judged against the read list, write grants against the write list" $?
+import importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
+a = Path(sys.argv[2]); site = a / ".factory"
+st = json.loads((site / "config/settings.json").read_text())
+assert w.foreign_grants(st, site) == []
+s = json.loads(json.dumps(st)); s["sandbox"]["filesystem"]["allowRead"] += ["/opt/homebrew", str(site / "gitconfig")]
+assert w.foreign_grants(s, site) == []  # reading them is the wall's own
+s = json.loads(json.dumps(st)); s["sandbox"]["filesystem"]["allowRead"].append(str(a.parent))
+assert w.foreign_grants(s, site) == [f"{a.parent} (allowRead)"]
+s = json.loads(json.dumps(st)); s["permissions"]["allow"] = ["NotebookEdit(//opt/homebrew/**)", f"Edit(/{site}/work/**)"]
+assert w.foreign_grants(s, site) == ["NotebookEdit(//opt/homebrew/**) (permissions.allow)"] and w.reach(s, "/opt/homebrew/bin/git") == (True, True)
+PY
+python3 -I - "$ROOT" "$A2" <<'PY'; ok "reach: a grant or deny matches however it is spelled (/tmp vs /private/tmp, /var vs /private/var, .., //, case)" $?
+import importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
+st = json.loads((Path(sys.argv[2]) / ".factory/config/settings.json").read_text())
+def W(grant, path, key="allowWrite"):
+    s = json.loads(json.dumps(st))
+    (s["permissions"] if key in ("additionalDirectories", "allow") else s["sandbox"]["filesystem"]).setdefault(key, []).append(grant)
+    return w.reach(s, path)[1]
+for g, p in (("/tmp/zz-x", "/private/tmp/zz-x/y"), ("/private/tmp/zz-x", "/tmp/zz-x/y"), ("/var/folders/zz", "/private/var/folders/zz/a"),
+             ("/private/var/folders/zz", "/var/folders/zz/a"), ("/users/nobody", "/Users/nobody/a"), ("/Users/nobody", "/USERS/NOBODY/a"),
+             ("/Users/o/../x", "/Users/x/a"), ("//Users/o", "/Users/o/a"), ("/Users/o/./p/", "/Users/o/p/q"), ("/etc/zz", "/private/etc/zz/a")):
+    assert W(g, p), (g, p)
+    assert not W(g, "/Volumes/elsewhere/f"), g
+assert W("/tmp/zz-x", "/private/tmp/zz-x/y", "additionalDirectories") and W("Edit(//tmp/zz-x/**)", "/private/tmp/zz-x/y", "allow")
+assert W("/users/nobody", "/Users/nobody/../nobody/a")
+# a deny matches every spelling too
+s = json.loads(json.dumps(st)); fs = s["sandbox"]["filesystem"]
+fs["allowWrite"].append("/Volumes/zz"); fs["denyWrite"] += ["/volumes/ZZ/keep", "/tmp/zz-d"]; fs["allowWrite"].append("/private/tmp/zz-d-parent")
+assert not w.reach(s, "/Volumes/zz/keep/a")[1] and not w.reach(s, "/Volumes/zz/x/../keep/a")[1] and w.reach(s, "/Volumes/zz/other")[1]
+PY
+# tests/tmpdir.sh: the run folder is removed only by the test process itself, never by a subshell's EXIT trap
+cat > "$T/tt.sh" <<'SH'
+. tests/tmpdir.sh
+echo "$TMPDIR"; read -r p < "$TMPDIR/pid"; [ "$p" = "$$" ] && echo pid-ok
+( trap 'true' EXIT; true ); ( true ); x="$(trap 'true' EXIT; echo y)"
+[ -d "$TMPDIR" ] && echo alive
+SH
+out="$(TMPDIR="$UT/" bash "$T/tt.sh")"; d="$(printf '%s\n' "$out" | head -1)"
+case "$d" in "$ROOT/.test-areas/run."*) true;; *) false;; esac && printf '%s' "$out" | grep -qx pid-ok && printf '%s' "$out" | grep -qx alive && [ ! -e "$d" ]
+ok "tmpdir.sh: a run from the per-user temp folder moves to .test-areas; pid file holds the test's pid; a subshell's EXIT trap leaves the folder; the test's exit removes it" $?
+out="$(TMPDIR="$UT/" /bin/bash "$T/tt.sh")"; d="$(printf '%s\n' "$out" | head -1)"
+printf '%s' "$out" | grep -qx pid-ok && printf '%s' "$out" | grep -qx alive && [ ! -e "$d" ]; ok "tmpdir.sh: the same under macOS bash 3.2 (/bin/bash)" $?
+# tests/sweep-test-areas.sh (verify.sh): a live test's folder stays, a dead one over an hour old goes
+SW="$T/sw/.test-areas"; mkdir -p "$SW/run.live" "$SW/run.dead" "$SW/run.new" "$SW/run.nopid"
+sh -c 'exit 0' & dead=$!; wait $dead
+echo $$ > "$SW/run.live/pid"; echo $dead > "$SW/run.dead/pid"; echo $dead > "$SW/run.new/pid"
+touch -t 202001010000 "$SW/run.live" "$SW/run.dead" "$SW/run.nopid"
+tests/sweep-test-areas.sh "$T/sw" && [ -d "$SW/run.live" ] && [ -d "$SW/run.new" ] && [ ! -e "$SW/run.dead" ] && [ ! -e "$SW/run.nopid" ]
+ok "sweep-test-areas: an old folder of a live test (pid alive) stays; a recent one stays; old dead ones go" $?
+grep -q 'tests/sweep-test-areas.sh "$ROOT"' tests/verify.sh && ! grep -q -- '-mmin +60 -exec' tests/verify.sh; ok "verify.sh sweeps with sweep-test-areas.sh (no folder-mtime-only removal)" $?
+
 # ---- no code reads sites/ under a factory home
 ! grep -rnIE '/ "sites"|"sites" /|sites_dir|/sites/' "$ROOT/bin" "$ROOT/lib" | grep -v __pycache__; ok "grep: no code reads sites/ under a factory home" $?
 exit $fail
