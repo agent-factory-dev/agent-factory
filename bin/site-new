@@ -264,6 +264,12 @@ def setup(now, site, name, flag_src, rebinding):
             made.append(d + "/")
     if area.add_exclude(now):
         made.append(f"{area.EXCLUDE_LINE} in .git/info/exclude")
+    write_if_missing(  # before the settings: their denyRead holds the source it names
+        site / "site.yaml",
+        "# Overrides for this site; empty to start. See sites/_template/site.yaml.\n"
+        + (f"source: {flag_src}\nfinish: export\n" if flag_src else ""),
+        made,
+    )
     installer = Path.home() / ".claude"
 
     # settings.json: write if absent; otherwise only add missing wall rules.
@@ -286,12 +292,6 @@ def setup(now, site, name, flag_src, rebinding):
         if merge_missing(have, want) or old:
             sj.write_text(json.dumps(have, indent=2) + "\n")
             made.append("config/settings.json (added missing rules)")
-    write_if_missing(
-        site / "site.yaml",
-        "# Overrides for this site; empty to start. See sites/_template/site.yaml.\n"
-        + (f"source: {flag_src}\nfinish: export\n" if flag_src else ""),
-        made,
-    )
     recipe = (ROOT / "templates" / "site-recipe.md").read_text().replace("{{site}}", name)
     write_if_missing(site / "recipe.md", recipe, made)
     write_if_missing(
