@@ -15,6 +15,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
     approved              approval marker written by site-approve (renamed approved-used-<time> after finish)
     send-back.txt         the last send-back, given to the next builder (data: no decision reads it)
     drop.json             only while a drop is under way (site-drop)
+    notified-<state>.json the phone message for this item and state was claimed (once each); a failed push is renamed notified-<state>-failed-<time>.json
   checks/                 item-check records for a file that is not an item (item-check run by hand)
   archive/dropped/<id>/<time>/   a dropped item's whole folder, plus item.bundle (its ref)
   archive/layout-<time>/  the old layout (inbox/taken, runs/, drops/) after migration

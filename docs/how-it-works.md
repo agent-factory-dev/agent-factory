@@ -91,3 +91,6 @@ flowchart LR
 | Checker agent | `agents/checker.md` | Reads the item and the diff, says PASS or SEND BACK | Edit anything |
 | Work-item skill | `skills/work-item/SKILL.md` | The steps every builder follows | Change per site |
 | Core | `core/ontology.yaml` | Words, stages, held reasons, levels, actions, floors | Get loosened by a recipe |
+
+## Phone notifications (`factory-notify`, lib/notify.py)
+`factory-notify setup` writes `~/.agent-factory/notify.json` (mode 600, a random topic) and never overwrites it; subscribe to the topic in the ntfy app. `factory-notify test` sends one generic message. `site-run` sends one message, once per item and state, when an item is held, held `needs-approval`, merged at amber, or stopped by a time limit: `<site>: <item> <state> (<reason>). Next: <command>`. Fixed fields only, never a title or agent text. A push that fails never fails or delays a run; a wrong `notify.json` is reported on stderr. Sessions cannot read `notify.json` (the factory home is in denyRead) or reach ntfy.sh; `site-check-wall` has a row for each.
