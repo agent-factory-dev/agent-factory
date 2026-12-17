@@ -496,6 +496,7 @@ class Run:
         self.start = datetime.now(UTC)
         self.stages = []  # dicts: stage, start, end, minutes, tokens, result
         self.verdicts = []
+        self.builder_said = []
         self.outcome = "unfinished"
         self.recipe_version = "unknown"
         self.recipe_sha256 = ""
@@ -572,6 +573,7 @@ class Run:
             )
         L += [f"| total | | | {total_m} | {total_t} | |", "", "## Checker verdicts", ""]
         L += [f"- {v}" for v in self.verdicts] or ["- (none)"]
+        L += ["", "## Builder said", ""] + ([f"- {v}" for v in self.builder_said] or ["- (nothing; stub or no attempt)"])
         L += ["", "## Told Eoin", ""] + ([f"- {x}" for x in self.told] or ["- (nothing)"])
         L += ["", "## Outcome", "", self.outcome, ""]
         while True:  # created exclusively: an existing record is never overwritten
@@ -963,7 +965,9 @@ def drive(
             fn = partial(
                 real_builder, site_dir, site, item_id, item_text, recipe, work, branch, reasons
             )
-        _, tokens, minutes = run.timed(f"building ({label})", fn)
+        said, tokens, minutes = run.timed(f"building ({label})", fn)
+        if not stub:
+            run.builder_said.append(f"{label}: " + " ".join(str(said).split())[:600])
         event(
             site,
             item_id,
