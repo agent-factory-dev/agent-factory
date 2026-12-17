@@ -1057,7 +1057,7 @@ def drive(
         if verdict is None:
             raise Unreadable("the checker's first line was neither PASS nor SEND BACK")
         short = " ".join(answer.split())[:300]
-        run.verdicts.append(f"{label}: {verdict}: {short}")
+        run.verdicts.append(f"{label}: {verdict}: " + " ".join(answer.split())[:3000])  # the whole verdict (not the 300-char event text)
         event(
             site,
             item_id,
