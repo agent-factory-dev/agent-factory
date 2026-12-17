@@ -52,3 +52,14 @@ floors:
   send_backs_min: 1
   send_backs_max: 4
   finish_folder: finish
+
+# Time limits, in minutes, per stage (finish = the merge or export). A stage that runs longer is stopped
+# and the item held `stuck`. A site's site.yaml may set its own (stage_minutes: then building: 30).
+stage_minutes:
+  checking-item: 20
+  building: 90
+  checking-work: 45
+  finish: 15
+
+# An inbox file waiting longer than this many hours is reported (notify-outbox.jsonl). site.yaml may set it.
+wait_hours: 24

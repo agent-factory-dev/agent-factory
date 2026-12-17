@@ -110,6 +110,12 @@ def refresh(wall, site_dir, repo, src):
     return "" if r.returncode == 0 else "main moved while refreshing: " + text(r)
 
 
+def exported(wall, site_dir, src, item, tip):
+    """True if the source's branch factory/<item> is already at tip (an export that finished before a kill)."""
+    r = git(wall, site_dir, Path(src), "rev-parse", "--verify", "-q", f"refs/heads/factory/{item}^{{commit}}")
+    return bool(src) and r.returncode == 0 and r.stdout.decode().strip() == tip
+
+
 def export(wall, site_dir, repo, src, item, tip):
     """Fetch the checked commit `tip` from the trusted repo into the source as refs/heads/factory/<item>. Only a
     fetch run in the source with the safe options: no `+` in the refspec, so an existing branch that is not an

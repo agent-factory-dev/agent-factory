@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Print the config value in force for a site: site.yaml override, else config/defaults.yaml.
 
-usage: factory-config <site> <key>      (key like send_backs or models.builder)
+usage: factory-config <site> <key>      (key like send_backs, models.builder, stage_minutes.building; --all: JSON)
 Sites live at $AGENT_FACTORY_HOME/sites/<site>/site.yaml (default home ~/.agent-factory).
 Refuses a value that is out of range, with a message and exit status 2.
 """
 
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -18,6 +19,7 @@ _spec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "onto
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
 FLOORS = ontology.load()["floors"]
+STAGE_MINUTES, WAIT_HOURS = ontology.load()["stage_minutes"], ontology.load()["wait_hours"]  # core defaults
 ROLES = {"builder", "checker", "item_check"}
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
 SOURCE = re.compile(r"/[A-Za-z0-9_./ +@~-]*")  # an absolute local path; never a URL, quote, # or colon
@@ -71,12 +73,18 @@ def check(cfg):
     for role in ROLES:
         if not NAME.fullmatch(cfg.get(f"models.{role}", "")):
             raise ConfigError(f"models.{role} is {cfg.get(f'models.{role}')!r}: must be a model name")
+    for key in [k for k in cfg if k.startswith("stage_minutes.")] + ["wait_hours"]:
+        v = cfg.get(key, "")
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", v) or not 0 < float(v) <= 10000:
+            raise ConfigError(f"{key} is {v!r}: must be a number above 0 (minutes, or hours for wait_hours)")
     check_source(cfg.get("source", ""))
     if cfg.get("source") and cfg.get("finish") != "export":
         raise ConfigError("a site with a source must have `finish: export` (its trusted main only follows the source; no local merge)")
     if cfg.get("finish") == "export" and not cfg.get("source"):
         raise ConfigError("`finish: export` needs a `source:` in site.yaml")
-    known = {"send_backs", "finish", "source"} | {f"models.{r}" for r in ROLES}
+    known = (
+        {"send_backs", "finish", "source", "wait_hours"} | {f"models.{r}" for r in ROLES} | {f"stage_minutes.{s}" for s in STAGE_MINUTES}
+    )
     for key in cfg:
         if key not in known:
             raise ConfigError(f"unknown setting {key!r}")
@@ -89,12 +97,18 @@ def load(site):
     return load_file(home / "sites" / site / "site.yaml")
 
 
+def defaults():
+    """config/defaults.yaml, plus the core's time limits (core/ontology.yaml) and no source."""
+    cfg = parse(DEFAULTS.read_text(), str(DEFAULTS))
+    cfg.update({f"stage_minutes.{k}": v for k, v in STAGE_MINUTES.items()}, wait_hours=WAIT_HOURS, source="")
+    return cfg
+
+
 def load_file(path):
     """The config in force for the site.yaml at `path` (absent = defaults only), checked. The one parser
     for site.yaml: wall.site_sources uses it too, so what is loaded is exactly what is denied."""
     path = Path(path)
-    cfg = parse(DEFAULTS.read_text(), str(DEFAULTS))
-    cfg["source"] = ""
+    cfg = defaults()
     if path.is_file():
         cfg.update(parse(path.read_text(encoding="utf-8"), str(path)))
     check(cfg)
@@ -108,6 +122,9 @@ def main(argv):
     site, key = argv
     try:
         cfg = load(site)
+        if key == "--all":  # every value in force, as JSON (site-run reads them once)
+            print(json.dumps(cfg))
+            return 0
         if key not in cfg:
             raise ConfigError(f"no such setting {key!r}")
     except ConfigError as e:

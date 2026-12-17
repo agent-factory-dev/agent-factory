@@ -79,7 +79,7 @@ def problems_in_recipe(o, text):
 def problems_in_site_yaml(o, site):
     fl, out = o["floors"], []
     try:
-        cfg = _fc.parse(_fc.DEFAULTS.read_text(), "defaults.yaml")
+        cfg = _fc.defaults()
         path = home() / "sites" / site / "site.yaml"
         if path.is_file():
             cfg.update(_fc.parse(path.read_text(), "site.yaml"))

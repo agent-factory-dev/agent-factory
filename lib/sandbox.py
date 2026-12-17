@@ -292,11 +292,12 @@ def sweep(seen, dirs, since=0.0, left=None):
     return killed, readable
 
 
-def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None):
+def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None, on_start=None):
     """Run cmd (a list) in the sandbox with exactly env. Returns (exit code or None if it timed out,
     the last 64 KB of stdout+stderr as bytes). Everything it started is killed when it ends: its process
     group, then anything left over (see sweep), which is appended to the list swept if one is given;
     processes it did not start that hold files under the run's folders are left alone and listed in left.
+    on_start(pid) is called once it runs (site-run records the group in the item's journal).
     RuntimeError if the sandbox cannot start (never runs bare)."""
     own = work is None
     work = Path(tempfile.mkdtemp(prefix="sbx-")) if own else Path(work)
@@ -323,6 +324,8 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
             watch = Watch(p.pid)
             watch.start()
             try:
+                if on_start is not None:
+                    on_start(p.pid)
                 code = p.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 code = None
