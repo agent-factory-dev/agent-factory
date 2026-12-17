@@ -1,5 +1,6 @@
 # How it works
 
+An animated version of this page is in [explainer/](explainer/) (open `index.html` through `python3 -m http.server`). It is built from `core/ontology.yaml`; after changing the ontology rebuild it with `python3 -I docs/explainer/build.py`.
 One item (a markdown file) goes in. A merge into the site's main, or a branch in your own repo, plus a run record come out. The builder never decides it's done: a separate checker does, and only the `site-run` script finishes.
 
 ## One run

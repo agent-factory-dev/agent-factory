@@ -30,7 +30,7 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 
 | I want to | Read |
 | --- | --- |
-| See how one item gets done | [How it works](docs/how-it-works.md) |
+| See how one item gets done | [How it works](docs/how-it-works.md), or the [animated explainer](docs/explainer/) (rebuild: `python3 -I docs/explainer/build.py`) |
 | Set up a site | [Set up a site](docs/how-to/set-up-a-site.md) |
 | Hand a site an item | [Run an item](docs/how-to/run-an-item.md) |
 | Write or change a recipe | [Site recipe](docs/site-recipe.md) |
