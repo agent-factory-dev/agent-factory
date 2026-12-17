@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-STATES = ("held", "needs-approval", "amber-done", "time-limit", "test")
+STATES = ("held", "needs-approval", "amber-done", "time-limit", "unreadable", "test")
 KINDS = ("ntfy", "log")
 NTFY_URL = "https://ntfy.sh/"
 TIMEOUT = 5
@@ -42,18 +42,51 @@ class ConfigError(Exception):
     """notify.json is wrong (or missing). The message never holds the topic."""
 
 
+RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(?:md|json)")
+
+
+def latest_record(item_home):
+    """Name of the newest run record in <item home>/runs (time, then run number), or "". Factory-written
+    names only; the content is never read."""
+    try:
+        found = [(m.group(1), int(m.group(2) or 1), f) for f in os.listdir(Path(item_home) / "runs")
+                 if (m := re.fullmatch(r".+-(\d{8}T\d{12}Z)(?:-run(\d+))?\.md", f))]  # fmt: skip
+    except OSError:
+        return ""
+    return max(found)[2] if found else ""
+
+
 @dataclass(frozen=True)
 class Event:
+    """`file` is a name relative to the item's own folder ("journal.json", "runs/<record>.md"): the one file to
+    read. Commands are relative to the site's state folder, never absolute (a phone message shows no local paths)."""
+
     site: str
     item: str
     state: str
     reason: str = ""
+    file: str = ""
+
+    def _file(self):
+        parts = self.file.split("/")
+        ok = 1 <= len(parts) <= 2 and all(RECORD.fullmatch(x) or (i == 0 and x == "runs" and len(parts) == 2) for i, x in enumerate(parts))
+        return self.file if ok else ""
 
     def next_command(self):
+        site, item, f = self.site, self.item, self._file()
         if self.state == "needs-approval":
-            return f"site-approve {self.site} {self.item}"
+            return f"site-approve {site} {item}"
         if self.state == "amber-done":
             return "none"
+        look = f"items/{item}/{f or 'runs/'}"
+        if self.state == "unreadable":
+            return f"read {look}"
+        if self.state == "time-limit":
+            return f"read {look}, then site-run {site} {item}"
+        if self.state == "held" and self.reason == "unclear":
+            return f"edit items/{item}/item.md, then site-run {site} {item}"
+        if self.state == "held" and self.reason == "stuck":
+            return f"read {look}, then site-run {site} {item} or site-drop {site} {item}"
         return "factory-dashboard"
 
     def text(self):
@@ -63,7 +96,7 @@ class Event:
         site, item = (v if NAME.fullmatch(v) else "?" for v in (self.site, self.item))
         state = self.state if self.state in STATES else "?"
         reason = self.reason if WORD.fullmatch(self.reason) else "none"
-        nxt = Event(site, item, state).next_command()
+        nxt = Event(site, item, state, reason, self.file).next_command()
         return f"{site}: {item} {state} ({reason}). Next: {nxt}"
 
 

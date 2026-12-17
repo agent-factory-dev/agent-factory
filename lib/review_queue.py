@@ -52,15 +52,15 @@ def _time(text):
 
 
 def _sidecars(h):
-    """The item's run sidecars, oldest first: (list of dicts, number that could not be read)."""
-    out, bad = [], 0
+    """The item's run sidecars, oldest first: (list of dicts, names of the files that could not be read)."""
+    out, bad = [], []
     runs = h / "runs"
     try:
         names = sorted(f for f in os.listdir(runs) if f.endswith(".json") and not f.startswith("."))
     except FileNotFoundError:
         return out, bad
     except OSError:
-        return out, 1
+        return out, ["runs"]
     pat = records.pattern(h.name)
     for name in names:
         md = name[: -len(".json")] + ".md"
@@ -69,7 +69,7 @@ def _sidecars(h):
         try:
             st = records.read_state(runs / md)
         except (OSError, ValueError):
-            bad += 1
+            bad.append(f"runs/{name}")
             continue
         if st is not None:
             out.append(st)
@@ -81,16 +81,22 @@ def _word(v):
     return v if isinstance(v, str) and notify.WORD.fullmatch(v) else "?"
 
 
-def _waiting_row(site, item, j, side):
-    """One row for a held item: the reason (a word) and the exact command the notifier sends."""
+def _row(site, item, reason, state, file=""):
+    """A row: the reason and the command, both from the notifier's one Event (a name that is not plain shows as ?)."""
+    name = lambda v: v if notify.NAME.fullmatch(v) else "?"
+    cmd = notify.Event(name(site), name(item), state, reason, file).next_command()
+    return {"site": site, "item": item, "reason": reason, "command": cmd}
+
+
+def _waiting_row(site, item, h, j, side):
+    """One row for a held item: the reason (a word) and the exact command to run."""
     reason = _word(j.get("held_reason") or "none")
     state = "held" if reason != APPROVAL else reason
     last = str(side[-1].get("outcome", "")) if side else ""
     if reason == "stuck" and last.startswith("held: time limit:"):  # a prefix the factory itself writes
         reason, state = "time-limit", "time-limit"
-    name = lambda v: v if notify.NAME.fullmatch(v) else "?"
-    cmd = notify.Event(name(site), name(item), state, reason).next_command()
-    return {"site": site, "item": item, "reason": reason, "command": cmd}
+    rec = notify.latest_record(h)
+    return _row(site, item, reason, state, f"runs/{rec}" if rec else "")
 
 
 def site_state(site, site_dir, now=None):
@@ -104,16 +110,16 @@ def site_state(site, site_dir, now=None):
             j = journal.read(h)
         except ValueError:
             unreadable.append(item)
-            waiting.append({"site": site, "item": item, "reason": UNREADABLE, "command": "factory-dashboard"})
+            waiting.append(_row(site, item, UNREADABLE, "unreadable", "journal.json"))
             continue
         if j is None:
             continue
         side, bad = _sidecars(h)
         if bad:
             unreadable.append(item)
-            waiting.append({"site": site, "item": item, "reason": UNREADABLE, "command": "factory-dashboard"})
+            waiting.append(_row(site, item, UNREADABLE, "unreadable", bad[0]))
         if j.get("state") == "held":
-            waiting.append(_waiting_row(site, item, j, side))
+            waiting.append(_waiting_row(site, item, h, j, side))
         elif j.get("state") == "done" and not bad:
             ended = _time(j.get("ended"))
             if ended is not None and ended >= since:

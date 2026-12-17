@@ -267,10 +267,10 @@ function render(d){
     '<th>Held wait</th><th>Tokens per done</th></tr>'+sr:'<tr><td class="mute">No sites yet.</td></tr>';
   var by=function(s){return d.items.filter(function(i){return i.stage===s;});};
   document.getElementById("flow").innerHTML=d.lanes.map(function(l){
-    return '<div class="lane '+l.stage+'" data-stage="'+l.stage+'"><h3>'+esc(l.label)+
+    return '<div class="lane '+esc(l.stage)+'" data-stage="'+esc(l.stage)+'"><h3>'+esc(l.label)+
       '<span class="count">'+d.counts[l.stage]+'</span></h3>'+chips(by(l.stage))+'</div>';}).join("");
   document.getElementById("side").innerHTML=d.side.map(function(l){
-    return '<div class="branch '+l.stage+'" data-stage="'+l.stage+'"><h3>'+esc(l.label)+
+    return '<div class="branch '+esc(l.stage)+'" data-stage="'+esc(l.stage)+'"><h3>'+esc(l.label)+
       '<span class="count">'+d.counts[l.stage]+'</span></h3>'+chips(by(l.stage))+'</div>';}).join("");
   var order=d.lanes.concat(d.side),rows=order.filter(function(l){return d.doing_now[l.stage];}).map(function(l){
     var n=d.doing_now[l.stage];

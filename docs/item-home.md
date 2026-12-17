@@ -92,7 +92,7 @@ Nothing is deleted; each move is a rename, and a rerun skips what is already mov
 
 ## Dashboard: waiting on you and scores (item 23, lib/review_queue.py)
 `factory-dashboard` shows, above the lanes, every held item with its reason and the exact next command (the
-text the notifier sends: `site-approve <site> <id>` for needs-approval, `factory-dashboard` for the rest). Under
+text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <site> <id>`; unclear `edit items/<id>/item.md, then site-run <site> <id>`; stuck `read items/<id>/runs/<record>, then site-run <site> <id> or site-drop <site> <id>`; time limit `read ...<record>, then site-run <site> <id>`; unreadable `read items/<id>/<file>`; the phone message names the folder `runs/` when the record is not written yet). Under
 it, per site, the last 7 days (items whose journal ended `done` in that time): items done, done without help
 (no held record, no resumed record, no send-back), send-backs per done item (journal `attempt` - 1), inbox
 wait (`item.md` time to `taken`), held wait (a held record's end to the next record's start) and tokens per

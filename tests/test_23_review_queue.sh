@@ -32,6 +32,7 @@ def item(i, journal=None, records=(), mtime=None, raw=None, title="# T"):
     elif journal is not None: (h / "journal.json").write_text(json.dumps({"item": i, **journal}))
     for n, rec in enumerate(records):
         (h / "runs" / f"{i}-2026121{n}T000000000000Z.json").write_text(json.dumps(rec))
+        (h / "runs" / f"{i}-2026121{n}T000000000000Z.md").write_text("# record <script>\n")
 held = lambda why, **k: {"state": "held", "held_reason": why, **k}
 item("a", held("needs-approval"))
 item("b", held("unclear"))
@@ -50,20 +51,33 @@ item("i", {"state": "done", "ended": "2026-12-15T12:00:00Z", "taken": "2026-12-1
 item("j", {"state": "done", "ended": "2026-12-01T10:00:00Z", "taken": "2026-12-01T09:00:00Z", "attempt": 1},
      [{"outcome_kind": "done", "tokens": 99999}], "2026-12-01T08:00:00")
 item("k", {"state": "running", "stage": "building"})
+item("m", held("unclear"))
+(S / "items" / "m" / "runs" / "m-20261215T000000000000Z.json").write_text("{bad")
 (home / "sites" / "_template").mkdir()
 now = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 
 r = rq.read_all(now)
 rows = {w["item"]: w for w in r["waiting"]}
 ids = [w["item"] for w in r["waiting"]]
-ok("each held item listed once; done, running and old items are not", sorted(ids) == ["a", "b", "c", "d", "e", "f"], ids)
+ok("each held item listed once; done, running and old items are not", sorted(set(ids)) == ["a", "b", "c", "d", "e", "f", "m"] and ids.count("m") == 2 and len(ids) == 8, ids)
 ok("needs-approval: reason and the approve command", rows["a"]["reason"] == "needs-approval" and rows["a"]["command"] == "site-approve s1 a", rows["a"])
-ok("unclear: dashboard command", rows["b"]["reason"] == "unclear" and rows["b"]["command"] == "factory-dashboard", rows["b"])
-ok("time limit shown as time-limit", rows["c"]["reason"] == "time-limit", rows["c"])
-ok("stuck stays stuck", rows["d"]["reason"] == "stuck")
-ok("unreadable journal is listed, not hidden", rows["e"]["reason"] == rq.UNREADABLE and "s1/e" in r["unreadable"], rows["e"])
+cmds = {w["item"]: w["command"] for w in r["waiting"] if w["reason"] != rq.UNREADABLE or w["item"] != "m"}
+ok("unclear: dashboard command", rows["b"]["reason"] == "unclear" and rows["b"]["command"] == "edit items/b/item.md, then site-run s1 b", rows["b"])
+ok("time limit: read the record, then run again", rows["c"]["reason"] == "time-limit"
+   and rows["c"]["command"] == "read items/c/runs/c-20261210T000000000000Z.md, then site-run s1 c", rows["c"])
+ok("stuck: read the newest record, then run again or drop", rows["d"]["reason"] == "stuck"
+   and rows["d"]["command"] == "read items/d/runs/, then site-run s1 d or site-drop s1 d", rows["d"])
+ok("unreadable journal is listed, not hidden", rows["e"]["reason"] == rq.UNREADABLE and "s1/e" in r["unreadable"]
+   and rows["e"]["command"] == "read items/e/journal.json", rows["e"])
+bad_m = [w for w in r["waiting"] if w["item"] == "m" and w["reason"] == rq.UNREADABLE]
+ok("unreadable sidecar: read that file", len(bad_m) == 1 and bad_m[0]["command"] == "read items/m/runs/m-20261215T000000000000Z.json", bad_m)
+allcmds = [w["command"] for w in r["waiting"]]
+ok("no command holds an absolute path or the home folder", not any("/Users" in c or c.startswith("/") or " /" in c or str(home) in c for c in allcmds), allcmds)
+evil = [rq.notify.Event("s1", "a", st, rs, f).text() for st in ("held", "time-limit", "unreadable") for rs in ("stuck", "unclear") for f in ("/Users/x/y.md", "../../etc/passwd", "runs/../x.md", str(home) + "/journal.json")]
+ok("no message holds an absolute path", not any("/Users" in t or " /" in t or str(home) in t or ".." in t.replace("...", "") for t in evil), evil[:2])
 ok("a reason that is not a plain word shows as ?", rows["f"]["reason"] == "?", rows["f"])
 ok("the same command text as the notifier", rows["a"]["command"] == rq.notify.Event("s1", "a", "needs-approval").next_command())
+ok("the dashboard row is the notifier's own text", rows["b"]["command"] == rq.notify.Event("s1", "b", "held", "unclear").next_command())
 
 sc = r["scores"]["s1"]
 want = {"done": 3, "done_without_help_pct": 33, "send_backs_per_done": 0.67, "inbox_wait_min": 16.7, "held_wait_min": 30.0, "tokens_per_done": 1667}
@@ -89,7 +103,7 @@ try:
     ok("API carries waiting and scores", any(w["item"] == "x<script>" for w in d.get("waiting", [])) and "s1" in d.get("scores", {}))
     ok("no raw <script in the API text (agent text and ids are data)", "<script" not in body.lower() and "alert(1)" not in body)
     ok("no title or outcome text in the API", "alert" not in body)
-    ok("the page escapes every inserted value", "esc(w.item)" in page and "esc(w.command)" in page and "esc(k)" in page and "innerHTML=wr" in page)
+    ok("the page escapes every inserted value", "esc(w.item)" in page and "esc(w.command)" in page and "esc(k)" in page and "esc(l.stage)" in page and "+l.stage+" not in page and "innerHTML=wr" in page)
     ok("Waiting on you comes before the lanes", 0 < page.find("Waiting on you") < page.find('id="flow"'))
 finally:
     srv.terminate(); srv.wait(timeout=5)
