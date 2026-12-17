@@ -205,9 +205,5 @@ def tell(notify, site_dir, item_home, item, state, reason=""):
     no hook set up, the alert is a line in the area's own .factory/notify.log, and notify prints the warning.
     Never fails or delays a run."""
     name = label(Path(site_dir).parent)
-    if not notify.config_path(site_dir).exists():
-        try:
-            notify.LogNotifier(Path(site_dir) / "notify.log").send(notify.Event(name, item, state, reason))
-        except Exception:  # noqa: BLE001, S110  the warning below still says the area has no hook
-            pass
     notify.tell(site_dir, item_home, name, item, state, reason)
+    notify.refresh_board(site_dir)

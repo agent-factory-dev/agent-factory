@@ -99,6 +99,12 @@ def site_state(site, site_dir, now=None):
     now = now or datetime.now(UTC)
     since = now - timedelta(days=DAYS)
     waiting, unreadable, done = [], [], []
+    lanes = {"queued": [], "building": [], "checking": [], "done": []}  # ids only, for the Discord board (lib/board.py)
+    finished = []
+    try:
+        lanes["queued"] = sorted(f[:-3] for f in os.listdir(Path(site_dir) / "inbox") if f.endswith(".md") and not f.startswith("."))
+    except OSError:
+        pass
     for h in sorted(Path(site_dir).glob("items/*/")):
         item = h.name
         try:
@@ -113,13 +119,19 @@ def site_state(site, site_dir, now=None):
         if bad:
             unreadable.append(item)
             waiting.append(_row(site, item, UNREADABLE, "unreadable", bad[0]))
+        if j.get("state") in ("running", "stopped"):
+            stage = j.get("stage")
+            lanes["checking" if stage in ("checking-item", "checking-work") else "queued" if stage == "queued" else "building"].append(item)
+        elif j.get("state") == "done":
+            finished.append((str(j.get("ended") or ""), item))
         if j.get("state") == "held":
             waiting.append(_waiting_row(site, item, h, j, side))
         elif j.get("state") == "done" and not bad:
             ended = _time(j.get("ended"))
             if ended is not None and ended >= since:
                 done.append((h, j, side))
-    return {"waiting": waiting, "unreadable": unreadable, "scores": _scores(done)}
+    lanes["done"] = [i for _, i in sorted(finished, reverse=True)]  # newest first
+    return {"waiting": waiting, "unreadable": unreadable, "scores": _scores(done), "lanes": lanes}
 
 
 def _avg(xs):

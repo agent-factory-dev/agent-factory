@@ -128,7 +128,7 @@ TIP="$(git -C "$M/repo" rev-parse refs/factory/oh)"
 bin/site-run "$AM" >"$H/m0" 2>&1; [ $? = 2 ] && grep -q "run site-new " "$H/m0"; ok "site-run refuses a site in the old layout (exit 2, says run site-new)" $?
 bin/site-new "$AM" >"$H/m1" 2>&1; ok "site-new migrates (exit 0)" $?
 [ -f "$M/items/oh/item.md" ] && ls "$M/items/oh/runs/"oh-2*.json "$M/items/oh/runs/"oh-check-*.md >/dev/null && [ -f "$M/items/lost/item.md" ] && [ ! -e "$M/runs" ] && [ ! -e "$M/inbox/taken" ] && [ ! -e "$M/drops" ]; ok "items moved into items/<id>/; old folders gone from their places" $?
-after="$(cd "$M" && find items -type f ! -name journal.json | wc -l | tr -d ' ')"; arch="$(cd "$M" && find archive/layout-* -type f | wc -l | tr -d ' ')"
+after="$(cd "$M" && find items -type f ! -name journal.json ! -name "notified*" | wc -l | tr -d ' ')"; arch="$(cd "$M" && find archive/layout-* -type f | wc -l | tr -d ' ')"
 [ $((after + arch)) = "$before" ] && [ -f "$M"/archive/layout-*/runs/notes.txt ] && [ -f "$M"/archive/layout-*/drops/x.drop.json ]; ok "every old file is in items/ or the layout archive ($after + $arch = $before)" $?
 mj() { python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));print(d['state'], d.get('held_reason',''))" "$M/items/$1/journal.json"; }
 [ "$(mj oh)" = "held needs-approval" ] && [ "$(mj od)" = "done " ] && [ "$(mj lost)" = "migrated " ]; ok "journals from the newest sidecar: held needs-approval, done; no record: migrated (never resumed by itself)" $?
