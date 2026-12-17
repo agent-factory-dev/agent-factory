@@ -120,6 +120,14 @@ r $'## Conventions\n- Word: ticket = story\n\n'"$KIND"; run_case "conventions: a
 r $'## Conventions\n- Word: item = queued\n\n'"$KIND"; run_case "conventions: a word that is a core stage" "Good" refuse
 r $'## Conventions\n- Word: item = a b\n\n'"$KIND"; run_case "conventions: a word with a space" "Good" refuse
 r $'## Conventions\n- ticket means item\n\n'"$KIND"; run_case "conventions: a line that is neither Word nor Rule" "Good" refuse
+# one rule for a word (lib/recipe.py check_word): a term may keep its own name, in any case; no other core name
+r $'## Conventions\n- Word: merge = merge\n\n'"$KIND"; run_case "conventions: merge = merge (its own name)" "Good" accept
+r $'## Conventions\n- Word: merge = Merge\n\n'"$KIND"; run_case "conventions: merge = Merge (its own name)" "Good" accept
+r $'## Conventions\n- Word: merge = export\n\n'"$KIND"; run_case "conventions: merge = export (another action)" "Good" refuse
+printf -- '%swords:\n  merge: merge\n---\n\n%s' "$FM" "$KIND" | wsf; run_case "front-matter words: merge: merge" "Good" accept
+printf -- '%swords:\n  merge: queued\n---\n\n%s' "$FM" "$KIND" | wsf; run_case "front-matter words: merge: queued" "Good" refuse
+printf -- '%swords:\n  item: two words\n---\n\n%s' "$FM" "$KIND" | wsf; run_case "front-matter words: two words" "Good" refuse
+printf -- '%swords:\n  item: job\n---\n\n## Conventions\n- Word: run = Job\n\n%s' "$FM" "$KIND" | wsf; run_case "a word shared by front matter and Conventions" "Good" refuse
 r $'## Conventions\n- Rule: x\n## Conventions\n- Rule: y\n\n'"$KIND"; run_case "conventions: two sections" "Good" refuse
 for bad in '/etc' '~/x' '../up' 'a/../b' '``' '!factory.md' 'a**' 'two words' 'a,b' '[ab]'; do
   r $'## Deny paths\n- '"$bad"$'\n\n'"$KIND"; run_case "deny paths: $bad" "Good" refuse

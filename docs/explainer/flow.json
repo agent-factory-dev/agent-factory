@@ -109,7 +109,10 @@
  },
  "deny_paths": [
   "factory.md",
-  ".factory"
+  ".factory",
+  ".gitmodules",
+  ".gitattributes",
+  "**/.gitattributes"
  ],
  "actors": [
   {

@@ -181,30 +181,39 @@ def check_glob(p, where="## Deny paths"):
     return p.removesuffix("/")
 
 
-def _conventions(lines, o, front_words):
+def check_word(o, term, word, where, used):
+    """The one rule for an area's word for a core term, in front-matter words: and in ## Conventions alike (recipe-check
+    and load both call it): the term is a core term, given once; the word is one word (AREA_WORD); it is no core name
+    (word, stage, held reason, level, action) other than the term itself in any case ('merge = merge' is allowed); and
+    no two terms share a word. used: {lower-case word: term}, filled in. Raises RecipeError."""
+    if term not in core_terms(o):
+        raise RecipeError(f"{where}: {term!r} is not a core term (core terms: {', '.join(core_terms(o))})")
+    if not word:
+        raise RecipeError(f"{where}: {term!r} has no site word")
+    if not isinstance(word, str) or not AREA_WORD.fullmatch(word):
+        raise RecipeError(f"{where}: the word for {term} is {word!r}: one word of letters, digits or hyphens")
+    if term in used.values():
+        raise RecipeError(f"{where}: {term} is given a word twice")
+    clash = reserved(o).get(word.lower())
+    if clash and word.lower() != term:
+        raise RecipeError(f"{where}: the word {word!r} for {term} is a core {clash}: pick another")
+    if word.lower() in used:
+        raise RecipeError(f"{where}: {word!r} is the word for both {used[word.lower()]} and {term}")
+    used[word.lower()] = term
+    return word
+
+
+def _conventions(lines, o, used):
     """({core term: area word}, [rule]) from '## Conventions'. Every line is '- Word: <core term> = <area word>' or
-    '- Rule: <text>' (or blank). An unknown core term, a clash with a core name, or a duplicate is refused."""
-    words, rules, used = {}, [], {}
-    terms, names = core_terms(o), reserved(o)
+    '- Rule: <text>' (or blank). Each word is checked by check_word (used: the front matter's words, filled in)."""
+    words, rules = {}, []
     for fenced, ln in lines:
         if not ln.strip():
             continue
         w = None if fenced else _WORD_LINE.match(ln)
         r = None if fenced else _RULE_LINE.match(ln)
         if w:
-            term, word = w.group(1), w.group(2)
-            if term not in terms:
-                raise RecipeError(f"## Conventions: {term!r} is not a core term (core terms: {', '.join(terms)})")
-            if not AREA_WORD.fullmatch(word):
-                raise RecipeError(f"## Conventions: the word for {term} is {word!r}: one word of letters, digits or hyphens")
-            if term in words or term in front_words:
-                raise RecipeError(f"## Conventions: {term} is given a word twice")
-            clash = names.get(word.lower())
-            if clash and word.lower() != term:
-                raise RecipeError(f"## Conventions: the word {word!r} for {term} is a core {clash}: pick another")
-            if word.lower() in used:
-                raise RecipeError(f"## Conventions: {word!r} is the word for both {used[word.lower()]} and {term}")
-            words[term], used[word.lower()] = word, term
+            words[w.group(1)] = check_word(o, w.group(1), w.group(2), "## Conventions", used)
         elif r:
             if not re.search(r"[A-Za-z]", r.group(1)):
                 raise RecipeError("## Conventions: a '- Rule:' line has no words")
@@ -289,7 +298,10 @@ def load(text):
         if not value:
             raise RecipeError(f"settings: {key} has no value")
     sections, raw_kinds = _sections(_lines(body))
-    terms, rules = _conventions(sections.get("Conventions", []), ontology.load(), words)
+    o, used = ontology.load(), {}
+    for term, word in words.items():
+        check_word(o, term, word, "words", used)
+    terms, rules = _conventions(sections.get("Conventions", []), o, used)
     if not raw_kinds:
         raise RecipeError(
             "the recipe has no kinds of work (add a '## Kinds of work' section with a '### <name>' kind that has a '- Checks:' line)"

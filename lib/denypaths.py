@@ -4,18 +4,22 @@ The globs come from lib/recipe.py (the site file's "## Deny paths", checked by r
 (core/ontology.yaml deny_paths), which always applies: an area adds, never removes. Glob rules (docs/site-recipe.md):
 a pattern is relative to the area's root and anchored there; '*' and '?' match within one name (never a '/'); '**' as a
 whole name matches any number of folders (also none); a pattern that names a folder covers everything in it; names are
-compared without regard to case (macOS folders are case-insensitive, so INFRA/x lands in infra/).
+compared after Unicode NFKC and case folding (macOS folders fold case and Unicode forms, so INFRA/x, a long-s
+\u017fecrets/x and an NFD-accented name land where their plain form does; folding wider than the disk only denies more).
 
 The check runs after building on the real change: `git diff --raw --no-renames` between the merge base of main and
 refs/factory/<id>, read in the TRUSTED repo by the caller's git (never agent output). Every changed path counts, so a
 rename into or out of a denied path counts (it is a delete plus an add). A changed symlink counts if where it points
-(followed through other links on the branch) is denied, holds a denied path, or cannot be told (absolute, out of the
-area, a loop, unreadable). Anything git or this module cannot read raises: the caller holds the item, never passes it.
+(followed through other links on the branch) is denied, holds a denied path on the branch, or cannot be told (absolute, out of the
+area, a loop, unreadable, or any step of the way not an exact existing entry on the branch: a name in another case
+counts). Submodules are never hidden (--ignore-submodules=none overrides a .gitmodules `ignore = all`), and the floor
+denies .gitmodules and .gitattributes (they change what other paths are). Anything git or this module cannot read
+raises: the caller holds the item, never passes it.
 """
 
 import fnmatch
 import importlib.util
-import posixpath
+import unicodedata
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
@@ -25,6 +29,7 @@ LINK = "120000"
 MAX_LINK_BYTES = 4096
 MAX_HOPS = 40
 MAX_SHOWN = 30
+DIFF = ("--no-ext-diff", "--no-textconv", "--ignore-submodules=none")  # a .gitmodules `ignore = all` never hides a change
 
 
 class DenyError(RuntimeError):
@@ -37,7 +42,7 @@ def effective(recipe):
 
 
 def _parts(p):
-    return [x.lower() for x in p.strip("/").split("/") if x]
+    return [unicodedata.normalize("NFKC", x).casefold() for x in p.strip("/").split("/") if x]
 
 
 def _walk(pat, path, below_ok, above_ok):
@@ -57,9 +62,10 @@ def matches(pattern, path):
     return _walk(_parts(pattern), _parts(path), True, False)
 
 
-def holds(pattern, folder):
-    """True if `folder` is, or could hold, something `pattern` denies ('' = the area's root)."""
-    return _walk(_parts(pattern), _parts(folder), True, True)
+def _under(git_out, ref, to):
+    """`to` and every path on `ref` under it ('' = the area's root): what a link to it reaches."""
+    raw = git_out("--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "--full-tree", ref, *(["--", to] if to else []))
+    return [to, *(x.decode("utf-8", "surrogateescape") for x in raw.split(b"\0") if x)]
 
 
 def _shown(path):
@@ -70,7 +76,7 @@ def _shown(path):
 def changes(git_out, base, ref):
     """[(path, new mode, new blob)] for every path the change touches (renames as delete + add). git_out(*args) -> bytes
     must raise on a git failure."""
-    raw = git_out("diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", "--no-textconv", base, ref)
+    raw = git_out("diff", "--raw", "-z", "--no-renames", "--no-abbrev", *DIFF, base, ref)
     fields = raw.split(b"\0")
     if fields and fields[-1] == b"":
         fields.pop()
@@ -85,16 +91,22 @@ def changes(git_out, base, ref):
     return out
 
 
+def diff_text(git_out, base, ref):
+    """The whole diff the checker reads (no external diff or textconv; a submodule change shown, never hidden)."""
+    return git_out("diff", *DIFF, "--submodule=short", "--no-color", f"{base}..{ref}").decode("utf-8", "replace")
+
+
 def _entry(git_out, ref, path):
-    """(mode, blob) of `path` on `ref`, or None if it is not there."""
-    raw = git_out("--literal-pathspecs", "ls-tree", "-z", "--full-tree", ref, "--", path)
-    entry = raw.rstrip(b"\0")
-    if not entry:
-        return None
-    meta = entry.partition(b"\t")[0].decode("ascii", "replace").split()
-    if len(meta) != 3:
-        raise DenyError(f"cannot read {_shown(path)} on the branch")
-    return meta[0], meta[2]
+    """(mode, blob) of `path` on `ref` if an entry of exactly that name is there (case and bytes), else None."""
+    want = path.encode("utf-8", "surrogateescape")
+    for entry in git_out("--literal-pathspecs", "ls-tree", "-z", "--full-tree", ref, "--", path).split(b"\0"):
+        meta, tab, name = entry.partition(b"\t")
+        meta = meta.decode("ascii", "replace").split()
+        if entry and (len(meta) != 3 or not tab):
+            raise DenyError(f"cannot read {_shown(path)} on the branch")
+        if entry and name == want:
+            return meta[0], meta[2]
+    return None
 
 
 def _target(git_out, blob):
@@ -105,31 +117,36 @@ def _target(git_out, blob):
 
 
 def link_points(git_out, ref, link, blob):
-    """Where the link at `link` points, as a path from the area's root, following links on `ref`; None if it cannot be
-    told (absolute, out of the area, too many hops, unreadable)."""
-    target = _target(git_out, blob)
-    hops = 0
-    while True:
-        if target is None or target.startswith("/") or not target:
+    """Where the link at `link` points, as a path from the area's root, resolved one name at a time as the disk would
+    (a '..' after a link leaves where the link went, not where it is written), following links on `ref`. None if it
+    cannot be told (absolute, out of the area, too many hops, unreadable, or a step that is not an exact existing entry
+    on `ref`: fail closed, so a name in another case, which the disk would follow, is never judged by its spelling)."""
+    done, todo, hops = link.split("/")[:-1], [_target(git_out, blob)], 0
+    while todo:
+        name = todo.pop(0)
+        if name is None or name.startswith("/") or not name:
             return None
-        rel = posixpath.normpath(posixpath.join(posixpath.dirname(link), target))
-        if rel == ".." or rel.startswith("../"):
+        if "/" in name:
+            todo[:0] = [x for x in name.split("/") if x] or [None]
+            continue
+        if name == ".":
+            continue
+        if name == "..":
+            if not done:
+                return None
+            done.pop()
+            continue
+        e = _entry(git_out, ref, "/".join([*done, name]))
+        if e is None:
             return None
-        rel = "" if rel == "." else rel
-        parts, done = rel.split("/") if rel else [], True
-        for i in range(1, len(parts) + 1):  # a link part way along (docs/alias/x with docs/alias -> ../infra)
-            e = _entry(git_out, ref, "/".join(parts[:i]))
-            if e and e[0] == LINK:
-                hops += 1
-                if hops > MAX_HOPS:
-                    return None
-                link, target = "/".join(parts[:i]), _target(git_out, e[1])
-                if target is not None and i < len(parts):
-                    target = posixpath.join(target, *parts[i:])
-                done = False
-                break
-        if done:
-            return rel
+        if e[0] != LINK:
+            done.append(name)
+            continue
+        hops += 1
+        if hops > MAX_HOPS:
+            return None
+        todo.insert(0, _target(git_out, e[1]))
+    return "/".join(done)
 
 
 def problems(git_out, base, ref, patterns):
@@ -142,8 +159,8 @@ def problems(git_out, base, ref, patterns):
         elif mode == LINK:
             to = link_points(git_out, ref, path, blob)
             if to is None:
-                out.append((path, "a link whose target cannot be told (absolute, outside the area, or a loop)"))
-            elif hit := next((p for p in patterns if holds(p, to)), None):
+                out.append((path, "a link whose target cannot be told (absolute, outside the area, missing, a loop, or another case)"))
+            elif hit := next((p for p in patterns for x in _under(git_out, ref, to) if matches(p, x)), None):
                 out.append((path, f"a link into {hit}"))
     return out
 
@@ -160,6 +177,13 @@ def send_back(git_out, base, ref, patterns):
         "SEND BACK\n\nThe change touches paths no builder may change in this area (the site file's Deny paths and the "
         "factory's floor). Undo every change to them, and do not rename, move or link anything into or out of them:\n" + "\n".join(lines)
     )
+
+
+def check(git_out, ref, recipe):
+    """send_back() for `ref` against the merge base of main, with the floor and the recipe's globs (git in the trusted
+    repo, never agent text)."""
+    base = git_out("merge-base", "main", ref).decode("ascii").strip()
+    return send_back(git_out, base, ref, effective(recipe))
 
 
 def session_rules(work, patterns):

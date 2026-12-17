@@ -677,7 +677,7 @@ def main(argv):
             code = run.hold("site-file-changed", changed)
         elif approving or stage in ("finish-merge", "finish-export"):
             run.passed_sha = j.get("passed_sha") or ""
-            code = do_finish(run, site, repo, branch, item_id, marker if approving else None)
+            code = do_finish(run, site, repo, branch, item_id, marker if approving else None, recipe)
         else:
             code = drive(run, site, site_dir, repo, h / "item.md", item_id, item_text, recipe, branch, stub, send_backs, title)
     except NotLoggedIn:
@@ -748,10 +748,8 @@ def collect(run, repo, branch, item_id):
     return got
 
 
-def denied(repo, item_id, recipe):
-    """SEND BACK text if the real change (git in the trusted repo, never agent text) touches a deny path, else ''."""
-    ref = f"refs/factory/{item_id}"
-    return denypaths.send_back(lambda *a: git(repo, *a).stdout, gout(repo, "merge-base", "main", ref), ref, denypaths.effective(recipe))
+def denied(repo, item_id, recipe):  # SEND BACK text if the real change touches a deny path, else '' (lib/denypaths.py)
+    return denypaths.check(lambda *a: git(repo, *a).stdout, f"refs/factory/{item_id}", recipe)
 
 
 def check_item(site, item_path):
@@ -878,12 +876,8 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
                 if tip
                 else ""
             )
-            diff = ""
-            if tip:
-                base = gout(repo, "merge-base", "main", f"refs/factory/{item_id}")
-                diff = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", f"{base}..refs/factory/{item_id}").stdout.decode(
-                    "utf-8", "replace"
-                )
+            ref = f"refs/factory/{item_id}"  # the checker's diff shows a submodule change (lib/denypaths.py diff_text)
+            diff = denypaths.diff_text(lambda *a: git(repo, *a).stdout, gout(repo, "merge-base", "main", ref), ref) if tip else ""
             event(site, item_id, "checking-work", f"checker judging the diff ({label})", actor="checker")
             if not diff.strip():
                 fn = partial(tuple, ("SEND BACK\n\nThe builder made no commits: the diff is empty.", 0))
@@ -915,7 +909,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
         j.set(attempt=attempt)
 
     # 3. finish: local-merge, or export for a site with a source
-    return do_finish(run, site, repo, branch, item_id, None)
+    return do_finish(run, site, repo, branch, item_id, None, recipe)
 
 
 def merge_main(repo, branch, item_id):
@@ -970,7 +964,7 @@ def finish_row(run, stage, t0, s, result):
                        "tokens": 0, "result": result})  # fmt: skip
 
 
-def do_finish(run, site, repo, branch, item_id, marker):
+def do_finish(run, site, repo, branch, item_id, marker, recipe):
     """The script's own action: merge into main, at the core's level or the recipe's if higher.
     marker: the approval file when resuming (kept as approved-used-<time> after the merge), else None.
     Idempotent: a main that already holds the checked commit is done, never merged twice.
@@ -978,6 +972,8 @@ def do_finish(run, site, repo, branch, item_id, marker):
     if not re.fullmatch(r"[0-9a-f]{40}", run.passed_sha):
         raise RuntimeError("the journal has no passed commit to finish")
     verify(run, repo, item_id, marker)  # right before the action: nothing moved since the PASS
+    if why := denied(repo, item_id, recipe):  # on approval or a resumed finish too: the deny paths in force now
+        raise RuntimeError("not finished: " + " ".join(why.removeprefix("SEND BACK").split()))  # held stuck (fixed text)
     run.j.begin("finish-export" if run.finish == "export" else "finish-merge")
     with run.limit("finish"):
         if run.finish == "export":

@@ -171,7 +171,8 @@ def build_state(site=None, now=None):
         "send_backs": sum(i["send_backs"] for i in out_items),
     }
     queue = review_queue.read_all(now)
-    item_word = (queue.get("words") or {}).get("item") or "item"  # the area's own word (display only, item 24a)
+    shown = next((e["area"] for e in events if isinstance(e.get("area"), str)), None)  # the shown area's id (its events')
+    item_word = queue["words"].get(shown, {}).get("item") or "item"  # that area's own word, never another's (display only, 24a)
     label = lambda s: LABELS[s].replace("item", item_word)
     return {
         "item_word": item_word,

@@ -172,12 +172,16 @@ def _scores(done):
 
 
 def read_all(now=None):
-    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...], 'words': {core term: area word}} for the area
-    (site_dirs)."""
+    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...], 'words': {area id: {core term: area word}}} for
+    the area (site_dirs). Words are kept per area, by its id (the key its events carry; two areas may share a label),
+    so one area's words are never shown for another; an area whose id cannot be read shows the core words."""
     waiting, scores, unreadable, words = [], {}, [], {}
     for name, d in site_dirs():
         s = site_state(name, d, now)
-        words = s["words"]
+        try:
+            words[area.key(d.parent)] = s["words"]
+        except (OSError, ValueError):
+            pass
         waiting += s["waiting"]
         scores[name] = s["scores"]
         unreadable += [f"{name}/{i}" for i in s["unreadable"]]

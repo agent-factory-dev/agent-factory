@@ -27,7 +27,7 @@ start with feat/"). Builders and checkers get them as the area's rules; words ar
 
 ## Deny paths
 <!-- Paths no builder may change, one "- <glob>" line each, relative to the area's root (e.g. "- infra/**").
-factory.md and .factory are always denied. See docs/site-recipe.md for the glob rules. -->
+factory.md, .factory, .gitmodules and every .gitattributes are always denied. See docs/site-recipe.md for the glob rules. -->
 
 ## Kinds of work
 <!-- Each type of item this site takes, with the checks the checker uses. Every kind needs Checks. -->

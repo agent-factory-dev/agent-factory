@@ -39,25 +39,18 @@ _fc = importlib.util.module_from_spec(_fspec)
 _fspec.loader.exec_module(_fc)
 
 
-reserved = recipe_lib.reserved  # one list of core names (lib/recipe.py)
-
-
 def problems_in_recipe(o, text):
     """Structure comes from lib/recipe.py (the one parser); only the core-ontology rules are checked here."""
     try:
         r = recipe_lib.load(text)
     except recipe_lib.RecipeError as e:
         return [str(e)]
-    out = []
-    for word, site_word in r.words.items():
-        if word not in recipe_lib.core_terms(o):
-            out.append(f"words: {word!r} is not a core term (core terms: {', '.join(recipe_lib.core_terms(o))})")
-        elif not site_word:
-            out.append(f"words: {word!r} has no site word")
-        else:
-            clash = reserved(o).get(site_word.strip().lower())
-            if clash and not (clash == "word" and site_word.strip().lower() == word):
-                out.append(f"words: the site word {site_word!r} for {word!r} is a core {clash}: pick another")
+    out, used = [], {}
+    for word, site_word in r.words.items():  # the one rule (lib/recipe.py check_word), as load() applies it
+        try:
+            recipe_lib.check_word(o, word, site_word, "words", used)
+        except recipe_lib.RecipeError as e:
+            out.append(str(e))
     for action, level in r.approvals.items():
         if action not in o["actions"]:
             out.append(f"approvals: {action!r} is not a core action (core actions: {', '.join(o['actions'])})")

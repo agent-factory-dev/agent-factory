@@ -63,9 +63,14 @@ floors:
 # Deny paths floor: paths in the area no builder may change, whatever the site file says. A site file's
 # "## Deny paths" adds to these, never removes one (same glob rules: docs/site-recipe.md). factory.md is
 # the site file itself (changing it is the owner's, red); .factory is the area's own state folder.
+# .gitmodules and .gitattributes (any folder) change what other paths are: a submodule's url or ignore rule,
+# a filter or line ending applied to a denied file on checkout.
 deny_paths:
   - factory.md
   - .factory
+  - .gitmodules
+  - .gitattributes
+  - "**/.gitattributes"
 
 # Time limits, in minutes, per stage (finish = the merge or export). A stage that runs longer is stopped
 # and the item held `stuck`. A site's factory.md may set its own (under settings:, e.g. stage_minutes.building: 30).

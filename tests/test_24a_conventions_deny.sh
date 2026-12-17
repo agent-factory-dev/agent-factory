@@ -56,7 +56,10 @@ assert M("INFRA/**", "infra/x") and M("infra/**", "Infra/X") and not M("infra/**
 assert M("*.tf", "main.tf") and not M("*.tf", "infra/main.tf") and M("**/*.tf", "a/b/main.tf") and M("**/*.tf", "main.tf")
 assert M("docs/*/secret", "docs/a/secret") and not M("docs/*/secret", "docs/a/b/secret") and M("a?c", "abc") and not M("a?c", "a/c")
 assert not M("infra", "infrastructure/x") and not M("factory.md", "docs/factory.md") and M(".factory", ".factory/site-file.approved")
-assert d.holds("infra/**", "") and d.holds("a/b/c", "a") and d.holds("**/secret", "x/y") and not d.holds("infra/**", "docs")
+# Unicode: compared after NFKC and case folding (wider than the disk only denies more): a long s, a ligature, NFD
+import unicodedata
+assert M("secrets/**", "\u017fecrets/key") and M("config/**", "con\ufb01g/x") and M("SECRETS/**", "\u017fECRETS/k")
+assert M("caf?/x", unicodedata.normalize("NFD", "caf\u00e9/x")) and M("\u017fecrets/**", "secrets/x")
 # fail closed: a file list that cannot be read, or a git that fails, raises (site-run holds the item stuck, never passes)
 for raw in (b":100644 100644 x\0", b"garbage\0path\0", b":100644 100644 a b M\0\0"):
     try:
@@ -74,10 +77,10 @@ assert d.send_back(lambda *a: b"", "b", "r", ["x"]) == ""
 assert d._shown("a\nSEND\u00e9") == "a\\x0aSEND\\xc3\\xa9"
 # the floor always applies; the area only adds
 floor = d.ontology.load()["deny_paths"]
-assert floor == ["factory.md", ".factory"], floor
+assert floor == ["factory.md", ".factory", ".gitmodules", ".gitattributes", "**/.gitattributes"], floor
 for p in floor:
     assert r.check_glob(p) == p
-assert d.effective(rec) == ["factory.md", ".factory", "infra/**", ".github/workflows"]
+assert d.effective(rec) == [*floor, "infra/**", ".github/workflows"]
 assert d.effective(r.load("---\nsite: t\nversion: 1\n---\n\n" + K)) == floor
 # prompts: the conventions are quoted data, marked as the area's own, in both the builder's and the checker's prompt
 bp = k.build_prompt("i1", "# T", rec, "/w", "item-i1", "")
@@ -96,6 +99,62 @@ for want in ("Edit(//w/x/infra/**)", "Write(//w/x/infra/**/**)", "Edit(//w/x/fac
 sr = load("site_run", "/bin/site-run")
 ex = sr.builder_extra("/w/x", rules)
 assert ex[ex.index("--disallowedTools") + 1] == ",".join(rules) and "--disallowedTools" not in sr.builder_extra("/w/x")
+PY
+
+# ---- 1b. the check on a real repo: links (fail closed, resolved as the disk would), submodules never hidden
+python3 -I - "$ROOT" "$H/g" <<'PY'; ok "links: a case-variant or missing step is denied; submodules (ignore = all) are seen" $?
+import importlib.util, os, subprocess, sys
+root, R = sys.argv[1:]
+s = importlib.util.spec_from_file_location("denypaths", root + "/lib/denypaths.py"); d = importlib.util.module_from_spec(s); s.loader.exec_module(d)
+ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x",
+       "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
+def g(*a, env=None):
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *a], cwd=R, env={**ENV, **(env or {})}, capture_output=True, check=True).stdout
+P = ["factory.md", ".gitmodules", "**/.gitattributes", "secrets/**", "infra/**"]
+os.makedirs(R + "/secrets"); os.makedirs(R + "/infra"); os.makedirs(R + "/docs")
+for f in ("secrets/key", "infra/main.tf", "docs/a", "factory.md"):
+    open(f"{R}/{f}", "w").write("x\n")
+os.symlink("infra", R + "/alias")
+g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-qm", "base")
+MAIN = g("rev-parse", "HEAD").decode().strip()
+def commit(entries, parent):
+    """A commit on `parent` with (mode, path, content-or-sha) entries added (no checkout; as a bundle brings it)."""
+    env = {"GIT_INDEX_FILE": R + "/.git/idx-test"}
+    g("read-tree", parent, env=env)
+    for mode, path, data in entries:
+        sha = data if mode == "160000" else subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=R, env=ENV, input=data.encode(),
+                                                            capture_output=True, check=True).stdout.decode().strip()
+        g("update-index", "--add", "--cacheinfo", f"{mode},{sha},{path}", env=env)
+    tree = g("write-tree", env=env).decode().strip()
+    return g("commit-tree", tree, "-p", parent, "-m", "c").decode().strip()
+def bad(entries, parent=MAIN):
+    tip = commit(entries, parent)
+    g("update-ref", "refs/factory/t", tip)
+    return d.problems(lambda *a: g(*a), parent, "refs/factory/t", P)
+L = "120000"
+assert bad([(L, "docs/x", "../alias/main.tf")]) == [("docs/x", "a link into infra/**")]
+why = bad([(L, "docs/x", "../ALIAS/main.tf")])  # the disk follows ALIAS to alias -> infra: never judged by its spelling
+assert why and "cannot be told" in why[0][1], why
+assert "cannot be told" in bad([(L, "docs/x", "../Infra/main.tf")])[0][1]
+assert "cannot be told" in bad([(L, "docs/x", "nothere")])[0][1]  # a missing target: fail closed
+assert bad([(L, "docs/x", "../alias/../secrets/key")]) == [("docs/x", "a link into secrets/**")]
+assert bad([(L, "docs/x", "a"), (L, "docs/y", "./x"), (L, "z", "docs")]) == []  # links that stay out are fine
+assert bad([(L, "docs/x", "..")]) == [("docs/x", "a link into factory.md")]  # a folder holding a denied path
+assert bad([(L, "z", "docs"), ("100644", "docs/.gitattributes", "* -text\n")])[0] == ("docs/.gitattributes", "matches **/.gitattributes")
+# submodules: item 1 adds a .gitmodules with ignore = all (the floor denies it) ...
+GM = '[submodule "s"]\n\tpath = infra/sub\n\turl = ./x\n\tignore = all\n'
+assert bad([("100644", ".gitmodules", GM)]) == [(".gitmodules", "matches .gitmodules")]
+# ... had it reached main anyway (checked out, as an older factory may have let it), item 2's gitlink is still seen
+step1 = commit([("100644", ".gitmodules", GM)], MAIN)
+g("reset", "-q", "--hard", step1)
+assert bad([("160000", "infra/sub", MAIN)], step1) == [("infra/sub", "matches infra/**")]
+# a submodule commit change (the gitlink moves) is seen too, and the checker's diff shows it
+step2 = commit([("160000", "infra/sub", MAIN)], step1)
+g("reset", "-q", "--hard", step2)
+other = g("commit-tree", MAIN + "^{tree}", "-m", "other").decode().strip()
+assert bad([("160000", "infra/sub", other)], step2) == [("infra/sub", "matches infra/**")]
+text = d.diff_text(lambda *a: g(*a), step2, "refs/factory/t")
+assert "infra/sub" in text and other[:7] in text, text
 PY
 
 # ---- 2. an area with deny paths, run by the stub (no claude)
@@ -157,6 +216,23 @@ denied "the floor: .factory" d11 "- .factory/x (matches .factory)" "write .facto
 grep -q 'sent back to the builder' "$H/events/$(cat "$S/id").jsonl"; ok "the send-back is an event" $?
 printf 'write docs/fine.txt\nln a.txt docs/alias\n' > "$H/deny-ops"; item ok1
 python3 -I tests/deny_build.py "$A" >"$H/out" 2>&1; [ $? = 0 ] && merged ok1; ok "a change outside the deny paths (and a link that stays out) is merged" $?
+denied "the floor: .gitattributes" d13 "- .gitattributes (matches .gitattributes)" "write .gitattributes"
+denied "the floor: a .gitattributes in a folder" d14 "- docs/.gitattributes (matches **/.gitattributes)" "write docs/.gitattributes"
+denied "the floor: .gitmodules" d15 "- .gitmodules (matches .gitmodules)" "write .gitmodules"
+
+# ---- 2b. deny paths added (and approved) while an item waits for approval: the approval then refuses to merge
+sed 's/^version: 1$/version: 1\napprovals:\n  merge: red/' "$H/sf.md" > "$H/red.md"; put_site_file "$A" "$H/red.md"; ok "a red-merge site file" $?
+printf 'write docs/ap.txt\n' > "$H/deny-ops"; item ap1
+python3 -I tests/deny_build.py "$A" >"$H/out" 2>&1; [ $? = 1 ] && grep -q '"held_reason": "needs-approval"' "$S/items/ap1/journal.json"
+ok "an allowed change waits for approval" $?
+sed 's#^- infra/\*\*$#- infra/**\n- docs/**#' "$H/red.md" > "$H/red2.md"; put_site_file "$A" "$H/red2.md" && bin/site-approve "$A" ap1 >/dev/null
+ok "docs/** is added (approved), then the item is approved" $?
+rm -f "$H/deny-ops"; python3 -I bin/site-run "$A" ap1 >"$H/out" 2>&1; rc=$?
+[ $rc = 1 ] && ! merged ap1 && grep -q '"held_reason": "stuck"' "$S/items/ap1/journal.json" \
+  && grep -qF -- '- outcome: held: not finished: The change touches paths' "$S"/items/ap1/runs/ap1-2*.md \
+  && grep -qF 'docs/ap.txt (matches docs/**)' "$S"/items/ap1/runs/ap1-2*.md
+ok "the approval refuses to merge: held stuck naming docs/ap.txt; nothing merged" $?
+put_site_file "$A" "$H/sf.md"
 
 # ---- 3. an area's deny paths can't loosen the floor: no '!', and the floor holds with no deny paths at all
 sed 's#^- infra/\*\*$#- !factory.md#' "$H/sf.md" > "$H/neg.md"
@@ -194,6 +270,14 @@ os.chdir(A)  # the dashboard reads the area holding the current folder
 dash = load("dash", "/bin/factory-dashboard")
 d = dash.build_state()
 assert d["item_word"] == "ticket" and any(l["label"] == "Checking ticket" for l in d["lanes"]), d["lanes"]
+# words per area (by its id): another area's events (same label, another id) show the core words, never this area's
+aid = open(S + "/id").read().strip()
+assert rq.read_all()["words"] == {aid: {"item": "ticket", "merge": "ship"}}, rq.read_all()["words"]
+other = "f" * 32
+with open(os.environ["AGENT_FACTORY_HOME"] + f"/events/{other}.jsonl", "w") as f:
+    f.write(json.dumps({"time": "2026-12-17T00:00:00Z", "site": "test", "area": other, "item": "o1", "stage": "queued"}) + "\n")
+assert dash.build_state(f"test ({other[:6]})")["item_word"] == "item"
+assert dash.build_state(f"test ({aid[:6]})")["item_word"] == "ticket"
 open(S + "/words.json", "w").write('{"item": "x y\\n"}')  # a bad file: the core words show, nothing breaks
 assert notify.area_words(S) == {} and dash.build_state()["item_word"] == "item"
 PY
