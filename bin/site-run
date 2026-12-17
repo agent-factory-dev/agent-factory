@@ -84,7 +84,6 @@ import os
 import re
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -119,6 +118,7 @@ source, kinds, recipe_lib, sandbox = (
 items, journal = _load("items", "lib/items.py"), _load("journal", "lib/journal.py")
 stamp = records.stamp
 JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
+SWEEP, SWEPT = None, []  # SWEEP(): kill what this run started that outlived its session (lib/sandbox.py leftovers)
 TOOLS_CHECKER = "Read,Grep,Glob,Skill"  # the tools the checker has; what it may use is path-scoped below
 
 
@@ -157,11 +157,11 @@ def group_run(cmd, env, timeout, input=None, cwd=None, track=False):
     """Run cmd in its own process group; on a timeout, a time limit (or any end) kill the whole group, so a
     child never outlives it. track: write its pid in the item's journal (a resume after a kill stops it).
     Raises subprocess.TimeoutExpired / OSError."""
-    p = subprocess.Popen(cmd, env=env, cwd=cwd, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)  # fmt: skip
-    try:
-        if track and JOURNAL is not None:
-            JOURNAL.child(p.pid)
+    if track and shutil.which(cmd[0]) is None:
+        raise FileNotFoundError(cmd[0])
+    p = sandbox.spawn(cmd, JOURNAL.child if track and JOURNAL else None, env=env, cwd=cwd, stdout=subprocess.PIPE,
+                      stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL, stderr=subprocess.PIPE)  # fmt: skip
+    try:  # started stopped and recorded first when tracked (lib/sandbox.py spawn)
         out, err = p.communicate(input, timeout=timeout)
     finally:
         try:
@@ -169,6 +169,10 @@ def group_run(cmd, env, timeout, input=None, cwd=None, track=False):
         except (ProcessLookupError, PermissionError):
             pass
         p.wait()
+    killed, why = SWEEP() if track and SWEEP else ([], "")  # a setsid grandchild (marker or cwd in the work clone)
+    SWEPT.extend(killed)
+    if why:
+        raise RuntimeError(why)
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
@@ -365,16 +369,6 @@ def stub_checker(item_text, attempt, recipe="", kind="", diff=""):
     return "PASS\n\n(stub) every Done-when line is met.", 50
 
 
-def verdict_of(text):
-    first = next((ln for ln in text.splitlines() if ln.strip()), "")
-    first = re.sub(r"^[\s#*`>_-]+", "", first).upper()
-    if first.startswith("SEND BACK"):
-        return "SEND BACK"
-    if first.startswith("PASS"):
-        return "PASS"
-    return None
-
-
 # ---------------------------------------------------------------- governance
 
 
@@ -467,7 +461,7 @@ class Run:
         self.recovered = ""  # the stage this run redoes after a kill or stop
         self.renamed = ""  # the file name asked for, when its id was in use
         self.left = []  # processes found under the run's folders that the factory did not start
-        self.swept = []  # processes a sandboxed command left running that were killed (lib/sandbox.py sweep)
+        self.swept = SWEPT  # processes a sandboxed command left running that were killed (lib/sandbox.py sweep)
         self.binary, self.plugin = "(stub: no claude)", "(stub: none)"
 
     def limit(self, stage):
@@ -522,6 +516,8 @@ def choose(site_dir, repo, arg):
                 die(f"{arg} was dropped by a person; to run it again, put its file in inbox/ (it gets a new id)")
             die(f"no item {arg!r} in {site_dir / 'items'} and no such file")
         flock = acquire(site_dir, arg)
+        if not items.home(site_dir, arg).is_dir():
+            die(f"{arg} was dropped or moved while waiting for its lock")
         if os.path.lexists(items.home(site_dir, arg) / "drop.json"):
             die(f"{arg} has a drop that did not finish; finish it first: site-drop {site_dir.name} {arg}")
         return arg, flock, arg
@@ -529,9 +525,14 @@ def choose(site_dir, repo, arg):
         return items.take(site_dir, Path(arg), lock, exists, journal)
     for item in items.unfinished(site_dir, journal):
         try:
-            return item, lock.acquire(site_dir, item), item
+            fh = lock.acquire(site_dir, item)
         except lock.Locked:
             continue
+        h = items.home(site_dir, item)  # a drop may have started (or finished) between the listing and the lock
+        if os.path.lexists(h / "drop.json") or not os.path.lexists(h / "item.md"):
+            fh.close()
+            continue
+        return item, fh, item
     for f in items.inbox_files(site_dir):
         try:
             return items.take(site_dir, f, lock, exists, journal)
@@ -581,7 +582,7 @@ def print_session(site_dir, site):
 
 
 def main(argv):
-    global JOURNAL
+    global JOURNAL, SWEEP
     show = "--print-session" in argv
     argv = [a for a in argv if a != "--print-session"]
     if not argv or len(argv) > 2 or argv[0] in ("-h", "--help"):
@@ -629,6 +630,8 @@ def main(argv):
     except ValueError as e:  # kept aside for a person; the item is held stuck with a new journal
         os.rename(h / "journal.json", h / f"journal-unreadable-{datetime.now(UTC).strftime(records.STAMP)}.json")
         data = {"item": item_id, "state": "running", "stage": "unreadable", "broken": str(e)}
+    if data is None and not items.stateless(site_dir, item_id, partial(ref_exists, repo)):  # fail closed: held stuck
+        data = {"item": item_id, "state": "running", "stage": "unreadable", "broken": "the journal is missing"}
     j = journal.Journal(h, data or journal.new(item_id, "(taken before its journal was written)"))
     marker = h / "approved"
     approving = marker.exists()
@@ -653,8 +656,11 @@ def main(argv):
     run.recipe_sha256, run.recipe_version = hashlib.sha256(recipe_text.encode("utf-8")).hexdigest(), recipe.version
     branch = f"item-{item_id}"
     code = None
-    try:
-        j.reap()  # a session left running by a killed run is stopped before its stage is redone
+    try:  # what a killed run left running is stopped before its stage is redone; then this run's marker (docs/item-home.md)
+        j.reap(partial(sandbox.leftovers, h / "run.mark", [run.work], j.get("since") or time.time()))
+        sandbox.INHERIT = (os.open(h / "run.mark", os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600),)
+        j.set(since=int(time.time()))
+        SWEEP = partial(sandbox.leftovers, h / "run.mark", [run.work], j.get("since"))
         if "broken" in j.d or not (h / "item.md").is_file():
             raise RuntimeError(j.d.get("broken") or f"items/{item_id}/item.md is missing")
         item_text = (h / "item.md").read_text(encoding="utf-8")
@@ -678,7 +684,10 @@ def main(argv):
         code = 4
     except (Exception, journal.TimeLimit) as e:  # noqa: BLE001  anything unexpected holds the item: never a traceback, never a pass
         reason = (str(e) if isinstance(e, (RuntimeError, journal.TimeLimit, journal.TooManyTries)) else f"{type(e).__name__}: {e}")[:500]
-        code = run.hold("stuck", reason, f"stopped by a problem: {reason}")
+        if not isinstance(e, (journal.TimeLimit, journal.TooManyTries)) or finished_meanwhile(run, repo, marker if approving else None):
+            code = run.hold("stuck", reason, f"stopped by a problem: {reason}")
+        else:
+            code = 0
     finally:
         if code in (1, None):  # held (or crashed): keep the work clone for a person to look at
             run.archive = items.archive_work(run.work, h / "runs", item_id)
@@ -689,39 +698,6 @@ def main(argv):
             j.end("done" if code == 0 else "held", held_reason=run.held_reason, passed_sha=run.passed_sha)
     print(f"Record: {rec}")
     return code
-
-
-BUNDLE_MAX = 200 * 1024 * 1024
-BUNDLE_HEADS = (b"# v2 git bundle\n", b"# v3 git bundle\n")
-
-
-def safe_copy(src, dest):
-    """Copy src (must be a regular file, not a link, at most BUNDLE_MAX bytes, a git bundle by its first
-    line) to dest. RuntimeError (held stuck) otherwise."""
-    try:
-        fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError as e:
-        raise RuntimeError(f"the work clone produced no usable bundle: {e.strerror}") from e
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise RuntimeError("the bundle is not a plain file")
-        if st.st_size > BUNDLE_MAX:
-            raise RuntimeError(f"the bundle is larger than {BUNDLE_MAX // (1024 * 1024)} MB")
-        head, done = os.read(fd, 16), 0
-        if head not in BUNDLE_HEADS:
-            raise RuntimeError("the bundle does not start with a git bundle header")
-        with open(dest, "xb") as fh:
-            fh.write(head)
-            done = len(head)
-            while chunk := os.read(fd, 1 << 20):
-                done += len(chunk)
-                if done > BUNDLE_MAX:
-                    raise RuntimeError(f"the bundle is larger than {BUNDLE_MAX // (1024 * 1024)} MB")
-                fh.write(chunk)
-    finally:
-        os.close(fd)
-    return dest
 
 
 def collect(run, repo, branch, item_id):
@@ -745,7 +721,7 @@ def collect(run, repo, branch, item_id):
     safe = run.tmp / "safe"
     items.remove_tree(safe)
     safe.mkdir()
-    copy = safe_copy(bundle, safe / "item.bundle")
+    copy = sandbox.safe_copy(bundle, safe / "item.bundle")
     git(repo, "bundle", "verify", str(copy))
     git(repo, "fetch", "-q", "--no-tags", str(copy), f"+refs/heads/{branch}:refs/factory/{item_id}")
     got = gout(repo, "rev-parse", "--verify", f"refs/factory/{item_id}^{{commit}}")
@@ -898,7 +874,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             else:
                 fn = partial(real_checker, site_dir, site, item_id, item_text, recipe, run.kind, diff, run.work)
             answer, tokens, minutes = run.timed(f"checking-work ({label})", fn)
-        verdict = verdict_of(answer)
+        verdict = kinds.verdict_of(answer)
         if verdict is None:
             raise Unreadable("the checker's first line was neither PASS nor SEND BACK")
         short = " ".join(answer.split())[:300]
@@ -948,6 +924,25 @@ def used(marker):
     """An approval is kept after its finish, renamed approved-used-<time> (never deleted, never used twice)."""
     if marker and marker.exists():
         os.rename(marker, marker.with_name(f"approved-used-{datetime.now(UTC).strftime(records.STAMP)}"))
+
+
+def finished_meanwhile(run, repo, marker):
+    """Before holding for a time limit or too many tries: is the checked commit already merged (main contains it) or
+    exported (the source's factory/<id> is at it)? Then the item is done (returns 0), else 1 (hold it)."""
+    sha, item = run.j.get("passed_sha") or "", run.item
+    try:
+        if not re.fullmatch(r"[0-9a-f]{40}", sha) or not (source.exported(wall, run.site_dir, run.source, item, sha) if run.finish == "export"
+                                                          else git(repo, "merge-base", "--is-ancestor", sha, "refs/heads/main", check=False).returncode == 0):  # fmt: skip
+            return 1
+    except Exception:  # noqa: BLE001  cannot tell: held
+        return 1
+    run.passed_sha, done = sha, (f"exported to the source as factory/{item}" if run.finish == "export" else f"item-{item} merged into main")
+    run.exported = f"{run.source} factory/{item} {sha}" if run.finish == "export" else ""
+    used(marker)
+    run.outcome = f"done: {done} (already, found before holding)"
+    event(run.site, item, "done", done, actor="finisher")
+    print(f"DONE {item}: {done} (already).")
+    return 0
 
 
 def finish_row(run, stage, t0, s, result):

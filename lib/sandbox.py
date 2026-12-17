@@ -22,10 +22,12 @@ After every command, anything still running that was seen below it, or has its c
 open file (its output file included) under the run's folders, is killed and listed (sweep) if it started after the command did; older ones are listed as "not ours".
 """
 
+import contextlib
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -226,22 +228,84 @@ class Watch(threading.Thread):
 
 
 def _lsof_under(dirs):
-    """Pids (of this user) with a cwd, executable or any open file under one of dirs."""
+    """{pid: names under dirs} of this user's processes with a cwd, executable or any open file under one of
+    dirs (a dir may also be a single file); None if lsof could not be run or gave nothing (it always lists us)."""
     try:
         r = subprocess.run(["/usr/sbin/lsof", "-n", "-w", "-a", "-u", str(os.getuid()), "-F", "pn"],
                            capture_output=True, timeout=60, check=False, env=TOOL_ENV)  # fmt: skip
     except (OSError, subprocess.TimeoutExpired):
-        return set()
+        return None
+    if not r.stdout.strip():
+        return None
     prefixes = tuple(str(Path(d).resolve()).encode() for d in dirs)
-    found, pid = set(), None
+    found, pid = {}, None
     for ln in r.stdout.splitlines():
         if ln[:1] == b"p" and ln[1:].isdigit():
             pid = int(ln[1:])
         elif ln[:1] == b"n" and pid is not None:
             name = ln[1:]
-            if any(name == d or name.startswith(d + b"/") for d in prefixes):
-                found.add(pid)
+            hit = [d for d in prefixes if name == d or name.startswith(d + b"/")]
+            if hit:
+                found.setdefault(pid, set()).update(hit)
     return found
+
+
+def leftovers(marker, dirs, since):
+    """Kill every process an earlier run of an item left behind: one holding the run's marker file (every child of a
+    run inherits it, through setsid and sandbox-exec), or one with its cwd or a file under dirs (the item's work
+    clone) that started at or after `since` (epoch seconds: the run's start). Never this process. Returns (what was
+    killed, problem): problem is '' only when no such process is left; otherwise why survivors cannot be ruled out
+    (ps or lsof unreadable, a process not started by a run of the item still using dirs, one that will not die)."""
+    killed, mark = [], str(Path(marker).resolve()).encode()
+    for _ in range(5):
+        rows, held = _ps_table(), _lsof_under([marker, *dirs])
+        if rows is None or held is None:
+            return killed, "could not read the process table (ps or lsof)"
+        pids, foreign = set(), []
+        for pid, names in held.items():
+            t = _started(rows[pid][1]) if pid in rows else None
+            if pid == os.getpid():
+                continue
+            if mark in names or (t is not None and t >= int(since)):
+                pids.add(pid)
+            elif pid in rows:
+                foreign.append(f"{pid} {rows[pid][2][:80]}")
+        if foreign:
+            return killed, "processes not started by a run of this item use its work folder: " + "; ".join(foreign[:5])
+        if not pids:
+            return killed, ""
+        for pid in sorted(pids):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+                killed.append(f"{pid} {rows[pid][2][:80] if pid in rows else '?'}")
+        time.sleep(0.2)
+    return killed, "processes left by an earlier run would not die"
+
+
+INHERIT = ()  # fds every child keeps (site-run: the run's marker file, so leftovers() can find what a run started)
+STOPPED = ["/bin/sh", "-c", 'kill -STOP $$; exec "$@"', "sh"]  # a fixed factory script, never builder code
+
+
+def spawn(cmd, on_start=None, **popen):
+    """Popen cmd in a new session keeping INHERIT. With on_start: the child starts stopped, on_start(pid) records
+    it (the item's journal), then it continues, so no child runs unrecorded (killed in between: it stays stopped
+    and holds the marker, so the next run's leftovers() kills it)."""
+    if on_start is None:
+        return subprocess.Popen(cmd, start_new_session=True, pass_fds=INHERIT, **popen)
+    p = subprocess.Popen([*STOPPED, *cmd], start_new_session=True, pass_fds=INHERIT, **popen)
+    try:
+        _, status = os.waitpid(p.pid, os.WUNTRACED)
+        if not os.WIFSTOPPED(status):
+            p.returncode = os.waitstatus_to_exitcode(status)
+            return p
+        on_start(p.pid)
+        os.killpg(p.pid, signal.SIGCONT)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        raise
+    return p
 
 
 def _command_of(pid):
@@ -272,7 +336,10 @@ def sweep(seen, dirs, since=0.0, left=None):
             readable, rows = False, {}
         mine = {p for p, started in seen.items() if p in rows and rows[p][1] == started}
         pids = set(mine)
-        for pid in _lsof_under(dirs) - {os.getpid()} - mine:
+        under = _lsof_under(dirs)
+        if under is None:
+            readable, under = False, {}
+        for pid in set(under) - {os.getpid()} - mine:
             t = _started(rows[pid][1]) if pid in rows else None
             if t is not None and t >= floor:
                 pids.add(pid)
@@ -314,18 +381,15 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
         with (work / f"out-{os.urandom(4).hex()}.log").open("w+b") as out:  # a named file: a survivor holding it is found
             began, unreadable = time.time(), False
             try:
-                p = subprocess.Popen(
+                p = spawn(
                     [SANDBOX_EXEC, "-f", str(prof), "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), *cmd],
-                    cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                    start_new_session=True,
+                    on_start, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                 )  # fmt: skip
             except OSError as e:
                 raise RuntimeError(f"cannot start the sandbox: {e}") from e
             watch = Watch(p.pid)
             watch.start()
             try:
-                if on_start is not None:
-                    on_start(p.pid)
                 code = p.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 code = None
@@ -351,3 +415,36 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
     finally:
         if own:
             shutil.rmtree(work, ignore_errors=True)
+
+
+BUNDLE_MAX = 200 * 1024 * 1024
+BUNDLE_HEADS = (b"# v2 git bundle\n", b"# v3 git bundle\n")
+
+
+def safe_copy(src, dest):
+    """Copy src (must be a regular file, not a link, at most BUNDLE_MAX bytes, a git bundle by its first
+    line) to dest. RuntimeError (held stuck) otherwise."""
+    try:
+        fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise RuntimeError(f"the work clone produced no usable bundle: {e.strerror}") from e
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise RuntimeError("the bundle is not a plain file")
+        if st.st_size > BUNDLE_MAX:
+            raise RuntimeError(f"the bundle is larger than {BUNDLE_MAX // (1024 * 1024)} MB")
+        head, done = os.read(fd, 16), 0
+        if head not in BUNDLE_HEADS:
+            raise RuntimeError("the bundle does not start with a git bundle header")
+        with open(dest, "xb") as fh:
+            fh.write(head)
+            done = len(head)
+            while chunk := os.read(fd, 1 << 20):
+                done += len(chunk)
+                if done > BUNDLE_MAX:
+                    raise RuntimeError(f"the bundle is larger than {BUNDLE_MAX // (1024 * 1024)} MB")
+                fh.write(chunk)
+    finally:
+        os.close(fd)
+    return dest

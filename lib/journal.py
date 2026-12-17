@@ -9,6 +9,7 @@ the stage time limit.
 import contextlib
 import json
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -66,13 +67,27 @@ class TooManyTries(Exception):
     pass
 
 
+LSTART = re.compile(r"\w{3}\s+(?:\w{3}\s+\d+|\d+\s+\w{3}) [\d:]{8} \d{4}")
+
+
 def _lstart(pid):
-    """The start time ps gives for pid, or '' if it is not running (a reused pid has another start time)."""
+    """The start time ps gives for pid; '' if it is surely not running (ps says so and kill(pid, 0) agrees; a
+    reused pid has another start time); None if ps could not be run or read (nothing can be ruled out)."""
     try:
-        r = subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, timeout=10, check=False)
+        r = subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, timeout=10, check=False,
+                           env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})  # fmt: skip
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        return ""
-    return r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else ""
+        return None
+    out = r.stdout.decode("utf-8", "replace").strip()
+    if r.returncode == 0 and LSTART.fullmatch(out):
+        return out
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return "" if r.returncode == 1 and not out else None
+    except OSError:
+        pass
+    return None
 
 
 class Journal:
@@ -109,14 +124,24 @@ class Journal:
         """Remember the process group a stage started, so a resume can stop it if site-run was killed."""
         self.set(child={"pid": pid, "started": _lstart(pid)})
 
-    def reap(self):
-        """Kill the recorded child's process group if it is still the same process (same start time)."""
-        c = self.d.get("child") or {}
-        if c.get("pid") and c.get("started") and _lstart(c["pid"]) == c["started"]:
+    def reap(self, sweep):
+        """Before a stage is redone: kill the recorded child's process group if it is still the same process (same
+        start time); if ps cannot tell, kill it anyway. Then sweep() -> (killed, problem) kills every other process
+        an earlier run of the item left (lib/sandbox.py leftovers: a child killed before it was recorded is still
+        stopped, a setsid grandchild). RuntimeError (the item is held stuck) if survivors cannot be ruled out."""
+        c, problem = self.d.get("child") or {}, ""
+        pid = c.get("pid")
+        now = _lstart(pid) if pid else ""
+        if pid and (now is None or now == c.get("started")):
             with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(int(c["pid"]), signal.SIGKILL)
-        if c:
-            self.set(child=None)
+                os.killpg(int(pid), signal.SIGKILL)
+            if now is None:
+                problem = f"could not read the process table (ps) for the recorded child {pid}: killed its group anyway"
+        killed, why = sweep()
+        if killed or c:
+            self.set(child=None, reaped=killed[-20:])
+        if problem or why:
+            raise RuntimeError(f"leftover processes cannot be ruled out: {problem or why}")
 
     def end(self, state, **kw):
         self.set(state=state, pid=None, child=None, ended=now(), **kw)
