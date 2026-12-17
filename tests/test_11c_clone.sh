@@ -330,6 +330,9 @@ def go(cmd, swept=None, left=None):
     return sb.run(["/bin/sh", "-c", cmd.replace("TAG", "7" + U)], write=[kw, tmp], read=[shell], hidden=hid, cwd=kw, env=env, timeout=60, work=scratch, swept=swept, left=left)
 U = str(os.getpid())  # unique marker: two copies of this test can run at once
 def pids(tag): return subprocess.run(["pgrep", "-f", "^" + tag + "$"], capture_output=True, text=True).stdout.split()
+def gone(tag, t=20):  # poll (not a fixed sleep) until no process matches: a killed process takes a moment to vanish under load
+    end = time.time() + t
+    while pids(tag) and time.time() < end: time.sleep(0.05)
 # reads: what plain tools need works ...
 code, out = go('test -f "$HOME/mine.txt" && grep -q ok "$HOME/mine.txt" && git --version >/dev/null && python3 -c "print(1)" >/dev/null 2>&1 && ls /usr/bin >/dev/null && echo fine > f && cat f && git init -q . && test -d .git && echo gitok')
 assert code == 0 and b"gitok" in out, (code, out)
@@ -346,19 +349,19 @@ v.kill(); v.wait()
 # survivors: a double fork + setsid child that keeps its output or its cwd is swept and recorded
 sw = []
 code, out = go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'TAG2\'])\n    os._exit(0)\n"; echo spawned', sw)
-time.sleep(0.5)
+gone("sleep 7" + U + "2")
 assert b"spawned" in out and not pids("sleep 7" + U + "2"), "a setsid survivor outlived the command"
 assert any("sleep 7" + U + "2" in x for x in sw), sw
 sw = []
 go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    os.close(1); os.close(2)\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'TAG3\'])\n    os._exit(0)\n"; echo x', sw)
-time.sleep(0.5)
+gone("sleep 7" + U + "3")
 assert not pids("sleep 7" + U + "3"), "a setsid survivor with a cwd in the checkout outlived the command"
 # 11d: only what the run started is swept; an older process with its cwd in a folder the sandbox writes is "not ours"
 old = subprocess.Popen(["sleep", "7" + U + "5"], cwd=kw)
 time.sleep(1.2)                       # ps has whole seconds: the run must start in a later second
 sw, lf = [], []
 code, out = go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'TAG6\'])\n    os._exit(0)\n"; echo spawned', sw, lf)
-time.sleep(0.5)
+gone("sleep 7" + U + "6")
 assert b"spawned" in out, out
 assert old.poll() is None, "the sweep killed a sleep it did not start"
 assert any("sleep 7" + U + "5" in x and "not ours, left alone" in x for x in lf), lf
@@ -403,11 +406,14 @@ U = str(os.getpid())
 def go(cmd, **kw_):
     return sb.run(["/bin/sh", "-c", cmd.replace("TAG", "8" + U)], write=[kw, tmp], read=[shell], hidden=[Path.home()], cwd=kw, env=env, timeout=60, work=scratch, **kw_)
 def pids(tag): return subprocess.run(["pgrep", "-f", "^" + tag + "$"], capture_output=True, text=True).stdout.split()
+def gone(tag, t=20):  # poll (not a fixed sleep) until no process matches: a killed process takes a moment to vanish under load
+    end = time.time() + t
+    while pids(tag) and time.time() < end: time.sleep(0.05)
 old = subprocess.Popen(["sleep", "8" + U + "5"], cwd=kw)
 time.sleep(1.2)
 sw, lf = [], []
 code, out = go('python3 -c "\nimport os\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n        os.execv(\'/bin/sleep\', [\'sleep\', \'TAG6\'])\n    os._exit(0)\n"; echo spawned', swept=sw, left=lf)
-time.sleep(0.5)
+gone("sleep 8" + U + "6")
 loc = os.environ.get("LANG", "unset")
 assert b"spawned" in out and old.poll() is None, (loc, out)
 assert any("sleep 8" + U + "5" in x and "not ours" in x for x in lf), (loc, lf)
@@ -438,7 +444,9 @@ spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_
 T = "7" + str(__import__("os").getpid()) + "4"
 r = m.git(site / "repo", "-c", f"alias.sl=!sleep {T} & sleep {T}", "sl", check=False, timeout=2)
 assert r.returncode == 124, r.returncode
-time.sleep(1)
+for _ in range(200):  # poll for the child to be gone (up to 10 s), not a fixed 1 s
+    if not subprocess.run(["pgrep", "-f", f"sleep {T}$"], capture_output=True, text=True).stdout.split(): break
+    time.sleep(0.05)
 assert not subprocess.run(["pgrep", "-f", f"sleep {T}$"], capture_output=True, text=True).stdout.split(), "a git child outlived the timeout"
 PY
 ok "factory git timeout: exit 124 and the child processes are killed with the group" $?
