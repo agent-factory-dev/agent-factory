@@ -55,7 +55,7 @@ command takes the area's path, or runs from inside the area. Moved the folder? R
 site-new ~/areas/test --approve-site-file <sha256>
 ```
 
-A wrong hash is refused, and `site-run` refuses until you approve. If you change `factory.md` later, items are held `site-file-changed`: run `site-approve <area> --site-file` (it shows the diff), then `site-run <area> <item>`.
+A wrong hash is refused, and `site-run` refuses until you approve. If you change `factory.md` later, items are held `site-file-changed`: run `site-approve <area> --site-file` (it shows the diff and the new sha256), read it, type `site-approve <area> --site-file <sha256>`, then `site-run <area> <item>`.
 
 ## 4. Log Claude in for this site
 

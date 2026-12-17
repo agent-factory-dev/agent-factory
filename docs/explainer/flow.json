@@ -72,7 +72,7 @@
   },
   {
    "name": "site-file-changed",
-   "meaning": "The area's factory.md changed since the owner approved it; the owner reads the change and approves it."
+   "meaning": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it."
   }
  ],
  "levels": [
@@ -250,7 +250,7 @@
     },
     {
      "stage": "held",
-     "note": "Nothing runs until the owner reads the change and approves it.",
+     "note": "Nothing runs until the owner reads the change and types its hash to approve it.",
      "reason": "site-file-changed"
     },
     {

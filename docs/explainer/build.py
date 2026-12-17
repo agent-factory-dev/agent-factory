@@ -31,7 +31,7 @@ REASONS = {
     "needs-approval": "A red action is waiting for the owner to say yes.",
     "over-budget": "The area's items-per-day budget is used up.",
     "stuck": "A stage ran over its time limit, or a guard tripped.",
-    "site-file-changed": "The area's factory.md changed since the owner approved it; the owner reads the change and approves it.",
+    "site-file-changed": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it.",
 }
 LEVELS = {
     "green": "Just do it; it is written in the record.",
@@ -100,7 +100,7 @@ SCEN = [
         "The area's file changed",
         [
             ("queued", "An item arrives, but factory.md on the trusted main differs from the approved one."),
-            ("held", "Nothing runs until the owner reads the change and approves it.", {"reason": "site-file-changed"}),
+            ("held", "Nothing runs until the owner reads the change and types its hash to approve it.", {"reason": "site-file-changed"}),
             ("queued", "The owner approves the new file; the item runs from where it was."),
         ],
     ),

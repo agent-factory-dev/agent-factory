@@ -6,7 +6,7 @@ usage: site-run [<area>] [item-file | item-id]      (no area: the one holding th
 Refuses (exit 2, nothing touched; lib/area.py) a moved or copied area (until site-new --rebind), .factory/ not excluded from git or
 tracked in repo/. The site file is factory.md on the trusted main (lib/sitefile.py), read ONCE as bytes: checked, hashed, parsed, used
 (never the working tree's). Never approved: refuse (exit 2). Not the approved sha256: the item is held `site-file-changed` before any
-stage, until `site-approve <area> --site-file`; then `site-run <area> <item>` runs it from where it was. First resumes an unfinished
+stage, until a person approves it (`site-approve <area> --site-file`, then the same with the typed sha256); then `site-run <area> <item>` runs it from where it was. First resumes an unfinished
 item (its journal says a stage started and never ended, e.g. after a kill, and its lock is free), else takes the oldest file in
 <site>/inbox/ (or the file named): it gets an id (the file name, made plain; a name in use gets -2, -3, ...) and MOVES to its home
 <site>/items/<id>/item.md (a file from elsewhere is copied). Everything about the item lives there: journal.json (written before each
@@ -598,6 +598,9 @@ def main(argv):
     site, site_dir, repo = str(where), area.state(where), area.state(where) / "repo"  # site: the area's path (as subcommands take it)
     for why in area.refusals(wall, where):  # also: no trusted repo
         die(why)
+    bad = wall.repo_problems(repo)
+    if bad:
+        die("the trusted repo is not as the factory left it; no run, item left in inbox/:\n  " + "\n  ".join(bad[:10]))
     try:  # factory.md on the trusted main, read once: hashed against the approval, checked, parsed, used
         SITE_TEXT, site_sha, changed = sitefile.current(wall, site_dir)
     except sitefile.SiteFileError as e:
@@ -611,9 +614,6 @@ def main(argv):
         return 0
     if items.old_layout(site_dir):
         die(f"site {site!r} has the layout from before item 21 (inbox/taken/, runs/, drops/): run site-new {site} to move it into items/")
-    bad = wall.repo_problems(repo)
-    if bad:
-        die("the trusted repo is not as the factory left it; no run, item left in inbox/:\n  " + "\n  ".join(bad[:10]))
     recipe, finish, run_source, send_backs = None, "", "", 0  # a changed site file: nothing of it is used, the item is held
     if not changed:
         preflight(site, SITE_TEXT)  # recipe-check: the recipe and the settings (the same parser and checks as below)

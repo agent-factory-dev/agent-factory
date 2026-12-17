@@ -15,8 +15,10 @@ repo's main, never from the working tree (lib/sitefile.py). A new area with no f
 folder (a plain folder: in the first commit; a git area: commit it, then run site-new again: until a site file is
 approved, site-new fast-forwards the trusted main from the area's main, or the source's). site-new then shows the
 file and its sha256; nothing runs until the owner types it:  site-new <area> --approve-site-file <sha256>  (a wrong
-hash is refused, nothing written). The approval is .factory/site-file.approved. A later change is approved with
-site-approve <area> --site-file.
+hash is refused, nothing written; so is a file the factory cannot use: empty, not UTF-8, a BOM, a control
+character, a recipe that does not load). The file is shown with every non-printable character escaped. The approval
+is .factory/site-file.approved. A later change: site-approve <area> --site-file (the diff and the hash), then
+site-approve <area> --site-file <sha256>.
 
 Safe to run twice (or after a kill): existing files (factory.md, the source, repo history) are never rewritten; only
 what is missing is filled in. A settings.json is upgraded in place: wall settings that are missing are added (an
@@ -372,12 +374,17 @@ def site_file(now, site, src, typed, made):
     sha = sitefile.digest(data)
     if ok is not None:
         if typed and typed != ok["sha256"]:
-            print(f"site-new: the site file is already approved; a change is approved with  site-approve {q} --site-file", file=sys.stderr)
+            print(f"site-new: the site file is already approved; see a change with  site-approve {q} --site-file", file=sys.stderr)
             return 1
         print("site file: approved" if ok["sha256"] == sha else f"site file: changed since approved: run  site-approve {q} --site-file")
         return 0
+    try:
+        sitefile.usable(data)  # never shown as approvable, never recorded: fix it, commit it, run site-new again
+    except sitefile.SiteFileError as e:
+        print(f"site file: {e}: fix it, commit it, then run  site-new {q}", file=sys.stderr if typed else sys.stdout)
+        return 1 if typed else 0
     if typed is None:
-        print(f"site file ({sitefile.NAME} on the trusted main), not approved yet:\n{data.decode('utf-8', 'replace')}")
+        print(f"site file ({sitefile.NAME} on the trusted main), not approved yet:\n{sitefile.shown(data.decode('utf-8'))}")
         print(f"sha256: {sha}\nRead it, then type its hash to approve it:  site-new {q} --approve-site-file <sha256>")
         return 0
     if typed != sha:

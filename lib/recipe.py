@@ -44,6 +44,18 @@ class Recipe:
     settings: dict = field(default_factory=dict)  # setting -> value, as written (bin/factory-config checks the values)
 
 
+# Characters a site file may never hold: C0 controls but tab and newline (a \r is allowed only before a newline),
+# DEL, C1, and the bidi overrides. They hide text from a person reading the file or its diff in a terminal.
+_BAD_CHAR = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def _check_chars(text):
+    for n, ln in enumerate(text.split("\n"), 1):
+        ln = ln.removesuffix("\r")
+        if m := _BAD_CHAR.search(ln):
+            raise RecipeError(f"line {n}: a control or bidi character (U+{ord(m.group()):04X}) is not allowed in factory.md")
+
+
 _HEAD = re.compile(r"^(#{1,6})(?!#)[ \t]*(.*?)[ \t]*$")
 _CHECKS = re.compile(r"^[-*]\s*Checks:[ \t]*(.*)$")
 _LABEL = re.compile(r"^[-*]\s*[A-Za-z ]+:")
@@ -133,6 +145,9 @@ def _front(lines):
 
 def load(text):
     """Parse a recipe once. Returns a Recipe or raises RecipeError."""
+    if text.startswith("\ufeff"):
+        raise RecipeError("factory.md starts with a byte order mark (BOM): save it as plain UTF-8")
+    _check_chars(text)
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     front, body = _front(lines)
     for ln in front:

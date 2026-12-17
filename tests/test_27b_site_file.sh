@@ -55,8 +55,14 @@ bin/site-run "$A" >/dev/null 2>&1; [ $? = 1 ] && [ "$(jget third held_reason)" =
 bin/factory-config "$A" send_backs >/dev/null 2>&1; [ $? = 2 ]; ok "factory-config refuses an unapproved change" $?
 bin/site-new "$A" --approve-site-file "$(site_sha "$A")" >/dev/null 2>&1; [ $? = 1 ] && grep -qx "sha256: $SHA" "$S/site-file.approved"; ok "site-new cannot approve a change (only site-approve --site-file)" $?
 bin/site-run "$A" second >/dev/null 2>&1; [ $? = 1 ] && [ "$(jget second held_reason)" = site-file-changed ]; ok "the held item named again before approval: held again" $?
-bin/site-approve "$A" --site-file >"$H/a1" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q '^-  send_backs: 2' "$H/a1" && grep -q '^+  send_backs: 1' "$H/a1"; ok "site-approve --site-file shows the diff and exits 0" $?
+cp "$S/site-file.approved" "$H/appr0"
+bin/site-approve "$A" --site-file >"$H/a0s" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q '^-  send_backs: 2' "$H/a0s" && grep -q '^+  send_backs: 1' "$H/a0s" && grep -qx "sha256: $(site_sha "$A")" "$H/a0s"; ok "site-approve --site-file shows the diff and the new sha256 (exit 0)" $?
+cmp -s "$S/site-file.approved" "$H/appr0" && [ "$(jget second held_reason)" = site-file-changed ]; ok "without a typed hash nothing is written" $?
+bin/site-approve "$A" --site-file "$SHA" >"$H/a0w" 2>&1; [ $? = 1 ] && cmp -s "$S/site-file.approved" "$H/appr0"; ok "a wrong typed hash (the old file's) is refused, nothing written" $?
+bin/site-approve "$A" --site-file not-a-hash >/dev/null 2>&1; [ $? = 1 ] && cmp -s "$S/site-file.approved" "$H/appr0"; ok "a typed non-hash is refused" $?
+bin/site-approve "$A" --site-file "$(site_sha "$A")" >"$H/a1" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "Approved the site file" "$H/a1"; ok "the typed hash of the file as read approves it (exit 0)" $?
 grep -qx "sha256: $(site_sha "$A")" "$S/site-file.approved" && ls "$S/archive/"site-file-*.approved >/dev/null 2>&1; ok "the new hash is recorded; the old approval is archived" $?
 grep -q "site-run .*second" "$H/a1" && grep -q "site-run .*third" "$H/a1"; ok "site-approve names the held items to run again" $?
 grep -q "'$A'" "$H/a1"; ok "the area path with a space is quoted in the commands" $?
@@ -64,6 +70,75 @@ FACTORY_STUB_CHECKER=fail bin/site-run "$A" second >"$H/r3" 2>&1; rc=$?
 [ $rc = 1 ] && [ "$(jget second held_reason)" = sent-back-limit ] && [ "$(grep -c 'SEND BACK' "$S/items/second/runs/"second-*.md | awk -F: '{s+=$2} END {print s}')" -ge 2 ]; ok "the held item then runs, under the new settings (send_backs 1)" $?
 bin/site-run "$A" third >/dev/null 2>&1 && merged third; ok "the other held item runs to done" $?
 bin/site-approve "$A" --site-file >"$H/a2" 2>&1 && grep -q "already the approved one" "$H/a2"; ok "approving an unchanged file changes nothing" $?
+
+# ---- 3b. the hash typed must be of the bytes read in that call: a file changed after it was shown is refused
+git -C "$S/repo" cat-file blob main:factory.md | sed 's/  send_backs: 1/  send_backs: 3/' > "$H/f3"; commit_site_file "$A" "$H/f3"
+bin/site-approve "$A" --site-file >"$H/a3" 2>&1; shown_sha="$(sed -n 's/^sha256: //p' "$H/a3")"
+sed 's/  send_backs: 3/  send_backs: 4/' "$H/f3" > "$H/f4"; commit_site_file "$A" "$H/f4"; cp "$S/site-file.approved" "$H/appr1"
+bin/site-approve "$A" --site-file "$shown_sha" >"$H/a4" 2>&1; [ $? = 1 ] && cmp -s "$S/site-file.approved" "$H/appr1" && grep -q "nothing approved" "$H/a4"; ok "the hash of the file shown before a later commit is refused (nothing written)" $?
+put_site_file "$A" "$H/f4" && grep -qx "sha256: $(site_sha "$A")" "$S/site-file.approved" && [ "$(bin/factory-config "$A" send_backs)" = 4 ]; ok "put_site_file approves a change by its typed hash" $?
+put_site_file "$A" "$H/f2" && [ "$(bin/factory-config "$A" send_backs)" = 1 ]; ok "and back (send_backs 1)" $?
+
+# ---- 3c. what is shown cannot hide the change (checker probes 2, 3): NUL, escape bytes, other control characters
+#      are refused by the one parser and never approved; a printable-but-invisible character is shown escaped
+cp "$S/site-file.approved" "$H/appr2"
+bad_file() { # name python-expression-on-t: commit it, then recipe-check, show and typed approval all refuse
+  git -C "$S/repo" cat-file blob main:factory.md | python3 -I -c "import sys; t=sys.stdin.buffer.read().decode(); sys.stdout.buffer.write(($2).encode())" > "$H/b-$1"
+  commit_site_file "$A" "$H/b-$1"
+  bin/recipe-check --stdin "$A" < "$H/b-$1" >"$H/b-$1.rc" 2>&1; [ $? = 1 ] && grep -Eq "control or bidi|byte order mark|empty|not UTF-8" "$H/b-$1.rc"; ok "$1: recipe-check refuses it" $?
+  bin/site-approve "$A" --site-file >"$H/b-$1.show" 2>&1; [ $? = 1 ] && ! grep -q "^sha256:" "$H/b-$1.show" && ! LC_ALL=C grep -q $'\x1b' "$H/b-$1.show"; ok "$1: site-approve --site-file refuses it, no hash given, no escape byte printed" $?
+  bin/site-approve "$A" --site-file "$(site_sha "$A")" >/dev/null 2>&1; [ $? = 1 ] && cmp -s "$S/site-file.approved" "$H/appr2"; ok "$1: its typed hash is refused, nothing written" $?
+  commit_site_file "$A" "$H/f2"
+}
+bad_file nul 't.replace("  send_backs: 1\n", "  send_backs: 4\n") + "\x00\n"'
+bad_file ansi-setting 't.replace("  send_backs: 1\n", "  send_backs: 1 \x1b[2K\x1b[1A\x1b[2K\n")'
+bad_file ansi-comment 't.replace("  send_backs: 1\n", "  send_backs: 4\n  # \x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\n")'
+bad_file c1 't + "# \x9b2K\n"'
+bad_file bidi 't + "# \u202e gnirts\n"'
+bad_file del 't + "# \x7f\n"'
+bad_file lone-cr 't.replace("  send_backs: 1\n", "  send_backs: 1\r  send_backs: 4\n")'
+printf '\xef\xbb\xbf' > "$H/bom"; cat "$H/f2" >> "$H/bom"
+bin/site-approve "$A" --site-file >/dev/null 2>&1; [ $? = 0 ]; ok "after the bad commits, the approved file is back on main (nothing to approve)" $?
+git -C "$S/repo" cat-file blob main:factory.md | python3 -I -c 'import sys; t=sys.stdin.buffer.read().decode(); sys.stdout.buffer.write((t + "# zero\u200bwidth\u2028x\n").encode())' > "$H/zw"; commit_site_file "$A" "$H/zw"
+bin/site-approve "$A" --site-file >"$H/zw.show" 2>&1; [ $? = 0 ] && grep -qF '+# zero\u{200b}width\u{2028}x' "$H/zw.show"; ok "site-approve shows a printable-but-invisible character escaped (\\u{200b})" $?
+grep -q '^--- approved/factory.md' "$H/zw.show" && grep -q '^+++ main/factory.md' "$H/zw.show"; ok "the diff is made from the approved and current bytes (difflib, no git diff)" $?
+sed -i.bak 's/^blob: .*/blob: 0000000000000000000000000000000000000000/' "$S/site-file.approved"
+bin/site-approve "$A" --site-file >"$H/zw.full" 2>&1; [ $? = 0 ] && grep -q "the whole new file" "$H/zw.full" && grep -qF 'width\u{2028}x' "$H/zw.full"; ok "the approved blob not in the repo: the whole new file is shown, escaped" $?
+mv "$S/site-file.approved.bak" "$S/site-file.approved"; commit_site_file "$A" "$H/f2"
+
+# ---- 3d. unusable files are never approved, first time or later (checker probe 4): empty, BOM, garbage, not UTF-8,
+#      too big; site-run then holds or refuses, never runs
+unusable() { # name file
+  commit_site_file "$A" "$2"
+  bin/site-approve "$A" --site-file "$(site_sha "$A")" >"$H/u-$1" 2>&1; [ $? = 1 ] && cmp -s "$S/site-file.approved" "$H/appr2"; ok "$1: site-approve refuses it, nothing written" $?
+  cp tests/fixtures/item-clear.md "$S/inbox/u-$1.md"
+  bin/site-run "$A" >"$H/u-$1.run" 2>&1; rc=$?
+  [ $rc != 0 ] && ! merged "u-$1"; ok "$1: site-run does not run an item (exit $rc)" $?
+  commit_site_file "$A" "$H/f2"
+}
+: > "$H/empty"; unusable empty "$H/empty"
+unusable bom "$H/bom"
+printf 'garbage\x00\xff\n' > "$H/garb"; unusable garbage "$H/garb"
+cat "$H/f2" > "$H/nonutf"; printf '# \xff\xfe\n' >> "$H/nonutf"; unusable not-utf8 "$H/nonutf"
+{ cat "$H/f2"; head -c 1100000 /dev/zero | tr '\0' '#'; echo; } > "$H/big"; unusable too-big "$H/big"
+grep -q "over 1048576 bytes" "$H/u-too-big"; ok "too big: refused by size before it is loaded" $?
+N="$H/areas/nul area"; mkdir -p "$N"; printf '# n\n' > "$N/README.md"; bin/site-new "$N" >/dev/null 2>&1
+{ git -C "$N/.factory/repo" cat-file blob main:factory.md; printf '# \x1b[2K\n'; } > "$H/nf"; commit_site_file "$N" "$H/nf"
+bin/site-new "$N" >"$H/nn" 2>&1; [ $? = 0 ] && grep -q "control or bidi" "$H/nn" && ! grep -q "^sha256:" "$H/nn" && ! LC_ALL=C grep -q $'\x1b' "$H/nn"; ok "bootstrap: site-new shows no hash for an unusable file and prints no escape byte" $?
+bin/site-new "$N" --approve-site-file "$(site_sha "$N")" >/dev/null 2>&1; [ $? = 1 ] && [ ! -e "$N/.factory/site-file.approved" ]; ok "bootstrap: the typed hash of an unusable file is refused" $?
+python3 -I - "$ROOT" "$H/rec" <<'PY'; ok "record(): a failure after the temp file is written leaves no .tmp behind" $?
+import importlib.util, os, sys
+root, d = sys.argv[1:]
+s = importlib.util.spec_from_file_location("sf", root + "/lib/sitefile.py"); sf = importlib.util.module_from_spec(s); s.loader.exec_module(sf)
+os.makedirs(d); open(d + "/site-file.approved", "w").write("sha256: " + "a" * 64 + "\n"); open(d + "/archive", "w").close()
+try:
+    sf.record(d, b"x", "b" * 40)
+    sys.exit(1)
+except OSError:
+    pass
+assert not [n for n in os.listdir(d) if n.endswith(".tmp")], os.listdir(d)
+assert open(d + "/site-file.approved").read() == "sha256: " + "a" * 64 + "\n"
+PY
 
 # ---- 4. fail closed: a pre-27b settings file, a link, no file on main
 printf 'send_backs: 4\n' > "$S/site.yaml"; cp tests/fixtures/item-clear.md "$S/inbox/four.md"

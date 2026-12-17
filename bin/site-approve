@@ -2,7 +2,8 @@
 """Approve an item that is held `needs-approval`: a person runs this, never an agent.
 
 usage: site-approve [<area>] <item>      (no area: the one holding the current folder)
-       site-approve [<area>] --site-file   (the area's factory.md changed: red, a person approves the change)
+       site-approve [<area>] --site-file            (the area's factory.md changed: shows the change and its sha256)
+       site-approve [<area>] --site-file <sha256>   (a person typed that hash: approves the change)
 
 Writes <area>/.factory/items/<item>/approved, naming the exact commit (refs/factory/<item>) that the checker
 passed. Then `site-run <area> <item>` goes straight to finish. Refuses (exit 1, nothing written)
@@ -10,9 +11,13 @@ unless the item's journal (items/<item>/journal.json, the factory's own state) s
 approval and refs/factory/<item> is still at that commit. Exit status: 0 approved, 1 refused, 2 bad use.
 
 --site-file: factory.md on the trusted main (lib/sitefile.py) is not the approved one, so every new item is held
-`site-file-changed`. Shows the diff from the approved file to the current one, then records the sha256 of exactly
-the bytes shown in .factory/site-file.approved (the old approval kept in archive/) and names the held items to run
-again (site-run <area> <item>). The first approval is never made here: site-new <area> --approve-site-file <sha256>.
+`site-file-changed`. Without a hash: shows the diff from the approved file to the current one (made here from the
+exact bytes, every non-printable character escaped) and the new sha256; writes nothing, exit 0. With the hash a
+person typed: reads the file again and records it in .factory/site-file.approved (the old approval kept in
+archive/) only if the hash is the sha256 of exactly those bytes, then names the held items to run again
+(site-run <area> <item>). A wrong hash, or a file the factory cannot use (empty, not UTF-8, a BOM, a control
+character, a recipe that does not load), is refused: exit 1, nothing written. The first approval is never made
+here: site-new <area> --approve-site-file <sha256>.
 """
 
 import importlib.util
@@ -47,32 +52,41 @@ def refuse(msg, code=1):
     return code
 
 
-def site_file(where):
-    """Approve the changed site file (a person's command). Under the area's setup lock: one approval at a time."""
-    site_dir = area.state(where)
+def site_file(where, typed):
+    """Show the changed site file (typed None) or approve it (typed: the hash a person typed). Approval is under the
+    area's setup lock: one approval at a time."""
+    site_dir, q = area.state(where), shlex.quote(str(where))
+    if typed is not None and not re.fullmatch(r"[0-9a-f]{64}", typed):
+        return refuse(f"{typed!r} is not a sha256 (64 hex digits): nothing approved")
     try:
-        held = area.lock(where)
+        held = area.lock(where) if typed is not None else None
     except area.Busy as e:
         return refuse(str(e))
     try:
         old = sitefile.approved(site_dir)
         if old is None:
-            return refuse(
-                f"the site file was never approved: the first approval is typed:  site-new {shlex.quote(str(where))} --approve-site-file <sha256>"
-            )
-        data, blob = sitefile.read(wall, site_dir)  # read once: what is shown is what is approved
+            return refuse(f"the site file was never approved: the first approval is typed:  site-new {q} --approve-site-file <sha256>")
+        data, blob = sitefile.read(wall, site_dir)  # read once: what is shown or hashed is what is recorded
         sha = sitefile.digest(data)
         if sha == old["sha256"]:
             print(f"The site file is already the approved one ({sha[:12]}); nothing to do.")
             return 0
-        shown = sitefile.diff(wall, site_dir, old.get("blob", ""), blob) if old.get("blob") else ""
-        print(f"factory.md changed since it was approved ({old['sha256'][:12]} -> {sha[:12]}):")
-        print(shown or "(the approved version is not in the trusted repo; the whole new file:)\n" + data.decode("utf-8", "replace"))
+        sitefile.usable(data)  # an unusable file is never shown as approvable, never recorded
+        if typed is None:
+            shown = sitefile.diff(wall, site_dir, old, data)
+            print(f"factory.md changed since it was approved ({old['sha256'][:12]} -> {sha[:12]}):")
+            print(shown if shown is not None else "(the approved version cannot be read from the trusted repo; the whole new file:)\n"
+                  + sitefile.shown(data.decode("utf-8", "backslashreplace")))  # fmt: skip
+            print(f"sha256: {sha}\nRead the change, then type its hash to approve it:  site-approve {q} --site-file <sha256>")
+            return 0
+        if typed != sha:
+            return refuse(f"{typed!r} is not the sha256 of the site file on the trusted main now: nothing approved")
         sitefile.record(site_dir, data, blob)
     except (OSError, ValueError, sitefile.SiteFileError) as e:
         return refuse(f"cannot approve the site file: {e}")
     finally:
-        held.close()
+        if held is not None:
+            held.close()
     print(f"Approved the site file at {sha[:12]}.")
     for h in sorted((site_dir / "items").glob("*/journal.json")):
         try:
@@ -80,17 +94,22 @@ def site_file(where):
         except ValueError:
             continue
         if j.get("state") == "held" and j.get("held_reason") == "site-file-changed":
-            print(f"  held until now, run it again:  site-run {shlex.quote(str(where))} {h.parent.name}")
+            print(f"  held until now, run it again:  site-run {q} {h.parent.name}")
     return 0
 
 
 def main(argv):
-    if argv[-1:] == ["--site-file"] and len(argv) in (1, 2):
+    if "--site-file" in argv[-2:]:
+        k = len(argv) - 1 - argv[::-1].index("--site-file")
+        rest, typed = argv[:k], argv[k + 1 :]
+        if len(rest) > 1 or len(typed) > 1:
+            print(__doc__.strip())
+            return 2
         try:
-            where, _ = area.split(argv[:-1], (0,))
+            where, _ = area.split(rest, (0,))
         except area.NotArea as e:
             return refuse(str(e), 2)
-        return site_file(where)
+        return site_file(where, typed[0].strip().lower() if typed else None)
     if len(argv) not in (1, 2) or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv and argv[0] in ("-h", "--help") else 2

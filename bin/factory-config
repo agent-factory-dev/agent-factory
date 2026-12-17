@@ -156,12 +156,6 @@ def defaults():
     return cfg
 
 
-def load_file(path):
-    """Only the source, for lib/wall.py's denyRead (it names <state>/site.yaml; the state folder is its parent). The
-    wall must be buildable before the site file is approved, so nothing else is read here."""
-    return {"source": source(Path(path).parent)}
-
-
 def main(argv):
     use_stdin = "--stdin" in argv
     argv = [a for a in argv if a != "--stdin"]

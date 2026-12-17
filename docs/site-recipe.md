@@ -80,7 +80,8 @@ The factory reads `factory.md` only as committed on the main of the trusted bare
 | First approval | You | `site-new` prints the file and its sha256. You type `site-new <area> --approve-site-file <sha256>`. A wrong hash is refused. Stored in `.factory/site-file.approved` (sha256, git blob, time) |
 | Before approval | Script | `site-run` refuses (exit 2) |
 | A later change | Script | If the trusted main's `factory.md` sha256 differs from the approved one, every item is held `site-file-changed` (red) before any stage |
-| Approve the change | You | `site-approve <area> --site-file` shows the diff, records the new hash (the old approval is archived) and lists the held items. Then `site-run <area> <item>` runs each from where it was |
+| Approve the change | You | `site-approve <area> --site-file` shows the diff and the new sha256 and writes nothing. You type `site-approve <area> --site-file <sha256>`: it records the new hash only if it is the hash of the file as read then (the old approval is archived) and lists the held items. Then `site-run <area> <item>` runs each from where it was |
+| A file the factory cannot use | Script | An empty file, one that is not UTF-8 or starts with a BOM, one with a control character (other than tab and newline), DEL, a C1 character or a bidi override, or a recipe that does not load is never approved. Every non-printable character in what is shown is escaped (`\xNN`, `\u{...}`) |
 
 ## What the core fixes
 

@@ -4,7 +4,8 @@
 #   site_sha <area>                 sha256 of main:factory.md in the trusted repo
 #   approve_new <area>              the owner's first approval: site-new <area> --approve-site-file <that sha>
 #   commit_site_file <area> <file>  commit <file> as factory.md on the trusted main (NOT approved: runs then hold)
-#   put_site_file <area> <file>     commit it and approve it (first approval typed, later ones via site-approve --site-file)
+#   put_site_file <area> <file>     commit it and approve it by its typed hash (first: site-new --approve-site-file,
+#                                   later: site-approve <area> --site-file <sha256>)
 #   sed_site_file <area> <sed-expr> edit the committed factory.md with sed, commit it and approve it
 _SF_ROOT="${ROOT:-$(pwd -P)}"
 _sfgit() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost \
@@ -20,7 +21,7 @@ commit_site_file() {
 }
 put_site_file() {
   commit_site_file "$1" "$2" || return 1
-  if [ -e "$1/.factory/site-file.approved" ]; then "$_SF_ROOT/bin/site-approve" "$1" --site-file >/dev/null; else approve_new "$1"; fi
+  if [ -e "$1/.factory/site-file.approved" ]; then "$_SF_ROOT/bin/site-approve" "$1" --site-file "$(site_sha "$1")" >/dev/null; else approve_new "$1"; fi
 }
 sed_site_file() {
   local f; f="$(mktemp "${TMPDIR:-/tmp}/sitefile.XXXXXX")" || return 1
