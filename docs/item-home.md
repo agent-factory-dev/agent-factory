@@ -87,7 +87,8 @@ An unfinished item can also be named: `site-run <area> <id>`. A held or done one
 ## Budget
 `items_per_day` counts journals (in `items/` and `archive/dropped/`) whose `budget_day` is today. The day is
 written when an item passes the budget gate, before any Claude call, so a killed run still counts and a
-resumed one is not counted twice.
+resumed one is not counted twice. Used up: `site-run` without an item resumes unfinished items but takes no inbox
+file (exit 7: the inbox waits for tomorrow); a count that cannot be read is treated as used up.
 
 ## Time limits
 Each stage has a limit in minutes: core defaults in core/ontology.yaml `stage_minutes`, a site's own in

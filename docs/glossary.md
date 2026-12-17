@@ -53,7 +53,7 @@ flowchart TB
 | Drop | A person's `site-drop`: the item's home (records, work clone, a bundle of its ref) is archived under `archive/dropped/`, never deleted. A file put back in `inbox/` is a new item |
 | Approval | A person's `site-approve`, naming the exact commit the checker passed |
 | Ref guard | The check that holds an item `stuck` if the builder changed any git ref but its own branch |
-| Budget | `items_per_day` in the recipe (optional: absent, no cap), counted from journals (a killed run counts). Over it, new items are held `over-budget` |
+| Budget | `items_per_day` in the recipe (optional: absent, no cap), counted from journals (a killed run counts). Over it, the inbox waits until tomorrow (`site-run` exit 7); a file named on the command line is held `over-budget` |
 | Keeps-working | Commands in the recipe that must still pass after every builder turn |
 | Wall | What keeps a site apart: own config folder, throwaway clone, sandbox, allowlisted env, path-scoped tools |
 | Sandbox | macOS `sandbox-exec`: limits what a command may read, write and reach |

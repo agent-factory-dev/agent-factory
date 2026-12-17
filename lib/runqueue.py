@@ -5,7 +5,9 @@ the alerts left "sending" (lib/notify.py retry_pending), lets held usage-limit i
 needs-login items run again (release_due), and runs ONE item as its own `site-run <area>` (that run picks an
 unfinished item whose lock is free, else the oldest inbox file: item 21's rules skip held, dropped and locked
 items). It stops with the child's exit status on anything but done (0) or held (1), and exits 0 when nothing
-runnable is left (or a run changed nothing). An area waiting out a usage limit runs nothing and exits 5.
+runnable is left (or a run changed nothing). An area waiting out a usage limit runs nothing and exits 5; an area
+over its items_per_day for today leaves the inbox where it is and exits 7 (over_budget). The child inherits the
+queue lock's file, so a killed --all does not free the lock while its child still runs.
 """
 
 import os
@@ -14,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-LOGIN, USAGE, BUSY = 3, 5, 6  # exit statuses (bin/site-run's doc)
+LOGIN, USAGE, BUSY, OVER = 3, 5, 6, 7  # exit statuses (bin/site-run's doc)
 SESSION_HOLDS = ("usage-limit", "needs-login")  # held by the session's own error, not by a person's question
 
 
@@ -92,6 +94,32 @@ def runnable(site_dir, items, journal, lock):
     return out + [f"inbox/{f.name}" for f in items.inbox_files(site_dir)]
 
 
+def login_episode(j):
+    """True if the item comes back from a needs-login hold not yet ended by a session that got through: its alert
+    marker is kept, so the same hold again is not told again (one alert per needs-login episode)."""
+    return str(j.get("released") or "").startswith("needs-login")
+
+
+def logged_in(j, notify):
+    """A session got through: the needs-login episode is over, so a later needs-login hold is told again."""
+    if j is not None and login_episode(j):
+        j.set(released="")
+        notify.clear(j.home)
+
+
+def over_budget(site_dir, journal, per_day):
+    """None if a new inbox item may start today; else why not (the day's items_per_day is used up, or the count cannot
+    be read: fail closed). The inbox file is not taken, so it waits for tomorrow instead of being held."""
+    if per_day is None:
+        return None
+    wait = f"the inbox waits; run site-run {Path(site_dir).parent} --all tomorrow"
+    try:
+        n = journal.counted_today(site_dir)
+    except ValueError as e:
+        return f"over budget for today (the count cannot be read: {e}): {wait}"
+    return None if n < per_day else f"over budget for today ({n} items): {wait}"
+
+
 def session_hold(run, site, site_dir, e, claude_result):
     """bin/site-run: a session ended on a usage limit or with no login: held (the next run after the reset, or after a login, redoes
     the stage; a session hold is not a try). Returns exit status 5 or 3."""
@@ -134,7 +162,7 @@ def run_all(where, site_dir, child, *, area, notify, journal, lock, items, unsta
                 print(f"site-run --all: nothing runnable left in {where} ({n} run(s))")
                 return 0
             before, n = todo, n + 1
-            rc = subprocess.run(child, check=False).returncode
+            rc = subprocess.run(child, check=False, pass_fds=(held_lock.fileno(),)).returncode  # the lock outlives a kill of this one
             if rc not in (0, 1):
                 print(f"site-run --all: stopped after {n} run(s): the last run exited {rc}", file=sys.stderr)
                 return rc

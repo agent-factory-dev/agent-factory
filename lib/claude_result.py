@@ -1,16 +1,17 @@
 """The one reader of what `claude -p --output-format json` printed (item 22). Loaded by path; stdlib only.
 
-Fails closed (docs/research: usage-limit-shape): the LAST line whose JSON has "type": "result" is the result;
-`subtype` is ignored (a usage limit comes back as subtype "success" with is_error true).
+Fails closed (docs/research: usage-limit-shape): the LAST line whose JSON has "type": "result" is the result
+(a usage limit comes back as subtype "success" with is_error true, so is_error decides the error kinds).
 
   no result line, or it cannot be read        -> "unknown"     (the caller holds the item)
   is_error not exactly false                  -> "usage-limit" | "needs-login" | "unknown"
-  is_error false, but an empty result or a non-zero exit -> "unknown"
-  is_error false, a non-empty result, exit 0  -> "ok"
+  is_error false, but a subtype other than "success" (or none), an empty result or a non-zero exit -> "unknown"
+  is_error false, subtype success, a non-empty result, exit 0  -> "ok"
 
 The usage-limit and login patterns only choose WHICH hold: nothing here ever turns a failed turn into a pass.
-A reset time is read from a fixed epoch field, then `|<epoch>` or `resets 3:45pm` in the text; else none
-(the caller waits BACKOFF_MINUTES).
+A reset time is read from a fixed epoch field, then `|<epoch>` or `resets 3:45pm` in the text; it counts only if it
+is after now and at most eight days ahead (a past one would release the item at once); else none (the caller waits
+BACKOFF_MINUTES).
 """
 
 import calendar
@@ -60,13 +61,13 @@ def last_result(stdout):
 
 
 def _epoch(v, now):
-    """A plausible reset (epoch seconds or ms, within a day back and eight days ahead), else None."""
+    """A plausible reset (epoch seconds or ms, after now and at most eight days ahead), else None (a past time too)."""
     try:
         x = float(v)
     except (TypeError, ValueError):
         return None
     x = x / 1000 if x > 1e12 else x
-    return x if now - 86400 <= x <= now + 8 * 86400 else None
+    return x if now < x <= now + 8 * 86400 else None
 
 
 def _clock(text, now):
@@ -132,6 +133,9 @@ def parse(stdout, stderr, code, now=None):
             f"the session ended with an error (exit {code}, is_error {d.get('is_error')!r}): {tail}",
             d,
         )
+    if d.get("subtype") not in (None, "success"):  # e.g. error_max_turns with is_error false: never a pass
+        why = f"the session ended with subtype {str(d.get('subtype'))[:40]!r} (exit {code}): {tail}"
+        return Result("unknown", result, tokens_of(d), None, why, d)
     if not result.strip() or code != 0:
         return Result("unknown", result, tokens_of(d), None, f"no answer (exit {code}, empty result: {not result.strip()}): {tail}", d)
     return Result("ok", result, tokens_of(d), None, "", d)

@@ -106,6 +106,8 @@ all; rc=$?
 [ $rc = 3 ] && [ "$(jget n1 state)" = held ] && [ "$(jget n1 held_reason)" = needs-login ] && [ -f "$S/inbox/n2.md" ]; ok "not logged in: held needs-login, --all exits 3, the next item untouched" $?
 grep -qF "CLAUDE_CONFIG_DIR=$S/config claude" "$H/all.out"; ok "stderr has the area's login command (its own CLAUDE_CONFIG_DIR)" $?
 grep -qF 'n1 held (needs-login). Next: in the area folder: CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all' "$S/notify.log"; ok "the alert has the area's login command" $?
+all; rc=$?
+[ $rc = 3 ] && [ "$(jget n1 held_reason)" = needs-login ] && [ "$(grep -c 'n1 held (needs-login)' "$S/notify.log")" = 1 ]; ok "still logged out: a second --all holds n1 again, but the alert is sent once (one per hold episode)" $?
 rm -f "$H/nologin"; all; rc=$?
 [ $rc = 0 ] && [ "$(jget n1 state)" = done ] && [ "$(jget n2 state)" = done ]; ok "logged in again: the next --all resumes n1, then n2" $?
 
@@ -163,6 +165,9 @@ cases = [
     (P(R + '"result":"PASS"}').kind, "unknown"),  # is_error missing: not exactly false
     (P(R + '"is_error":"false","result":"PASS"}').kind, "unknown"),
     (P(R + '"is_error":false,"result":"PASS"}', 1).kind, "unknown"),  # non-zero exit
+    (P('{"type":"result","subtype":"error_max_turns","is_error":false,"result":"PASS"}').kind, "unknown"),  # an error subtype
+    (P('{"type":"result","subtype":"error_during_execution","is_error":false,"result":"PASS"}').kind, "unknown"),
+    (P('{"type":"result","is_error":false,"result":"hi"}').kind, "ok"),  # no subtype: allowed
     (P(R + '"is_error":false,"result":"  "}').kind, "unknown"),
     (P(R + '"is_error":true,"api_error_status":429}', 1).kind, "usage-limit"),
     (P(R + '"is_error":true,"result":"You have hit your session limit"}', 1).kind, "usage-limit"),
@@ -177,11 +182,13 @@ r1 = P(R + f'"is_error":true,"api_error":"usage_limit_reached","resets_at":{e}}}
 r2 = P(R + f'"is_error":true,"api_error":"usage_limit_reached","rate_limit_info":{{"resetsAt":{e * 1000}}}}}', 1).reset
 r3 = P(R + f'"is_error":true,"result":"usage limit reached|{e}"}}', 1).reset
 r4 = P(R + '"is_error":true,"result":"usage limit reached|99999999999"}', 1).reset  # absurd: none
+past = [P(R + f'"is_error":true,"result":"usage limit reached|{int(now) - s}"}}', 1).reset for s in (3600, 0)]  # past or now: none
+past.append(P(R + f'"is_error":true,"api_error":"usage_limit_reached","resets_at":{int(now) - 60}}}', 1).reset)
 r5 = P(R + '"is_error":true,"result":"You hit your limit, resets 3pm (Europe/Dublin)"}', 1).reset
 t5 = time.localtime(r5) if r5 else None
 ok5 = t5 is not None and t5.tm_hour == 15 and t5.tm_min == 0 and now < r5 <= now + 86400
-if bad or r1 != e or r2 != e or r3 != e or r4 is not None or not ok5:
-    raise SystemExit(f"bad cases {bad}, resets {r1} {r2} {r3} {r4} {r5} want {e}")
+if bad or r1 != e or r2 != e or r3 != e or r4 is not None or not ok5 or past != [None, None, None]:
+    raise SystemExit(f"bad cases {bad}, resets {r1} {r2} {r3} {r4} {r5} {past} want {e}")
 PY
 
 # ---- 10. items_per_day is optional: a recipe with no budget runs with no cap
@@ -192,6 +199,40 @@ assert t2 != t, "no budget block found"; open(p, "w").write(t2)
 PY
 bin/recipe-check "$A" >/dev/null 2>&1; rc1=$?; add nb1; add nb2; all; rc=$?
 [ $rc1 = 0 ] && [ $rc = 0 ] && [ "$(jget nb1 state)" = done ] && [ "$(jget nb2 state)" = done ]; ok "no budget in the recipe: accepted, items run (no cap)" $?
+
+# ---- 11. over budget: the inbox waits (exit 7, nothing taken, no hold, no alert); a past reset in a real run: the back-off
+B="$H/areas/budget"; mkdir -p "$B"; printf '# budget\n' > "$B/README.md"; bin/site-new "$B" >/dev/null; SB="$B/.factory"
+sed -i '' 's/items_per_day: 5/items_per_day: 1/' "$SB/recipe.md"
+for i in ba bb bc; do src "$i"; bin/site-add "$B" "$H/$i.md" >/dev/null; done
+bin/site-run "$B" --all >"$H/b.out" 2>&1; rc=$?
+st=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['state'])" "$SB/items/ba/journal.json")
+[ $rc = 7 ] && [ "$st" = done ] && [ -f "$SB/inbox/bb.md" ] && [ -f "$SB/inbox/bc.md" ] && [ ! -e "$SB/items/bb" ] && [ ! -e "$SB/items/bc" ]; ok "items_per_day 1, three items: one done, two still in inbox/, --all exit 7" $?
+grep -q "over budget for today (1 items): the inbox waits; run site-run .* --all tomorrow" "$H/b.out" && ! grep -rq over-budget "$SB/items"; ok "...the message says the inbox waits; no over-budget hold" $?
+! grep -qE "b[bc] " "$SB/notify.log" 2>/dev/null; ok "...and no alert for the waiting items" $?
+bin/site-run "$B" --all >"$H/b.out" 2>&1; rc=$?
+[ $rc = 7 ] && [ -f "$SB/inbox/bb.md" ]; ok "...a second --all the same day: exit 7 again, nothing taken" $?
+sed -i '' 's/items_per_day: 1/items_per_day: 5/' "$SB/recipe.md"; mkdir -p "$SB/items/broken"; printf 'not json' > "$SB/items/broken/journal.json"
+bin/site-run "$B" >"$H/b.out" 2>&1; rc=$?
+[ $rc = 7 ] && [ -f "$SB/inbox/bb.md" ] && grep -q "the count cannot be read" "$H/b.out"; ok "a journal the budget cannot read: the inbox waits (exit 7), not counted as 0" $?
+add p1; echo "$(( $(date +%s) - 3600 ))" > "$H/limit-p1"; all; rc=$?
+python3 -I - "$S/items/p1/journal.json" <<'PY'; ok "a reset time in the past: held usage-limit with the 60-min back-off, not released at once" $?
+import calendar, json, sys, time
+d = json.load(open(sys.argv[1])); at = calendar.timegm(time.strptime(d["resume_after"], "%Y-%m-%dT%H:%M:%SZ"))
+sys.exit(0 if d["state"] == "held" and d["held_reason"] == "usage-limit" and 3500 < at - time.time() <= 3600 else 1)
+PY
+[ $rc = 5 ]; ok "...and --all exits 5" $?
+bin/site-run "$A" p1 >/dev/null 2>&1  # a person runs it by name: the area is free again
+
+# ---- 12. a kill -9 of --all does not free the queue lock while its child runs (the child holds the lock's file)
+add k1; echo slow > "$H/mode-k1"; mv -f "$H/slow-started" "$H/slow-started.8" 2>/dev/null
+bin/site-run "$A" --all >"$H/bg.out" 2>&1 & BG=$!
+for i in $(seq 100); do [ -e "$H/slow-started" ] && break; sleep 0.1; done
+kill -9 "$BG"; wait "$BG" 2>/dev/null
+bin/site-run "$A" --all >"$H/second.out" 2>&1; rc=$?
+[ $rc = 6 ] && grep -q "another site-run --all is running" "$H/second.out"; ok "--all killed (-9) mid-child: a second --all is refused (exit 6) while the child runs" $?
+for i in $(seq 100); do [ "$(jget k1 state)" = done ] && break; sleep 0.1; done
+for i in $(seq 50); do all; rc=$?; [ $rc != 6 ] && break; sleep 0.1; done
+[ $rc = 0 ] && [ "$(jget k1 state)" = done ]; ok "...once the child ends (k1 done), --all runs again (exit 0)" $?
 
 [ "$(wc -l < bin/site-run | tr -d ' ')" -le 1030 ]; ok "bin/site-run is at most 1,030 lines" $?
 exit $fail

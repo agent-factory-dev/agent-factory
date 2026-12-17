@@ -60,7 +60,7 @@ A recipe may raise a level (a green/amber/red action) but never lower the core's
 | Guard | What it does |
 | --- | --- |
 | Ref guard | `site-run` records every git ref before the builder runs and holds the item `stuck` if anything but its own branch changed |
-| Budget | `budget: items_per_day` in the recipe (optional; absent = no cap). Used up: a new item is held `over-budget` before any Claude call |
+| Budget | `budget: items_per_day` in the recipe (optional; absent = no cap). Used up: the inbox waits (exit 7, nothing taken); a file named on the command line is held `over-budget` before any Claude call |
 | Session result | One reader (lib/claude_result.py), fail closed: a usage limit holds `usage-limit` until the reset, no login holds `needs-login`, any other error or an empty result holds `stuck`. Never a pass |
 | Keeps-working | `keeps_working:` commands run after every builder turn, in a fresh checkout, inside a sandbox, no network. Any failure is a SEND BACK |
 | Send-backs | At most `send_backs` (1 to 4, default 2). Then held `sent-back-limit` |

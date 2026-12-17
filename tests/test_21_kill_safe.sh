@@ -45,7 +45,9 @@ mkdir -p "$H/old" && mv "$S/items" "$H/old/items-1" && mkdir "$S/items"  # (a te
 item bud1 bud1; killrun build "$A"; ok "budget: bud1 killed while building" $?
 item bud2 bud2; touch -t 200001010000 "$S/inbox/bud2.md"
 run "$A"; [ "$(jget bud1 state)" = done ]; ok "budget: bud1 resumed to done (not counted again)" $?
-run "$A"; [ "$(jget bud2 held_reason)" = over-budget ]; ok "budget: bud2 held over-budget (the killed run counted)" $?
+bin/site-run "$A" >>"$L" 2>&1; rc=$?
+[ $rc = 7 ] && [ -f "$S/inbox/bud2.md" ] && [ ! -e "$S/items/bud2" ]; ok "budget: bud2 waits in the inbox, exit 7 (the killed run counted)" $?
+mv "$S/inbox/bud2.md" "$H/old/"  # (out of the way of the next sections)
 mv "$S/recipe.md.bak" "$S/recipe.md"; mv "$S/items" "$H/old/items-2"; mv "$H/old/items-1" "$S/items"
 
 # ---- 3. a stage killed 3 times is held stuck with a record

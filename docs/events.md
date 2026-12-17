@@ -73,6 +73,6 @@ A stage name that is not in the table is refused.
 | 9 | `done` | finisher | After PASS, once the finish step has merged the branch (`local-merge`) or exported it (`export`, after `site-approve`) | |
 
 Other ends: `held` replaces step 9 when the item check has questions (step 3 is then `held`, sent by
-`item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails. A red action holds `needs-approval` instead of step 9; a used-up budget holds `over-budget` before step 1's Claude calls.
+`item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails. A red action holds `needs-approval` instead of step 9; a used-up budget holds a named file `over-budget` before step 1's Claude calls (an inbox file is not taken: no events).
 Minutes and tokens sit only on the "finished" events, so the dashboard adds them up without double counting.
 A site that is not logged in is held `needs-login`; a used-up plan is held `usage-limit` (lib/claude_result.py reads the session's result).

@@ -65,8 +65,8 @@ level or the recipe's if higher: green do, amber do and list under "Told the own
 summary), red hold `needs-approval` until a person runs `site-approve <site> <item>`; then
 `site-run <site> <item>` goes straight to finish (refs/factory/<id> must still be the commit the
 checker passed, and the approval names it). `budget: items_per_day` in the recipe: that many
-records today -> a new item is held `over-budget` before any Claude call. Each `keeps_working:`
-command runs after every builder turn in a fresh checkout of refs/factory/<id> made inside
+records today -> the inbox waits (exit 7); a named file is held `over-budget` before any Claude call. Each
+`keeps_working:` command runs after every builder turn in a fresh checkout of refs/factory/<id> made inside
 sandbox-exec (no network, no mach-lookup so open/osascript/launchctl fail, writes only to the
 checkout and a temp dir, reads only the system folders plain tools need, the checkout and the
 site's shell; a command can signal only its own sandbox; anything it leaves running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a 5-minute timeout; any
@@ -77,9 +77,9 @@ its reset (else a fixed back-off); not logged in holds it `needs-login` (the log
 any other error, an empty result or no result holds it `stuck`. A session hold runs again with the next run after
 the reset (needs-login: the next run), at the stage it stopped in. The alert is sent after the record is written.
 
-Exit status: 0 done, 1 held, 2 bad use or a refused recipe or wall, 3 held needs-login (log in, then run site-run
-<site> --all), 4 an answer could not be read (the next run redoes the stage), 5 held usage-limit (or the area waits
-out one: nothing run), 6 another --all is running in this area.
+Exit status: 0 done, 1 held, 2 bad use or a refused recipe or wall, 3 held needs-login (log in, then run site-run <site> --all),
+4 an answer could not be read (the next run redoes the stage), 5 held usage-limit (or the area waits out one: nothing
+run), 6 another --all is running in this area, 7 over items_per_day today (nothing taken; run --all tomorrow).
 
 Environment:
   FACTORY_STUB=1          no Claude calls. The fake builder commits a file stub-<id>.txt in the work clone; the
@@ -330,6 +330,7 @@ def session_result(role, res):
         raise NotLoggedIn
     if res.kind != "ok":
         raise RuntimeError(f"the {role} session failed: {res.why}")
+    runqueue.logged_in(JOURNAL, notify)
     return res.text, res.tokens
 
 
@@ -483,9 +484,10 @@ def acquire(site_dir, item):
         die(str(e))
 
 
-def choose(site_dir, repo, arg):
+def choose(site_dir, repo, arg, per_day):
     """(id, its lock, the file name asked for) of the item to run: a named id or file; else an unfinished
-    item whose lock is free (resume); else the oldest inbox file (taken: lib/items.py). Exit 0 if none."""
+    item whose lock is free (resume); else the oldest inbox file (taken: lib/items.py), unless today's
+    items_per_day is used up (exit 7, the inbox waits). Exit 0 if none."""
     exists = partial(ref_exists, repo)
     if arg and not Path(arg).is_file():
         if not lock.valid(arg):
@@ -517,7 +519,10 @@ def choose(site_dir, repo, arg):
             fh.close()
             continue
         return item, fh, item
-    for f in items.inbox_files(site_dir):
+    files = items.inbox_files(site_dir)
+    if over := files and runqueue.over_budget(site_dir, journal, per_day):
+        die(over, runqueue.OVER)
+    for f in files:
         try:
             return items.take(site_dir, f, lock, exists, journal)
         except FileNotFoundError:  # gone meanwhile (a person moved it)
@@ -612,7 +617,7 @@ def main(argv):
         die(f"the recipe is refused; no run, item left in inbox/: {e}")
     for line in items.overdue(site_dir, float(config(site, "wait_hours"))):
         print(f"site-run: waiting: {line}", file=sys.stderr)  # also in notify-outbox.jsonl (item 20 sends it)
-    item_id, flock, asked = choose(site_dir, repo, argv[0] if argv else None)
+    item_id, flock, asked = choose(site_dir, repo, argv[0] if argv else None, recipe.items_per_day)
     h = items.home(site_dir, item_id)
     try:
         data = journal.read(h)
@@ -636,7 +641,8 @@ def main(argv):
         )
     run = Run(site, site_dir, item_id, j)
     notify.refresh_board(site_dir)  # a change an earlier run left unshown (board.dirty), if its window has passed
-    notify.clear(run.home)  # the item moves on: its next held state is told again
+    if not runqueue.login_episode(j):  # back from needs-login: the same hold is not told again (one alert per episode)
+        notify.clear(run.home)  # the item moves on: its next held state is told again
     JOURNAL, run.flock = j, flock  # the item's lock: held until the record is written (the OS frees it if we die)
     run.pol, run.resumed, run.finish, run.source = policy(recipe), approving, finish, run_source
     run.renamed = asked if items.plain(asked) != item_id else ""
@@ -783,6 +789,8 @@ def item_check(run, site, item_path, item_id, recipe):
     if rc == 5:  # item-check's own result reader (lib/claude_result.py) saw a usage limit; its reset on stdout
         m = re.search(r"^USAGE-LIMIT reset=(\d+|none)$", out, re.MULTILINE)
         raise UsageLimit(float(m.group(1)) if m and m.group(1) != "none" else None)
+    if rc in (0, 1):
+        runqueue.logged_in(run.j, notify)
     if rc == 1:
         run.outcome, run.held_reason = "held: the item check had questions (see the item check record)", "unclear"
         return 1
