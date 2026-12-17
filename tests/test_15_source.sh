@@ -20,8 +20,10 @@ G() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c user.name=T -c 
 X="$AGENT_FACTORY_HOME/fake-evil"; mkdir -p "$X"
 OUT="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-src.XXXXXX")" && pwd -P)"; trap 'rm -rf "${AGENT_FACTORY_HOME:?}" "${OUT:?}"' EXIT  # a source may not sit in the factory home
 S="$OUT/src"; mkdir -p "$S"
+. tests/site-file.sh
+SF_FM() { printf -- '---\nsite: test\nversion: 1\nsettings:\n  finish: %s\n---\n\n## Kinds of work\n### Small text change\n- For: a small edit to a text file.\n- Checks: every "Done when" line is met.\n' "$1"; }
 G -C "$S" init -q -b main
-echo "hello" > "$S/a.txt"; G -C "$S" add a.txt; G -C "$S" commit -q -m "src one"
+echo "hello" > "$S/a.txt"; SF_FM export > "$S/factory.md"; G -C "$S" add a.txt factory.md; G -C "$S" commit -q -m "src one"  # the site file is committed in the source's main
 # the source's own hooks and config are untrusted: a hook that would leave a marker if ever run
 mkdir -p "$S/.git/hooks"
 printf '#!/bin/sh\ntouch %s/HOOK-RAN\n' "$X" > "$S/.git/hooks/reference-transaction"; chmod +x "$S/.git/hooks/reference-transaction"
@@ -34,7 +36,7 @@ AR="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$AR"; A="$AR/.factory"; R="$A/rep
 
 # ---- site-new with a source
 bin/site-new "$AR" --source "$S" >/dev/null 2>"$AGENT_FACTORY_HOME/e1"; cat "$AGENT_FACTORY_HOME/e1"; ok "site-new <area> --source" $?
-grep -q "^source: $S\$" "$A/site.yaml" && grep -q "^finish: export\$" "$A/site.yaml"; ok "site.yaml names the source and finish: export" $?
+approve_new "$AR"; [ "$(cat "$A/source")" = "$S" ] && git -C "$R" cat-file blob main:factory.md | grep -q "^  finish: export\$"; ok ".factory/source names the source; the committed factory.md says finish: export" $?
 [ "$(git -C "$R" rev-parse --is-bare-repository)" = true ] && [ "$(git -C "$R" rev-parse main)" = "$main0" ] && git -C "$R" cat-file -e main:a.txt; ok "trusted repo is a bare clone of the source's main" $?
 [ -z "$(git -C "$R" remote)" ] && ! git -C "$R" rev-parse -q --verify refs/heads/other >/dev/null; ok "no remote kept; only main brought in" $?
 python3 -I -c "
@@ -49,30 +51,18 @@ G -C "$S" worktree add -q "$OUT/wt" other >/dev/null 2>&1; mkdir -p "$AGENT_FACT
 G clone -q --shared "$S" "$OUT/alt"; mkdir -p "$AGENT_FACTORY_HOME/areas/bad5"; bin/site-new "$AGENT_FACTORY_HOME/areas/bad5" --source "$OUT/alt" >/dev/null 2>"$AGENT_FACTORY_HOME/e5"; [ $? = 1 ] && grep -q "alternates" "$AGENT_FACTORY_HOME/e5"; ok "a source with alternates (clone --shared) is refused" $?
 mkdir -p "$AGENT_FACTORY_HOME/areas/bad3"; bin/site-new "$AGENT_FACTORY_HOME/areas/bad3" --source "$AGENT_FACTORY_HOME" >/dev/null 2>&1; [ $? = 1 ]; ok "a source inside (or holding) the factory home is refused" $?
 
-# ---- config consistency: source needs finish: export, and the reverse
-C1="$AGENT_FACTORY_HOME/areas/c1"; mkdir -p "$C1/.factory" && echo c1id > "$C1/.factory/id" && printf 'source: %s\n' "$S" > "$C1/.factory/site.yaml"
-python3 -I bin/factory-config "$C1" finish >/dev/null 2>&1 || true
+# ---- config consistency: source needs finish: export, and the reverse (the settings come from the committed factory.md)
+S2="$OUT/src2"; mkdir -p "$S2"; G -C "$S2" init -q -b main; echo x > "$S2/a.txt"; SF_FM local-merge > "$S2/factory.md"; G -C "$S2" add a.txt factory.md; G -C "$S2" commit -q -m two
+C1="$AGENT_FACTORY_HOME/areas/c1"; mkdir -p "$C1"; bin/site-new "$C1" --source "$S2" >/dev/null 2>&1; approve_new "$C1"
 python3 -I bin/factory-config "$C1" source >/dev/null 2>&1; [ $? = 2 ]; ok "a source with local-merge is refused (factory-config)" $?
-printf 'finish: export\n' > "$C1/.factory/site.yaml"
-python3 -I bin/factory-config "$C1" source >/dev/null 2>&1; [ $? = 2 ]; ok "export without a source is refused (factory-config)" $?
-cp "$A/recipe.md" "$C1/.factory/recipe.md" 2>/dev/null || sed "s/{{site}}/c1/" templates/site-recipe.md > "$C1/.factory/recipe.md"
-bin/recipe-check "$C1" 2>&1 | grep -q "needs a .source"; ok "recipe-check says so too" $?
-rm -rf "$C1"
+C2="$AGENT_FACTORY_HOME/areas/c2"; mkdir -p "$C2"; printf '# c2\n' > "$C2/README.md"; bin/site-new "$C2" >/dev/null 2>&1; SF_FM export | sed 's/site: test/site: c2/' > "$AGENT_FACTORY_HOME/c2.md"; put_site_file "$C2" "$AGENT_FACTORY_HOME/c2.md"
+python3 -I bin/factory-config "$C2" source >/dev/null 2>&1; [ $? = 2 ]; ok "export without a source is refused (factory-config)" $?
+bin/recipe-check "$C2" 2>&1 | grep -q "needs a source"; ok "recipe-check says so too" $?
+rm -rf "$C1" "$C2" "$AGENT_FACTORY_HOME/c2.md"
 [ -f finish/export/README.md ]; ok "finish/export/README.md exists" $?
 [ ! -e bin/site-export ]; ok "no separate site-export script" $?
 
 bin/factory-install >/dev/null; ok "factory-install" $?
-cat > "$A/recipe.md" <<'R'
----
-site: test
-version: 1
----
-
-## Kinds of work
-### Small text change
-- For: a small edit to a text file.
-- Checks: every "Done when" line is met.
-R
 last_event() { python3 -I -c "
 import json,sys
 e=[json.loads(l) for l in open(sys.argv[1]) if json.loads(l)['item']==sys.argv[2]][-1]

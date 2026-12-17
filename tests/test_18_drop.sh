@@ -27,7 +27,8 @@ print(' '.join(json.loads(l)['stage'] for l in open('$H/events/$1.jsonl') if jso
 
 # ---- 2. a held item (local site)
 A="$H/areas/test"; TA="$H/areas/tsrc"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
-bin/site-new "$A" >/dev/null; S="$A/.factory"
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; S="$A/.factory"
 sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
 FACTORY_STUB_CHECKER=fail bin/site-run "$A" >"$H/o1" 2>&1; [ $? = 1 ]; ok "an always-failing check holds the item" $?
 git -C "$S/repo" rev-parse -q --verify refs/factory/stuck >/dev/null; ok "held item has refs/factory/stuck" $?
@@ -56,8 +57,8 @@ bin/site-drop "$A" stuck-2 >/dev/null 2>&1; ok "a done (merged) item can be drop
 [ -d "$S/archive/dropped/stuck-2" ] && [ "$(ls -d "$S/archive/dropped/stuck/"* | wc -l | tr -d ' ')" = 1 ]; ok "each has its own archive, none overwritten" $?
 
 # ---- 3. an item that passed but is not exported (source site: held needs-approval)
-SRC="$OUT/src"; mkdir -p "$SRC"; G -C "$SRC" init -q -b main; echo hi > "$SRC/a.txt"; G -C "$SRC" add a.txt; G -C "$SRC" commit -q -m one
-mkdir -p "$TA"; bin/site-new "$TA" --source "$SRC" >/dev/null 2>&1
+SRC="$OUT/src"; mkdir -p "$SRC"; G -C "$SRC" init -q -b main; echo hi > "$SRC/a.txt"; printf -- '---\nsite: tsrc\nversion: 1\nsettings:\n  finish: export\n---\n\n## Kinds of work\n### Task\n- For: any piece of work this site takes.\n- Checks: every "Done when" line of the item is met and shown by a command or a file.\n' > "$SRC/factory.md"; G -C "$SRC" add a.txt factory.md; G -C "$SRC" commit -q -m one
+mkdir -p "$TA"; bin/site-new "$TA" --source "$SRC" >/dev/null 2>&1; approve_new "$TA"
 ok "site-new with a source" $?
 T="$TA/.factory"; cp tests/fixtures/item-clear.md "$T/inbox/pending.md"
 bin/site-run "$TA" >"$H/o7" 2>&1; [ $? = 1 ] && grep -q needs-approval "$T"/items/pending/runs/pending-2*.md; ok "passed item waits for approval (done, not exported)" $?

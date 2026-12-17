@@ -14,20 +14,21 @@ unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
-bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new <area>" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
 S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; REPO="$S/repo"
 mkdir -p "$(dirname "$EV")"
-cp "$S/recipe.md" "$AGENT_FACTORY_HOME/recipe.good"
+_sfgit "$A" cat-file blob main:factory.md > "$AGENT_FACTORY_HOME/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; [ -z "${2:-}" ] || printf '\n%s\n' "$2" >> "$S/inbox/$1.md"; }
-fresh() { cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"; : > "$EV"; mv "$S/items" "$(mktemp -d "$AGENT_FACTORY_HOME/old-items.XXXXXX")/"; mkdir "$S/items"; }  # a new day for the budget
-edit() { python3 -I - "$S/recipe.md" "$1" "$2" <<'PY'
+fresh() { put_site_file "$A" "$AGENT_FACTORY_HOME/recipe.good"; : > "$EV"; mv "$S/items" "$(mktemp -d "$AGENT_FACTORY_HOME/old-items.XXXXXX")/"; mkdir "$S/items"; }  # a new day for the budget
+edit() { _sfgit "$A" cat-file blob main:factory.md > "$AGENT_FACTORY_HOME/recipe.edit"; python3 -I - "$AGENT_FACTORY_HOME/recipe.edit" "$1" "$2" <<'PY'
 import sys
 p, old, new = sys.argv[1:]
 t = open(p).read(); assert old in t, old
 open(p, "w").write(t.replace(old, new, 1))
 PY
-}
+  put_site_file "$A" "$AGENT_FACTORY_HOME/recipe.edit"; }
 # last event of an item: its stage and reason
 held_reason() { python3 -I -c "
 import json,sys

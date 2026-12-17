@@ -34,7 +34,8 @@ if ! tests/make-stub-claude.sh "$H/claude-stub" "$H/builder.sh"; then echo "SKIP
 export FACTORY_CLAUDE="$H/claude-stub"
 A="$H/areas/test"; TA="$H/areas/tsrc"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
 A="$H/areas/test"; TA="$H/areas/tsrc"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
-bin/site-new "$A" >/dev/null; bin/factory-install >/dev/null; S="$A/.factory"
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install >/dev/null; S="$A/.factory"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
 waitfor() { for _ in $(seq 300); do [ -e "$1" ] && return 0; sleep 0.1; done; return 1; }  # 30 s: slow when many tests run at once
 state() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['state'])" "$1"; }
@@ -67,8 +68,8 @@ touch "$H/release"; wait $RUN; rm -f "$H/slow-build" "$H/release"
 git -C "$S/repo" rev-parse -q --verify refs/factory/bld >/dev/null && grep -q "outcome: done" "$S"/items/bld/runs/bld-2*.md; ok "the run finished; its ref is intact" $?
 
 # ---- 3. finish: a held-for-approval item; a holder stands in for the finishing run
-SRC="$OUT/src"; mkdir -p "$SRC"; G -C "$SRC" init -q -b main; echo hi > "$SRC/a.txt"; G -C "$SRC" add a.txt; G -C "$SRC" commit -q -m one
-mkdir -p "$TA"; bin/site-new "$TA" --source "$SRC" >/dev/null 2>&1
+SRC="$OUT/src"; mkdir -p "$SRC"; G -C "$SRC" init -q -b main; echo hi > "$SRC/a.txt"; printf -- '---\nsite: tsrc\nversion: 1\nsettings:\n  finish: export\n---\n\n## Kinds of work\n### Task\n- For: any piece of work this site takes.\n- Checks: every "Done when" line of the item is met and shown by a command or a file.\n' > "$SRC/factory.md"; G -C "$SRC" add a.txt factory.md; G -C "$SRC" commit -q -m one
+mkdir -p "$TA"; bin/site-new "$TA" --source "$SRC" >/dev/null 2>&1; approve_new "$TA"
 T="$TA/.factory"; cp tests/fixtures/item-clear.md "$T/inbox/pend.md"
 bin/site-run "$TA" >/dev/null 2>&1; bin/site-approve "$TA" pend >/dev/null 2>&1; ok "item approved, waiting to finish" $?
 S0="$S"; S="$T"; holder pend > "$H/h3"; for _ in $(seq 100); do grep -q held "$H/h3" 2>/dev/null && break; sleep 0.1; done; grep -q held "$H/h3"
