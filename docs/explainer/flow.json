@@ -69,6 +69,10 @@
   {
    "name": "stuck",
    "meaning": "A stage ran over its time limit, or a guard tripped."
+  },
+  {
+   "name": "site-file-changed",
+   "meaning": "The area's factory.md changed since the owner approved it; the owner reads the change and approves it."
   }
  ],
  "levels": [
@@ -233,6 +237,25 @@
      "note": "The owner approves; the script exports the branch.",
      "action": "export",
      "approve": 1
+    }
+   ]
+  },
+  {
+   "id": "site-file",
+   "label": "The area's file changed",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives, but factory.md on the trusted main differs from the approved one."
+    },
+    {
+     "stage": "held",
+     "note": "Nothing runs until the owner reads the change and approves it.",
+     "reason": "site-file-changed"
+    },
+    {
+     "stage": "queued",
+     "note": "The owner approves the new file; the item runs from where it was."
     }
    ]
   },

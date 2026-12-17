@@ -4,7 +4,7 @@ About 10 minutes. You need: a Mac with Claude Code installed and git. No GitHub 
 
 ```mermaid
 flowchart LR
-  s1["1. Get the plugin"] --> s2["2. site-new &lt;area&gt;"] --> s3["3. Edit the recipe"] --> s4["4. Log Claude in"] --> s5["5. Check the wall"]
+  s1["1. Get the plugin"] --> s2["2. site-new &lt;area&gt;"] --> s3["3. Edit and approve factory.md"] --> s4["4. Log Claude in"] --> s5["5. Check the wall"]
   classDef you fill:#fde7d9,stroke:#c0612b
   class s4 you
 ```
@@ -30,7 +30,7 @@ site-new ~/areas/test --source <abs path>  # work on another git repo of yours
 ```
 
 The site's state goes in `~/areas/test/.factory/`, and `/.factory/` is added to the area's `.git/info/exclude`
-(nothing is committed). With `--source`, `site.yaml` gets `source:` and `finish: export`: the factory fetches from
+(nothing is committed). With `--source`, the path is written once to `.factory/source` (and `factory.md` must set `finish: export`): the factory fetches from
 that repo and hands approved work back as branch `factory/<item>`; it never pushes. Safe to run twice. Every other
 command takes the area's path, or runs from inside the area. Moved the folder? Runs refuse until
 `site-new --rebind <area>`.
@@ -38,16 +38,24 @@ command takes the area's path, or runs from inside the area. Moved the folder? R
 ```
 ~/areas/test/.factory/
 ├── id, path     the area's random id and real path
-├── recipe.md    the site recipe, from the blank one; edit it
-├── site.yaml    settings (empty to start; `source` and `finish: export` if made with --source)
+├── source       the source repo's path (only if made with --source)
+├── (approved site file)  your approved factory.md (sha256, git blob, time)
 ├── inbox/       drop items here
 ├── repo/        trusted repo (bare)   work/  throwaway clones   items/  one folder per taken item
 └── config/      the site's own Claude folder (login, wall settings)
 ```
 
-## 3. Edit the recipe
+## 3. Edit and approve factory.md
 
-Open `recipe.md`, name the kinds of work, set budget and levels. See [site recipe](../site-recipe.md). Then `recipe-check <area>` prints `OK` or one line per problem.
+`site-new` writes the template `factory.md` into the area if it is missing. A plain folder gets it in the first commit. In a git area, edit it, commit it, then run `site-new <area>` again. Name the kinds of work, set budget, levels and `settings:`. See [site recipe](../site-recipe.md). `recipe-check <area>` prints `OK` or one line per problem.
+
+`site-new` then prints the file and its sha256. Read it, then type the hash:
+
+```sh
+site-new ~/areas/test --approve-site-file <sha256>
+```
+
+A wrong hash is refused, and `site-run` refuses until you approve. If you change `factory.md` later, items are held `site-file-changed`: run `site-approve <area> --site-file` (it shows the diff), then `site-run <area> <item>`.
 
 ## 4. Log Claude in for this site
 

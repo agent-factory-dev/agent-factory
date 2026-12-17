@@ -45,6 +45,7 @@ A `held` event's `reason` is exactly one of these (the detail goes in `doing`). 
 | `needs-approval` | A red action waits for a person |
 | `over-budget` | The site's items per day are used up |
 | `stuck` | A git or merge problem stopped the run |
+| `site-file-changed` | The area's `factory.md` on the trusted main differs from the approved one; a person runs `site-approve <area> --site-file` |
 
 ## Writing one
 

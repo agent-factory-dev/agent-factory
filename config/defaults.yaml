@@ -1,5 +1,5 @@
-# Agent Factory defaults. A site's own site.yaml overrides any line here;
-# anything a site does not set comes from this file.
+# Agent Factory defaults. An area's site file (factory.md, its `settings:` block) overrides any line here;
+# anything an area does not set comes from this file.
 # Format: simple YAML. "key: value" lines, and one level of nesting (indented lines under "models:").
 
 # How many times the checker may send finished work back to the builder before the item is Held.

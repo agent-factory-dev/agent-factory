@@ -26,7 +26,7 @@ site-run <area>              # resumes an unfinished item, else takes the oldest
 site-run <area> <item-file>  # or a named one
 ```
 
-The file moves to its item home `items/<id>/item.md` (the id is the file name; if that is in use, `<name>-2`, and an event says so). Everything about the item stays there: `journal.json` (where it is; written before each stage), `runs/` (records), `approved`. If a run is killed, the next `site-run <area>` redoes the unfinished stage; a merge or export already made is not made twice. A stage over its time limit (`stage_minutes` in site.yaml, else the core's) is stopped and held `stuck`. See docs/item-home.md.
+The file moves to its item home `items/<id>/item.md` (the id is the file name; if that is in use, `<name>-2`, and an event says so). Everything about the item stays there: `journal.json` (where it is; written before each stage), `runs/` (records), `approved`. If a run is killed, the next `site-run <area>` redoes the unfinished stage; a merge or export already made is not made twice. A stage over its time limit (`stage_minutes.<stage>` in factory.md, else the core's) is stopped and held `stuck`. See docs/item-home.md.
 
 ## 3. Watch it
 
