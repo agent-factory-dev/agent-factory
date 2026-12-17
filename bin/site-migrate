@@ -28,8 +28,17 @@ work clones and the events log are not copied. Every file copied is listed in .f
 with its sha256; the count of old files and copied files is printed, and a difference is an error. A rerun skips what
 is already there when it is identical, and refuses (exit 1) when it differs. Stop every run in the old home first.
 
+Step 1 also writes <area>/.factory/migrated-from (the site name and the old repo's main sha); step 2 refuses when the
+name differs, the sha is not in the old repo, or the file is missing (a wrong <site> never fills an area). A symbolic
+link among <old-home>/sites, the site folder, archive, items, inbox, archive/dropped or inside an item is refused, and
+every check on every item runs before the first copy. The line "not copied: ..." lists what the old site folder holds
+that is not migrated.
+
 The old home is never written, renamed or deleted by this tool (a test hashes every file before and after). Archiving
-it (rename to ~/.agent-factory-archive-<date>) is a manual step for later: docs/how-to/migrate-a-site.md.
+it is a manual step for later (docs/how-to/migrate-a-site.md). The old home is also the factory home: it holds the
+installed plugin (plugin/current, which site-run needs) and events/ (the dashboard). After the rename run
+factory-install to make a new one; the archive keeps the old events and the dashboard starts empty. The lead's own tooling
+keeps notify-discord.json in the old home: copy it from the archive into the new home after factory-install (a cp, unread).
 Exit status: 0 done, 1 refused or failed (nothing half-made is left in an area), 2 bad use.
 """
 
@@ -90,6 +99,8 @@ def old_site(old_home, site):
         raise Refuse(f"{site!r} is not a site name (letters, digits, - and _)")
     home = Path(old_home)
     d = home / "sites" / site
+    if (home / "sites").is_symlink():
+        raise Refuse(f"{home / 'sites'} is a symbolic link: not followed (look at it first)")
     if not home.is_dir() or home.is_symlink() or not d.is_dir() or d.is_symlink():
         raise Refuse(f"no old site {site}: {d} is not a folder")
     for n in ("recipe.md", "site.yaml"):
@@ -99,6 +110,29 @@ def old_site(old_home, site):
     if not repo.is_dir() or repo.is_symlink() or not ((repo / "HEAD").is_file() or (repo / ".git").is_dir()):
         raise Refuse(f"{repo} is not a git repo (the old trusted repo)")
     return d
+
+
+def old_gitdir(d):
+    repo = d / "repo"
+    return repo if (repo / "HEAD").is_file() else repo / ".git"
+
+
+MARK = "migrated-from"
+MARK_RE = re.compile(r"site=([A-Za-z0-9][A-Za-z0-9_-]*)\nmain=([0-9a-f]{40}|[0-9a-f]{64})\n")
+
+
+def read_mark(site_dir):
+    """The one reader of <area>/.factory/migrated-from: (site, sha); Refuse if missing or odd."""
+    p = site_dir / MARK
+    if p.is_symlink() or not p.is_file():
+        raise Refuse(f"{p} is missing: this area was not made by site-migrate step 1 (or by an older version of it)")
+    try:
+        m = MARK_RE.fullmatch(p.read_text(encoding="ascii"))
+    except (OSError, UnicodeDecodeError):
+        m = None
+    if not m:
+        raise Refuse(f"{p} is not in the form site-migrate writes")
+    return m.group(1), m.group(2)
 
 
 def read_site_yaml(path):
@@ -228,6 +262,9 @@ def make_area(old_home, site, target):
         if (stage / sitefile.NAME).exists() or os.path.lexists(stage / sitefile.NAME):
             raise Refuse(f"the old repo's main already has a {sitefile.NAME}: this is not an old-layout site")
         (stage / sitefile.NAME).write_bytes(text.encode("utf-8"))
+        old_main = git("--git-dir", str(old_gitdir(d)), "rev-parse", "--verify", "main^{commit}")
+        (stage / area.STATE).mkdir()
+        (stage / area.STATE / MARK).write_text(f"site={site}\nmain={old_main}\n", encoding="ascii")
         git("add", "--", sitefile.NAME, cwd=stage)
         git("commit", "-q", "-m", f"27e: factory.md from the old site {site} (recipe.md + site.yaml)", cwd=stage)
         if target.exists():
@@ -283,10 +320,13 @@ def tree(path):
 def units(old, with_notify):
     """The things copied, as (relative path of the unit in both homes, is_file)."""
     out = []
+    for link in (old, old / "archive"):
+        if link.is_symlink():
+            raise Refuse(f"{link} is a symbolic link: not followed (look at it first)")
     for sub in ("items", "inbox", "archive/dropped"):
         base = old / sub
         if base.is_symlink():
-            raise Refuse(f"{base} is a symbolic link")
+            raise Refuse(f"{base} is a symbolic link: not followed (look at it first)")
         if base.is_dir():
             out += [(f"{sub}/{p.name}", p.is_file() and not p.is_symlink()) for p in sorted(base.iterdir())]
     if with_notify and (old / "notify.json").exists():
@@ -320,6 +360,13 @@ def copy_state(old_home, site, target, with_notify):
     if not area.is_area(now):
         raise Refuse(f"{now} is not an area: run step 1 first")
     site_dir = area.state(now)
+    mark_site, mark_sha = read_mark(site_dir)
+    if mark_site != site:
+        raise Refuse(f"{now} was made from the old site {mark_site}, not {site}: nothing copied")
+    r = subprocess.run(["git", *wall.GIT_SAFE, "--git-dir", str(old_gitdir(d)), "cat-file", "-e", f"{mark_sha}^{{commit}}"],
+                       check=False, capture_output=True, env=GIT_ENV, stdin=subprocess.DEVNULL)  # fmt: skip
+    if r.returncode != 0:
+        raise Refuse(f"the old repo of {site} does not hold {mark_sha[:12]}, the main {now} was made from: wrong old home? nothing copied")
     bad = area.refusals(wall, now)
     if bad:
         raise Refuse(bad[0])
@@ -331,6 +378,11 @@ def copy_state(old_home, site, target, with_notify):
     except ValueError as e:
         raise Refuse(str(e)) from None
     todo = units(d, with_notify)
+    for rel, _ in todo:  # every check before the first copy: a refusal leaves the area as it was
+        want = tree(d / rel)
+        dest = site_dir / rel
+        if os.path.lexists(dest) and tree(dest) != want:
+            raise Refuse(f"{dest} already exists and differs from the old one: nothing was changed there; look at both")
     stagedir = site_dir / "archive" / ".migrating"
     stagedir.mkdir(parents=True, exist_ok=True)
     for left in sorted(stagedir.iterdir()):  # a kill left it: archive it, never delete
@@ -374,6 +426,11 @@ def copy_state(old_home, site, target, with_notify):
     os.rename(tmp, out)
     print("\n".join(say))
     print(f"files: old {old_total} / now in the area {got} ({copied} copied this time, {skipped} already there); list: {out}")
+    skip = {"items", "inbox", "repo", "recipe.md", "site.yaml"} | ({"notify.json"} if with_notify else set())
+    left = sorted(p.name for p in d.iterdir() if p.name not in skip and p.name != "archive")
+    if (d / "archive").is_dir():
+        left += sorted(f"archive/{p.name}" for p in (d / "archive").iterdir() if p.name != "dropped")
+    print("not copied: " + (", ".join(left) if left else "(nothing else in the old site folder)"))
     if with_notify:
         print("notify.json: " + ("copied (mode kept)" if (d / "notify.json").exists() else "the old site has none"))
     elif (d / "notify.json").exists():

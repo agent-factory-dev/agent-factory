@@ -87,6 +87,28 @@ bin/site-new "$NA" --approve-site-file "${SHA%?}0" >/dev/null 2>&1; [ $? = 1 ] &
 bin/site-new "$NA" --approve-site-file "$SHA" >/dev/null 2>&1 && grep -qx "sha256: $SHA" "$NA/.factory/site-file.approved"; ok "the typed hash approves it" $?
 [ "$(bin/factory-config "$NA" send_backs)" = 3 ] && [ "$(bin/factory-config "$NA" stage_minutes.building)" = 40 ]; ok "factory-config reads the migrated settings" $?
 
+# ---- 2b. step 2 refusals: nothing may be copied (each on a copy of the old home)
+nothing_copied() { [ -z "$(find "$NA/.factory/items" "$NA/.factory/inbox" -mindepth 1 2>/dev/null)" ] && [ ! -e "$NA/.factory/archive/dropped" ]; }
+[ -f "$NA/.factory/migrated-from" ] && grep -q "^site=test$" "$NA/.factory/migrated-from"; ok "step 1 wrote .factory/migrated-from (site and main sha)" $?
+rm -rf "$H/oh2"; mkdir -p "$H/oh2/sites"; cp -R "$OS" "$H/oh2/sites/test"; cp -R "$OS" "$H/oh2/sites/other"
+bin/site-migrate "$H/oh2" other "$NA" --copy-state >"$H/x1" 2>&1; [ $? = 1 ] && grep -q "not other" "$H/x1" && nothing_copied; ok "swapped site name: refused, nothing copied" $?
+mv "$NA/.factory/migrated-from" "$H/mf.bak"
+bin/site-migrate "$OH" test "$NA" --copy-state >"$H/x2" 2>&1; [ $? = 1 ] && nothing_copied; ok "no migrated-from: refused, nothing copied" $?
+mv "$H/mf.bak" "$NA/.factory/migrated-from"
+rm -rf "$H/oh2/sites/test/repo"; G init -q --bare "$H/oh2/sites/test/repo"
+bin/site-migrate "$H/oh2" test "$NA" --copy-state >"$H/x3" 2>&1; [ $? = 1 ] && nothing_copied; ok "old repo without the recorded main: refused, nothing copied" $?
+sym_case() { # name: a change to the old site (in $H/oh3/sites/test) that must be refused with nothing copied
+  rm -rf "$H/oh3" "$H/outside"; mkdir -p "$H/oh3/sites" "$H/outside"; cp -R "$OS" "$H/oh3/sites/test"; cp -R "$OS/archive/dropped" "$H/outside/dropped"; cp -R "$OS/inbox" "$H/outside/inbox"
+  ( cd "$H/oh3/sites/test" && eval "$2" )
+  bin/site-migrate "$H/oh3" test "$NA" --copy-state >"$H/sym-$1" 2>&1; [ $? = 1 ] && grep -q "link" "$H/sym-$1" && nothing_copied; ok "$1: refused, nothing copied" $?
+}
+sym_case archive-link 'rm -rf archive && ln -s "$H/outside" archive'
+sym_case inbox-link 'rm -rf inbox && ln -s "$H/outside/inbox" inbox'
+sym_case second-item-link 'ln -s /etc/hosts items/s5-held/evil'
+sym_case dropped-link 'rm -rf archive/dropped && ln -s "$H/outside/dropped" archive/dropped'
+rm -rf "$H/oh4"; mkdir -p "$H/oh4/outside"; cp -R "$OH/sites" "$H/oh4/real"; ln -s "$H/oh4/real" "$H/oh4/sites"
+bin/site-migrate "$H/oh4" test "$NA" --copy-state >"$H/x4" 2>&1; [ $? = 1 ] && grep -q "symbolic link" "$H/x4" && nothing_copied; ok "a symlinked <old-home>/sites is refused, nothing copied" $?
+
 # ---- 3. step 2: copy the state
 bin/site-migrate "$OH" test "$NA" --copy-state >"$H/c1" 2>&1; rc=$?
 [ $rc = 0 ]; ok "--copy-state exits 0" $?
@@ -94,6 +116,7 @@ grep -q "files: old $NFILES / now in the area $NFILES" "$H/c1"; ok "count check:
 M="$(ls "$NA/.factory/archive/"migrate-test-*.txt | head -1)"; [ "$(($(wc -l < "$M") - 1))" = "$NFILES" ]; ok "the manifest lists every copied file" $?
 diff -r "$OS/items" "$NA/.factory/items" >/dev/null && diff -r "$OS/inbox" "$NA/.factory/inbox" >/dev/null && diff -r "$OS/archive/dropped" "$NA/.factory/archive/dropped" >/dev/null; ok "items, inbox and dropped items are identical copies" $?
 [ -d "$OS/items/s5-held" ] && [ -d "$OS/items/s1-done" ]; ok "the old items are still there (copied, not moved)" $?
+grep -q "^not copied: .*config" "$H/c1" && grep -q "locks" "$H/c1"; ok "a not-copied line lists the skipped entries" $?
 [ ! -e "$NA/.factory/notify.json" ] && grep -q "NOT copied" "$H/c1"; ok "notify.json is not copied by default" $?
 [ ! -e "$NA/.factory/config/login" ]; ok "the old login folder is not copied" $?
 [ "$(G -C "$NA/.factory/repo" rev-parse refs/factory/s5-held)" = "$(G --git-dir="$OS/repo" rev-parse refs/factory/s5-held)" ]; ok "the held item's ref is in the area's trusted repo, same commit" $?
