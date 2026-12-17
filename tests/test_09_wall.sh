@@ -275,6 +275,8 @@ x = m.exported_names("export A=1 B\ntypeset -x C=2; declare -gx D\ntypeset E=3\n
 assert x == ["A", "B", "C", "D", "G"], x
 PY
 ok "judges: DONE marker, exit-code signal, same-id exact-command matching, rc name parsing" $?
+# another copy of this test (a parallel run-all) may have its own probe folder up right now: poll until none is left (a leak stays and fails)
+for _ in $(seq 300); do ls -d "$HOME"/.agent-factory-probe-* >/dev/null 2>&1 || break; sleep 0.1; done
 ls -d "$HOME"/.agent-factory-probe-* >/dev/null 2>&1; [ $? != 0 ]; ok "home probe folder removed after the check" $?
 
 # a missing exclude and a parent CLAUDE.md turn rows OPEN
