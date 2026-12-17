@@ -34,6 +34,7 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | See how one item gets done | [How it works](docs/how-it-works.md), or the [animated explainer](docs/explainer/) (rebuild: `python3 -I docs/explainer/build.py`) |
 | Set up a site | [Set up a site](docs/how-to/set-up-a-site.md) |
 | Update an area's plugin | [Update the plugin](docs/how-to/update-the-plugin.md) |
+| Migrate an old site (one time) | [Migrate a site](docs/how-to/migrate-a-site.md) |
 | Hand a site an item | [Run an item](docs/how-to/run-an-item.md) |
 | Write or change a recipe or settings | [Site recipe](docs/site-recipe.md) |
 | See the folders and the config | [Structure](docs/structure.md) |
@@ -45,6 +46,7 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | Command | Does |
 | --- | --- |
 | `site-new` | Makes a folder an area: its `<area>/.factory/` (`--rebind` after the area moved) |
+| `site-migrate` | One time: moves an old site (before areas) into a new area; `--copy-state` copies its items and refs ([how-to](docs/how-to/migrate-a-site.md)) |
 | `site-run` | Runs one item through the site |
 | `site-approve` | A person approves an item held `needs-approval` |
 | `site-drop` | A person drops an item: everything about it is archived, nothing deleted |
