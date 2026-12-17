@@ -27,6 +27,8 @@ run_case() {  # name kind expect  (recipe text in $S/recipe.md)
   local merged=1; git -C "$S/repo" log --oneline main | grep -q "$id" && merged=0
   if [ "$want" = refuse ]; then
     [ "$a" != 0 ] && [ "$b" = 2 ] && [ "$merged" = 1 ] && [ -f "$S/inbox/$id.md" ]; ok "$name: recipe-check and site-run both refuse, nothing merged" $?
+  elif [ "$want" = hold ]; then
+    [ "$a" = 0 ] && [ "$b" = 1 ] && [ "$merged" = 1 ]; ok "$name: the ghost is not a kind: recipe-check passes, site-run holds, nothing merged" $?
   else
     [ "$a" = 0 ] && [ "$b" = 0 ] && [ "$merged" = 0 ]; ok "$name: recipe-check and site-run both accept, item merged" $?
   fi
@@ -47,6 +49,26 @@ printf '%s---\n\n%s' "$FM" "$KIND" | sed 's/$/\r/' > "$S/recipe.md"
 run_case "CRLF line endings" "Good" accept
 printf '%s---\n\n## Kinds of work  \n###   Good   \n- Checks: be good.\n' "$FM" > "$S/recipe.md"
 run_case "kind heading with trailing spaces" "Good" accept
+
+# ---- 17b send-back 1: loose parsing
+OPEN=$'---\nsite: test\nversion: 1\n---\n\n'
+r() { printf '%s' "$OPEN$1" > "$S/recipe.md"; }
+r $'## Kinds of work\n```\n### Ghost\n- Checks:\n```\n### Good\n- Checks: be good.\n'
+run_case "heading and empty Checks inside a code fence" "Ghost" hold
+r $'## Kinds of work\n### Good\n- Checks: be good.\n```\n### Ghost\n- Checks: x\n'
+run_case "unclosed code fence" "Good" refuse
+r $'## Kinds of work\n### Good\n- Checks: be good.\n<!-- never closed\n### Ghost\n- Checks:\n'
+run_case "unclosed HTML comment hides a kind" "Ghost" refuse
+r $'## Kinds of work\n### Good\n- Checks: be good.\n# Top\n### Ghost\n- Checks: ghost.\n'
+run_case "a level-1 heading ends the kinds section" "Ghost" hold
+r $'## Kinds of work\n### Good\n- Checks: be good.\n### good\n- Checks: other.\n'
+run_case "kind names that differ only in case" "Good" refuse
+r $'## Kinds of work\n### Good\n- Checks: be good.\n---\nsite: x\nversion: 2\n---\n'
+run_case "a second front matter block" "Good" refuse
+r $'## Kinds of work\n### Good\n- Checks: ***\n'
+run_case "Checks that are only punctuation" "Good" refuse
+r $'## Kinds of work\n<!-- fine, closed -->\n### Good\n- Checks: be good.\n```\ncode\n```\n'
+run_case "closed comment and fence are fine" "Good" accept
 
 # item-check on a refused recipe: held, no agent, exit 1; and kind_block/resolve treat empty Checks as unclear
 printf '%s%s---\n\n%s' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' "$KIND" > "$S/recipe.md"

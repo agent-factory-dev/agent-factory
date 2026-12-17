@@ -45,26 +45,93 @@ class Recipe:
     extra_rules: str = ""
 
 
-def _strip(text):
-    return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+_HEAD = re.compile(r"^(#{1,6})(?!#)[ \t]*(.*?)[ \t]*$")
+_CHECKS = re.compile(r"^[-*]\s*Checks:[ \t]*(.*)$")
+_LABEL = re.compile(r"^[-*]\s*[A-Za-z ]+:")
 
 
-def _checks(text):
-    m = re.search(
-        r"^[-*]\s*Checks:[ \t]*(.*?)(?=^[-*]\s*[A-Za-z ]+:|\Z)",
-        text,
-        re.MULTILINE | re.DOTALL,
-    )
-    return m.group(1).strip() if m else ""
+def _lines(body):
+    """[(is_fenced, text)] for the body. Refuses an unclosed comment or code fence, and a stray --- line."""
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    if "<!--" in body:
+        raise RecipeError("an HTML comment (<!--) is never closed")
+    out, fence = [], None
+    for raw in body.split("\n"):
+        mark = raw.strip()[:3]
+        if fence is None and mark in ("```", "~~~"):
+            fence = mark
+            out.append((True, raw))
+        elif fence is not None:
+            out.append((True, raw))
+            if raw.strip().startswith(fence):
+                fence = None
+        else:
+            if raw.rstrip() == "---":
+                raise RecipeError(
+                    "a second --- line below the front matter (only one front matter block is allowed)"
+                )
+            out.append((False, raw))
+    if fence is not None:
+        raise RecipeError("a code fence (```) is never closed")
+    return out
 
 
-def _section(body, title):
-    found = re.findall(
-        rf"^##[ \t]*{title}[ \t]*$(.*?)(?=^##\s|\Z)", body, re.MULTILINE | re.DOTALL
-    )
-    if len(found) > 1:
-        raise RecipeError(f"the recipe has more than one '## {title}' section")
-    return found[0] if found else None
+def _sections(lines):
+    """({level-2 title: [lines]}, {kind name: [lines]}). A heading of level 1 or 2 ends a section; ### starts a kind."""
+    sections, kinds, cur, kind = {}, {}, None, None
+    for fenced, ln in lines:
+        m = None if fenced else _HEAD.match(ln)
+        if m and len(m.group(1)) <= 2:
+            kind = None
+            if len(m.group(1)) == 2:
+                cur = m.group(2)
+                if cur in ("Kinds of work", "Extra rules") and cur in sections:
+                    raise RecipeError(
+                        f"the recipe has more than one '## {cur}' section"
+                    )
+                sections[cur] = []
+            else:
+                cur = None
+        elif m and len(m.group(1)) == 3 and cur == "Kinds of work":
+            name = m.group(2)
+            if not name:
+                raise RecipeError("a '###' kind heading has no name")
+            if name.lower() in {k.lower() for k in kinds}:
+                raise RecipeError(
+                    f"kind {name!r} appears twice (names are compared without regard to case)"
+                )
+            kind = kinds[name] = []
+        elif kind is not None:
+            kind.append((fenced, ln))
+        elif cur is not None:
+            sections[cur].append(ln)
+    return sections, kinds
+
+
+def _kind(name, lines):
+    checks, for_line, in_checks = [], "", False
+    for fenced, ln in lines:
+        m = None if fenced else _CHECKS.match(ln)
+        if m:
+            in_checks = True
+            checks.append(m.group(1))
+        elif in_checks and not fenced and _LABEL.match(ln):
+            in_checks = False
+        elif in_checks:
+            checks.append(ln)
+        if (
+            not fenced
+            and not for_line
+            and (f := re.match(r"^[-*]\s*For:[ \t]*(.*)$", ln))
+        ):
+            for_line = f.group(1).strip()
+    text = "\n".join(ln for _, ln in lines)
+    checks = "\n".join(checks).strip()
+    if not re.search(r"[^\W\d_]", checks):
+        raise RecipeError(
+            f"kind {name!r}: no Checks (add a '- Checks:' line with words saying what the checker looks at)"
+        )
+    return Kind(name, checks, for_line, text)
 
 
 def _front(lines):
@@ -77,31 +144,6 @@ def _front(lines):
         if lines[i].rstrip() == "---":
             return lines[1:i], "\n".join(lines[i + 1 :])
     raise RecipeError("the front matter is not closed (no second --- line)")
-
-
-def _kinds(body):
-    section = _section(body, "Kinds of work")
-    out = {}
-    parts = re.split(r"^###(?!#)[ \t]*", section or "", flags=re.MULTILINE)[1:]
-    for part in parts:
-        name, _, rest = part.partition("\n")
-        name = name.strip()
-        if not name:
-            raise RecipeError("a '###' kind heading has no name")
-        if name in out:
-            raise RecipeError(f"kind {name!r} appears twice")
-        checks = _checks(rest)
-        if not checks:
-            raise RecipeError(
-                f"kind {name!r}: no Checks (add a '- Checks:' line saying what the checker looks at)"
-            )
-        m = re.search(r"^[-*]\s*For:[ \t]*(.*)$", rest, re.MULTILINE)
-        out[name] = Kind(name, checks, m.group(1).strip() if m else "", rest)
-    if not out:
-        raise RecipeError(
-            "the recipe has no kinds of work (add a '## Kinds of work' section with a '### <name>' kind that has a '- Checks:' line)"
-        )
-    return out
 
 
 def load(text):
@@ -152,8 +194,11 @@ def load(text):
         raise RecipeError(
             "keeps_working: must be a list of commands ('- command' lines)"
         )
-    body = _strip(body)
-    extra = _section(body, "Extra rules")
+    sections, raw_kinds = _sections(_lines(body))
+    if not raw_kinds:
+        raise RecipeError(
+            "the recipe has no kinds of work (add a '## Kinds of work' section with a '### <name>' kind that has a '- Checks:' line)"
+        )
     return Recipe(
         text=text,
         site=fm["site"],
@@ -162,6 +207,6 @@ def load(text):
         approvals=approvals,
         items_per_day=per_day,
         keeps_working=keeps,
-        kinds=_kinds(body),
-        extra_rules=(extra or "").strip(),
+        kinds={n: _kind(n, ls) for n, ls in raw_kinds.items()},
+        extra_rules="\n".join(sections.get("Extra rules", [])).strip(),
     )
