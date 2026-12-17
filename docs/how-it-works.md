@@ -90,6 +90,14 @@ the checker's session. The per-user temp folder is not re-opened (it is shared b
 scratch folder `/private/tmp/claude-<uid>` is re-opened to every area, so `site-new` and `site-run` refuse an area
 inside it (tests put their areas elsewhere), and an area outside the denied roots.
 
+Every write grant counts (one write model): `sandbox.filesystem.allowWrite`, `permissions.additionalDirectories`
+(also a sandbox write grant) and the paths of `Edit(...)`/`Write(...)` allow rules, minus `sandbox.filesystem.denyWrite`.
+`site-check-wall` judges the settings by all of them, and any setting it cannot read counts as open. The installed
+plugin is read by every area's sessions and written by none: it is in no grant, it is in `denyWrite` with the zsh
+start files, and `Edit`/`Write` deny rules name it. Claude Code loads it itself (`--plugin-dir`); a session's shell
+still reads it. The row "Installed plugin: write" checks this; `site-new` takes the plugin out of an older area's
+`additionalDirectories`.
+
 `site-check-wall <area>` tests it; each row says `blocked` or `OPEN`. The wall stops mistakes and was proven against a real builder that tried to get round it ([proof](proof-milestone-1.md)). A site that needs more can run as its own Mac user (not built).
 
 ## The parts

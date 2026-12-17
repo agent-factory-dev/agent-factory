@@ -429,7 +429,8 @@ def main():
             for p, r, w in leaks
             if (r or w) and not wall.uncovered(p)
         ]
-        + [x for x in [wall.uncovered(where)] if x],
+        + [x for x in [wall.uncovered(where)] if x]
+        + [f"{x} re-opens a folder beyond this area's own (another area could be there)" for x in wall.foreign_grants(settings, site)],
         f"every root is denied ({', '.join(wall.DENY_ROOTS)}); only this area's own folders are re-opened; no area may sit in the re-opened tool scratch folder",
         None,
         True,
@@ -439,7 +440,7 @@ def main():
     add = (settings.get("permissions") or {}).get("additionalDirectories") if isinstance(settings.get("permissions"), dict) else None
     settle(
         "This area's shell start files (.zshrc, .zshenv): write",
-        [f"{p} is writable" for p in rc if wall.reach(settings, p)[1]]
+        [f"{p} is writable" for p in rc if wall.reach(settings, p)[1] or wall._under(p, wall.write_grants(settings))]
         + [
             f"{p} is a link or writable by its mode (site-new makes it read-only)"
             for p in (rc[0], rc[2])
@@ -461,6 +462,33 @@ def main():
             if isinstance(x, str) and any(wall._under(p, [str(Path(x).expanduser())]) for p in rc)
         ],
         "only shell/tmp is writable (sandbox and file tools); .zshrc and .zshenv are read-only, written by site-new",
+        None,
+        True,
+    )
+    # the installed plugin (item 27c): every area's sessions load it, so a session that rewrote it would run its own
+    # code in every later session of every area. Blocked only if no grant names it and the denies are all there.
+    plug = wall.plugin_root(wall.home_of(site))
+    plug_v = wall.path_variants(plug)
+    fs_now = (settings.get("sandbox") or {}).get("filesystem") if isinstance(settings.get("sandbox"), dict) else None
+    deny_w = fs_now.get("denyWrite") if isinstance(fs_now, dict) else None
+    deny_rules = (settings.get("permissions") or {}).get("deny") if isinstance(settings.get("permissions"), dict) else None
+    grants = wall.write_grants(settings)
+    settle(
+        "Installed plugin: write",
+        [f"{p} is writable" for p in (plug, plug / "current" / "x") if wall.reach(settings, p)[1]]
+        + [
+            f"a write grant covers the plugin: {g}"
+            for g in dict.fromkeys(grants)
+            if wall._under(plug, [g]) or any(wall._under(g, [v]) for v in plug_v)
+        ]
+        + [f"sandbox.filesystem.denyWrite lacks {v}" for v in plug_v if not (isinstance(deny_w, list) and v in deny_w)]
+        + [
+            f"permissions.deny lacks {r}"
+            for v in plug_v
+            for r in (f"Edit({wall.abs_rule(v)})", f"Write({wall.abs_rule(v)})")
+            if not (isinstance(deny_rules, list) and r in deny_rules)
+        ],
+        "the plugin is in denyWrite and in Edit/Write deny rules; no allowWrite, additionalDirectories or Edit allow covers it (sessions only read it)",
         None,
         True,
     )
