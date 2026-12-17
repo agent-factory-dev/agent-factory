@@ -28,7 +28,7 @@ def read_state(path):
         return None
     data = json.loads(side.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"{side.name} is not a JSON object")
+        raise ValueError(f"{side.name} is not a JSON object")  # noqa: TRY004
     return data
 
 
@@ -49,5 +49,5 @@ def latest(runs, item):
 
 
 def held_for_approval(state, tip):
-    """True only if the sidecar says: held `needs-approval` on exactly this passed commit."""
+    """True only if the sidecar says: held for approval on exactly this passed commit."""
     return bool(state) and state.get("held_reason") == "needs-approval" and state.get("passed_sha") == tip
