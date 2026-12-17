@@ -111,6 +111,7 @@ bad_file nbsp-indent 't.replace("  send_backs: 1\n", "\u00a0 send_backs: 1\n")'
 bad_file cyrillic-comment 't + "# \u043f\u0440\u0438\u0432\u0435\u0442\n"'
 bad_file combining-at-start 't + "  \u20d2 a line whose diff sign is drawn over\n"'
 # a file recipe-check refuses is never approvable either (site-approve calls recipe-check's own check)
+bad_file eof-cr 't.rstrip("\n") + "\r"'
 bad_file send-backs-9 't.replace("  send_backs: 1\n", "  send_backs: 9\n")'
 bad_file homoglyph-key 't.replace("approvals:\n  merge:", "approvals:\n  m\u0435rge:", 1)'
 printf '\xef\xbb\xbf' > "$H/bom"; cat "$H/f2" >> "$H/bom"

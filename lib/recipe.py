@@ -49,8 +49,10 @@ def _check_chars(text):
     the character (U+XXXX): controls, DEL, lookalikes, invisible or "printable" fillers (U+034F, U+3164), every
     non-ASCII letter. What a person sees of the file is then all there is. Only \\n ends a line; a \\r just before it
     is dropped (CRLF files)."""
-    for n, ln in enumerate(text.split("\n"), 1):
-        ln = ln.removesuffix("\r")
+    lines = text.split("\n")
+    for n, ln in enumerate(lines, 1):
+        if n < len(lines):  # only a \r followed by \n is a line end; a last-line \r is refused below
+            ln = ln.removesuffix("\r")
         if m := next((c for c in ln if c != "\t" and not " " <= c <= "~"), None):
             raise RecipeError(f"line {n}: a character that is not printable ASCII or a tab (U+{ord(m):04X}) is not allowed in factory.md")
 
