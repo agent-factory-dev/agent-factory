@@ -13,8 +13,9 @@ ITEM_ID = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 def valid(item):
-    """The one item-id rule: letters, digits, - _ . only, not starting with a dot. Check before building any path."""
-    return bool(ITEM_ID.fullmatch(item)) and not item.startswith(".")
+    """The one item-id rule: letters, digits, - _ . only, and a valid git ref component (refs/factory/<id>): not
+    starting or ending with a dot, no "..", not ending in ".lock". Check before building any path or ref."""
+    return bool(ITEM_ID.fullmatch(item)) and not (item.startswith(".") or item.endswith((".", ".lock")) or ".." in item)
 
 
 class Locked(Exception):
