@@ -470,7 +470,7 @@ def notify_config_problems(settings, config_file, site_dir):
     return out + [f"sandbox.filesystem.allowRead re-opens {d}" for d in allow for p in mine if under(p, d)]
 
 
-def ntfy_problems(settings, builder_rules, checker_rules, name="ntfy.sh", rules=None):
+def ntfy_problems(settings, builder_rules, checker_rules, rules=None):
     """Why a session could reach ntfy.sh (or another channel host, see discord_problems), or []: the deny rules
     are there and no allow rule opens the network."""
     rules = NTFY_DENY if rules is None else rules
@@ -493,7 +493,7 @@ def ntfy_problems(settings, builder_rules, checker_rules, name="ntfy.sh", rules=
 
 def discord_problems(settings, builder_rules, checker_rules):
     """Why a session could reach discord.com (the same sandbox checks as ntfy, plus the Discord string rules)."""
-    return ntfy_problems(settings, builder_rules, checker_rules, "discord.com", DISCORD_DENY)
+    return ntfy_problems(settings, builder_rules, checker_rules, DISCORD_DENY)
 
 
 def bare_tools_in(allowed):

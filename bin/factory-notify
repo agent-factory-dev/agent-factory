@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Set up and test the owner's phone or channel notifications (Discord by default; ntfy still works).
 
-usage: factory-notify setup [--discord]   read a Discord webhook address from stdin (typed without echo, or piped;
-                                never an argument, never printed) and make <factory home>/notify.json (mode 600).
-       factory-notify setup --ntfy        make notify.json with a random ntfy topic; prints the subscribe line once.
-       factory-notify test                send one generic test message
-Setup refuses if the file is already there. (home: $AGENT_FACTORY_HOME, default ~/.agent-factory.)
+usage: factory-notify setup [--discord] <site>   read a Discord webhook address from stdin (typed without echo, or piped;
+                                never an argument, never printed) and make <site folder>/notify.json (mode 600).
+       factory-notify setup --ntfy <site>   make notify.json with a random ntfy topic; prints the subscribe line once.
+       factory-notify test <site>                send one generic test message
+Each site has its own notify.json (<factory home>/sites/<site>/); there is no shared one. Setup refuses if the
+file is already there. (home: $AGENT_FACTORY_HOME, default ~/.agent-factory.)
 Exit status: 0 done, 1 failed or refused, 2 bad use.
 """
 
 import importlib.util
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -30,13 +32,17 @@ def read_url():
 
 
 def main(argv):
-    if argv[:1] == ["setup"] and argv[1:] in ([], ["--discord"], ["--ntfy"]):
-        kind = "ntfy" if argv[1:] == ["--ntfy"] else "discord"
-        argv = ["setup"]
-    elif argv != ["test"]:
+    flags = [a for a in argv[1:] if a.startswith("--")]
+    rest = [a for a in argv[1:] if not a.startswith("--")]
+    if argv[:1] == ["setup"] and flags in ([], ["--discord"], ["--ntfy"]) and len(rest) == 1:
+        kind = "ntfy" if flags == ["--ntfy"] else "discord"
+    elif not (argv[:1] == ["test"] and not flags and len(rest) == 1):
         print(__doc__.strip())
         return 2
-    path = notify.config_path()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", rest[0]) or not (notify.home() / "sites" / rest[0]).is_dir():
+        print(f"factory-notify: no site called that under {notify.home() / 'sites'}", file=sys.stderr)
+        return 1
+    path = notify.config_path(notify.home() / "sites" / rest[0])
     if argv[0] == "setup":
         if os.path.lexists(path):
             print(f"factory-notify: {path} already exists; not overwritten (move it aside first to make a new one).", file=sys.stderr)

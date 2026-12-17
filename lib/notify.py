@@ -40,7 +40,11 @@ WEBHOOK = re.compile(r"https://(?:discord|discordapp)\.com/api/webhooks/\d{1,25}
 
 
 class ConfigError(Exception):
-    """notify.json is wrong (or missing). The message never holds the topic."""
+    """notify.json is wrong (or missing). The message never holds the topic or the URL."""
+
+
+class ConfigMissing(ConfigError):
+    """There is no notify.json for this site: the alert goes to the site's own log, nowhere else."""
 
 
 RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(?:md|json)")
@@ -105,12 +109,10 @@ def home():
     return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
 
 
-def config_path(site_dir=None):
-    """The one place that says where the notify config is: <site_dir>/notify.json if it is there, else the
-    factory's (the area's own state folder will replace the site folder here, item 27a)."""
-    if site_dir is not None and os.path.lexists(Path(site_dir) / "notify.json"):
-        return Path(site_dir) / "notify.json"
-    return home() / "notify.json"
+def config_path(site_dir):
+    """The one place that says where an area's notify config is: <site_dir>/notify.json. No fallback to the factory
+    home or the plugin: an area with none logs locally (the area's own state folder replaces the site folder, 27a)."""
+    return Path(site_dir) / "notify.json"
 
 
 def log_path():
@@ -125,7 +127,7 @@ def load(path):
             raise ConfigError(f"{path} must be mode 600 (chmod 600 it)")
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise ConfigError(f"no notifications set up ({path} is missing): run factory-notify setup") from None
+        raise ConfigMissing(f"no notifications set up ({path} is missing): run factory-notify setup <site>") from None
     except (OSError, ValueError):
         raise ConfigError(f"{path} cannot be read as JSON") from None
     if not isinstance(data, dict) or data.get("kind") not in KINDS:
@@ -270,6 +272,9 @@ def tell(site_dir, item_home, site, item, state, reason=""):
     reason = reason if WORD.fullmatch(reason) else "none"
     try:
         cfg = load(config_path(site_dir))
+    except ConfigMissing as e:  # no hook for this area: log the alert in the area, say so, look nowhere else
+        print(f"site-run: notify: {e}; the alert is written to {Path(site_dir) / 'notify.log'}", file=sys.stderr)
+        cfg = {"kind": "local"}
     except ConfigError as e:
         print(f"site-run: notify: {e}", file=sys.stderr)
         return
@@ -286,12 +291,12 @@ def tell(site_dir, item_home, site, item, state, reason=""):
         except OSError:
             return  # another process is telling this item right now
         old = _read_marker(marker)
-        if old.get("key") == key and old.get("status") == "sent":
+        if old.get("key") == key and old.get("status") == "sent" and old.get("kind") == cfg["kind"]:
             return
         stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
             _write_marker(marker, {"key": key, "status": "sending", "time": stamp, "kind": cfg["kind"]})
-            notifier(cfg).send(Event(site, item, state, reason))
+            (LogNotifier(Path(site_dir) / "notify.log") if cfg["kind"] == "local" else notifier(cfg)).send(Event(site, item, state, reason))
             _write_marker(marker, {"key": key, "status": "sent", "time": stamp, "kind": cfg["kind"]})
         except Exception as e:  # noqa: BLE001  never fail a run; "sending" stays, so a later call tries again
             with contextlib.suppress(OSError):
@@ -301,9 +306,9 @@ def tell(site_dir, item_home, site, item, state, reason=""):
             os.close(lock)
 
 
-def setup(path=None):
+def setup(path):
     """Make the config with a random 128-bit topic, mode 600. Never overwrites: FileExistsError if it is there."""
-    path = Path(path) if path else home() / "notify.json"
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     topic = secrets.token_urlsafe(16)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -313,12 +318,12 @@ def setup(path=None):
     return topic
 
 
-def setup_discord(url, path=None):
+def setup_discord(url, path):
     """Make the config for a Discord webhook, mode 600. ValueError (no URL in the text) if the address is not a
     discord webhook; FileExistsError if the file is there; a symlink in its place is refused (O_NOFOLLOW)."""
     if not discord_url_ok(url):
         raise ValueError("not a https://discord.com/api/webhooks/<id>/<token> address")
-    path = Path(path) if path else config_path()
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:

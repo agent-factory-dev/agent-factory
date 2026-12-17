@@ -51,6 +51,6 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | `item-check` | Says whether an item is clear enough to build |
 | `factory-config` | Prints a setting in force |
 | `factory-event` | Writes one event line |
-| `factory-notify` | `setup` makes the phone-notification topic (ntfy); `test` sends one test message |
+| `factory-notify` | `setup <site>` saves the site's Discord webhook (or `--ntfy`); `test <site>` sends one test message |
 | `factory-dashboard` | Serves the read-only dashboard on 127.0.0.1:7419 |
 | `factory-install` | Copies the committed plugin to `~/.agent-factory/plugin/` |
