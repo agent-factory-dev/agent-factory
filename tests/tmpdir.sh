@@ -1,7 +1,7 @@
 # Sourced by the tests before their first mktemp. A test area must sit under a root the wall denies, outside the
 # Bash tool's scratch folder /private/tmp/claude-<uid> (re-opened to every area, so site-new and site-run refuse an
-# area there) and outside the per-user temp folder (getconf DARWIN_USER_TEMP_DIR: every session's denyWrite closes
-# it, so an area there could not write its own work/). When TMPDIR is inside either, each test run gets its own
+# area there) and outside the per-user temp folder (getconf DARWIN_USER_TEMP_DIR: every area's sessions may read it,
+# so site-new and site-run refuse an area there too). When TMPDIR is inside either, each test run gets its own
 # mktemp folder under this worktree's gitignored .test-areas/ (removed when the test exits, whatever EXIT trap the test
 # sets later), with git's search for a repo stopped at .test-areas (a plain-folder area must not find this worktree's
 # repo). The run folder's `pid` file holds the test's own pid: only that process removes the folder (never a subshell

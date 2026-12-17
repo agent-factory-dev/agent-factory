@@ -160,8 +160,10 @@ def deny_write(site_dir):
     """sandbox.filesystem.denyWrite (item 27c): the installed plugin (every path spelling), each of the area's
     zsh start files, with the compiled .zwc copy zsh prefers when it is newer, and the per-user temp folder (a
     default write location shared by every area; sessions use shell/tmp). Not shell/ as a whole: denyWrite wins
-    over an allowWrite folder inside it, so it would also close shell/tmp, the sessions' TMPDIR. An area inside the
-    per-user temp folder is therefore not writable by its own sessions (tests keep their areas elsewhere)."""
+    over an allowWrite folder inside it, so it would also close shell/tmp, the sessions' TMPDIR. site-new and
+    site-run refuse an area inside the per-user temp folder (uncovered). Each path is written as given and as its real
+    path (path_variants): the sandbox matches a deny only as spelled, never through a link or the /private alias, and
+    reach() judges a deny the same way (_denied)."""
     rc = [Path(site_dir) / "shell" / f"{f}{z}" for f in SHELL_RC for z in ("", ".zwc")]
     own = [v for p in [plugin_root(home_of(site_dir)), *rc] for v in path_variants(p)]
     return list(dict.fromkeys([*own, *user_temp()]))
@@ -192,6 +194,21 @@ def _under(path, roots):
     keys = _keys(path)
     rk = {r for root in roots for r in _keys(root)}
     return any(k == r or k.startswith(r.rstrip("/") + "/") for k in keys for r in rk)
+
+
+def _denied(path, denies):
+    """True if `path` is surely under one of `denies` (folders from _deny_root), judged narrowly (item 27c): the
+    sandbox honours a deny only as it is spelled, not through a link or the /tmp, /var, /etc -> /private alias (a
+    deny on /tmp/x leaves /private/tmp/x writable). So only the path's real path counts, against each deny entry with
+    '..' and '//' folded but no link resolved and no alias added. Case is folded on both sides: a wrong-case deny is
+    honoured on this case-insensitive volume. Narrower than the sandbox, never wider: a deny never looks stronger
+    than it is."""
+    rp = os.path.realpath(os.fspath(path)).casefold()
+    for d in denies:
+        dn = os.path.normpath(d).casefold().rstrip("/")
+        if rp == dn or rp.startswith(dn + "/") or dn == "":
+            return True
+    return False
 
 
 # Folders the sandbox lets every command write without any setting (settings-reference, sandbox.filesystem:
@@ -285,6 +302,21 @@ def foreign_grants(settings, site_dir):
     return out
 
 
+def tool_rule_problems(site_dir, allowed):
+    """Write grants a session gets on its command line (item 27c): the Edit(...), Write(...) and NotebookEdit(...)
+    rules of each role's --allowedTools (`allowed`: {role: comma-joined rules}, as site-run builds them, e.g.
+    builder_allowed). Each must stay inside what the wall lets a session write (allow_write); a bare one, a relative
+    one or one beyond is a problem."""
+    mine = allow_write(site_dir)
+    return [
+        f"{role} --allowedTools {r} writes beyond this area's own folders"
+        for role, rules in allowed.items()
+        for r in rules.split(",")
+        for g in _rule_grants([r])
+        if not _under(g, mine)
+    ]
+
+
 def reach(settings, path):
     """(readable, writable) of `path` for a session, by the settings' own lists (one write model, item 27c).
 
@@ -303,6 +335,9 @@ def reach(settings, path):
     access to it"). A re-opened folder beats a denied one even where the sandbox keeps a nested deny (too open,
     never too closed).
 
+    A grant matches however the path is spelled (_under, wide); a deny only as the sandbox honours it (_denied,
+    narrow): both err towards "reachable".
+
     Fails closed: no sandbox, a sandbox not enabled, filesystem isolation off, or any of these settings that is
     not a list of strings: (True, True)."""
     lists = _wall_lists(settings)
@@ -311,20 +346,22 @@ def reach(settings, path):
     deny_r, allow_r, _, deny_w, add, _ = lists
     grants = write_grants(settings)
     denied_w = [d for d in (_deny_root(x) for x in deny_w) if d]
-    writable = _under(path, grants) and not _under(path, denied_w)
+    writable = _under(path, grants) and not _denied(path, denied_w)
     opened = [_grant_root(x) for x in [*allow_r, *add]] + grants
     denied_r = [d for d in (_deny_root(x) for x in deny_r) if d]
-    readable = _under(path, opened) or not _under(path, denied_r)
+    readable = _under(path, opened) or not _denied(path, denied_r)
     return readable, writable
 
 
 def uncovered(area):
     """Why the wall would not cover an area at this path ('' = covered): it must be under a denied root and not
-    inside a folder re-opened to every area (the Bash tool's scratch folder, the system folders tools read, the
-    sandbox's default write folders /tmp/claude and ~/.npm/_logs). The per-user temp folder is not refused: every
-    session's denyWrite closes it (deny_write)."""
+    inside a folder open to every area (the Bash tool's scratch folder, the system folders tools read, the
+    sandbox's default write folders /tmp/claude and ~/.npm/_logs, and the per-user temp folder: denyWrite closes it
+    to writes, but every area's sessions may read it, a default write location)."""
     if not _under(area, DENY_ROOTS):
         return f"{area} is not under any folder the wall denies ({', '.join(DENY_ROOTS)}): put the area under one"
+    if _under(area, user_temp()):
+        return f"{area} is inside the per-user temp folder ({user_temp()[0]}), which every area's sessions may read: put the area elsewhere"
     shared = [*tool_scratch(), *TOOL_READ, *(_grant_root(x) for x in DEFAULT_WRITE)]
     if _under(area, shared):
         return f"{area} is inside a folder every area's sessions may read or write ({', '.join(shared)}): put the area elsewhere"

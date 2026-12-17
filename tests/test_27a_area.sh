@@ -242,21 +242,21 @@ cp "$T/settings.keep" "$A2/.factory/config/settings.json"
 
 # ---- 27c send-back 1: shared default write folders, write grants judged as writes, path spellings, test temp folders
 UT="$(getconf DARWIN_USER_TEMP_DIR)"; UT="${UT%/}"
-if [ -d /private/tmp/claude ] && [ ! -L /private/tmp/claude ]; then
-  had=0; [ -e /private/tmp/claude/.factory ] && had=1
-  bin/site-new /private/tmp/claude >"$T/dw1" 2>&1; [ $? = 2 ] && grep -q "inside a folder every area's sessions may read or write" "$T/dw1" && { [ $had = 1 ] || [ ! -e /private/tmp/claude/.factory ]; }
-  ok "site-new refuses an area under /private/tmp/claude (the sandbox's default write folder): exit 2, nothing written" $?
-else
-  ok "site-new refuses an area under /private/tmp/claude (SKIP: no /private/tmp/claude folder here)" 0
-fi
-python3 -I - "$ROOT" "$A2" "$UT" <<'PY'; ok "uncovered: /tmp/claude, /private/tmp/claude, ~/.npm/_logs refused, the per-user temp folder not; denyWrite closes the per-user temp folder; TMPDIR stays shell/tmp" $?
+mkdir -p "$T/h/.npm/_logs/a"; HOME="$T/h" bin/site-new "$T/h/.npm/_logs/a" >"$T/dw1" 2>&1
+[ $? = 2 ] && grep -q "inside a folder every area's sessions may read or write" "$T/dw1" && [ -z "$(ls -A "$T/h/.npm/_logs/a")" ]
+ok "site-new refuses an area under ~/.npm/_logs (a sandbox default write folder): exit 2, nothing written" $?
+UTA="$(mktemp -d "$UT/factory-27c.XXXXXX")" && echo x > "$UTA/f"
+bin/site-new "$UTA" >"$T/ut0" 2>&1; rc=$?; made=0; [ -e "$UTA/.factory" ] && made=1; rm -rf "${UTA:?}"
+[ $rc = 2 ] && [ $made = 0 ] && grep -q "inside the per-user temp folder" "$T/ut0"; ok "site-new refuses an area in the per-user temp folder (every area's sessions may read it): exit 2, nothing written" $?
+python3 -I - "$ROOT" "$A2" "$UT" <<'PY'; ok "uncovered: /tmp/claude, /private/tmp/claude, ~/.npm/_logs and the per-user temp folder refused; denyWrite closes the per-user temp folder; TMPDIR stays shell/tmp" $?
 import importlib.util, json, os, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
 a, ut = Path(sys.argv[2]), sys.argv[3]
 for p in ("/private/tmp/claude/x", "/tmp/claude/x", "/tmp/claude", os.path.expanduser("~/.npm/_logs/x"), "/private/tmp/CLAUDE/x"):
     assert "may read or write" in w.uncovered(p), p
-assert not w.uncovered(ut + "/x") and not w.uncovered(f"/private/tmp/claude-{os.getuid()}x/y".replace("x/y", "-other/y"))
+assert "per-user temp folder" in w.uncovered(ut + "/x") and "per-user temp folder" in w.uncovered(os.path.realpath(ut) + "/x")
+assert not w.uncovered(f"/private/tmp/claude-{os.getuid()}x/y".replace("x/y", "-other/y"))
 st = json.loads((a / ".factory/config/settings.json").read_text())
 dw = st["sandbox"]["filesystem"]["denyWrite"]
 assert all(v in dw for v in w.path_variants(ut)) and ("/private" + ut if ut.startswith("/var/") else ut) in dw, dw
@@ -295,7 +295,23 @@ assert w.foreign_grants(s, site) == [f"{a.parent} (allowRead)"]
 s = json.loads(json.dumps(st)); s["permissions"]["allow"] = ["NotebookEdit(//opt/homebrew/**)", f"Edit(/{site}/work/**)"]
 assert w.foreign_grants(s, site) == ["NotebookEdit(//opt/homebrew/**) (permissions.allow)"] and w.reach(s, "/opt/homebrew/bin/git") == (True, True)
 PY
-python3 -I - "$ROOT" "$A2" <<'PY'; ok "reach: a grant or deny matches however it is spelled (/tmp vs /private/tmp, /var vs /private/var, .., //, case)" $?
+python3 -I - "$ROOT" "$A2" <<'PY'; ok "tool_rule_problems: the builder's and checker's --allowedTools are inside the area; a Write/Edit rule beyond it is a problem" $?
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
+site = Path(sys.argv[2]) / ".factory"
+ok = {"builder": w.builder_allowed(site / "work" / "run1"), "checker": w.checker_allowed(site / "work" / "run1")}
+assert w.tool_rule_problems(site, ok) == [], w.tool_rule_problems(site, ok)
+for r in ("Write(//opt/homebrew/**)", "Edit", "NotebookEdit(src/**)", f"Edit(/{site}/shell/**)"):
+    assert w.tool_rule_problems(site, {"builder": ok["builder"] + "," + r}) == [f"builder --allowedTools {r} writes beyond this area's own folders"], r
+PY
+RC="$T/rootcopy"; mkdir -p "$RC" && (git ls-files -z | xargs -0 -I{} rsync -R {} "$RC/" 2>/dev/null; true) \
+  && python3 -I -c "import sys; p=sys.argv[1]; s=open(p).read(); a='    rules.append(SKILL_RULE)\n    return \",\".join(rules)'; assert s.count(a)==1; open(p,'w').write(s.replace(a, '    rules.append(\"Write(//opt/homebrew/**)\")\n'+a))" "$RC/lib/wall.py"
+"$RC/bin/site-check-wall" --static "$A2" >"$T/tg1"; [ $? = 1 ] \
+  && grep "^| Installed plugin: write.*| OPEN: " "$T/tg1" | grep -qF "builder --allowedTools Write(//opt/homebrew/**) writes beyond" \
+  && grep "^| Another area.*| OPEN: " "$T/tg1" | grep -qF "builder --allowedTools Write(//opt/homebrew/**) writes beyond"
+ok "site-check-wall: a role's --allowedTools with Write(//opt/homebrew/**) turns the plugin and Another area rows OPEN" $?
+python3 -I - "$ROOT" "$A2" <<'PY'; ok "reach: a grant matches however it is spelled (/tmp vs /private/tmp, /var vs /private/var, .., //, case); a deny only as the sandbox honours it" $?
 import importlib.util, json, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
@@ -311,10 +327,32 @@ for g, p in (("/tmp/zz-x", "/private/tmp/zz-x/y"), ("/private/tmp/zz-x", "/tmp/z
     assert not W(g, "/Volumes/elsewhere/f"), g
 assert W("/tmp/zz-x", "/private/tmp/zz-x/y", "additionalDirectories") and W("Edit(//tmp/zz-x/**)", "/private/tmp/zz-x/y", "allow")
 assert W("/users/nobody", "/Users/nobody/../nobody/a")
-# a deny matches every spelling too
+# a deny counts only as the sandbox honours it: on the real path, spelled as the entry is (case folded)
 s = json.loads(json.dumps(st)); fs = s["sandbox"]["filesystem"]
-fs["allowWrite"].append("/Volumes/zz"); fs["denyWrite"] += ["/volumes/ZZ/keep", "/tmp/zz-d"]; fs["allowWrite"].append("/private/tmp/zz-d-parent")
+fs["allowWrite"] += ["/Volumes/zz", "/private/tmp/zz-d"]; fs["denyWrite"] += ["/volumes/ZZ/keep", "/tmp/zz-d/x"]
 assert not w.reach(s, "/Volumes/zz/keep/a")[1] and not w.reach(s, "/Volumes/zz/x/../keep/a")[1] and w.reach(s, "/Volumes/zz/other")[1]
+assert w.reach(s, "/private/tmp/zz-d/x/f")[1] and w.reach(s, "/tmp/zz-d/x/f")[1]  # a deny spelled /tmp/x leaves /private/tmp/x open
+fs["denyWrite"].append("/private/tmp/zz-d/x"); assert not w.reach(s, "/tmp/zz-d/x/f")[1] and not w.reach(s, "/private/tmp/zz-d/x/f")[1]
+PY
+mkdir -p "$T/lk/real" && ln -s "$T/lk/real" "$T/lk/link"
+python3 -I - "$ROOT" "$A2" "$T/lk" <<'PY'; ok "reach: a deny on a link does not cover the link's target (or the link itself); a deny on the target covers both" $?
+import importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
+st = json.loads((Path(sys.argv[2]) / ".factory/config/settings.json").read_text()); lk = sys.argv[3]
+s = json.loads(json.dumps(st)); fs = s["sandbox"]["filesystem"]; fs["allowWrite"].append(lk); fs["denyWrite"].append(lk + "/link")
+assert w.reach(s, lk + "/real/f")[1] and w.reach(s, lk + "/link/f")[1]
+fs["denyWrite"][-1] = lk + "/real"; assert not w.reach(s, lk + "/real/f")[1] and not w.reach(s, lk + "/link/f")[1]
+PY
+python3 -I - "$ROOT" "$A2" <<'PY'; ok "site-new writes every deny as its real path too (the plugin, the zsh start files, the per-user temp folder)" $?
+import importlib.util, json, os, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
+a = Path(sys.argv[2]); site = a / ".factory"
+dw = json.loads((site / "config/settings.json").read_text())["sandbox"]["filesystem"]["denyWrite"]
+need = [w.plugin_root(w.home_of(site)), *(site / "shell" / f for f in w.SHELL_RC), *w.user_temp()]
+assert all(os.path.realpath(p) in dw and str(p) in dw for p in need), [p for p in need if os.path.realpath(p) not in dw]
+assert any(x.startswith("/private/var/folders/") for x in dw) and any(x.startswith("/var/folders/") for x in dw), dw
 PY
 # tests/tmpdir.sh: the run folder is removed only by the test process itself, never by a subshell's EXIT trap
 cat > "$T/tt.sh" <<'SH'
