@@ -52,9 +52,7 @@ def _check_chars(text):
     for n, ln in enumerate(text.split("\n"), 1):
         ln = ln.removesuffix("\r")
         if m := next((c for c in ln if c != "\t" and not " " <= c <= "~"), None):
-            raise RecipeError(
-                f"line {n}: a character that is not printable ASCII or a tab (U+{ord(m):04X}) is not allowed in factory.md"
-            )
+            raise RecipeError(f"line {n}: a character that is not printable ASCII or a tab (U+{ord(m):04X}) is not allowed in factory.md")
 
 
 _HEAD = re.compile(r"^(#{1,6})(?!#)[ \t]*(.*?)[ \t]*$")
