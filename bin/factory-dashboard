@@ -23,6 +23,11 @@ LABELS = {s: s.replace("-", " ").capitalize() for s in STAGES}
 LABELS["held"] = "Held for a person"
 
 
+def outcome_of(stage):
+    """The last lane (done) and the side stages after sent-back (held, dropped) are ends; the rest are in progress."""
+    return stage if stage in LANES[-1:] + SIDE[1:] else "in progress"
+
+
 def home():
     return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
 
@@ -119,7 +124,7 @@ def build_state(site=None, now=None):
                 "minutes": it["minutes"],
                 "tokens": it["tokens"],
                 "per_stage": it["per_stage"],
-                "outcome": {"done": "done", "held": "held", "dropped": "dropped"}.get(it["stage"], "in progress"),
+                "outcome": outcome_of(it["stage"]),
             }
         )
     out_items.sort(key=lambda i: i["item"])

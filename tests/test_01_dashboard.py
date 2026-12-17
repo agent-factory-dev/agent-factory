@@ -111,7 +111,7 @@ try:
     check(
         "lanes in order left to right",
         [l["stage"] for l in state["lanes"]] == ["queued", "checking-item", "building", "checking-work", "done"]
-        and [l["stage"] for l in state["side"]] == ["sent-back", "held"],
+        and [l["stage"] for l in state["side"]] == ["sent-back", "held", "dropped"],
     )
     check(
         "counts per stage",
