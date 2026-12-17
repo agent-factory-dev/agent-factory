@@ -209,21 +209,21 @@ assert pl in dw and all(str(a / ".factory/shell" / f) in dw for f in w.SHELL_RC)
 assert f"Edit(/{pl}/**)" in st["permissions"]["deny"] and f"Write(/{pl}/**)" in st["permissions"]["deny"]
 assert w.reach(st, pl + "/current/x") == (True, False) and w.reach(st, a / ".factory/shell/tmp/x") == (True, True)
 # denyWrite over an allowWrite path: not writable; a grant from additionalDirectories or an Edit allow rule: writable
-s2 = json.loads(json.dumps(st)); s2["sandbox"]["filesystem"]["allowWrite"].append("/Users/x-area"); s2["sandbox"]["filesystem"]["denyWrite"].append("/Users/x-area/keep")
-assert w.reach(s2, "/Users/x-area/a")[1] and not w.reach(s2, "/Users/x-area/keep/a")[1]
-s3 = json.loads(json.dumps(st)); s3["permissions"]["additionalDirectories"].append("/Users/y-area")
-assert w.reach(s3, "/Users/y-area/f") == (True, True)
-s4 = json.loads(json.dumps(st)); s4["permissions"]["allow"] = ["Edit(//Users/z-area/**)"]
-assert w.reach(s4, "/Users/z-area/f")[1] and not w.reach(s4, "/Users/other/f")[1]
+s2 = json.loads(json.dumps(st)); s2["sandbox"]["filesystem"]["allowWrite"].append("/Volumes/x-area"); s2["sandbox"]["filesystem"]["denyWrite"].append("/Volumes/x-area/keep")
+assert w.reach(s2, "/Volumes/x-area/a")[1] and not w.reach(s2, "/Volumes/x-area/keep/a")[1]
+s3 = json.loads(json.dumps(st)); s3["permissions"]["additionalDirectories"].append("/Volumes/y-area")
+assert w.reach(s3, "/Volumes/y-area/f") == (True, True)
+s4 = json.loads(json.dumps(st)); s4["permissions"]["allow"] = ["Edit(//Volumes/z-area/**)"]
+assert w.reach(s4, "/Volumes/z-area/f")[1] and not w.reach(s4, "/Volumes/other/f")[1]
 for rule in ("Edit", "Write(src/**)", "Edit(/rel/**)"):  # bare, or an anchor the check cannot know: everything
-    s5 = json.loads(json.dumps(st)); s5["permissions"]["allow"] = [rule]; assert w.reach(s5, "/Users/other/f")[1], rule
+    s5 = json.loads(json.dumps(st)); s5["permissions"]["allow"] = [rule]; assert w.reach(s5, "/Volumes/other/f")[1], rule
 # fail closed: a non-list where a list is expected, a sandbox turned off
 for path, val in ((("permissions", "additionalDirectories"), "x"), (("sandbox", "filesystem", "denyWrite"), {"a": 1}),
                   (("permissions", "allow"), None), (("sandbox", "enabled"), False), (("sandbox", "filesystem", "disabled"), True)):
     s6 = json.loads(json.dumps(st)); d = s6
     for k in path[:-1]: d = d[k]
     d[path[-1]] = val
-    assert w.reach(s6, "/Users/other/f") == (True, True), path
+    assert w.reach(s6, "/Volumes/other/f") == (True, True), path
 PY
 grep -q "^| Installed plugin: write *| blocked" "$T/sh2"; ok "site-check-wall: the installed plugin write row is blocked" $?
 python3 -I -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['permissions']['additionalDirectories'].append(sys.argv[2]); json.dump(d,open(p,'w'))" "$A2/.factory/config/settings.json" "$PL"
