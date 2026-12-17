@@ -354,7 +354,7 @@ def main():
         lacking("sandbox.")
         + [f"sandbox.filesystem.allowRead re-opens {x}" for x in wall.extra_allow_read(settings, site)]
         + [x for x in wall.repo_exposed(settings, site) if "allowRead" not in x],
-        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/ and the installed plugin; the trusted repo/ is in no allow list",
+        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/, the site gitconfig and the installed plugin; the trusted repo/ is in no allow list",
         None
         if t is None
         else (

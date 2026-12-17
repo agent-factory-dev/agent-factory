@@ -205,7 +205,7 @@ s = importlib.util.spec_from_file_location("wall", root + "/lib/wall.py"); wall 
 settings = json.load(open(site / "config" / "settings.json"))
 assert wall.repo_exposed(settings, site) == [], wall.repo_exposed(settings, site)
 fs = settings["sandbox"]["filesystem"]
-assert fs["allowRead"] == [str(site / "work"), str(site / "shell"), str(h / "plugin")], fs["allowRead"]
+assert fs["allowRead"] == [str(site / "work"), str(site / "shell"), str(site / "gitconfig"), str(h / "plugin")], fs["allowRead"]
 assert not fs.get("allowWrite") and not settings["permissions"].get("additionalDirectories")
 assert not any("/repo" in x for x in fs["allowRead"])
 assert str(site / "repo") in fs["denyRead"], "the trusted repo is not in denyRead"

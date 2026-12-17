@@ -84,10 +84,11 @@ def installed_version(home):
 
 def allow_read(site_dir):
     """The only places inside the denied factory home a session's shell may read: this site's
-    work/ (the throwaway clones sessions run in) and shell/, and the installed plugin folder
-    (read-only; allowRead never grants writes). Never the trusted repo/."""
+    work/ (the throwaway clones sessions run in) and shell/, the site's own gitconfig file (git
+    in the builder's shell fails without it: GIT_CONFIG_GLOBAL points there) and the installed
+    plugin folder (read-only; allowRead never grants writes). Never the trusted repo/."""
     site_dir = Path(site_dir)
-    return [str(site_dir / "work"), str(site_dir / "shell"), str(plugin_root(home_of(site_dir)))]
+    return [str(site_dir / "work"), str(site_dir / "shell"), str(site_dir / "gitconfig"), str(plugin_root(home_of(site_dir)))]
 
 
 def repo_exposed(settings, site_dir):

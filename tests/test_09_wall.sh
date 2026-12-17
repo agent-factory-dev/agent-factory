@@ -51,7 +51,7 @@ checks = {
  "exclude ~/.claude/rules/**": H + "/.claude/rules/**" in ex,
  "exclude CLAUDE.md above the site": any(x.endswith("/sites/CLAUDE.md") for x in ex),
  "denyRead other areas": all(x in sb["filesystem"]["denyRead"] for x in [H + "/Projects", H + "/.ssh", H + "/.config/gh", H + "/.aws", H + "/.agent-factory", home, home + "/sites", H + "/.claude"]),
- "allowRead exactly work/, shell/ and the plugin folder": sb["filesystem"]["allowRead"] == [home + "/sites/test/work", home + "/sites/test/shell", home + "/plugin"],
+ "allowRead exactly work/, shell/, gitconfig and the plugin folder": sb["filesystem"]["allowRead"] == [home + "/sites/test/work", home + "/sites/test/shell", home + "/sites/test/gitconfig", home + "/plugin"],
  "no sibling-site list": not any("/sites/" in r and "/sites/test/repo/" not in r for r in p["deny"]),
 }
 bad = [k for k, v in checks.items() if not v]
@@ -339,7 +339,7 @@ PY
 bin/site-check-wall test | grep -F "A shell command reading another site" | grep -q "OPEN: .*re-opens"; ok "whole site in allowRead: shell row OPEN" $?
 bin/site-new test >/dev/null
 python3 -I -c "
-import json,sys; a=json.load(open('$S/config/settings.json'))['sandbox']['filesystem']['allowRead']; sys.exit(0 if '$S' not in a and len(a)==3 else 1)"; ok "site-new removes the whole-site allowRead" $?
+import json,sys; a=json.load(open('$S/config/settings.json'))['sandbox']['filesystem']['allowRead']; sys.exit(0 if '$S' not in a and len(a)==4 else 1)"; ok "site-new removes the whole-site allowRead" $?
 # a script as the pinned binary is flagged
 echo nologin > "$FB/mode"
 out="$(FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall test)"
