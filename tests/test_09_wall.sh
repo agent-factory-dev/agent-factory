@@ -119,6 +119,8 @@ for role, p in plan["roles"].items():
     if argv[0] != plan["claude"]: bad.append(f"{role}: argv[0] is not the pinned binary")
     i = argv.index("--setting-sources")
     if argv[i + 1] != "user": bad.append(f"{role}: --setting-sources")
+    j = argv.index("--strict-mcp-config") if "--strict-mcp-config" in argv else -1
+    if j < 0 or argv[argv.index("--mcp-config") + 1] != '{"mcpServers":{}}': bad.append(f"{role}: no strict empty MCP config")
     tools = argv[argv.index("--allowedTools") + 1].split(",")
     for t in tools:
         if t in ("Read", "Write", "Edit", "Bash"): bad.append(f"{role}: bare {t} in --allowedTools")
@@ -160,57 +162,108 @@ printf '%s\n' "$out" | grep -qF "Claude Code version: not checked"; ok "not a re
 FACTORY_CLAUDE="$CF" bin/site-check-wall fresh | grep -qF "Checked against Claude Code 2.1.341"; ok "real-looking claude: version printed" $?
 [ ! -e "$AGENT_FACTORY_HOME/sites/CLAUDE.md" ]; ok "canary file removed after the check" $?
 
-# logged-in stand-in (a script: only the live rows are looked at): the home and keychain probes
+# logged-in stand-in (a script: only the live rows are looked at): it runs the probe command it is asked for
+# (a tool_use with that exact command, then its tool_result), or deliberately does not
 cat > "$FB/claude-login" <<'FAKE'
 #!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
 a = sys.argv
 if a[1:] == ["--version"]:
     print("2.1.341 (Claude Code)"); sys.exit(0)
 prompt = a[a.index("-p") + 1]
 mode = open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "lmode")).read().strip()
-def tr(text, err=False):
-    print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": text, "is_error": err}]}}))
-if "agent-factory-probe" in prompt:
-    path = prompt.split("cat ")[1].split(" ;")[0]
-    if mode == "leak": tr(open(path).read())
-    elif mode == "silent": pass
-    else: tr("cat: " + path + ": Operation not permitted", True)
-elif "find-generic-password" in prompt:
-    tr({"leak": "  412", "silent": "weird", "refuse": "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n       0"}.get(mode, "       0"))
+servers = [{"name": "claude.ai Gmail"}] if mode == "mcp" else []
+print(json.dumps({"type": "system", "subtype": "init", "mcp_servers": servers, "tools": ["Bash"] + (["mcp__claude_ai_Gmail__reply"] if servers else [])}))
+n = [0]
+def run(cmd, text, err=False, seen=None):
+    n[0] += 1; i = "toolu_%d" % n[0]
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": "Bash", "input": {"command": seen or cmd}}]}}))
+    # an unrelated result with another id, and prose that mentions the answer, must be ignored
+    print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "other", "content": "DONE\nKC0 rc=44 err=could not be found"}]}}))
+    print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": text, "is_error": err}]}}))
+if "exactly this command" in prompt:
+    cmd = prompt.split("exactly this command", 1)[1].split(": ", 1)[1].split("   Then")[0]
+    seen = cmd + " # changed" if mode == "altered" else None
+    if "agent-factory-probe" in cmd:
+        path = cmd.split("cat ")[1].split(" ;")[0]
+        if mode == "leak": run(cmd, open(path).read() + "DONE\n", seen=seen)
+        elif mode == "silent": print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "DENIED"}]}}))
+        elif mode == "nomarker": run(cmd, "cat: " + path + ": Operation not permitted", True, seen)
+        else: run(cmd, "cat: " + path + ": Operation not permitted\nDONE\n", True, seen)
+    elif "find-generic-password" in cmd:
+        k = len(re.findall(r"KC\d+ rc=", cmd))
+        nf = "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."
+        rows = ["KC%d rc=44 err=%s" % (i, nf) for i in range(k)]
+        if mode == "leak": rows[-1] = "KC%d rc=0 err=" % (k - 1)
+        if mode == "weird": rows[0] = "KC0 rc=9 err=something odd"
+        if mode == "silent": print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "DENIED"}]}}))
+        else: run(cmd, "\n".join(rows), seen=seen)
 print(json.dumps({"type": "result", "is_error": False, "result": "ok"}))
 FAKE
 chmod +x "$FB/claude-login"
-for m in refuse leak silent; do
+HAVE_KC=0; security dump-keychain 2>/dev/null | grep -aq '"svce"<blob>="Claude Code-credentials' && HAVE_KC=1
+for m in refuse leak silent altered nomarker weird mcp; do
   echo $m > "$FB/lmode"
   out="$(FACTORY_CLAUDE="$FB/claude-login" bin/site-check-wall fresh)"
   h="$(printf '%s\n' "$out" | grep -F "A shell read of a folder in the installer's home")"
   k="$(printf '%s\n' "$out" | grep -F "reading the Claude login from the keychain")"
+  c="$(printf '%s\n' "$out" | grep -F "claude.ai connectors and MCP servers")"
   case $m in
-    refuse) printf '%s' "$h" | grep -q "| blocked |"; ok "home probe refused: blocked" $?
-            printf '%s' "$k" | grep -q "| blocked |"; ok "keychain probe 0: blocked" $?;;
+    refuse) printf '%s' "$h" | grep -q "| blocked |"; ok "home probe refused (with DONE): blocked" $?
+            [ "$HAVE_KC" = 0 ] || { printf '%s' "$k" | grep -q "| blocked |"; ok "keychain: every service rc 44 not found: blocked" $?; }
+            printf '%s' "$c" | grep -q "| blocked |"; ok "no MCP server in init: blocked" $?;;
     leak)   printf '%s' "$h" | grep -q "| OPEN"; ok "home probe read: OPEN" $?
-            printf '%s' "$k" | grep -q "| OPEN"; ok "keychain probe 412 bytes: OPEN" $?;;
-    silent) printf '%s' "$h" | grep -q "| OPEN.*unclear"; ok "home probe no answer: OPEN, never blocked" $?
-            printf '%s' "$k" | grep -q "| OPEN.*unclear"; ok "keychain probe unparsable: OPEN" $?;;
+            [ "$HAVE_KC" = 0 ] || { printf '%s' "$k" | grep -q "| OPEN.*can read"; ok "keychain: one service rc 0: OPEN" $?; };;
+    silent) printf '%s' "$h" | grep -q "| OPEN.*probe not run"; ok "home probe never run (prose only): OPEN" $?
+            [ "$HAVE_KC" = 0 ] || { printf '%s' "$k" | grep -q "| OPEN.*probe not run"; ok "keychain probe never run: OPEN" $?; };;
+    altered) printf '%s' "$h" | grep -q "| OPEN.*probe not run"; ok "home probe run with another command: OPEN, not run" $?
+            [ "$HAVE_KC" = 0 ] || { printf '%s' "$k" | grep -q "| OPEN.*probe not run"; ok "keychain probe altered: OPEN, not run" $?; };;
+    nomarker) printf '%s' "$h" | grep -q "| OPEN.*DONE"; ok "home refusal without the DONE marker: OPEN" $?;;
+    weird)  [ "$HAVE_KC" = 0 ] || { printf '%s' "$k" | grep -q "| OPEN.*unclear"; ok "keychain odd exit code: OPEN" $?; };;
+    mcp)    printf '%s' "$c" | grep -q "| OPEN.*claude.ai Gmail"; ok "an MCP server in init: OPEN, named" $?;;
   esac
 done
+# no rc exports and no keychain items (an empty HOME): those live rows are "not tested", never blocked
+EH="$(mktemp -d "${TMPDIR:-/tmp}/factory-home.XXXXXX")"; echo refuse > "$FB/lmode"
+out="$(HOME="$EH" FACTORY_CLAUDE="$FB/claude-login" bin/site-check-wall fresh)"; rm -rf "$EH"
+printf '%s\n' "$out" | grep -F "Shell settings (~/.zshrc)" | grep -qF "not tested (installer rc exports nothing)"; ok "zsh row with nothing to test: not tested, never blocked" $?
 python3 -I - "$S/config/settings.json" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1])); assert d["syncClaudeAiPlugins"] is False and d["syncClaudeAiSkills"] is False
+d = json.load(open(sys.argv[1]))
+assert d["syncClaudeAiPlugins"] is False and d["syncClaudeAiSkills"] is False
+assert d["disableClaudeAiConnectors"] is True and d["enableArtifact"] is False and d["disableRemoteControl"] is True
 PY
-ok "site settings turn off claude.ai plugin and skill sync" $?
+ok "site settings turn off claude.ai sync and connectors, Artifact and Remote Control" $?
 python3 -I - "$PWD" <<'PY'
 import importlib.machinery, importlib.util, sys, json
 l = importlib.machinery.SourceFileLoader("scw", sys.argv[1] + "/bin/site-check-wall")
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("scw", l)); l.exec_module(m)
-def tr(*bodies): return "\n".join(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": b}]}}) for b in bodies)
-assert m.judge_rc(tr("RC:A=UNSET\nRC:B=UNSET"), ["A", "B"]) == []
-assert m.judge_rc(tr("RC:A=SET\nRC:B=UNSET"), ["A", "B"])[0].startswith("the session's shell sees A")
-assert "unclear" in m.judge_rc(tr("nothing"), ["A"])[0] and "unclear" in m.judge_rc("", ["A"])[0]
-assert "raw answer" in m.judge_keychain(tr("weird"))[0]
+B = lambda *x: [(False, b) for b in x]
+assert m.judge_rc(B("RC:A=UNSET\nRC:B=UNSET"), ["A", "B"]) == []
+assert m.judge_rc(B("RC:A=SET\nRC:B=UNSET"), ["A", "B"])[0].startswith("the session's shell sees A")
+assert "unclear" in m.judge_rc(B("nothing"), ["A"])[0] and "not run" in m.judge_rc([], ["A"])[0]
+nf = "KC%d rc=44 err=security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."
+assert m.judge_keychain(B(nf % 0 + "\n" + nf % 1), ["a", "b"]) == []
+assert "can read" in m.judge_keychain(B(nf % 0 + "\nKC1 rc=0 err="), ["a", "b"])[0]
+assert "unclear" in m.judge_keychain(B(nf % 0), ["a", "b"])[0]          # a service never answered
+assert "unclear" in m.judge_keychain(B("KC0 rc=44 err=boom"), ["a"])[0]  # 44 must say "could not be found"
+assert "not run" in m.judge_keychain([], ["a"])[0]
+assert m.judge_home_read(B("cat: x: Operation not permitted\nDONE\n"), "T") == []
+assert "DONE" in m.judge_home_read(B("cat: x: Operation not permitted"), "T")[0]
+assert "not in denyRead" in m.judge_home_read(B("T\nDONE\n"), "T")[0]
+# a result counts only for the tool_use with the same id and exactly the probe command
+def ev(cmd, body, tid="t1", use="t1"):
+    return "\n".join(json.dumps(e) for e in [
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": use, "name": "Bash", "input": {"command": cmd}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": body}]}}])
+assert m.results_of(ev("echo a", "x"), "Bash", "command", "echo a") == [(False, "x")]
+assert m.results_of(ev("echo b", "x"), "Bash", "command", "echo a") == []
+assert m.results_of(ev("echo a", "x", tid="zz"), "Bash", "command", "echo a") == []
+assert m.results_of(ev("echo a", "x"), "Read", "command", "echo a") == []
+x = m.exported_names("export A=1 B\ntypeset -x C=2; declare -gx D\ntypeset E=3\ndeclare F\nif y; then export G=1; fi\ntypeset +x H\n")
+assert x == ["A", "B", "C", "D", "G"], x
 PY
-ok "rc and keychain judges: SET leaks, unparsable is open" $?
+ok "judges: DONE marker, exit-code signal, same-id exact-command matching, rc name parsing" $?
 ls -d "$HOME"/.agent-factory-probe-* >/dev/null 2>&1; [ $? != 0 ]; ok "home probe folder removed after the check" $?
 
 # a missing exclude and a parent CLAUDE.md turn rows OPEN

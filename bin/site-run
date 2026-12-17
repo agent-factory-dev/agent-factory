@@ -253,6 +253,7 @@ def session_plan(site_dir, model, prompt, extra):
     ]  # fmt: skip
     env = wall.session_env(site_dir, binary)
     cmd += ["--setting-sources", "user"]  # only <site>/config/settings.json loads
+    cmd += wall.MCP_ARGS  # no MCP server or claude.ai connector from anywhere else
     return cmd, env
 
 

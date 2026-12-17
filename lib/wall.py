@@ -58,6 +58,11 @@ GIT_DENY = ["Bash(git push *)", "Bash(gh *)", "Bash(git merge *)"]
 BARE_TOOLS = ("Read", "Write", "Edit", "Bash")
 
 
+# every factory session: only MCP servers from this (empty) config, none from ~/.claude.json, .mcp.json or
+# a plugin (cli-reference --strict-mcp-config / --mcp-config, which takes a JSON string)
+MCP_ARGS = ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+
+
 def plugin_root(home):
     """Where factory-install puts the plugin: <home>/plugin/<version>-<sha>/, `current` -> newest."""
     return Path(home) / "plugin"
@@ -256,6 +261,12 @@ def wall_settings(site_dir, installer):
         # account): settings-reference syncClaudeAiPlugins / syncClaudeAiSkills (user settings)
         "syncClaudeAiPlugins": False,
         "syncClaudeAiSkills": False,
+        # claude.ai connectors (the installer's Gmail, Drive, Slack ...) are fetched into every session
+        # unless this is true ("true in any settings file wins"); also no Artifact tool (publishes to
+        # claude.ai) and no Remote Control (settings-reference enableArtifact, disableRemoteControl)
+        "disableClaudeAiConnectors": True,
+        "enableArtifact": False,
+        "disableRemoteControl": True,
         "env": {
             "GIT_CONFIG_GLOBAL": str(site_dir / "gitconfig"),
             "GIT_CONFIG_NOSYSTEM": "1",

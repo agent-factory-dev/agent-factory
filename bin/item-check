@@ -120,11 +120,12 @@ def ask_agent(site_dir, site, prompt):
         die("the plugin is not installed: run factory-install", 4)
     cmd = [
         binary, "-p", prompt, "--model", model, "--output-format", "json",
-        "--no-session-persistence", "--tools", "", "--strict-mcp-config",
+        "--no-session-persistence", "--tools", "",
         "--disable-slash-commands", "--system-prompt", SYSTEM,
         "--plugin-dir", str(plugin),
     ]  # fmt: skip
     cmd += ["--setting-sources", "user"]
+    cmd += wall.MCP_ARGS  # no MCP server or claude.ai connector from anywhere else
     (site_dir / "work").mkdir(exist_ok=True)  # never the trusted repo: sessions only see work/
     cwd = str(site_dir / "work")
     try:
