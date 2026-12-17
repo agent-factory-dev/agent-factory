@@ -370,7 +370,9 @@ def site_file(now, site, src, typed, made):
     sha = sitefile.digest(data)
     if ok is not None:
         if typed and typed != ok["sha256"]:
-            print(f"site-new: the site file is already approved; a change is approved with  site-approve {now} --site-file", file=sys.stderr)
+            print(
+                f"site-new: the site file is already approved; a change is approved with  site-approve {now} --site-file", file=sys.stderr
+            )
             return 1
         print("site file: approved" if ok["sha256"] == sha else f"site file: changed since approved: run  site-approve {now} --site-file")
         return 0

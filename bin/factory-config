@@ -90,7 +90,9 @@ def check(cfg):
             raise ConfigError(f"{key} is {v!r}: must be a number above 0 (minutes, or hours for wait_hours)")
     check_source(cfg.get("source", ""))
     if cfg.get("source") and cfg.get("finish") != "export":
-        raise ConfigError("an area with a source must have `finish: export` in factory.md's settings (its trusted main only follows the source; no local merge)")
+        raise ConfigError(
+            "an area with a source must have `finish: export` in factory.md's settings (its trusted main only follows the source; no local merge)"
+        )
     if cfg.get("finish") == "export" and not cfg.get("source"):
         raise ConfigError("`finish: export` needs a source (site-new <area> --source <path>)")
     known = (
@@ -125,7 +127,9 @@ def from_text(site_dir, text):
     cfg = defaults()
     for key in settings:
         if key == "source":
-            raise ConfigError("settings: source is not a site file setting (the area's source is given once:  site-new <area> --source <path>)")
+            raise ConfigError(
+                "settings: source is not a site file setting (the area's source is given once:  site-new <area> --source <path>)"
+            )
         if key not in cfg:
             raise ConfigError(f"settings: unknown setting {key!r}")
     cfg.update(settings, source=source(site_dir))
