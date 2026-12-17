@@ -514,29 +514,24 @@ def md_excludes(site_dir, installer):
 
 
 class SourceError(Exception):
-    """A site.yaml that factory-config cannot load, or a source it refuses: the wall cannot be built."""
+    """A .factory/source that factory-config cannot read, or a source it refuses: the wall cannot be built."""
 
 
 def site_sources(site_dir):
-    """This area's own source path (if site.yaml names one), as loaded by factory-config (the only site.yaml
-    parser) and resolved. No other area is ever listed. A site.yaml that does not load, or a source check_source
-    refuses, raises SourceError: callers fail closed (wall check OPEN, site-run refuses)."""
+    """This area's own source path (the one line of <state>/source), as read and checked by factory-config's source()
+    (its only parser), and resolved. No other area is ever listed. A source file that cannot be read, or a source
+    check_source refuses, raises SourceError: callers fail closed (wall check OPEN, site-run refuses)."""
     loader = importlib.machinery.SourceFileLoader(
         "factory_config_wall",
         str(Path(__file__).resolve().parents[1].joinpath("bin", "factory-config")),
     )
     fc = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(fc)
-    out = []
-    for yaml in [Path(site_dir) / "site.yaml"]:
-        try:
-            src = fc.load_file(yaml)["source"]
-            fc.check_source(src)
-        except (OSError, UnicodeDecodeError, ValueError, fc.ConfigError) as e:
-            raise SourceError(f"{yaml} does not load: {str(e)[:150]}") from e
-        if src:
-            out += path_variants(src)
-    return out
+    try:
+        src = fc.source(site_dir)
+    except (OSError, UnicodeDecodeError, ValueError, fc.ConfigError) as e:
+        raise SourceError(f"{Path(site_dir) / 'source'} does not load: {str(e)[:150]}") from e
+    return path_variants(src) if src else []
 
 
 def deny_read(site_dir, installer):

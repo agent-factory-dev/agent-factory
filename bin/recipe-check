@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Check a site's recipe and site.yaml against the core ontology (core/ontology.yaml).
+"""Check an area's site file (factory.md: the recipe and its settings) against the core ontology (core/ontology.yaml).
 
 usage: recipe-check [--stdin] [<area>]      (no area: the one holding the current folder)
 
---stdin takes the recipe text from standard input (site-run checks the very text it uses).
+Checks factory.md as committed on the area's trusted main (<area>/.factory/repo; approved or not: this is a check,
+not a run). --stdin takes the text from standard input instead (site-run checks the very text it uses; an owner
+checks an edit before committing it with  recipe-check --stdin <area> < factory.md).
 Only exit 0 means the recipe is fine. Prints OK, or one line per problem, and exits 1. Exit 2 is bad use. Refuses: a word that is not
 a core word; an approval for an unknown action, an unknown level, or below the core level;
-a site word that is a core word, stage, held reason, level or action name; a missing site or version; a kind with no or empty Checks; a front-matter key that is not site, version, words, approvals, budget or keeps_working; a
+a site word that is a core word, stage, held reason, level or action name; a missing site or version; a kind with no or empty Checks; a front-matter key that is not site, version, words, approvals, budget, keeps_working or settings; an unknown setting or one out of range; a
 duplicate key; flow-style or otherwise unparsable front matter; a budget that is not a positive whole
 number (ASCII digits only); a checker model, send_backs or finish below the floor. Prose under "Extra rules" is
 advisory and never checked.
 """
 
 import importlib.util
-import re
 import sys
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -25,6 +26,12 @@ _spec.loader.exec_module(ontology)
 _rspec = importlib.util.spec_from_file_location("recipe", ROOT / "lib" / "recipe.py")
 recipe_lib = importlib.util.module_from_spec(_rspec)
 _rspec.loader.exec_module(recipe_lib)
+_sspec = importlib.util.spec_from_file_location("sitefile", ROOT / "lib" / "sitefile.py")
+sitefile = importlib.util.module_from_spec(_sspec)
+_sspec.loader.exec_module(sitefile)
+_wspec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
+wall = importlib.util.module_from_spec(_wspec)
+_wspec.loader.exec_module(wall)
 _fspec = importlib.util.spec_from_loader("factory_config", SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config")))
 _fc = importlib.util.module_from_spec(_fspec)
 _fspec.loader.exec_module(_fc)
@@ -71,44 +78,39 @@ def problems_in_recipe(o, text):
     return out
 
 
-def problems_in_site_yaml(o, site_dir):
+def problems_in_settings(o, site_dir, text):
+    """The site file's settings, as factory-config reads them (one parser, one checker: site-run agrees)."""
     fl, out = o["floors"], []
     try:
-        cfg = _fc.defaults()
-        path = Path(site_dir) / "site.yaml"
-        if path.is_file():
-            cfg.update(_fc.parse(path.read_text(), "site.yaml"))
+        cfg = _fc.from_text(site_dir, text)
     except _fc.ConfigError as e:
-        return [f"site.yaml: {e}"]
+        return [str(e)]
     model = cfg.get("models.checker", "")
     if fl["checker_model_not"] in model.lower():
-        out.append(f"site.yaml: models.checker is {model!r}: the checker may not be {fl['checker_model_not']}")
-    sb = cfg.get("send_backs", "")
-    if not re.fullmatch(r"[0-9]+", sb) or not fl["send_backs_min"] <= int(sb) <= fl["send_backs_max"]:
-        out.append(f"site.yaml: send_backs is {sb!r}: must be a whole number from {fl['send_backs_min']} to {fl['send_backs_max']}")
+        out.append(f"settings: models.checker is {model!r}: the checker may not be {fl['checker_model_not']}")
     finish = cfg.get("finish", "")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", finish) or not (ROOT / fl["finish_folder"] / finish).is_dir():
-        out.append(f"site.yaml: finish is {finish!r}: must be a folder under {fl['finish_folder']}/")
-    if not out:
-        try:
-            _fc.check(cfg)
-        except _fc.ConfigError as e:
-            out.append(f"site.yaml: {e}")
+    if not (ROOT / fl["finish_folder"] / finish).is_dir():
+        out.append(f"settings: finish is {finish!r}: must be a folder under {fl['finish_folder']}/")
     return out
 
 
 def check(site_dir, text=None):
-    """List of problem lines for the area's state folder (empty = OK). text: the recipe text, else read recipe.md."""
+    """List of problem lines for the area's state folder (empty = OK). text: the site file text, else factory.md
+    from the trusted main."""
     try:
         o = ontology.load()
         if text is None:
-            rp = Path(site_dir) / "recipe.md"
-            if not rp.is_file():
-                return [f"recipe.md: not found at {rp}"]
-            text = rp.read_text(encoding="utf-8")
-        return problems_in_recipe(o, text) + problems_in_site_yaml(o, site_dir)
+            try:
+                text = sitefile.text(sitefile.read(wall, site_dir)[0])
+            except sitefile.SiteFileError as e:
+                return [str(e)]
+        try:
+            recipe_lib.load(text)
+        except recipe_lib.RecipeError as e:
+            return [str(e)]  # does not parse: one line (the settings are not checked)
+        return problems_in_recipe(o, text) + problems_in_settings(o, site_dir, text)
     except Exception as e:  # noqa: BLE001  never a traceback: one clear line, exit 1
-        return [f"could not check the recipe: {type(e).__name__}: {e}"]
+        return [f"could not check the site file: {type(e).__name__}: {e}"]
 
 
 def main(argv):
@@ -129,7 +131,7 @@ def main(argv):
             text = sys.stdin.buffer.read().decode("utf-8")
         except UnicodeDecodeError as e:
             text = None
-            print(f"recipe-check: {name}: recipe is not UTF-8 text: {e}")
+            print(f"recipe-check: {name}: the site file is not UTF-8 text: {e}")
             return 1
     found = check(_fc.area.state(where), text)
     print("\n".join(f"recipe-check: {name}: {p}" for p in found) if found else "OK")

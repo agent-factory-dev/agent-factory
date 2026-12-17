@@ -84,9 +84,9 @@ resumed one is not counted twice.
 
 ## Time limits
 Each stage has a limit in minutes: core defaults in core/ontology.yaml `stage_minutes`, a site's own in
-site.yaml (`stage_minutes:` then `building: 30`). A stage that runs longer is stopped (its process group is
+factory.md (`stage_minutes.building: 30` under `settings:`). A stage that runs longer is stopped (its process group is
 killed) and the item is held `stuck` ("time limit"). An inbox file older than `wait_hours` (core default,
-site.yaml may set it) is reported on every run and written once to `notify-outbox.jsonl`.
+factory.md may set it) is reported on every run and written once to `notify-outbox.jsonl`.
 
 ## Drop (site-drop, on the item home only)
 Under the item's lock, first the same sweep (marker holders killed, a stopped child too; a process found only

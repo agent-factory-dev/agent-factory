@@ -1,11 +1,11 @@
 # Site recipe
 
-The one file a site brings (`recipe.md` in the site's folder). It adds to the factory's core; it can never loosen it. The core is `core/ontology.yaml`.
+The one file an area brings: `factory.md`, committed in the area (the "site file"). It holds the recipe and the area's settings. It adds to the factory's core; it can never loosen it. The core is `core/ontology.yaml`.
 
 ```mermaid
 flowchart TB
   core["Core (core/ontology.yaml)<br/>words, stages, held reasons, levels, actions, floors"] --> run["What a run follows"]
-  recipe["Site recipe (recipe.md)<br/>words, kinds of work, levels, budget, keeps_working"] -- "adds to" --> run
+  recipe["Site file (factory.md)<br/>words, kinds of work, levels, budget, keeps_working, settings"] -- "adds to" --> run
   recipe -. "can't loosen" .-x core
 ```
 
@@ -23,6 +23,9 @@ budget:
   items_per_day: 5
 keeps_working:
   - git status --short
+settings:
+  send_backs: 2
+  finish: local-merge
 ---
 
 ## Kinds of work
@@ -41,10 +44,44 @@ keeps_working:
 | `approvals:` | Action to level. May raise the core level, never lower it |
 | `budget:` | `items_per_day`, a whole number above 0 |
 | `keeps_working:` | Commands that must still pass after every builder turn (run in a sandbox, 5-minute limit) |
+| `settings:` | Flat dotted keys, see below. Anything left out comes from `config/defaults.yaml` and the core |
 | Kinds of work | Each type of item the site takes, with its `Checks`. An item may say `Kind: <name>`; otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind's Checks go to the builder and the checker word for word |
 | Extra rules | Advisory prose; the core's rules come first and win |
 
-`recipe-check <area>` checks the recipe and `site.yaml` against the core (prints `OK`, or one line per problem); `site-run` runs it first. Settings that are not words, levels or kinds (`send_backs`, `models`, `source`, `finish`) live in `site.yaml`, defaults in `config/defaults.yaml`.
+`recipe-check [<area>]` checks the committed `factory.md` against the core (approved or not) and prints `OK`, or one line per problem. `recipe-check --stdin <area> < factory.md` checks a draft. `site-run` runs it first. `lib/recipe.py` is the only parser of the file.
+
+## Settings
+
+Flat dotted keys under `settings:` in the front matter. An unknown key is refused. A value out of range is refused. The floors from `core/ontology.yaml` cannot be lowered. `factory-config [--stdin] [<area>] <key>` prints the value in force, read from the approved committed file.
+
+| Key | Default | Allowed |
+| --- | --- | --- |
+| `send_backs` | 2 | a whole number from 1 to 4 |
+| `finish` | `local-merge` | a plain folder name under `finish/`; must be `export` when the area has a source |
+| `models.builder` | sonnet | a model name |
+| `models.checker` | opus | a model name, never haiku |
+| `models.item_check` | sonnet | a model name |
+| `stage_minutes.<stage>` | core: checking-item 20, building 90, checking-work 45, finish 15 | a number above 0 (minutes) |
+| `wait_hours` | 24 | a number above 0 (hours) |
+
+The source folder is not a setting. It is `.factory/source`, written once by `site-new <area> --source <path>`. With a source, `factory.md` (committed in the source's main) must set `finish: export`.
+
+## The trusted main rule
+
+The factory reads `factory.md` only as committed on the main of the trusted bare repo (`<area>/.factory/repo`), by `git cat-file` with safe git options. It never reads the working tree, because a builder or anything else may have written there. `site-run` reads it once and gives the same text to `recipe-check --stdin`, `factory-config --stdin` and `item-check --stdin`.
+
+`.factory/recipe.md` and `.factory/site.yaml` are gone. If either is still there, every command refuses and says to move it to `.factory/archive/`. Old areas are moved in item 27e (not built yet).
+
+## Approval
+
+| Step | Who | What happens |
+| --- | --- | --- |
+| Bootstrap | You | `site-new <area>` writes the template into the area if `factory.md` is missing. A plain folder gets it in the first commit. A git area: you commit it, then run `site-new` again. Until the first approval, `site-new` fast-forwards the trusted main from the area's main (or the source's) |
+| First approval | You | `site-new` prints the file and its sha256. You type `site-new <area> --approve-site-file <sha256>`. A wrong hash is refused. Stored in `.factory/site-file.approved` (sha256, git blob, time) |
+| Before approval | Script | `site-run` refuses (exit 2) |
+| A later change | Script | If the trusted main's `factory.md` sha256 differs from the approved one, every item is held `site-file-changed` (red) before any stage |
+| Approve the change | You | `site-approve <area> --site-file` shows the diff and the new sha256 and writes nothing. You type `site-approve <area> --site-file <sha256>`: it records the new hash only if it is the hash of the file as read then (the old approval is archived) and lists the held items. Then `site-run <area> <item>` runs each from where it was |
+| A file the factory cannot use | Script | An empty file, one that is not UTF-8, or one `recipe-check --stdin <area>` refuses is never shown as approvable or approved (`site-new` and `site-approve` call recipe-check's own check on the same bytes). Refused characters: a BOM, and any character that is not printable ASCII (0x20-0x7E) or a tab, so no control, no lookalike letter (a Cyrillic e), no invisible or "printable" filler (U+034F, U+3164), no accented letter: the error names the line and the character (`U+XXXX`). Why: the file is approved by eye and acted on by a parser, and any character outside ASCII can look like nothing or like another letter, so two different files can look the same. Only a newline ends a line (a CR just before it is ignored). In what is shown, a tab after a line's indentation is `\t` and every other non-printable character is escaped (`\xNN`, `\u{...}`) |
 
 ## What the core fixes
 

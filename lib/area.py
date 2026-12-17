@@ -66,7 +66,7 @@ def split(argv, rest):
     return find(), argv
 
 
-SETUP = ("id", "path", "site.yaml", "recipe.md", "gitconfig", "notify.json", "notify.log", "repo", *DIRS)
+SETUP = ("id", "path", "site.yaml", "recipe.md", "site-file.approved", "gitconfig", "notify.json", "notify.log", "repo", *DIRS)
 
 
 def symlinks(area):

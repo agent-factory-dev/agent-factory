@@ -40,12 +40,13 @@ cat > "$H/fakebin/claude" <<'FAKE'
 echo '{"type":"result","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":300,"cache_read_input_tokens":4000}}'
 FAKE
 chmod +x "$H/fakebin/claude"
-bin/site-new "$A" >/dev/null; bin/factory-install >/dev/null
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install >/dev/null
 FACTORY_CLAUDE="$H/fakebin/claude" bin/item-check "$A" tests/fixtures/item-check/clear-1.md >"$H/o1" 2>&1; ok "item-check with usage passes" $?
 grep -q "Tokens: 4330" "$H/o1" && grep -q '^- tokens: 4330$' "$A"/.factory/checks/clear-1-check-*.md; ok "item-check prints and records its tokens (4330)" $?
 
 # ---- recipe words
-bin/site-new "$B" >/dev/null
+bin/site-new "$B" >/dev/null; approve_new "$B"
 rc() { printf -- '---\nsite: test-b\nversion: 1\nwords:\n  item: %s\n---\n\n## Kinds of work\n### K\n- Checks: x\n' "$1" | bin/recipe-check --stdin "$B"; }
 for w in held record building green merge; do rc "$w" >"$H/o" 2>&1; [ $? = 1 ] && grep -q "is a core" "$H/o"; ok "recipe-check rejects site word '$w'" $?; done
 rc story >/dev/null 2>&1; ok "recipe-check accepts site word 'story'" $?
@@ -81,8 +82,8 @@ PY
 
 # ---- an area's own source in its denyRead (never another area's); a source in the factory home refused
 OUT="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-src.XXXXXX")" && pwd -P)"; trap 'rm -rf "${AGENT_FACTORY_HOME:?}" "${OUT:?}"' EXIT
-S="$OUT/src"; mkdir -p "$S"; G -C "$S" init -q -b main; echo a > "$S/a"; G -C "$S" add a; G -C "$S" commit -q -m one
-bin/site-new "$C" --source "$S" >/dev/null 2>"$H/e"; ok "site-new <area> --source" $?
+S="$OUT/src"; mkdir -p "$S"; G -C "$S" init -q -b main; echo a > "$S/a"; printf -- '---\nsite: test-c\nversion: 1\nsettings:\n  finish: export\n---\n\n## Kinds of work\n### K\n- Checks: x\n' > "$S/factory.md"; G -C "$S" add a factory.md; G -C "$S" commit -q -m one
+bin/site-new "$C" --source "$S" >/dev/null 2>"$H/e"; approve_new "$C"; ok "site-new <area> --source" $?
 python3 -I - "$A" "$B" "$C" "$S" <<'PY'; ok "denyRead holds the area's own source (test-c) and no other area's: test and test-b do not list test-c's source" $?
 import json, sys, os
 a, b, c, s = sys.argv[1:]
@@ -92,26 +93,33 @@ for area in (a, b):
     assert s not in dn(area) and os.path.realpath(s) not in dn(area), (area, dn(area))
 PY
 bin/site-check-wall --static "$C" >"$H/w" 2>&1; ! grep "OPEN" "$H/w" | grep -q "denyRead"; ok "static wall check of test-c has no OPEN denyRead row with the source listed" $?
-# one parser: inline comments, quotes, trailing spaces, tabs -> denyRead holds exactly the resolved path
+# .factory/source is one plain line (lib/source.py): the plain path -> denyRead holds exactly it; a comment, quotes, a trailing space,
+# a tab or a second line are refused and the wall check fails closed (OPEN), never a half-parsed path
 SV="$OUT/sv"; mkdir -p "$SV"; G -C "$SV" init -q -b main; echo a > "$SV/a"; G -C "$SV" add a; G -C "$SV" commit -q -m one
-bin/site-new "$D" >/dev/null
-n=0
-for form in "source: $SV  # mine" "source: \"$SV\"" "source: '$SV'  # x" "source: $SV   " "source:	$SV	# tab" "source: \"$SV\" # q"; do
-  n=$((n+1)); printf '%s\nfinish: export\n' "$form" > "$D/.factory/site.yaml"
-  python3 -I - "$ROOT" "$H" "$SV" <<'PY'; ok "source form $n: denyRead holds exactly the path, no comment or quote" $?
+bin/site-new "$D" >/dev/null; approve_new "$D"
+DENY() { python3 -I - "$ROOT" "$H" "$SV" "$1" <<'PY'
 import importlib.util, sys, os
-root, h, sv = sys.argv[1:]
+root, h, sv, want = sys.argv[1:]
 s = importlib.util.spec_from_file_location("wall", root + "/lib/wall.py"); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
-d = w.deny_read(h + "/areas/test-d/.factory", os.path.expanduser("~/.claude"))
+try:
+    d = w.deny_read(h + "/areas/test-d/.factory", os.path.expanduser("~/.claude"))
+except w.SourceError:
+    sys.exit(0 if want == "refuse" else 1)
+assert want == "ok", "accepted a source line that should be refused"
 assert sv in d and os.path.realpath(sv) in d, d
 assert not [x for x in d if "#" in x or '"' in x or "'" in x or "\t" in x or x != x.strip()], d
 PY
+}
+printf '%s\n' "$SV" > "$D/.factory/source"; DENY ok; ok "source form plain: denyRead holds exactly the path" $?
+n=1
+for form in "$SV  # mine" "\"$SV\"" "'$SV'  # x" "$SV   " "$SV	# tab"; do
+  n=$((n+1)); printf '%s\n' "$form" > "$D/.factory/source"; DENY refuse; ok "source form $n: refused, the wall fails closed" $?
 done
-printf 'source: %s\nfinish: export\nbogus line without colon\n' "$SV" > "$D/.factory/site.yaml"
-bin/site-check-wall --static "$D" >"$H/w2" 2>&1; [ $? = 1 ] && grep -q "OPEN" "$H/w2" && grep -q "test-d/.factory/site.yaml" "$H/w2"; ok "an unparsable site.yaml makes the wall check OPEN" $?
-printf 'source: https://x.example/r.git\nfinish: export\n' > "$D/.factory/site.yaml"
+printf '%s\nbogus second line\n' "$SV" > "$D/.factory/source"
+bin/site-check-wall --static "$D" >"$H/w2" 2>&1; [ $? = 1 ] && grep -q "OPEN" "$H/w2" && grep -q "test-d/.factory/source" "$H/w2"; ok "an unparsable .factory/source makes the wall check OPEN" $?
+printf 'https://x.example/r.git\n' > "$D/.factory/source"
 bin/site-check-wall --static "$D" >"$H/w3" 2>&1; [ $? = 1 ] && grep -q "OPEN" "$H/w3"; ok "a source check_source refuses makes the wall check OPEN" $?
-bin/site-run "$D" >"$H/w4" 2>&1; [ $? != 0 ]; ok "site-run refuses with that site.yaml" $?
+bin/site-run "$D" >"$H/w4" 2>&1; [ $? != 0 ]; ok "site-run refuses with that .factory/source" $?
 python3 -I - "$ROOT" "$H" <<'PY'; ok "a source inside the factory home or the area's state folder (or containing it) is refused" $?
 import importlib.util, sys, os
 root, h = sys.argv[1:]
