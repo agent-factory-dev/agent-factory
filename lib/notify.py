@@ -64,7 +64,7 @@ def latest_record(item_home):
 @dataclass(frozen=True)
 class Event:
     """`file` is a name relative to the item's own folder ("journal.json", "runs/<record>.md"): the one file to
-    read. Commands are relative to the site's state folder, never absolute (a phone message shows no local paths)."""
+    read. Commands are for the area folder (no area argument), never absolute (a phone message shows no local paths)."""
 
     site: str
     item: str
@@ -78,20 +78,22 @@ class Event:
         return self.file if ok else ""
 
     def next_command(self):
-        site, item, f = self.site, self.item, self._file()
+        """What to type, from inside the area folder (27a's no-area form of each command): never a path."""
+        item, f = self.item, self._file()
+        here = "in the area folder: "
         if self.state == "needs-approval":
-            return f"site-approve {site} {item}"
+            return f"{here}site-approve {item}"
         if self.state == "amber-done":
             return "none"
-        look = f"items/{item}/{f or 'runs/'}"
+        look = f".factory/items/{item}/{f or 'runs/'}"
         if self.state == "unreadable":
-            return f"read {look}"
+            return f"{here}read {look}"
         if self.state == "time-limit":
-            return f"read {look}, then site-run {site} {item}"
+            return f"{here}read {look}, then site-run {item}"
         if self.state == "held" and self.reason == "unclear":
-            return f"edit items/{item}/item.md, then site-run {site} {item}"
+            return f"{here}edit .factory/items/{item}/item.md, then site-run {item}"
         if self.state == "held" and self.reason == "stuck":
-            return f"read {look}, then site-run {site} {item} or site-drop {site} {item}"
+            return f"{here}read {look}, then site-run {item} or site-drop {item}"
         return "factory-dashboard"
 
     def text(self):

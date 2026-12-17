@@ -90,7 +90,7 @@ ls "$S/items/again/" | grep -q "^notified-cleared-"; ok "site-run on a held item
 # ---- needs-approval and amber, then approval writes no new line
 fresh; : > "$LOG"; edit "  merge: amber" "  merge: red"; item gated
 bin/site-run "$A" "$S/inbox/gated.md" >/dev/null 2>&1; rc=$?
-[ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: gated needs-approval (needs-approval). Next: site-approve test gated$" "$LOG"; ok "red merge: one needs-approval line naming the approve command" $?
+[ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: gated needs-approval (needs-approval). Next: in the area folder: site-approve gated$" "$LOG"; ok "red merge: one needs-approval line naming the approve command" $?
 bin/site-run "$A" gated >/dev/null 2>&1; [ $? = 2 ] && [ "$(lines)" = 1 ]; ok "second run of the same held state: no new line" $?
 bin/site-approve "$A" gated >/dev/null; bin/site-run "$A" gated >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(lines)" = 1 ]; ok "approved and merged: done (red) writes no line" $?
@@ -120,6 +120,26 @@ bin/site-run "$A" "$S/inbox/zebra.md" >/dev/null 2>&1
 N 'e = n.Event("s\nx", "../etc/passwd", "held", "evil reason, with text"); t = e.text(); assert t == "?: ? held (none). Next: factory-dashboard", t
 e = n.Event("a-site", "item_1", "bogus", "stuck"); assert e.text().startswith("a-site: item_1 ? (stuck)"), e.text()'
 ok "names, reason and state that do not look right become ? / none" $?
+
+# ---- Next: commands work as typed from inside the area folder (no path in any message)
+fresh; : > "$LOG"; edit "  merge: amber" "  merge: red"; item nx; bin/site-run "$A" "$S/inbox/nx.md" >/dev/null 2>&1
+cmds="$(N 'for st, rs, f in (("needs-approval", "", ""), ("held", "unclear", ""), ("held", "stuck", "journal.json"), ("time-limit", "stuck", "journal.json"), ("unreadable", "", "journal.json")):
+    print(n.Event("test", "nx", st, rs, f).next_command())')"
+echo "$cmds" | grep -q "$H" && n=1 || n=0; [ $n = 0 ] && [ "$(echo "$cmds" | grep -c "^in the area folder: ")" = 5 ]; ok "Next: every command is 'in the area folder: ...', no absolute path" $?
+okc=0
+cd "$A"
+while IFS= read -r c; do
+  c="${c#in the area folder: }"
+  case "$c" in
+    "read "*) f="${c#read }"; f="${f%%,*}"; [ -f "$f" ] || { [ "${f%/}" != "$f" ] && [ -d "$f" ]; } || { echo "bad read: $c"; okc=1; } ;;
+    "edit "*) f="${c#edit }"; f="${f%%,*}"; [ -f "$f" ] || { echo "bad edit: $c"; okc=1; } ;;
+  esac
+done <<<"$cmds"
+cd "$ROOT"
+( cd "$A" && "$ROOT/bin/site-approve" nx >"$H/x1" 2>&1 ); rc1=$?
+( cd "$A" && "$ROOT/bin/site-drop" nx >"$H/x2" 2>&1 ); rc2=$?
+( cd "$A/.factory/items" && "$ROOT/bin/site-run" nx >"$H/x3" 2>&1 ); rc3=$?
+[ $okc = 0 ] && [ $rc1 != 2 ] && [ $rc2 != 2 ] && ! grep -q "not an area\|no area holds" "$H/x1" "$H/x2" "$H/x3"; ok "Next: the printed read/edit files exist; site-approve/site-drop/site-run <id> from inside the area find it (no usage or area error)" $?
 
 # ---- a notifier that fails or a wrong config: exit code unchanged
 fresh; rm -f "$LOG"; mkdir "$LOG"; edit "  merge: amber" "  merge: red"; item brk
