@@ -501,7 +501,7 @@ class Run:
         event(self.site, self.item, "held", (doing or why)[:500], actor=actor, reason=reason)
         print(f"HELD {self.item}: {why}")
         state = "time-limit" if isinstance(sys.exc_info()[1], journal.TimeLimit) else "held"
-        tell(self, "needs-approval" if reason == "needs-approval" else state, reason)
+        tell(self, state, reason)
         return 1
 
     def write(self):

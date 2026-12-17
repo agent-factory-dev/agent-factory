@@ -142,6 +142,8 @@ def notifier(cfg):
 def tell(site_dir, item_home, site, item, state, reason=""):
     """Send the event once per item and state. Returns "" or one line about a notifier CONFIG problem (the
     caller prints it); a push or log failure is kept in the item's home and never raised."""
+    if state == "held" and reason == "needs-approval":
+        state = reason  # a held item waiting for a person has its own state (and its own approve command)
     try:
         cfg = load(config_path(site_dir))
     except ConfigError as e:
