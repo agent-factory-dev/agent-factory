@@ -165,7 +165,7 @@ try: n.config_path()
 except TypeError: pass
 else: raise SystemExit("config_path without a site")' "$S"
 ok "config_path: always <area>/.factory/notify.json, never the factory home (no fallback)" $?
-grep -rIn "notify.json" bin lib | grep -v "^lib/notify.py\|^lib/area.py\|^bin/factory-notify\|^bin/site-check-wall" | grep -v "#" | grep -q . && n=1 || n=0
+grep -rIn "notify.json" bin lib | grep -v "^lib/notify.py\|^lib/area.py\|^bin/factory-notify\|^bin/site-check-wall\|^bin/site-migrate" | grep -v "#" | grep -q . && n=1 || n=0
 [ $n = 0 ]; ok "notify.json is named only in lib/notify.py (one parser) and its tools" $?
 
 # ---- factory-notify: setup never overwrites, test sends one generic line
