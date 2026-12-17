@@ -54,45 +54,65 @@ LAYOUT = [
 ]
 # Scenarios: (id, label, [(stage, note, extra)]). extra: held reason, action, or "kill".
 SCEN = [
-    ("clean", "Clean run", [
-        ("queued", "The owner drops an item file in the inbox."),
-        ("checking-item", "The checker finds it clear."),
-        ("building", "The builder builds and commits."),
-        ("checking-work", "The second checker says PASS."),
-        ("done", "The script merges into the area's main.", {"action": "merge"}),
-    ]),
-    ("sent-back", "Sent back once", [
-        ("queued", "An item arrives."),
-        ("checking-item", "The checker finds it clear."),
-        ("building", "The builder builds."),
-        ("checking-work", "The checker says SEND BACK, with notes."),
-        ("sent-back", "The notes go back to the builder."),
-        ("building", "The builder fixes it."),
-        ("checking-work", "The checker says PASS."),
-        ("done", "Merged.", {"action": "merge"}),
-    ]),
-    ("red", "Red action waits for approval", [
-        ("queued", "An item arrives from a repo the owner wants changes exported to."),
-        ("checking-item", "Clear."),
-        ("building", "Built."),
-        ("checking-work", "PASS."),
-        ("held", "Exporting is red, so the run stops and waits.", {"reason": "needs-approval", "action": "export"}),
-        ("done", "The owner approves; the script exports the branch.", {"action": "export", "approve": 1}),
-    ]),
-    ("unclear", "Held unclear", [
-        ("queued", "An item arrives."),
-        ("checking-item", "The checker has questions it cannot answer alone."),
-        ("held", "The item waits for the owner to clarify it.", {"reason": "unclear"}),
-        ("queued", "The owner edits the item and clears the hold; it starts again."),
-    ]),
-    ("killed", "Killed mid-build, then resumed", [
-        ("queued", "An item arrives."),
-        ("checking-item", "Clear."),
-        ("building", "The builder is working. The journal says: building.", {"kill": 1}),
-        ("building", "The next run reads the journal and redoes only the unfinished stage."),
-        ("checking-work", "PASS."),
-        ("done", "Merged.", {"action": "merge"}),
-    ]),
+    (
+        "clean",
+        "Clean run",
+        [
+            ("queued", "The owner drops an item file in the inbox."),
+            ("checking-item", "The checker finds it clear."),
+            ("building", "The builder builds and commits."),
+            ("checking-work", "The second checker says PASS."),
+            ("done", "The script merges into the area's main.", {"action": "merge"}),
+        ],
+    ),
+    (
+        "sent-back",
+        "Sent back once",
+        [
+            ("queued", "An item arrives."),
+            ("checking-item", "The checker finds it clear."),
+            ("building", "The builder builds."),
+            ("checking-work", "The checker says SEND BACK, with notes."),
+            ("sent-back", "The notes go back to the builder."),
+            ("building", "The builder fixes it."),
+            ("checking-work", "The checker says PASS."),
+            ("done", "Merged.", {"action": "merge"}),
+        ],
+    ),
+    (
+        "red",
+        "Red action waits for approval",
+        [
+            ("queued", "An item arrives from a repo the owner wants changes exported to."),
+            ("checking-item", "Clear."),
+            ("building", "Built."),
+            ("checking-work", "PASS."),
+            ("held", "Exporting is red, so the run stops and waits.", {"reason": "needs-approval", "action": "export"}),
+            ("done", "The owner approves; the script exports the branch.", {"action": "export", "approve": 1}),
+        ],
+    ),
+    (
+        "unclear",
+        "Held unclear",
+        [
+            ("queued", "An item arrives."),
+            ("checking-item", "The checker has questions it cannot answer alone."),
+            ("held", "The item waits for the owner to clarify it.", {"reason": "unclear"}),
+            ("queued", "The owner edits the item and clears the hold; it starts again."),
+        ],
+    ),
+    (
+        "killed",
+        "Killed mid-build, then resumed",
+        [
+            ("queued", "An item arrives."),
+            ("checking-item", "Clear."),
+            ("building", "The builder is working. The journal says: building.", {"kill": 1}),
+            ("building", "The next run reads the journal and redoes only the unfinished stage."),
+            ("checking-work", "PASS."),
+            ("done", "Merged.", {"action": "merge"}),
+        ],
+    ),
 ]
 
 fail = []
@@ -100,7 +120,9 @@ fail = []
 
 def same(kind, have, want):
     if set(have) != set(want):
-        fail.append(f"{kind}: text table and ontology differ: only in text {sorted(set(have) - set(want))}, only in ontology {sorted(set(want) - set(have))}")
+        fail.append(
+            f"{kind}: text table and ontology differ: only in text {sorted(set(have) - set(want))}, only in ontology {sorted(set(want) - set(have))}"
+        )
 
 
 same("stages", STAGES, O["stages"])
