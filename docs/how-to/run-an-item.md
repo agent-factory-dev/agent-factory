@@ -64,6 +64,6 @@ Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
 
 ## If you do not want it any more
 
-`site-drop <site> <id> [--reason "..."]` is a person's command. It moves the item file, its run records, work clone and `refs/factory/<id>` (saved first as a bundle) into `<site>/archive/dropped/<id>-<time>/`, and writes a `dropped` event. Nothing is deleted. It refuses while a run of that item is in progress. A dropped item does not run again unless you put it back in `inbox/`.
+`site-drop <site> <id> [--reason "..."]` is a person's command. It moves the item file, its run records, work clone and `refs/factory/<id>` (saved first as a bundle) into `<site>/archive/dropped/<id>-<time>/`, and writes a `dropped` event. Nothing is deleted. It refuses while the item's run holds its lock (a run, or a finish after approval). A drop is decided by its own sidecar: a dropped item runs again only if you put a new item file in `inbox/`; a run record never undoes it. If a drop was cut short, run `site-drop` again to finish it.
 
 Exit codes of `site-run`: 0 done, 1 held, 2 refused (bad recipe or wall), 3 not logged in, 4 an answer could not be read (item back in inbox/).

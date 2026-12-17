@@ -98,6 +98,9 @@ _spec.loader.exec_module(wall)
 _ospec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_ospec)
 _ospec.loader.exec_module(ontology)
+_kspec = importlib.util.spec_from_file_location("lock", ROOT / "lib" / "lock.py")
+lock = importlib.util.module_from_spec(_kspec)
+_kspec.loader.exec_module(lock)
 _rspec = importlib.util.spec_from_file_location("records", ROOT / "lib" / "records.py")
 records = importlib.util.module_from_spec(_rspec)
 _rspec.loader.exec_module(records)
@@ -781,21 +784,24 @@ def main(argv):
 
     arg = argv[1] if len(argv) == 2 else None
     guess = (Path(arg).stem if Path(arg).is_file() else arg) if arg else ""
-    if NAME.fullmatch(guess) and records.dropped_current(site_dir, guess, arg):
-        die(f"{guess} was dropped by a person; put it back in inbox/ to run it again")
+    if NAME.fullmatch(guess) and not Path(arg or "").is_file():
+        lock.guard(site_dir, guess, None, die)  # a bare id: a dropped one says so; otherwise "no item file"
     marker = site_dir / "runs" / f"{guess}.approved"
     resuming = bool(NAME.fullmatch(guess)) and marker.exists()
     if resuming:
+        flock = lock.guard(site_dir, guess, None, die)
         item_id, item_path, item_text = guess, None, ""
         resume_check(site_dir, repo, item_id, marker)
     else:
         picked = pick_item(site_dir, arg)
         if not NAME.fullmatch(picked.stem) or picked.stem.startswith("."):
             die(f"{picked.name!r} is not a plain item name (letters, digits, - _ . only, not starting with a dot)")
+        flock = lock.guard(site_dir, picked.stem, picked, die)  # held until the record is written; before the item moves
         item_path = take(site_dir, picked)
         item_id = item_path.stem
         item_text = item_path.read_text(encoding="utf-8")
     run = Run(site, site_dir, item_id)
+    run.flock = flock  # the item's lock: held until the record is written (the OS frees it if we die)
     run.pol, run.resumed, run.finish, run.source = pol, resuming, finish, run_source
     run.tmp = Path(tempfile.mkdtemp(prefix="run-")).resolve()
     if not stub:

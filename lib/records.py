@@ -6,7 +6,6 @@ latest time, then the highest run number, never the one that sorts last as text.
 
 import json
 import re
-from pathlib import Path
 
 STAMP = "%Y%m%dT%H%M%S%fZ"
 
@@ -52,26 +51,3 @@ def latest(runs, item):
 def held_for_approval(state, tip):
     """True only if the sidecar says: held for approval on exactly this passed commit."""
     return bool(state) and state.get("held_reason") == "needs-approval" and state.get("passed_sha") == tip
-
-
-def dropped_current(site_dir, item, arg=None):
-    """True if a person dropped the item (<site>/archive/dropped/<item>-<stamp>/dropped.json, a sidecar the
-    factory wrote) and no run record of it is newer. A run record newer than the drop means a person
-    re-added the item and it ran again. An `arg` that is a file in <site>/inbox/ is a person's re-add: not
-    dropped. Anything unreadable counts as dropped (fails closed)."""
-    if arg and Path(arg).is_file() and Path(arg).resolve().parent == (site_dir / "inbox").resolve():
-        return False
-    base = site_dir / "archive" / "dropped"
-    pat = re.compile(re.escape(item) + r"-(\d{8}T\d{12}Z)")
-    try:
-        stamps = (
-            [m.group(1) for d in base.iterdir() if (m := pat.fullmatch(d.name)) and (d / "dropped.json").is_file()] if base.is_dir() else []
-        )
-        if not stamps:
-            return False
-        newest = max(stamps)
-        runs = site_dir / "runs"
-        recs = pattern(item)
-        return not any((m := recs.fullmatch(f.name)) and m.group(1) > newest for f in runs.iterdir())
-    except OSError:
-        return True

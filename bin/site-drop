@@ -6,8 +6,9 @@ usage: site-drop <site> <item> [--reason "<text>"]      (home: $AGENT_FACTORY_HO
 Moves the item file (inbox/ or inbox/taken/), its run records, item-check records, work-clone
 archives, approval marker and work clone into <site>/archive/dropped/<item>-<time>/. The item's ref
 refs/factory/<item> is saved there as a git bundle (item.bundle), then removed from the trusted repo.
-Writes dropped.json (the factory's own sidecar) there and a `dropped` event. Refuses (exit 1) while a
-run of the item is in progress (its work clone exists) or if the item is unknown. A dropped item is
+Writes dropped.json (the factory's own sidecar, state `dropping` first, `dropped` at the end) there and a
+`dropped` event. Takes the item's lock (lib/lock.py, the one site-run holds for a whole run) and refuses
+(exit 1) if it is held, or if the item is unknown. Run again to finish a drop a crash left half-done. A dropped item is
 refused by site-run unless a person puts it back in inbox/. Exit status: 0 dropped, 1 refused, 2 bad use.
 """
 
@@ -30,7 +31,7 @@ def load(name, rel):
     return mod
 
 
-records, wall = load("records", "lib/records.py"), load("wall", "lib/wall.py")
+records, wall, lock = load("records", "lib/records.py"), load("wall", "lib/wall.py"), load("lock", "lib/lock.py")
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -48,6 +49,18 @@ def git(site_dir, *args):
     if r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.decode('utf-8', 'replace').strip()}")
     return r.stdout
+
+
+def save(dest, state, exclusive=False):
+    """dropped.json: the factory's sidecar. First write is exclusive; later ones replace it whole."""
+    tmp = dest / ".dropped.json.tmp"
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=1)
+    if exclusive:
+        os.link(tmp, dest / "dropped.json")
+        tmp.unlink()
+    else:
+        os.replace(tmp, dest / "dropped.json")
 
 
 def things(site_dir, item):
@@ -87,10 +100,10 @@ def main(argv):
         return refuse(f"no site {site!r} at {site_dir}", 2)
     ref = f"refs/factory/{item}"
     try:
-        if os.path.lexists(site_dir / "work" / item):
-            return refuse(
-                f"a run of {item} is in progress (or stopped without cleaning up): {site_dir / 'work' / item} exists; nothing changed"
-            )
+        flock = lock.acquire(site_dir, item)  # the same lock site-run holds for a whole run
+    except lock.Locked as e:
+        return refuse(f"{e}; nothing changed")
+    try:
         bad = wall.repo_problems(site_dir / "repo")
         if bad:
             return refuse("the trusted repo is not as the factory left it: " + "; ".join(bad[:5]))
@@ -102,34 +115,50 @@ def main(argv):
         if probe.returncode == 0:
             tip = probe.stdout.decode().strip()
         found = things(site_dir, item)
-        if not found and not tip:
+        base = site_dir / "archive" / "dropped"
+        # a drop a crash left half-done (state "dropping") is finished here, into the same archive
+        half = [
+            d
+            for d in sorted(base.glob(f"{item}-*"))
+            if (d / "dropped.json").is_file() and json.loads((d / "dropped.json").read_text())["state"] == "dropping"
+        ]
+        if not found and not tip and not half:
             return refuse(f"nothing known about {item!r} in site {site!r}", 1)
         stamp = datetime.now(UTC).strftime(records.STAMP)
-        dest = site_dir / "archive" / "dropped" / f"{item}-{stamp}"
-        dest.mkdir(parents=True)  # exclusive: never into an existing archive
-        for sub in ("runs", "item"):
-            (dest / sub).mkdir()
-        if tip:
+        dest = half[-1] if half else base / f"{item}-{stamp}"
+        if not half:
+            dest.mkdir(parents=True)  # exclusive: never into an existing archive
+            for sub in ("runs", "item"):
+                (dest / sub).mkdir()
+        state = {"item": item, "site": site, "state": "dropping", "stage": "dropped", "dropped_at": stamp, "reason": reason,
+                 "ref": ref if tip else None, "ref_sha": tip or None, "moved": []}  # fmt: skip
+        if half:
+            state = json.loads((dest / "dropped.json").read_text())
+        else:
+            save(dest, state, exclusive=True)  # FIRST: from here on the item counts as dropped
+        if tip and not (dest / "item.bundle").exists():
             git(site_dir, "bundle", "create", str(dest / "item.bundle"), ref)
+        if (dest / "item.bundle").exists():
             git(site_dir, "bundle", "verify", str(dest / "item.bundle"))
-        moved = []
         for src, name in found:
             os.rename(src, dest / name)  # same folder tree: a rename, content never read or copied
-            moved.append(name)
+            state["moved"].append(name)
         if tip:
             git(site_dir, "update-ref", "-d", ref, tip)  # only after the bundle is verified
-        state = {"item": item, "site": site, "stage": "dropped", "dropped_at": stamp, "reason": reason,
-                 "ref": ref if tip else None, "ref_sha": tip or None, "moved": moved}  # fmt: skip
-        with (dest / "dropped.json").open("x", encoding="utf-8") as fh:
-            json.dump(state, fh, indent=1)
+        state["state"] = "dropped"
+        save(dest, state)
         subprocess.run(
             [sys.executable, "-I", str(ROOT / "bin" / "factory-event"), site, item, "dropped",
              f"dropped by a person: {reason}"[:300] if reason else "dropped by a person", "actor=person",
              *([f"reason={reason[:300]}"] if reason else [])],
             check=True,
         )  # fmt: skip
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
-        return refuse(f"stopped part-way ({e}); nothing was deleted: look in {site_dir / 'archive' / 'dropped'}")
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+        return refuse(
+            f"stopped part-way ({e}); nothing was deleted and the item counts as dropped: run site-drop again to finish; look in {site_dir / 'archive' / 'dropped'}"
+        )
+    finally:
+        flock.close()
     print(f"Dropped {item}: archived in {dest}")
     return 0
 

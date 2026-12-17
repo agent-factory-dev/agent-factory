@@ -9,7 +9,7 @@ ROOT="$(pwd -P)"
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 # ---- 1. names out
-! grep -rniE "eoin|/Users/" bin lib core agents skills templates finish docs README.md --exclude-dir=__pycache__ >/dev/null 2>&1; ok "no personal name or home path in plugin code or docs" $?
+! grep -rniE "eoin|/Users/" bin lib core agents skills templates finish docs README.md tests .claude-plugin --exclude-dir=__pycache__ --exclude=test_18_drop.sh >/dev/null 2>&1; ok "no personal name or home path in plugin code or docs" $?
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 OUT="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-src.XXXXXX")" && pwd -P)"
@@ -31,8 +31,6 @@ sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
 FACTORY_STUB_CHECKER=fail bin/site-run test >"$H/o1" 2>&1; [ $? = 1 ]; ok "an always-failing check holds the item" $?
 git -C "$S/repo" rev-parse -q --verify refs/factory/stuck >/dev/null; ok "held item has refs/factory/stuck" $?
 ls "$S/runs"/stuck-2*.md >/dev/null 2>&1 && [ -f "$S/inbox/taken/stuck.md" ] || [ -f "$S/inbox/stuck.md" ]; ok "item file and run records exist" $?
-mkdir -p "$S/work/stuck"; bin/site-drop test stuck >"$H/o2" 2>&1; [ $? = 1 ] && [ -d "$S/work/stuck" ] && [ ! -d "$S/archive" ]; ok "refused while a run is in progress (work clone exists); nothing changed" $?
-rmdir "$S/work/stuck"
 bin/site-drop test nosuch >/dev/null 2>&1; [ $? = 1 ]; ok "unknown item refused" $?
 bin/site-drop test "../x" >/dev/null 2>&1; [ $? = 2 ]; ok "bad name refused (exit 2)" $?
 bin/site-drop test stuck --reason "not needed" >"$H/o3" 2>&1; rc=$?; cat "$H/o3"; [ $rc = 0 ]; ok "site-drop test stuck" $?

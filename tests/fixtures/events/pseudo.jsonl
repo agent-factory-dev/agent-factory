@@ -8,7 +8,7 @@
 {"time":"2026-12-12T10:00:00Z","site":"pseudo","item":"01","stage":"building","actor":"builder","doing":"fixing the port","minutes":4,"tokens":8000}
 {"time":"2026-12-12T10:10:00Z","site":"pseudo","item":"01","stage":"done","actor":"checker","doing":"all lines pass","minutes":3,"tokens":7000}
 {"time":"2026-12-12T09:30:00Z","site":"pseudo","item":"02","stage":"building","actor":"builder","doing":"tidying the log","minutes":6,"tokens":12000}
-{"time":"2026-12-12T09:45:00Z","site":"pseudo","item":"03","stage":"held","actor":"person","doing":"waiting for a decision","reason":"needs Eoin"}
+{"time":"2026-12-12T09:45:00Z","site":"pseudo","item":"03","stage":"held","actor":"person","doing":"waiting for a decision","reason":"needs the owner"}
 {"time":"2026-12-12T09:07:00Z","site":"pseudo","item":"04","title":"Run numbers","stage":"queued","actor":"person","doing":"item added"}
 {"time":"2026-12-12T09:50:00Z","site":"pseudo","item":"05","title":"Plugin skeleton","stage":"checking-item","actor":"checker","doing":"reading the item"}
 {"time":"2026-12-12T09:55:00Z","site":"pseudo","item":"06","title":"Stage rules","stage":"checking-work","actor":"checker","doing":"running the tests"}
