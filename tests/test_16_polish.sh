@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Item 16: real-run polish. Skill tool for builder/checker (static), item-check fixtures and token record,
+# full builder reply in the record, no record without state, recipe words, other sites' sources in denyRead,
+# a source inside the factory home refused. Stub only; temp AGENT_FACTORY_HOME. The live parts (skill marker,
+# calibration, source probe from test-b) are real runs, recorded in docs/proof-milestone-1.md.
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$(pwd -P)"
+export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
+[ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
+trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
+fail=0
+ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+G() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c user.name=T -c user.email=t@t -c commit.gpgsign=false "$@"; }
+H="$AGENT_FACTORY_HOME"
+
+# ---- skill: tools lists, allow rules, marker
+grep -q '^tools:.*Skill' agents/builder.md && grep -q '^tools:.*Skill' agents/checker.md; ok "builder and checker agents list the Skill tool" $?
+grep -q 'WORK-ITEM-SKILL-LOADED' skills/work-item/SKILL.md; ok "work-item skill asks for its marker line" $?
+python3 -I - "$ROOT" <<'PY'; ok "Skill allowed only as Skill(agent-factory:work-item) for builder and checker; no bare Skill" $?
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
+for allowed in (w.builder_allowed("/x/work"), w.checker_allowed("/x/work")):
+    parts = allowed.split(",")
+    assert "Skill(agent-factory:work-item)" in parts and "Skill" not in parts, allowed
+    assert not w.bare_tools_in(allowed), allowed
+PY
+
+# ---- item-check fixtures
+[ $(ls tests/fixtures/item-check/clear-*.md | wc -l) -eq 5 ] && [ $(ls tests/fixtures/item-check/vague-*.md | wc -l) -eq 5 ]; ok "5 clear and 5 vague item-check fixtures" $?
+
+# ---- item-check records real usage (fake claude that returns usage)
+mkdir -p "$H/fakebin"
+cat > "$H/fakebin/claude" <<'FAKE'
+#!/usr/bin/env bash
+[ "${1:-}" = "--version" ] && { echo "2.1.341 (Claude Code)"; exit 0; }
+echo '{"type":"result","is_error":false,"result":"ok\n{\"questions\": []}","usage":{"input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":300,"cache_read_input_tokens":4000}}'
+FAKE
+chmod +x "$H/fakebin/claude"
+bin/site-new test >/dev/null; bin/factory-install >/dev/null
+FACTORY_CLAUDE="$H/fakebin/claude" bin/item-check test tests/fixtures/item-check/clear-1.md >"$H/o1" 2>&1; ok "item-check with usage passes" $?
+grep -q "Tokens: 4330" "$H/o1" && grep -q '^- tokens: 4330$' "$H"/sites/test/runs/clear-1-check-*.md; ok "item-check prints and records its tokens (4330)" $?
+
+# ---- recipe words
+bin/site-new test-b >/dev/null
+rc() { printf -- '---\nsite: test-b\nversion: 1\nwords:\n  item: %s\n---\n\n## Kinds of work\n### K\n- Checks: x\n' "$1" | bin/recipe-check --stdin test-b; }
+for w in held record building green merge; do rc "$w" >"$H/o" 2>&1; [ $? = 1 ] && grep -q "is a core" "$H/o"; ok "recipe-check rejects site word '$w'" $?; done
+rc story >/dev/null 2>&1; ok "recipe-check accepts site word 'story'" $?
+
+# ---- full reply in the record; no record without state; random temp names
+python3 -I - "$ROOT" "$H/sites/test" <<'PY'; ok "fenced keeps a long multi-line reply (cap 20000), fences neutralised; failed sidecar removes the markdown" $?
+import importlib.machinery, importlib.util, sys, os
+from pathlib import Path
+root, site = sys.argv[1:]
+loader = importlib.machinery.SourceFileLoader("site_run", root + "/bin/site-run")
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("site_run", loader)); loader.exec_module(m)
+long = "line\n" * 3000 + "```\nforged\n```"
+f = m.fenced([long], "none")
+assert f.count("```") == 2 and f.count("line") == 3000 and "\n" in f, "not whole"
+assert len(m.fenced(["x" * 50000], "n")) < 20100
+site = Path(site); run = m.Run("test", site, "z-item")
+orig = m.write_sidecar
+def boom(side, state): raise OSError("disk full")
+m.write_sidecar = boom
+try: run.write(); raise SystemExit("no error")
+except OSError: pass
+assert not list((site / "runs").glob("z-item-*")), list((site / "runs").iterdir())
+m.write_sidecar = orig
+p = run.write(); assert p.with_suffix(".json").is_file()
+names = set()
+real_link = os.link
+def spy(a, b): names.add(Path(a).name); real_link(a, b)
+m.os.link = spy
+for i in range(3):
+    m.write_sidecar(site / "runs" / f"r{i}.json", {})
+assert len(names) == 3 and all(str(os.getpid()) not in n for n in names), names
+PY
+
+# ---- other sites' sources in every session's denyRead; a source in the factory home refused
+OUT="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-src.XXXXXX")" && pwd -P)"; trap 'rm -rf "${AGENT_FACTORY_HOME:?}" "${OUT:?}"' EXIT
+S="$OUT/src"; mkdir -p "$S"; G -C "$S" init -q -b main; echo a > "$S/a"; G -C "$S" add a; G -C "$S" commit -q -m one
+bin/site-new test-c --source "$S" >/dev/null 2>"$H/e"; ok "site-new test-c --source" $?
+python3 -I - "$H" "$S" <<'PY'; ok "test and test-b denyRead lists hold test-c's source (after test-c's site-new), and test-c's own" $?
+import json, sys, os
+h, s = sys.argv[1:]
+for site in ("test", "test-b", "test-c"):
+    deny = json.load(open(f"{h}/sites/{site}/config/settings.json"))["sandbox"]["filesystem"]["denyRead"]
+    assert s in deny and os.path.realpath(s) in deny, (site, deny)
+PY
+bin/site-check-wall --static test >/dev/null 2>&1; ok "static wall check of test is not OPEN with the source listed" $?
+python3 -I - "$ROOT" "$H" <<'PY'; ok "a source inside the factory home (or containing it) is refused" $?
+import importlib.util, sys, os
+root, h = sys.argv[1:]
+def load(n, p):
+    s = importlib.util.spec_from_file_location(n, root + p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+wall, source = load("wall", "/lib/wall.py"), load("source", "/lib/source.py")
+for d in (h + "/plugin", h, os.path.dirname(h)):
+    os.makedirs(h + "/plugin", exist_ok=True)
+    bad = source.problems(wall, h + "/sites/test", d, h)
+    assert bad and ("factory" in bad[0]), (d, bad)
+PY
+exit $fail

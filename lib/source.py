@@ -37,6 +37,9 @@ def problems(wall, site_dir, src, home):
     for guard in ((Path(home) / "sites").resolve(), Path(site_dir).resolve()):
         if real == guard or guard in real.parents:
             return [f"source {src} is inside the factory's sites folder"]
+    fhome = Path(home).resolve()  # the factory home holds the plugin folder, events and every site
+    if real == fhome or fhome in real.parents or real in fhome.parents:
+        return [f"source {src} is inside (or contains) the factory home {fhome}"]
     r = git(wall, site_dir, p, "rev-parse", "--git-dir")
     if r.returncode != 0:
         return [f"source {src} is not a git repository: {text(r)}"]
@@ -65,8 +68,8 @@ def refresh(wall, site_dir, repo, src):
     """Fetch the source's main into the trusted repo and fast-forward main to it, never otherwise. The trusted
     main is never merged into locally, so it only ever lags the source; a rewritten source main (no fast-forward)
     is the one failure. Returns '' (moved, or nothing new) else why not."""
-    r = git(wall, site_dir, repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-            str(src), "+refs/heads/main:refs/factory-source/main")  # fmt: skip
+    r = git(wall, site_dir, repo, "-c", "core.alternateRefsCommand=", "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-prune",
+            "--no-recurse-submodules", str(src), "+refs/heads/main:refs/factory-source/main")  # fmt: skip
     if r.returncode != 0:
         return "cannot fetch the source: " + text(r)
     new = git(wall, site_dir, repo, "rev-parse", "--verify", "refs/factory-source/main^{commit}").stdout.decode().strip()
@@ -93,8 +96,8 @@ def export(wall, site_dir, repo, src, item, tip):
     url = git(wall, site_dir, p, "ls-remote", "--get-url", str(repo)).stdout.decode().strip()
     if url != str(repo):
         return "the source's git config rewrites the trusted repo's address; refusing"
-    r = git(wall, site_dir, p, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-            str(repo), f"{tip}:{ref}")  # fmt: skip
+    r = git(wall, site_dir, p, "-c", "core.alternateRefsCommand=", "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-prune",
+            "--no-recurse-submodules", str(repo), f"{tip}:{ref}")  # fmt: skip
     if r.returncode != 0:
         return f"git refused to put {tip[:10]} at factory/{item} in the source (an existing branch that is not an ancestor, or a checked-out one?): {text(r)}"
     got = git(wall, site_dir, p, "rev-parse", "--verify", f"{ref}^{{commit}}").stdout.decode().strip()

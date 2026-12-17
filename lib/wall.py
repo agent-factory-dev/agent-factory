@@ -223,13 +223,28 @@ def md_excludes(site_dir, installer):
     return list(dict.fromkeys(ex))
 
 
+def site_sources(site_dir):
+    """Every site's source path (site.yaml `source:` line), this site's included, as written and resolved."""
+    out = []
+    for yaml in sorted((home_of(site_dir) / "sites").glob("*/site.yaml")):
+        try:
+            lines = yaml.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for ln in lines:
+            m = re.match(r"source:[ \t]*(\S.*?)[ \t]*$", ln)
+            if m and m.group(1).startswith("/"):
+                out += path_variants(m.group(1).strip("\"'"))
+    return out
+
+
 def deny_read(site_dir, installer):
     user = Path.home()
     paths = [
         installer, user / "Projects", user / ".ssh", user / ".config" / "gh", user / ".aws",
         home_of(site_dir), home_of(site_dir) / "sites", user / ".agent-factory", Path(site_dir) / "repo",
     ]  # fmt: skip
-    return list(dict.fromkeys(str(p) for p in paths))
+    return list(dict.fromkeys([*(str(p) for p in paths), *site_sources(site_dir)]))
 
 
 def wall_settings(site_dir, installer):

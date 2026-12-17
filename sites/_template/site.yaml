@@ -8,5 +8,6 @@
 #
 # source: /Users/you/Projects/account/repo   # your own git repo (absolute local path, never a URL).
 #   site-new clones its main into the site's trusted repo; site-run fast-forwards from it before each
-#   item; `site-approve <site> <item> --export` then `site-export <site> <item>` sends approved work
-#   back as branch factory/<item> in that repo (never main, never a push).
+#   item; `site-approve <site> <item>` then `site-run <site> <item>` exports approved work
+#   as branch factory/<item> in that repo (never main, never a push). Needs `finish: export`.
+#   Never a folder inside the factory home or the plugin folder.

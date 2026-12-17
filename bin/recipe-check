@@ -6,7 +6,7 @@ usage: recipe-check [--stdin] <site>      (home: $AGENT_FACTORY_HOME, default ~/
 --stdin takes the recipe text from standard input (site-run checks the very text it uses).
 Only exit 0 means the recipe is fine. Prints OK, or one line per problem, and exits 1. Exit 2 is bad use. Refuses: a word that is not
 a core word; an approval for an unknown action, an unknown level, or below the core level;
-a missing site or version; a kind with no or empty Checks; a front-matter key that is not site, version, words, approvals, budget or keeps_working; a
+a site word that is a core word, stage, held reason, level or action name; a missing site or version; a kind with no or empty Checks; a front-matter key that is not site, version, words, approvals, budget or keeps_working; a
 duplicate key; flow-style or otherwise unparsable front matter; a budget that is not a positive whole
 number (ASCII digits only); a checker model, send_backs or finish below the floor. Prose under "Extra rules" is
 advisory and never checked.
@@ -58,6 +58,16 @@ def checks_of(text):
     return m.group(1).strip() if m else ""
 
 
+def reserved(o):
+    """Lower-case core names a site word may not take -> what kind of name it is."""
+    out = {}
+    for kind, names in (("word", o["words"]), ("stage", [*o["lanes"], *o["side"]]),
+                        ("held reason", o["held_reasons"]), ("level", o["levels"]), ("action", o["actions"])):
+        for n in names:
+            out.setdefault(str(n).lower(), kind)
+    return out
+
+
 FRONT_KEYS = ("site", "version", "words", "approvals", "budget", "keeps_working")
 
 
@@ -80,6 +90,10 @@ def problems_in_recipe(o, text):
             out.append(f"words: {word!r} is not a core word (core words: {', '.join(o['words'])})")
         elif not site_word:
             out.append(f"words: {word!r} has no site word")
+        else:
+            clash = reserved(o).get(site_word.strip().lower())
+            if clash and not (clash == "word" and site_word.strip().lower() == word):
+                out.append(f"words: the site word {site_word!r} for {word!r} is a core {clash}: pick another")
     approvals = fm.get("approvals") or {}
     if not isinstance(approvals, dict):
         out.append("approvals: must be 'action: level' lines")
