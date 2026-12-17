@@ -14,6 +14,7 @@ import signal
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # never leave a compiled site-run in bin/__pycache__
 root = Path(__file__).resolve().parent.parent
 path = str(root / "bin" / "site-run")
 spec = importlib.util.spec_from_file_location("site_run", path, loader=importlib.machinery.SourceFileLoader("site_run", path))

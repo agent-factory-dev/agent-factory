@@ -118,7 +118,7 @@ for b in bad: print(b)
 sys.exit(1 if bad else 0)
 PY
 ok "no hard-coded stage list in bin/ or lib/" $?
-! grep -rnE "(sent-back-limit|needs-approval|over-budget).*(sent-back-limit|needs-approval|over-budget)" bin/ lib/; ok "no held-reason list in bin/ or lib/" $?
+! grep -rnE --exclude-dir=__pycache__ "(sent-back-limit|needs-approval|over-budget).*(sent-back-limit|needs-approval|over-budget)" bin/ lib/; ok "no held-reason list in bin/ or lib/" $?
 
 # ---- 5. held events carry an ontology reason; the record carries the recipe sha256 and the reason
 bin/factory-event test x held "stopped" reason=whatever >/dev/null 2>&1; [ $? = 2 ]; ok "factory-event refuses a held event with a reason outside the ontology" $?
