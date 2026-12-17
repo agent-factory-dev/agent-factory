@@ -16,12 +16,13 @@ fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 AA="$AGENT_FACTORY_HOME/areas/test"; AB="$AGENT_FACTORY_HOME/areas/test-b"
 for d in "$AA" "$AB"; do mkdir -p "$d"; printf '# test\n' > "$d/README.md"; done
+. tests/site-file.sh
 bin/site-new "$AA" >/dev/null; ok "site-new <area> test" $?
 bin/site-new "$AB" >/dev/null; ok "site-new <area> test-b" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
 A="$AA/.factory"; B="$AB/.factory"; EV="$AGENT_FACTORY_HOME"/events
 mkdir -p "$EV"
-cat > "$A/recipe.md" <<'R'
+cat > "$AGENT_FACTORY_HOME/sf-a.md" <<'R'
 ---
 site: test
 version: 1
@@ -34,7 +35,7 @@ keeps_working:
 - For: a small edit to a text file (TESTONLY-MARKER).
 - Checks: every "Done when" line is met.
 R
-cat > "$B/recipe.md" <<'R'
+cat > "$AGENT_FACTORY_HOME/sf-b.md" <<'R'
 ---
 site: test-b
 version: 1
@@ -49,18 +50,20 @@ approvals:
 - For: a one-line copy edit (BEE-MARKER).
 - Checks: the story's "Done when" line is met.
 R
+put_site_file "$AA" "$AGENT_FACTORY_HOME/sf-a.md"; ok "site file committed and approved: test" $?
+put_site_file "$AB" "$AGENT_FACTORY_HOME/sf-b.md"; ok "site file committed and approved: test-b" $?
 bin/recipe-check "$AA" >/dev/null; ok "recipe-check test" $?
 bin/recipe-check "$AB" >/dev/null; ok "recipe-check test-b" $?
 
 # ---- prompts and approvals, from site-run's own functions
-python3 -I - "$ROOT" "$A" "$B" <<'PY'; ok "build_prompt: each site has only its own words, recipe and paths; approvals differ" $?
+python3 -I - "$ROOT" "$A" "$B" "$AGENT_FACTORY_HOME" <<'PY'; ok "build_prompt: each site has only its own words, recipe and paths; approvals differ" $?
 import importlib.machinery, importlib.util, sys
-root, a, b = sys.argv[1:]
+root, a, b, h = sys.argv[1:]
 loader = importlib.machinery.SourceFileLoader("site_run", root + "/bin/site-run")
 spec = importlib.util.spec_from_loader("site_run", loader)
 m = importlib.util.module_from_spec(spec)
 loader.exec_module(m)
-ra, rb = (m.recipe_lib.load(open(x + "/recipe.md").read()) for x in (a, b))
+ra, rb = (m.recipe_lib.load(open(h + f"/sf-{n}.md").read()) for n in "ab")
 pa = m.kinds.build_prompt("one", "# Item one\nDone when: x", ra, a + "/work/one", "item-one", "")
 pb = m.kinds.build_prompt("two", "# Item two\nDone when: y", rb, b + "/work/two", "item-two", "fix it")
 assert "story = " not in pa and "item = story" not in pa, "test prompt has test-b's word"

@@ -16,8 +16,9 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$H/claude-stub"
 bin/factory-install >/dev/null; A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
-bin/site-new "$A" >/dev/null; S="$A/.factory"; R="$S/repo"
-sed -i '' 's/items_per_day: 5/items_per_day: 100/' "$S/recipe.md"
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; S="$A/.factory"; R="$S/repo"
+sed_site_file "$A" 's/items_per_day: 5/items_per_day: 100/'
 item() { sed "s/^# .*/# $2/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
 jget() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1])).get(sys.argv[2]))" "$S/items/$1/journal.json" "$2"; }
 killrun() { echo "$1" > "$H/kill-at"; shift; ( python3 -I tests/run_kill.py "$@" ) >"$H/k.out" 2>&1; rc=$?; rm -f "$H/kill-at"; [ $rc = 137 ]; }
@@ -39,13 +40,13 @@ grep -q "already merged" "$S/items/k-finish-merge/runs/"k-finish-merge-2*.md; ok
 grep -q "resumed after a stop at: building" "$S/items/k-build/runs/"k-build-2*.md; ok "the resumed record names the stage it redid" $?
 
 # ---- 2. budget counts a killed run: items_per_day 1, killed item resumed (not counted twice), next one over budget
-sed -i.bak 's/items_per_day: 100/items_per_day: 1/' "$S/recipe.md"
+sed_site_file "$A" 's/items_per_day: 100/items_per_day: 1/'
 mkdir -p "$H/old" && mv "$S/items" "$H/old/items-1" && mkdir "$S/items"  # (a test's own folder: a new day's count)
 item bud1 bud1; killrun build "$A"; ok "budget: bud1 killed while building" $?
 item bud2 bud2; touch -t 200001010000 "$S/inbox/bud2.md"
 run "$A"; [ "$(jget bud1 state)" = done ]; ok "budget: bud1 resumed to done (not counted again)" $?
 run "$A"; [ "$(jget bud2 held_reason)" = over-budget ]; ok "budget: bud2 held over-budget (the killed run counted)" $?
-mv "$S/recipe.md.bak" "$S/recipe.md"; mv "$S/items" "$H/old/items-2"; mv "$H/old/items-1" "$S/items"
+sed_site_file "$A" 's/items_per_day: 1$/items_per_day: 100/'; mv "$S/items" "$H/old/items-2"; mv "$H/old/items-1" "$S/items"
 
 # ---- 3. a stage killed 3 times is held stuck with a record
 item k3 k3; for i in 1 2 3; do killrun build "$A"; done
@@ -54,7 +55,8 @@ run "$A"; [ "$(jget k3 state)" = held ] && [ "$(jget k3 held_reason)" = stuck ] 
 # ---- 4. export: kill after the export, rerun: done, the branch once, at the checked commit
 G() { git -c core.hooksPath=/dev/null -c user.name=T -c user.email=t@t -c commit.gpgsign=false "$@"; }
 SRC="$OUT/src"; mkdir -p "$SRC"; G -C "$SRC" init -q -b main; echo hi > "$SRC/a.txt"; G -C "$SRC" add a.txt; G -C "$SRC" commit -q -m one
-AE="$H/areas/ex"; mkdir -p "$AE"; bin/site-new "$AE" --source "$SRC" >/dev/null 2>&1; E="$AE/.factory"
+sed 's/^site: .*/site: ex/; s/^  finish: local-merge$/  finish: export/' templates/factory.md > "$SRC/factory.md"; G -C "$SRC" add factory.md; G -C "$SRC" commit -q -m site-file
+AE="$H/areas/ex"; mkdir -p "$AE"; bin/site-new "$AE" --source "$SRC" >/dev/null 2>&1; approve_new "$AE"; E="$AE/.factory"
 sed 's/^# .*/# ex1/' tests/fixtures/item-clear.md > "$E/inbox/ex1.md"
 bin/site-run "$AE" >>"$L" 2>&1; [ $? = 1 ] && [ "$(python3 -I -c "import json;print(json.load(open('$E/items/ex1/journal.json'))['held_reason'])")" = needs-approval ]; ok "export: held needs-approval" $?
 bin/site-approve "$AE" ex1 >/dev/null; ok "export: approved" $?
@@ -106,7 +108,8 @@ case "$*" in *agent-factory:builder*) echo $$ > "SLOWPID"; exec sleep 47.SLEEPTA
 printf '%s\n' '{"type":"result","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
 SH
 T47="$$$RANDOM"; sed -i "" -e "s/SLEEPTAG/$T47/" -e "s|SLOWPID|$H/slow.pid|" "$H/slow.sh"; chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
-printf 'stage_minutes:\n  building: 0.05\n' >> "$S/site.yaml"
+sed_site_file "$A" 's/^  finish: local-merge$/&\
+  stage_minutes.building: 0.05/'
 item slow slow; t0=$(date +%s)
 (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-slow" bin/site-run "$A" >"$H/slow.out" 2>&1); rc=$?; t1=$(date +%s)
 [ $rc = 1 ] && [ "$(jget slow held_reason)" = stuck ] && grep -q "time limit: building" "$S/items/slow/runs/"slow-2*.md; ok "a builder over its limit (3 s): held stuck, 'time limit' in the record" $?
@@ -116,10 +119,10 @@ bin/site-run "$A" no-such-item >"$H/w1" 2>&1; bin/site-run "$A" no-such-item >"$
 grep -q "waiting: old.md has waited" "$H/w1" && [ "$(grep -c '"file": "old.md"' "$S/notify-outbox.jsonl")" = 1 ]; ok "an inbox file older than wait_hours is reported, written once to notify-outbox.jsonl" $?
 
 # ---- 7. site-new moves an older site (inbox/taken/, runs/, drops/) into items/; a held item stays held and approvable
-AM="$H/areas/mig"; mkdir -p "$AM"; printf '# test\n' > "$AM/README.md"; bin/site-new "$AM" >/dev/null; M="$AM/.factory"; sed -i '' 's/  merge: amber/  merge: red/' "$M/recipe.md"
+AM="$H/areas/mig"; mkdir -p "$AM"; printf '# test\n' > "$AM/README.md"; bin/site-new "$AM" >/dev/null; approve_new "$AM"; M="$AM/.factory"; sed_site_file "$AM" 's/  merge: amber/  merge: red/'
 sed 's/^# .*/# old held/' tests/fixtures/item-clear.md > "$M/inbox/oh.md"; bin/site-run "$AM" >/dev/null 2>&1
-sed 's/^# .*/# old done/' tests/fixtures/item-clear.md > "$M/inbox/od.md"; sed -i '' 's/  merge: red/  merge: amber/' "$M/recipe.md"; bin/site-run "$AM" >/dev/null 2>&1
-sed -i '' 's/  merge: amber/  merge: red/' "$M/recipe.md"
+sed 's/^# .*/# old done/' tests/fixtures/item-clear.md > "$M/inbox/od.md"; sed_site_file "$AM" 's/  merge: red/  merge: amber/'; bin/site-run "$AM" >/dev/null 2>&1
+sed_site_file "$AM" 's/  merge: amber/  merge: red/'
 mkdir -p "$M/inbox/taken" "$M/runs" "$M/drops" "$H/aside"; echo old > "$M/inbox/taken/lost.md"; echo '{}' > "$M/drops/x.drop.json"; echo junk > "$M/runs/notes.txt"
 for i in oh od; do mv "$M/items/$i/item.md" "$M/inbox/taken/$i.md"; mv "$M/items/$i/runs/"* "$M/runs/"; mv "$M/items/$i/journal.json" "$H/aside/$i.json"; rmdir "$M/items/$i/runs" "$M/items/$i"; done
 mv "$M/runs/oh-work.tar.gz" "$M/work/oh-work.tar.gz" 2>/dev/null; before="$(cd "$M" && find inbox/taken runs work drops -type f | wc -l | tr -d ' ')"

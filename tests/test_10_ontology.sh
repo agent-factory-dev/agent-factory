@@ -16,27 +16,32 @@ fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"; S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"
 
+. tests/site-file.sh
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
+approve_new "$A"; ok "approve the site file" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-cp "$S/recipe.md" "$AGENT_FACTORY_HOME/recipe.good"; cp "$S/site.yaml" "$AGENT_FACTORY_HOME/site.good"
+# the site file (recipe + settings) is factory.md on the trusted main: good copy kept; edits are made on sf.cur, committed and approved
+GOOD="$AGENT_FACTORY_HOME/factory.good"; CUR="$AGENT_FACTORY_HOME/sf.cur"; cp "$A/factory.md" "$GOOD"; cp "$GOOD" "$CUR"
+restore() { cp "$GOOD" "$CUR"; put_site_file "$A" "$GOOD"; }
 
 # ---- 1. the template recipe passes
 out="$(bin/recipe-check "$A")"; [ $? = 0 ] && [ "$out" = OK ]; ok "template recipe passes (OK, exit 0)" $?
 
 # ---- 2. each refusal has its own failing recipe and a line naming the problem
-# refuse NAME EXPECTED-TEXT  (the recipe.md / site.yaml are already edited; restored after)
+# refuse NAME EXPECTED-TEXT  (the committed factory.md is already edited; restored after)
 refuse() {
   out="$(bin/recipe-check "$A" 2>&1)"; rc=$?
   [ $rc = 1 ] && printf '%s\n' "$out" | grep -qF -- "$2"; ok "refuses: $1" $?
   [ "$(printf '%s\n' "$out" | wc -l)" -ge 1 ] || ok "problem lines for $1" 1
-  cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"; cp "$AGENT_FACTORY_HOME/site.good" "$S/site.yaml"
+  restore
 }
-edit() { python3 -I - "$S/recipe.md" "$1" "$2" <<'PY'
+edit() { python3 -I - "$CUR" "$1" "$2" <<'PY'
 import sys
 p, old, new = sys.argv[1:]
 t = open(p).read(); assert old in t, old
 open(p, "w").write(t.replace(old, new, 1))
 PY
+  put_site_file "$A" "$CUR"
 }
 edit "  item: item" "  ticket: story";                 refuse "a word not in the core" "'ticket' is not a core word"
 edit "  merge: amber" "  merge: green";                refuse "an approval below the core level" "merge is green, below the core level amber"
@@ -48,11 +53,13 @@ edit "- Checks: every" "- Notes: every";                refuse "a kind with no C
 edit '- Checks: every "Done when" line of the item is met and shown by a command or a file.' "- Checks:"; refuse "a kind with empty Checks" "kind 'Task': no Checks"
 edit "items_per_day: 5" "items_per_day: 0";             refuse "a budget of 0" "items_per_day is '0'"
 edit "items_per_day: 5" "items_per_day: -3";            refuse "a negative budget" "items_per_day is '-3'"
-printf 'models:\n  checker: haiku\n' > "$S/site.yaml";  refuse "a haiku checker" "models.checker is 'haiku'"
-printf 'models:\n  checker: claude-haiku-4-5\n' > "$S/site.yaml"; refuse "a full-name haiku checker" "may not be haiku"
-printf 'send_backs: 9\n' > "$S/site.yaml";             refuse "send_backs above the floor" "send_backs is '9'"
-printf 'send_backs: 0\n' > "$S/site.yaml";             refuse "send_backs below the floor" "send_backs is '0'"
-printf 'finish: no-such-step\n' > "$S/site.yaml";      refuse "a finish step not under finish/" "finish is 'no-such-step'"
+edit "  send_backs: 2" "  send_backs: 2
+  models.checker: haiku";                               refuse "a haiku checker" "models.checker is 'haiku'"
+edit "  send_backs: 2" "  send_backs: 2
+  models.checker: claude-haiku-4-5";                    refuse "a full-name haiku checker" "may not be haiku"
+edit "  send_backs: 2" "  send_backs: 9";             refuse "send_backs above the floor" "send_backs is '9'"
+edit "  send_backs: 2" "  send_backs: 0";             refuse "send_backs below the floor" "send_backs is '0'"
+edit "  finish: local-merge" "  finish: no-such-step"; refuse "a finish step not under finish/" "finish is 'no-such-step'"
 edit "  item: item" "  item: item
   item: again";                                          refuse "a duplicate key" "duplicate key"
 edit "version: 1" "version: 1
@@ -62,16 +69,17 @@ models: x";                                              refuse "a models key in
 edit "words:
   item: item" "words: {item: x}";                        refuse "flow-style words (no traceback)" "block style"
 edit "items_per_day: 5" "items_per_day: ٥";              refuse "a non-ASCII digit budget" "items_per_day"
-printf -- '---\n\tbad: [\n---\n' > "$S/recipe.md";       refuse "unparsable front matter" "recipe-check:"
-printf '\xff\xfe not utf8' > "$S/recipe.md";             refuse "a recipe that is not text" "could not check"
+printf -- '---\n\tbad: [\n---\n' > "$CUR"; put_site_file "$A" "$CUR"; refuse "unparsable front matter" "recipe-check:"
+printf '\xff\xfe not utf8' > "$CUR"; commit_site_file "$A" "$CUR"; refuse "a recipe that is not text" "not UTF-8 text"
 ! bin/recipe-check "$A" 2>&1 | grep -q Traceback;        ok "recipe-check never prints a traceback" $?
-printf 'models:\n  checker: opus\nsend_backs: 4\n' > "$S/site.yaml"; out="$(bin/recipe-check "$A")"; [ "$out" = OK ]; ok "stricter site.yaml (opus, 4) passes" $?
-cp "$AGENT_FACTORY_HOME/site.good" "$S/site.yaml"
+edit "  send_backs: 2" "  send_backs: 4
+  models.checker: opus"; out="$(bin/recipe-check "$A")"; [ "$out" = OK ]; ok "stricter settings (opus, 4) pass" $?
+restore
 edit "approvals:
   merge: amber" "approvals:
   merge: red
   export: red";                                          out="$(bin/recipe-check "$A")"; [ "$out" = OK ]; ok "raising a level passes" $?
-cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"
+restore
 
 # ---- 3. site-run on a bad recipe stops before any stage; the item stays in inbox/
 cp tests/fixtures/item-clear.md "$S/inbox/one.md"
@@ -81,7 +89,7 @@ bin/site-run "$A" >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
 [ -f "$S/inbox/one.md" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "bad recipe: item still in inbox/ (no item home)" $?
 [ ! -s "$EV" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "bad recipe: no event, no record" $?
 grep -q "items_per_day" "$AGENT_FACTORY_HOME/o3"; ok "bad recipe: the problem is printed" $?
-cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"
+restore
 
 # ---- 4. docs/events.md and bin/ agree with core/ontology.yaml
 python3 -I - "$ROOT" <<'PY'
@@ -128,7 +136,7 @@ rm -f "$S/inbox/"*.md; sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md >
 FACTORY_STUB_CHECKER=fail bin/site-run "$A" >/dev/null 2>&1; [ $? = 1 ]; ok "send-back limit: exit 1" $?
 grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "sent-back-limit"'; ok "send-back limit -> reason sent-back-limit" $?
 grep -q "^- held reason: sent-back-limit" "$S"/items/stuck/runs/stuck-2*.md; ok "record has held reason sent-back-limit" $?
-want="$(shasum -a 256 "$S/recipe.md" | cut -d' ' -f1)"
+want="$(site_sha "$A")"
 grep -q "^- recipe sha256: $want" "$S"/items/stuck/runs/stuck-2*.md; ok "record carries the recipe's sha256" $?
 : > "$EV"; cp tests/fixtures/item-vague.md "$S/inbox/vague.md"
 bin/site-run "$A" >/dev/null 2>&1; [ $? = 1 ]; ok "vague item: exit 1" $?
@@ -139,6 +147,7 @@ grep -q "^- held reason: unclear" "$S"/items/vague/runs/vague-check-*.md; ok "it
 printf '\nstub-builder: dirty\n' >> "$S/inbox/clash.md"  # commits a README change on its branch; the stub also moves the trusted main's README meanwhile: the merge conflicts
 bin/site-run "$A" >/dev/null 2>&1; [ $? = 1 ]; ok "git failure at finish: exit 1" $?
 grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "stuck"'; ok "git failure at finish -> reason stuck" $?
+restore  # the stub's "main moved" commit (bin/site-run) is built from README.md alone, so factory.md must be put back
 
 # ---- 6. the site's words are display only: in the builder prompt, never in events or records
 python3 -I - "$ROOT" <<'PY'
