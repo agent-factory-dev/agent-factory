@@ -34,6 +34,8 @@ held_reasons:
   - needs-approval
   - over-budget
   - stuck
+  - usage-limit
+  - needs-login
 
 # Levels from lowest to highest.
 levels:

@@ -44,7 +44,8 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | Command | Does |
 | --- | --- |
 | `site-new` | Makes a folder an area: its `<area>/.factory/` (`--rebind` after the area moved) |
-| `site-run` | Runs one item through the site |
+| `site-add` | Puts an item file in the area's inbox (never overwrites) |
+| `site-run` | Runs one item through the site; `--all` runs the queue until nothing runnable is left |
 | `site-approve` | A person approves an item held `needs-approval` |
 | `site-drop` | A person drops an item: everything about it is archived, nothing deleted |
 | `site-check-wall` | Tests the wall around a site |

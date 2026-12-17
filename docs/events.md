@@ -46,7 +46,9 @@ A `held` event's `reason` is exactly one of these (the detail goes in `doing`). 
 | `sent-back-limit` | The checker still said SEND BACK after `send_backs` send-backs |
 | `needs-approval` | A red action waits for a person |
 | `over-budget` | The site's items per day are used up |
-| `stuck` | A git or merge problem stopped the run |
+| `stuck` | A git or merge problem stopped the run, or a session ended with an error the factory does not know |
+| `usage-limit` | A session hit the plan's usage limit; it runs again after the reset (`resume_after`) |
+| `needs-login` | The area is not logged in; it runs again after a login |
 
 ## Writing one
 
@@ -73,4 +75,4 @@ A stage name that is not in the table is refused.
 Other ends: `held` replaces step 9 when the item check has questions (step 3 is then `held`, sent by
 `item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails. A red action holds `needs-approval` instead of step 9; a used-up budget holds `over-budget` before step 1's Claude calls.
 Minutes and tokens sit only on the "finished" events, so the dashboard adds them up without double counting.
-A site that is not logged in stops the run with no `held` event.
+A site that is not logged in is held `needs-login`; a used-up plan is held `usage-limit` (lib/claude_result.py reads the session's result).

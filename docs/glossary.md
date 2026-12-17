@@ -41,7 +41,11 @@ flowchart TB
 | Source | Your own git repo a site works on (`source:` in `site.yaml`). The factory only fetches from it and exports a branch into it |
 | Export | Handing a checked commit to the source as branch `factory/<item>`. Never main, never a push |
 | Stage | Where an item is: `queued`, `checking-item`, `building`, `checking-work`, `done`, or the side stages `sent-back`, `held`, `dropped` (terminal) |
-| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget` or `stuck` |
+| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget`, `stuck`, `usage-limit` or `needs-login` |
+| Usage limit | The Claude plan's limit was hit: the item is held `usage-limit` until the reset (else 60 minutes) and `site-run --all` stops; the next `--all` after the reset resumes it |
+| Needs login | The area's own Claude login (its `CLAUDE_CONFIG_DIR`, `.factory/config`) is missing: held `needs-login` with the login command; the next run resumes it |
+| Queue runner | `site-run <area> --all`: runs the inbox one item at a time, oldest first, and exits 0 when nothing runnable is left. One at a time per area (an area lock) |
+| Intake | `site-add <area> <file>`: copies an item file into the inbox; never overwrites |
 | Level | How careful an action must be: `green` (just do it), `amber` (do it and tell), `red` (a person approves first) |
 | Item home | `items/<id>/`: everything about one taken item (item.md, journal, records, approval). inbox/ only receives new files |
 | Journal | `items/<id>/journal.json`: the factory's own state of an item, written before each stage, so a killed run is resumed by redoing its unfinished stage |
@@ -49,7 +53,7 @@ flowchart TB
 | Drop | A person's `site-drop`: the item's home (records, work clone, a bundle of its ref) is archived under `archive/dropped/`, never deleted. A file put back in `inbox/` is a new item |
 | Approval | A person's `site-approve`, naming the exact commit the checker passed |
 | Ref guard | The check that holds an item `stuck` if the builder changed any git ref but its own branch |
-| Budget | `items_per_day` in the recipe, counted from journals (a killed run counts). Over it, new items are held `over-budget` |
+| Budget | `items_per_day` in the recipe (optional: absent, no cap), counted from journals (a killed run counts). Over it, new items are held `over-budget` |
 | Keeps-working | Commands in the recipe that must still pass after every builder turn |
 | Wall | What keeps a site apart: own config folder, throwaway clone, sandbox, allowlisted env, path-scoped tools |
 | Sandbox | macOS `sandbox-exec`: limits what a command may read, write and reach |

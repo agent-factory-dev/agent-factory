@@ -37,7 +37,7 @@ mkdir -p "$H/fakebin"
 cat > "$H/fakebin/claude" <<'FAKE'
 #!/usr/bin/env bash
 [ "${1:-}" = "--version" ] && { echo "2.1.341 (Claude Code)"; exit 0; }
-echo '{"type":"result","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":300,"cache_read_input_tokens":4000}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":300,"cache_read_input_tokens":4000}}'
 FAKE
 chmod +x "$H/fakebin/claude"
 bin/site-new "$A" >/dev/null; bin/factory-install >/dev/null

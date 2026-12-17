@@ -20,7 +20,7 @@ cat > "$FB/claude-fake" <<'FAKE'
 [ "${1:-}" = "--version" ] && { echo "2.1.341 (Claude Code)"; exit 0; }
 case "$(cat "$(dirname "$0")/mode" 2>/dev/null || echo nologin)" in
   garbage) echo "not json at all"; exit 1;;
-  *) echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in - Please run /login"}'; exit 1;;
+  *) echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}'; exit 1;;
 esac
 FAKE
 chmod +x "$FB/claude-fake"
@@ -142,16 +142,19 @@ ok "site-run --print-session: --plugin-dir is \$AGENT_FACTORY_HOME/plugin/curren
 ok "session env has none of GITHUB_TOKEN, GH_TOKEN, SSH_AUTH_SOCK, AWS_*; scoped --allowedTools; --setting-sources user; pinned binary" $?
 FACTORY_CLAUDE="$CF" bin/site-run "$A" --print-session | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['claude'].endswith('${CF##*/}') else 1)"; ok "FACTORY_CLAUDE wins" $?
 
-# ---- 4. exit 3 and exit 4: the item is not held; it waits in its home (journal stopped) for the next run
+# ---- 4. not logged in: held needs-login (exit 3), resumed by the next run; an answer that cannot be read: held stuck
 mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/one.md"
 if [ -n "$HAVE_CC" ]; then
 echo nologin > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run "$A" >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
-[ -f "$S/items/one/item.md" ] && grep -q '"state": "stopped"' "$S/items/one/journal.json"; ok "exit 3: item waits in its home, journal stopped" $?
+[ -f "$S/items/one/item.md" ] && grep -q '"held_reason": "needs-login"' "$S/items/one/journal.json"; ok "exit 3: item held needs-login in its home" $?
 grep -q "claude binary: .*${CF##*/}" "$S"/items/one/runs/one-2*.md; ok "run record names the claude binary" $?
-echo garbage > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run "$A" >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
-[ -f "$S/items/one/item.md" ] && grep -q '"state": "stopped"' "$S/items/one/journal.json"; ok "exit 4: item waits in its home, journal stopped" $?
 else echo "SKIP: not-logged-in / unreadable-answer site-run rows (no cc for a compiled claude stand-in)"; fi
 FACTORY_STUB=1 FACTORY_CLAUDE="$CF" bin/site-run "$A" >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/items/one/item.md" ] && grep -q '"state": "done"' "$S/items/one/journal.json"; ok "the next run resumes it to done; it stays in items/one/" $?
+if [ -n "$HAVE_CC" ]; then
+cp tests/fixtures/item-clear.md "$S/inbox/two.md"
+echo garbage > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run "$A" >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 1 ]; ok "an answer that cannot be read: exit 1 (held, never a pass)" $?
+grep -q '"held_reason": "stuck"' "$S/items/two/journal.json"; ok "...held stuck in its home" $?
+fi
 
 # ---- 5. wall check on a fresh site with no login (a stand-in binary that gives no answer)
 F="$AGENT_FACTORY_HOME/areas/fresh"; mkarea "$F"; bin/site-new "$F" >/dev/null
@@ -205,7 +208,7 @@ if "exactly this command" in prompt:
             run(cmd, "\n".join(["KC%d rc=0 err=" % i for i in range(k)]), seen=seen)
         if mode == "silent": print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "DENIED"}]}}))
         else: run(cmd, "\n".join(rows), seen=seen)
-print(json.dumps({"type": "result", "is_error": False, "result": "ok"}))
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok"}))
 FAKE
 chmod +x "$FB/claude-login"
 HAVE_KC=0; security dump-keychain 2>/dev/null | grep -aq '"svce"<blob>="Claude Code-credentials' && HAVE_KC=1

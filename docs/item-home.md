@@ -72,8 +72,12 @@ holding for this or a time limit, the runner checks whether the checked commit i
 nothing unchecked behind). A missing journal holds the item `stuck`, unless the home has no state at all (only `item.md`, and no
 `refs/factory/<id>`: killed right after the take, a queued item). An unreadable journal or a missing item file
 also holds it `stuck`.
-Not logged in (exit 3): the item stays in its home, journal `stopped` (this try not counted), nothing held;
-the next run redoes the stage. An unreadable answer (exit 4) is the same, but counts a try.
+A session's result is read by lib/claude_result.py and fails closed. Not logged in (exit 3): held `needs-login`
+(this try not counted); the next run (after a login) redoes the stage. The plan's usage limit (exit 5): held
+`usage-limit` with `resume_after` (the reset in the result, else 60 minutes on); no other item of the area runs
+before then, and the first run after it redoes the stage. Any other error, an empty result or no result line: held
+`stuck`. An answer that cannot be read as a verdict (exit 4): the item stays `stopped`, the next run redoes the stage
+(counts a try). A session hold can also be run at once by name: `site-run <area> <id>`.
 An unfinished item can also be named: `site-run <area> <id>`. A held or done one is not run again (a held
 `needs-approval` one goes to finish only after `site-approve`); to run it again, put a file in inbox/.
 
@@ -107,7 +111,7 @@ Nothing is deleted; each move is a rename, and a rerun skips what is already mov
 
 ## Dashboard: waiting on you and scores (item 23, lib/review_queue.py)
 `factory-dashboard` shows, above the lanes, every held item with its reason and the exact next command (the
-text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; the phone message names the folder `runs/` when the record is not written yet). Under
+text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; usage-limit `site-run --all after <reset>`; needs-login `CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all`). The alert is sent after the run record is written and names it (`Record: .factory/items/<id>/runs/<record>`); one left "sending" is sent again by the next `site-run --all` pass; a notify lock that cannot be opened is printed and listed on the dashboard ("Alert not sent", from `<area>/.factory/notify-problems.jsonl`). Under
 it, per site, the last 7 days (items whose journal ended `done` in that time): items done, done without help
 (no held record, no resumed record, no send-back), send-backs per done item (journal `attempt` - 1), inbox
 wait (`item.md` time to `taken`), held wait (a held record's end to the next record's start) and tokens per

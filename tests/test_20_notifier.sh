@@ -47,7 +47,7 @@ bin/site-run "$A" "$S/inbox/first.md" >/dev/null 2>&1; [ $? = 0 ]; ok "setup for
 printf '%s\n' '{"kind": "log"}' > "$H/notify.json"; chmod 600 "$H/notify.json"  # a config in the factory home must NOT be used for the site
 bin/site-run "$A" "$S/inbox/second.md" >"$H/o0" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "notify: no notifications set up" "$H/o0" && [ "$(grep -c "notify: " "$H/o0")" = 1 ] && [ ! -e "$LOG" ] \
-  && grep -q "test: second held (over-budget). Next: factory-dashboard$" "$S/notify.log"; ok "no site notify.json (one in the factory home): nothing sent, home config unused, one warning line, alert in the site's own log, exit 1 as before" $?
+  && grep -q "test: second held (over-budget). Next: factory-dashboard Record: .factory/items/second/runs/second-[0-9A-Za-z-]*\.md$" "$S/notify.log"; ok "no site notify.json (one in the factory home): nothing sent, home config unused, one warning line, alert in the site's own log, exit 1 as before" $?
 mv "$H/notify.json" "$H/notify.json.unused"
 
 # ---- held (any reason): one line; a second run of the same state: none
@@ -55,7 +55,7 @@ rm -rf "$S/items/second/notified-held.json"; conf '{"kind": "log"}'
 fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; item second; touch -t 202001010000 "$S/inbox/first.md"
 bin/site-run "$A" "$S/inbox/first.md" >/dev/null 2>&1; : > "$LOG"
 bin/site-run "$A" "$S/inbox/second.md" >"$H/o1" 2>&1; rc=$?
-[ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: second held (over-budget). Next: factory-dashboard$" "$LOG"; ok "held over-budget: exit 1, exactly one line with the fixed fields" $?
+[ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: second held (over-budget). Next: factory-dashboard Record: .factory/items/second/runs/second-[0-9A-Za-z-]*\.md$" "$LOG"; ok "held over-budget: exit 1, exactly one line with the fixed fields, naming the run record" $?
 N 'import os; r = n.tell(sys.argv[3], sys.argv[4], "test", "second", "held", "over-budget"); assert r is None' "$S" "$S/items/second"
 [ "$(lines)" = 1 ]; ok "the same item and state again: no second line" $?
 # two runs at once: one line
@@ -91,19 +91,19 @@ ls "$S/items/again/" | grep -q "^notified-cleared-"; ok "site-run on a held item
 # ---- needs-approval and amber, then approval writes no new line
 fresh; : > "$LOG"; edit "  merge: amber" "  merge: red"; item gated
 bin/site-run "$A" "$S/inbox/gated.md" >/dev/null 2>&1; rc=$?
-[ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: gated needs-approval (needs-approval). Next: in the area folder: site-approve gated$" "$LOG"; ok "red merge: one needs-approval line naming the approve command" $?
+[ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: gated needs-approval (needs-approval). Next: in the area folder: site-approve gated Record: .factory/items/gated/runs/gated-[0-9A-Za-z-]*\.md$" "$LOG"; ok "red merge: one needs-approval line naming the approve command" $?
 bin/site-run "$A" gated >/dev/null 2>&1; [ $? = 2 ] && [ "$(lines)" = 1 ]; ok "second run of the same held state: no new line" $?
 bin/site-approve "$A" gated >/dev/null; bin/site-run "$A" gated >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(lines)" = 1 ]; ok "approved and merged: done (red) writes no line" $?
 fresh; : > "$LOG"; item amber
 bin/site-run "$A" "$S/inbox/amber.md" >/dev/null 2>&1; rc=$?
-[ $rc = 0 ] && [ "$(lines)" = 1 ] && grep -q "test: amber amber-done (none). Next: none$" "$LOG"; ok "amber merge: one amber-done line" $?
+[ $rc = 0 ] && [ "$(lines)" = 1 ] && grep -q "test: amber amber-done (none). Next: none Record: .factory/items/amber/runs/amber-[0-9A-Za-z-]*\.md$" "$LOG"; ok "amber merge: one amber-done line" $?
 
 # ---- time limit
 cat > "$H/slow.sh" <<'SH'
 #!/bin/sh
 case "$*" in *agent-factory:builder*) echo $$ > "SLOWPID"; exec sleep 47.SLEEPTAG;; esac
-printf '%s\n' '{"type":"result","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
 SH
 T47="$$$RANDOM"; sed -i "" -e "s/SLEEPTAG/$T47/" -e "s|SLOWPID|$H/slow.pid|" "$H/slow.sh"; chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
 cp "$S/site.yaml" "$H/site.good"

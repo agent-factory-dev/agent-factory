@@ -264,19 +264,23 @@ def leftovers(marker, dirs):
     for _ in range(5):
         rows, held = _ps_table(), _lsof_under([marker, *dirs])
         if rows is None or held is None:
-            return killed, "could not read the process table (ps or lsof)"
+            return killed, "could not read the process table (ps or lsof): check that /bin/ps and lsof run, then run the same command again"
         held.pop(os.getpid(), None)
         pids = {pid for pid, names in held.items() if mark in names}
         cwd_only = [f"{pid} {rows[pid][2][:80] if pid in rows else '?'}" for pid in sorted(set(held) - pids)]
         if not pids:
-            why = "processes not started by this item's runs use its work folder (not killed): " + "; ".join(cwd_only[:5])
+            why = (
+                "processes not started by this item's runs use its work folder (not killed): "
+                + "; ".join(cwd_only[:5])
+                + ". Close them (or kill those pids yourself), then run the same command again"
+            )
             return killed, why if cwd_only else ""
         for pid in sorted(pids):
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGKILL)
                 killed.append(f"{pid} {rows[pid][2][:80] if pid in rows else '?'}")
         time.sleep(0.2)
-    return killed, "processes left by an earlier run would not die"
+    return killed, "processes left by an earlier run would not die: stop them by pid (ps -ef), then run the same command again"
 
 
 INHERIT = ()  # fds every child keeps (site-run: the run's marker file, so leftovers() can find what a run started)

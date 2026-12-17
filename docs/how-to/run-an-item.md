@@ -9,7 +9,7 @@ flowchart LR
 
 ## 1. Write an item
 
-Copy `templates/item.md` into `<area>/.factory/inbox/<id>.md`. The id is the file name without `.md`. Say what you want and how you'd know it's right, in "Done when" lines. Optional line: `Kind: <name>` (a kind from the recipe).
+Copy `templates/item.md`, fill it in, and put it in the inbox with `site-add <area> <file>.md` (it copies the file into `<area>/.factory/inbox/`; it refuses a name already there, a link or a folder, and never overwrites). The id is the file name without `.md`. Say what you want and how you'd know it's right, in "Done when" lines. Optional line: `Kind: <name>` (a kind from the recipe).
 
 ```markdown
 # Add a greeting to the README
@@ -24,7 +24,12 @@ Copy `templates/item.md` into `<area>/.factory/inbox/<id>.md`. The id is the fil
 ```sh
 site-run <area>              # resumes an unfinished item, else takes the oldest file in inbox/
 site-run <area> <item-file>  # or a named one
+site-run <area> --all        # the whole queue, one item at a time, then exits 0 (nothing runnable left)
 ```
+
+`--all` runs one item after another (each a plain `site-run <area>`), and each pass first sends again any alert left
+unsent and lets a session hold run again when it is due. It stops at a usage limit (exit 5), a missing login (exit 3)
+or anything but done or held. A second `--all` in the same area is refused (exit 6) while one runs.
 
 The file moves to its item home `items/<id>/item.md` (the id is the file name; if that is in use, `<name>-2`, and an event says so). Everything about the item stays there: `journal.json` (where it is; written before each stage), `runs/` (records), `approved`. If a run is killed, the next `site-run <area>` redoes the unfinished stage; a merge or export already made is not made twice. A stage over its time limit (`stage_minutes` in site.yaml, else the core's) is stopped and held `stuck`. See docs/item-home.md.
 
@@ -66,4 +71,4 @@ Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
 
 `site-drop <area> <id> [--reason "..."]` is a person's command. In order, each step checked before the next: it writes `items/<id>/drop.json` (state `dropping`, naming the folder `archive/dropped/<id>/<time>/`); saves `refs/factory/<id>` in the item home as a verified git bundle; moves a leftover work clone in; deletes the ref (only if it still has the bundled sha); renames the whole `items/<id>/` to the archive folder; and sets state `dropped` with a `dropped` event. Nothing is deleted, and inbox/ is never touched. It refuses while the item's run holds its lock. If a drop was cut short, run `site-drop` again: it repeats from the first unfinished step. To run a dropped item again, put a file in `inbox/`: it becomes a new item (`<id>-2`). An item whose drop is unfinished is refused by name and skipped by the queue, so it never blocks it.
 
-Exit codes of `site-run`: 0 done, 1 held, 2 refused (bad recipe or wall), 3 not logged in, 4 an answer could not be read (either way the item waits in its home and the next run redoes the stage).
+Exit codes of `site-run`: 0 done, 1 held, 2 refused (bad recipe or wall), 3 held `needs-login`, 4 an answer could not be read (the item waits in its home and the next run redoes the stage), 5 held `usage-limit` (or the area is waiting out one), 6 another `--all` is running in this area.

@@ -24,10 +24,10 @@ case "$*" in
 *agent-factory:builder*)
   if [ -f "$H/slow-build" ]; then touch "$H/started-build"; n=0; while [ ! -e "$H/release" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; fi
   n=$(basename "$PWD"); echo built > "built-$n.txt"; git add -A >/dev/null 2>&1; $G commit -qm built >/dev/null 2>&1
-  printf '%s\n' '{"result":"built","usage":{}}' ;;
-*agent-factory:checker*) printf '%s\n' '{"result":"PASS\n\nok","usage":{}}' ;;
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"built","usage":{}}' ;;
+*agent-factory:checker*) printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"PASS\n\nok","usage":{}}' ;;
 *) if [ -f "$H/slow-check" ]; then touch "$H/started-check"; n=0; while [ ! -e "$H/release" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; fi
-  printf '%s\n' '{"result":"{\"questions\": [], \"kind\": \"Task\"}","usage":{}}' ;;
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"{\"questions\": [], \"kind\": \"Task\"}","usage":{}}' ;;
 esac
 SH
 chmod +x "$H/builder.sh"

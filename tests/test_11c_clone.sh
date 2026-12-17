@@ -55,12 +55,12 @@ case "$*" in
     echo "$PWD/fakecommon" > .git/commondir
     ;;
   esac
-  printf '%s\n' '{"result":"built","usage":{}}' ;;
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"built","usage":{}}' ;;
 *agent-factory:checker*)
   printf '%s' "$2" > "$H/checker-prompt"
-  if [ "$(cat "$H/checker-mode" 2>/dev/null)" = fail ]; then printf '%s\n' '{"result":"SEND BACK\n\nnot yet","usage":{}}'
-  else printf '%s\n' '{"result":"PASS\n\nok","usage":{}}'; fi ;;
-*) printf '%s\n' '{"result":"{\"questions\": [], \"kind\": \"Task\"}","usage":{}}' ;;
+  if [ "$(cat "$H/checker-mode" 2>/dev/null)" = fail ]; then printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"SEND BACK\n\nnot yet","usage":{}}'
+  else printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"PASS\n\nok","usage":{}}'; fi ;;
+*) printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"{\"questions\": [], \"kind\": \"Task\"}","usage":{}}' ;;
 esac
 SH
 chmod +x "$H/builder.sh"

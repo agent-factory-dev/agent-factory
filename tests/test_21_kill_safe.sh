@@ -84,12 +84,12 @@ kill $HOLD; wait $HOLD 2>/dev/null
 run "$A"; [ "$(jget busy state)" = done ]; ok "...and the first one resumes once its lock is free" $?
 cat > "$H/nologin.sh" <<'SH'
 #!/bin/sh
-echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in"}'; exit 1
+echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}'; exit 1
 SH
 chmod +x "$H/nologin.sh"
 tests/make-stub-claude.sh "$H/claude-nologin" "$H/nologin.sh"
 item lg lg; (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-nologin" bin/site-run "$A" >"$H/lg.out" 2>&1); rc=$?
-[ $rc = 3 ] && [ "$(jget lg state)" = stopped ] && [ ! -e "$S/inbox/lg.md" ] && ! grep -q '"item": "lg".*"held"' "$H/events/$(cat "$A/.factory/id").jsonl"; ok "not logged in: exit 3, not held, the item waits in its home" $?
+[ $rc = 3 ] && [ "$(jget lg state)" = held ] && [ "$(jget lg held_reason)" = needs-login ] && [ ! -e "$S/inbox/lg.md" ] && [ -f "$S/items/lg/item.md" ]; ok "not logged in: exit 3, held needs-login, the item in its home" $?
 run "$A"; [ "$(jget lg state)" = done ]; ok "not logged in: the next run (logged in) resumes it" $?
 printf '# Odd name\n\n## Done when\n- [ ] The file odd.txt exists in the repo root.\n' > "$S/inbox/odd name!.md"; run "$A"
 [ "$(jget odd-name- state)" = done ]; ok "a file name with spaces runs under a plain id (odd-name-)" $?
@@ -104,7 +104,7 @@ n_items="$(ls "$S/items" | wc -l | tr -d ' ')"; held_or_done="$(cat "$S"/items/*
 cat > "$H/slow.sh" <<'SH'
 #!/bin/sh
 case "$*" in *agent-factory:builder*) echo $$ > "SLOWPID"; exec sleep 47.SLEEPTAG;; esac
-printf '%s\n' '{"type":"result","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
 SH
 T47="$$$RANDOM"; sed -i "" -e "s/SLEEPTAG/$T47/" -e "s|SLOWPID|$H/slow.pid|" "$H/slow.sh"; chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
 printf 'stage_minutes:\n  building: 0.05\n' >> "$S/site.yaml"

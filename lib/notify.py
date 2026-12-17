@@ -4,14 +4,17 @@ One interface: Notifier.send(event) -> None (raises on failure). Three kinds: Di
 JSON to a Discord webhook, 5 s; the default for new setups), NtfyNotifier (an HTTPS POST to ntfy.sh, 5 s) and LogNotifier (appends to <factory home>/notify.log; what the tests use, chosen by
 notify.json {"kind": "log"}, never by a flag or an environment variable).
 
-The message is fixed fields only: "<site>: <item-id> <state> (<reason>). Next: <command>". The site and item
+The message is fixed fields only: "<site>: <item-id> <state> (<reason>). Next: <command>[ Record: <file>]" (site-run
+tells after the run record is written, so the message names it; a usage limit's reset is a fixed UTC time). The site and item
 names are checked, the state comes from a short list, the reason is a held-reason word; an item's title,
 a record, anything an agent wrote never reaches a message (a field that does not look right becomes "?").
 
 The config (notify.json: kind, topic) is read in ONE place, load(), found in ONE place, config_path().
 Once per item, state and reason: tell() keeps <item home>/notified.json ("sending" before the send, "sent"
 after it, under a lock), so a crash mid-send is sent again, never lost; clear() archives it when the item moves on.
-A push that fails never fails or delays a run (5 s at most); a config that is wrong is reported to the caller.
+A push that fails never fails or delays a run (5 s at most); a config that is wrong is reported to the caller; a lock
+that cannot be opened is a problem() (stderr and <site>/notify-problems.jsonl, shown on the dashboard). retry_pending()
+sends again what was left "sending" (site-run --all, each pass).
 """
 
 import contextlib
@@ -49,6 +52,8 @@ class ConfigMissing(ConfigError):
 
 
 RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(?:md|json)")
+UNTIL = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")  # a usage limit's reset (lib/claude_result.py stamp)
+LOGIN = 'CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all'  # the area's own login
 
 
 def latest_record(item_home):
@@ -72,6 +77,7 @@ class Event:
     state: str
     reason: str = ""
     file: str = ""
+    until: str = ""  # held usage-limit: when the limit resets (UTC), else ""
 
     def _file(self):
         parts = self.file.split("/")
@@ -91,6 +97,10 @@ class Event:
             return f"{here}read {look}"
         if self.state == "time-limit":
             return f"{here}read {look}, then site-run {item}"
+        if self.state == "held" and self.reason == "usage-limit":
+            return f"{here}site-run --all after {self.until if UNTIL.fullmatch(self.until) else 'the limit resets'}"
+        if self.state == "held" and self.reason == "needs-login":
+            return f"{here}{LOGIN}"
         if self.state == "held" and self.reason == "unclear":
             return f"{here}edit .factory/items/{item}/item.md, then site-run {item}"
         if self.state == "held" and self.reason == "stuck":
@@ -104,8 +114,10 @@ class Event:
         site, item = (v if NAME.fullmatch(v) else "?" for v in (self.site, self.item))
         state = self.state if self.state in STATES else "?"
         reason = self.reason if WORD.fullmatch(self.reason) else "none"
-        nxt = Event(site, item, state, reason, self.file).next_command()
-        return f"{site}: {item} {state} ({reason}). Next: {nxt}"
+        nxt = Event(site, item, state, reason, self.file, self.until).next_command()
+        f = self._file() if item != "?" else ""
+        rec = f" Record: .factory/items/{item}/{f}" if f.startswith("runs/") and f not in nxt else ""
+        return f"{site}: {item} {state} ({reason}). Next: {nxt}{rec}"
 
 
 def home():
@@ -272,9 +284,33 @@ def clear(item_home):
         pass
 
 
-def tell(site_dir, item_home, site, item, state, reason=""):
+def problem(site_dir, item, what):
+    """A notify problem a person must see: printed to stderr and kept in <site>/notify-problems.jsonl (the dashboard
+    shows the last ones, lib/review_queue.py). Never raises."""
+    print(f"site-run: notify: {item}: {what}", file=sys.stderr)
+    with contextlib.suppress(OSError), open(Path(site_dir) / "notify-problems.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "item": item, "problem": what}) + "\n")
+
+
+def problems(site_dir, n=5):
+    """The last n notify problems of an area (time, item, problem), oldest first; unreadable lines are skipped."""
+    try:
+        lines = (Path(site_dir) / "notify-problems.jsonl").read_text(encoding="utf-8").splitlines()[-n:]
+    except (OSError, UnicodeDecodeError):
+        return []
+    out = []
+    for ln in lines:
+        with contextlib.suppress(ValueError):
+            d = json.loads(ln)
+            if isinstance(d, dict):
+                out.append({k: str(d.get(k, ""))[:200] for k in ("time", "item", "problem")})
+    return out
+
+
+def tell(site_dir, item_home, site, item, state, reason="", file="", until=""):
     """Send the event once per item, state and reason. A config problem is printed to stderr (the run goes on);
-    a push or log failure is kept in the marker and never raised.
+    a push or log failure is kept in the marker and never raised. file: the run record ("runs/<name>.md"), named
+    in the message; until: a usage limit's reset. A lock that cannot be opened is a problem() (never silent).
     <item home>/notified.json {"key", "status"} is written "sending" BEFORE the send and "sent" AFTER it, under
     a lock (one teller at a time, a crash frees it): a kill mid-send leaves "sending", which the next call
     sends again. A duplicate after a crash is fine; a lost message is not."""
@@ -292,8 +328,9 @@ def tell(site_dir, item_home, site, item, state, reason=""):
     key, marker = f"{state}:{reason}", Path(item_home) / "notified.json"
     try:
         lock = os.open(Path(item_home) / "notified.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    except OSError:
+    except OSError as e:
         lock = None
+        problem(site_dir, item, f"cannot open notified.lock ({type(e).__name__}): the {key} alert was NOT sent")
     try:
         if lock is None:
             return
@@ -306,15 +343,28 @@ def tell(site_dir, item_home, site, item, state, reason=""):
             return
         stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
-            _write_marker(marker, {"key": key, "status": "sending", "time": stamp, "kind": cfg["kind"]})
-            (LogNotifier(Path(site_dir) / "notify.log") if cfg["kind"] == "local" else notifier(cfg)).send(Event(site, item, state, reason))
-            _write_marker(marker, {"key": key, "status": "sent", "time": stamp, "kind": cfg["kind"]})
+            keep = {"key": key, "time": stamp, "kind": cfg["kind"], "file": file, "until": until}
+            _write_marker(marker, {**keep, "status": "sending"})
+            (LogNotifier(Path(site_dir) / "notify.log") if cfg["kind"] == "local" else notifier(cfg)).send(
+                Event(site, item, state, reason, file, until)
+            )
+            _write_marker(marker, {**keep, "status": "sent"})
         except Exception as e:  # noqa: BLE001  never fail a run; "sending" stays, so a later call tries again
             with contextlib.suppress(OSError):
-                _write_marker(marker, {"key": key, "status": "sending", "time": stamp, "failed": type(e).__name__})
+                _write_marker(marker, {**keep, "status": "sending", "failed": type(e).__name__})
     finally:
         if lock is not None:
             os.close(lock)
+
+
+def retry_pending(site_dir, site):
+    """Send again every alert of the area left "sending" (killed mid-send, or the push failed): site-run --all
+    calls it each pass. The marker's own key, record and reset are used; nothing else is read."""
+    for m in sorted(Path(site_dir).glob("items/*/notified.json")):
+        d = _read_marker(m)
+        state, _, reason = str(d.get("key", "")).partition(":")
+        if d.get("status") == "sending" and state in STATES:
+            tell(site_dir, m.parent, site, m.parent.name, state, reason, str(d.get("file") or ""), str(d.get("until") or ""))
 
 
 _board_fails = 0  # consecutive failed board refreshes in this process: after 2, none for the rest of the run

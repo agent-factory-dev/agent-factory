@@ -39,7 +39,7 @@ keeps_working:
 | `site`, `version` | Which site, and which version of the recipe. Every run record names the version and the recipe's sha256 |
 | `words:` | Core word to this site's word (display and the builder prompt only), e.g. `item: story` |
 | `approvals:` | Action to level. May raise the core level, never lower it |
-| `budget:` | `items_per_day`, a whole number above 0 |
+| `budget:` | Optional. `items_per_day`, a whole number above 0; no `budget:` means no cap |
 | `keeps_working:` | Commands that must still pass after every builder turn (run in a sandbox, 5-minute limit) |
 | Kinds of work | Each type of item the site takes, with its `Checks`. An item may say `Kind: <name>`; otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind's Checks go to the builder and the checker word for word |
 | Extra rules | Advisory prose; the core's rules come first and win |
