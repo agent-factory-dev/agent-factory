@@ -60,7 +60,13 @@ SECRET_PREFIXES = ("AWS_",)
 CLAUDE_MD_NAMES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
 GIT_DENY = ["Bash(git push *)", "Bash(gh *)", "Bash(git merge *)"]
 # a session never reaches the owner's phone channel (item 20): no fetch of, and no network command naming, ntfy.sh
-DISCORD_DENY = ["WebFetch(domain:discord.com)", "WebFetch(domain:discordapp.com)", "Bash(curl *discord*)", "Bash(wget *discord*)", "Bash(python3 *discord*)"]
+DISCORD_DENY = [
+    "WebFetch(domain:discord.com)",
+    "WebFetch(domain:discordapp.com)",
+    "Bash(curl *discord*)",
+    "Bash(wget *discord*)",
+    "Bash(python3 *discord*)",
+]
 NTFY_DENY = ["WebFetch(domain:ntfy.sh)", "Bash(curl *ntfy.sh*)", "Bash(wget *ntfy.sh*)", "Bash(python3 *ntfy.sh*)"]
 BARE_TOOLS = ("Read", "Write", "Edit", "Bash")
 
