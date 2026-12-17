@@ -138,7 +138,20 @@ def upgrade_old_repo(site, repo, made):
     return 0
 
 
-SECRETS = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc", ".pypirc", "credentials*", "*.p12", "*.keystore")
+SECRETS = (
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "id_rsa*",
+    "id_ed25519*",
+    ".npmrc",
+    ".netrc",
+    ".pypirc",
+    "credentials*",
+    "*.p12",
+    "*.keystore",
+)
 
 
 def secret_files(folder):
@@ -250,7 +263,9 @@ def main():
     if area.path_problem(now):
         return usage(area.path_problem(now))
     if area.symlinks(now):
-        return usage(f"{', '.join(area.symlinks(now))} is a symbolic link (the area's state must be real folders): move it aside, then run  site-new {now}")
+        return usage(
+            f"{', '.join(area.symlinks(now))} is a symbolic link (the area's state must be real folders): move it aside, then run  site-new {now}"
+        )
     if flag_src is not None:
         try:
             fc.check_source(flag_src)

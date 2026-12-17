@@ -52,7 +52,8 @@ checks = {
  "exclude ~/.claude/rules/**": H + "/.claude/rules/**" in ex,
  "exclude CLAUDE.md above the site": any(x.endswith("/areas/CLAUDE.md") for x in ex),
  "denyRead other areas": all(x in sb["filesystem"]["denyRead"] for x in [H + "/Projects", H + "/.ssh", H + "/.config/gh", H + "/.aws", H + "/.agent-factory", home, area, H + "/.claude"]),
- "allowRead exactly work/, shell/, gitconfig and the plugin folder": sb["filesystem"]["allowRead"] == [area + "/.factory/work", area + "/.factory/shell", area + "/.factory/gitconfig", home + "/plugin"],
+ "allowRead exactly work/, shell/, gitconfig, the plugin folder, the tool scratch and the tool folders": sb["filesystem"]["allowRead"] == [area + "/.factory/work", area + "/.factory/shell", area + "/.factory/gitconfig", home + "/plugin", "/private/tmp/claude-%d" % os.getuid(), "/opt/homebrew", "/private/etc", "/private/var/select"],
+ "allowWrite exactly work/, shell/ and the tool scratch": sb["filesystem"].get("allowWrite") == [area + "/.factory/work", area + "/.factory/shell", "/private/tmp/claude-%d" % os.getuid()],
  "no home/sites entry, no sibling-area list": not any("/sites" in x for x in sb["filesystem"]["denyRead"]) and not any("/areas/" in r and "/areas/test/.factory/repo/" not in r for r in p["deny"]),
 }
 bad = [k for k, v in checks.items() if not v]
@@ -342,7 +343,7 @@ PY
 bin/site-check-wall "$A" | grep -F "A shell command reading another site" | grep -q "OPEN: .*re-opens"; ok "whole site in allowRead: shell row OPEN" $?
 bin/site-new "$A" >/dev/null
 python3 -I -c "
-import json,sys; a=json.load(open('$S/config/settings.json'))['sandbox']['filesystem']['allowRead']; sys.exit(0 if '$S' not in a and len(a)==4 else 1)"; ok "site-new removes the whole-site allowRead" $?
+import json,sys; a=json.load(open('$S/config/settings.json'))['sandbox']['filesystem']['allowRead']; sys.exit(0 if '$S' not in a and len(a)==8 else 1)"; ok "site-new removes the whole-site allowRead" $?
 # a script as the pinned binary is flagged
 echo nologin > "$FB/mode"
 out="$(FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall "$A")"

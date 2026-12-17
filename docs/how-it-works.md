@@ -80,6 +80,12 @@ flowchart LR
   test -. "can't see" .-x other["Any other site, or your ~/.claude"]
 ```
 
+The wall needs no list of areas: a session's sandbox denies every root an area can be under (`/Users`,
+`/Volumes`, `/private`, `/opt`, `/home`, `/srv`, `/mnt`) and re-opens only its own area's `work/` and `shell/`, the
+installed plugin, the Bash tool's scratch folder and the system folders tools read. A sibling area, an outer area
+holding this one, and the area's own login, alert hook and trusted repo stay unreadable. Sessions' temp files go to
+the area's `shell/tmp`.
+
 `site-check-wall <area>` tests it; each row says `blocked` or `OPEN`. The wall stops mistakes and was proven against a real builder that tried to get round it ([proof](proof-milestone-1.md)). A site that needs more can run as its own Mac user (not built).
 
 ## The parts

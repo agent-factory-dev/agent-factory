@@ -14,9 +14,10 @@ export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
 unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"; S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"
+A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"; S="$A/.factory"
 
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
+EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"  # events are keyed by the area id
 bin/factory-install >/dev/null; ok "factory-install" $?
 cp "$S/recipe.md" "$AGENT_FACTORY_HOME/recipe.good"; cp "$S/site.yaml" "$AGENT_FACTORY_HOME/site.good"
 

@@ -16,7 +16,7 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; R() { echo "$S/items/$1/runs"; }
+S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"
 stages() { python3 -c "
 import json,sys

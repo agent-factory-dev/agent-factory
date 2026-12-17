@@ -143,7 +143,9 @@ def refusals(wall, area):
     area = Path(area)
     links = symlinks(area)
     if links:
-        return [f"{', '.join(links)} is a symbolic link (the area's state must be real folders here): move it aside and run  site-new {area}"]
+        return [
+            f"{', '.join(links)} is a symbolic link (the area's state must be real folders here): move it aside and run  site-new {area}"
+        ]
     now, had = str(area.resolve()), recorded_path(area)
     if wall.uncovered(now):
         return [wall.uncovered(now)]

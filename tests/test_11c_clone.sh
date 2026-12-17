@@ -69,7 +69,7 @@ export FACTORY_CLAUDE="$H/claude-stub"
 A="$H/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
 bin/site-new "$A" >/dev/null; ok "site-new test" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-S="$A/.factory"; EV="$H/events/test.jsonl"; REPO="$S/repo"; R() { echo "$S/items/$1/runs"; }
+S="$A/.factory"; EV="$H/events/$(cat "$A/.factory/id").jsonl"; REPO="$S/repo"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"; : > "$EV"
 cp "$S/recipe.md" "$H/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
@@ -199,15 +199,16 @@ fresh; item clean; bin/site-run "$A" "$S/inbox/clean.md" >"$H/o4b" 2>&1; [ $? = 
 
 # ---- 5. static: the trusted repo is outside every allow list a session has
 python3 -I - "$ROOT" "$S" "$H" <<'PY'
-import importlib.util, json, subprocess, sys
+import importlib.util, json, os, subprocess, sys
 from pathlib import Path
 root, site, h = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 s = importlib.util.spec_from_file_location("wall", root + "/lib/wall.py"); wall = importlib.util.module_from_spec(s); s.loader.exec_module(wall)
 settings = json.load(open(site / "config" / "settings.json"))
 assert wall.repo_exposed(settings, site) == [], wall.repo_exposed(settings, site)
 fs = settings["sandbox"]["filesystem"]
-assert fs["allowRead"] == [str(site / "work"), str(site / "shell"), str(site / "gitconfig"), str(h / "plugin")], fs["allowRead"]
-assert not fs.get("allowWrite") and not settings["permissions"].get("additionalDirectories")
+assert fs["allowRead"][:4] == [str(site / "work"), str(site / "shell"), str(site / "gitconfig"), str(h / "plugin")], fs["allowRead"]
+assert fs["allowWrite"] == [str(site / "work"), str(site / "shell"), f"/private/tmp/claude-{os.getuid()}"], fs["allowWrite"]
+assert settings["permissions"]["additionalDirectories"] == [str(site / "shell"), str(h / "plugin")]
 assert not any("/repo" in x for x in fs["allowRead"])
 assert str(site / "repo") in fs["denyRead"], "the trusted repo is not in denyRead"
 deny = settings["permissions"]["deny"]

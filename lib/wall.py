@@ -109,7 +109,7 @@ def allow_read(site_dir):
     """The only places inside the denied roots a session's shell may read: this area's work/ (the throwaway
     clones sessions run in) and shell/ (with shell/tmp), its gitconfig file (git in the builder's shell fails
     without it: GIT_CONFIG_GLOBAL points there), the installed plugin folder, the Bash tool's scratch folder and
-    the system folders plain tools read. Never the trusted repo/, config/ (the login) or notify.json."""
+    the system folders plain tools read. Never the trusted repo/, config/ (the login) or the alert hook."""
     site_dir = Path(site_dir)
     return [
         str(site_dir / "work"),
@@ -148,7 +148,9 @@ def uncovered(area):
     if not _under(area, DENY_ROOTS):
         return f"{area} is not under any folder the wall denies ({', '.join(DENY_ROOTS)}): put the area under one"
     if _under(area, [*tool_scratch(), *TOOL_READ]):
-        return f"{area} is inside a folder every area's sessions may read ({', '.join([*tool_scratch(), *TOOL_READ])}): put the area elsewhere"
+        return (
+            f"{area} is inside a folder every area's sessions may read ({', '.join([*tool_scratch(), *TOOL_READ])}): put the area elsewhere"
+        )
     return ""
 
 

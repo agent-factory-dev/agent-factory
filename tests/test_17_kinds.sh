@@ -67,7 +67,7 @@ item "" > "$H/no-kind.md"; item "Kind: Small text change" > "$H/named.md"; item 
 [ "$(IC "$H/unknown.md")" = 1 ]; ok "unknown Kind: held" $?
 grep -q "does not have" "$H/o" && grep -q "Which kind of work" "$H/o"; ok "unknown Kind: asks which kind of work" $?
 grep -q "held reason: unclear" "$S"/checks/unknown-check-*.md && [ "$(side unknown)" = "" ]; ok "unknown Kind: held reason unclear, sidecar kind empty" $?
-grep -q '"reason": "unclear"' "$H/events/test.jsonl"; ok "unknown Kind: held event reason unclear" $?
+grep -q '"reason": "unclear"' "$H/events/$(cat "$A/.factory/id").jsonl"; ok "unknown Kind: held event reason unclear" $?
 # two kinds, item matches neither by name: held unclear
 python3 -I - "$S/recipe.md" <<'PY'
 import sys
@@ -141,7 +141,7 @@ WRAP
 chmod +x "$W/bin/item-check"
 cp "$H/no-kind.md" "$S/inbox/changed.md"
 FACTORY_STUB=1 python3 -I "$W/bin/site-run" "$A" >"$H/o" 2>&1; [ $? = 1 ]; ok "recipe changed under site-run (kind no longer in it): held" $?
-grep -q '"reason": "unclear"' "$H/events/test.jsonl" && grep -q "not in the recipe" "$H/events/test.jsonl"; ok "...with held reason unclear" $?
+grep -q '"reason": "unclear"' "$H/events/$(cat "$A/.factory/id").jsonl" && grep -q "not in the recipe" "$H/events/$(cat "$A/.factory/id").jsonl"; ok "...with held reason unclear" $?
 ! git -C "$S/repo" log --oneline main | grep -q changed; ok "...and nothing merged" $?
 cp "$H/recipe.good" "$S/recipe.md"
 exit $fail

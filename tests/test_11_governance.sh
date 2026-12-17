@@ -16,7 +16,7 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; REPO="$S/repo"
+S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"; REPO="$S/repo"
 mkdir -p "$(dirname "$EV")"
 cp "$S/recipe.md" "$AGENT_FACTORY_HOME/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; [ -z "${2:-}" ] || printf '\n%s\n' "$2" >> "$S/inbox/$1.md"; }

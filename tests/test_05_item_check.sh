@@ -12,7 +12,7 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-EV="$AGENT_FACTORY_HOME/events/test.jsonl"; mkdir -p "$(dirname "$EV")"
+EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"; mkdir -p "$(dirname "$EV")"
 R="$A/.factory/checks"  # a file that is not an item: its check records go here
 
 run_pair() { # $1 = label
