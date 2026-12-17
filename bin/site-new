@@ -39,6 +39,7 @@ import importlib.util
 import json
 import os
 import secrets
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -353,6 +354,7 @@ def setup(now, site, name, flag_src, rebinding, typed):
 def site_file(now, site, src, typed, made):
     """Bootstrap of the site file: show factory.md from the trusted main and its sha256; approve it only when the
     owner typed that hash. A changed file is approved with site-approve --site-file, never here. Returns an exit code."""
+    q = shlex.quote(str(now))  # in the commands the owner types (a path may hold spaces)
     try:
         ok = sitefile.approved(site)
     except ValueError as e:
@@ -370,15 +372,13 @@ def site_file(now, site, src, typed, made):
     sha = sitefile.digest(data)
     if ok is not None:
         if typed and typed != ok["sha256"]:
-            print(
-                f"site-new: the site file is already approved; a change is approved with  site-approve {now} --site-file", file=sys.stderr
-            )
+            print(f"site-new: the site file is already approved; a change is approved with  site-approve {q} --site-file", file=sys.stderr)
             return 1
-        print("site file: approved" if ok["sha256"] == sha else f"site file: changed since approved: run  site-approve {now} --site-file")
+        print("site file: approved" if ok["sha256"] == sha else f"site file: changed since approved: run  site-approve {q} --site-file")
         return 0
     if typed is None:
         print(f"site file ({sitefile.NAME} on the trusted main), not approved yet:\n{data.decode('utf-8', 'replace')}")
-        print(f"sha256: {sha}\nRead it, then type its hash to approve it:  site-new {now} --approve-site-file <sha256>")
+        print(f"sha256: {sha}\nRead it, then type its hash to approve it:  site-new {q} --approve-site-file <sha256>")
         return 0
     if typed != sha:
         print(f"site-new: {typed!r} is not the sha256 of the site file on the trusted main: nothing approved", file=sys.stderr)

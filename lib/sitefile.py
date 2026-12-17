@@ -11,6 +11,7 @@ parses the text (the one parser of the site file); bin/factory-config reads its 
 import hashlib
 import os
 import secrets
+import shlex
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,7 +40,7 @@ def read(wall, site_dir):
     """(bytes, git blob id) of factory.md on the trusted repo's main. SiteFileError if there is none, it is not a
     plain file, it is too big, git fails, or a pre-27b settings file is still in the state folder."""
     site_dir = Path(site_dir)
-    area = site_dir.parent
+    area = shlex.quote(str(site_dir.parent))  # as the owner types it (a path may hold spaces)
     for name in LEFTOVERS:
         if os.path.lexists(site_dir / name):
             raise SiteFileError(
@@ -121,7 +122,7 @@ def current(wall, site_dir):
     """(text, sha256, why) of the trusted main's factory.md: why is '' when it is the approved one, else the held
     line (the file changed since it was approved). SiteFileError if it was never approved or cannot be used."""
     site_dir = Path(site_dir)
-    area = site_dir.parent
+    area = shlex.quote(str(site_dir.parent))  # as the owner types it (a path may hold spaces)
     data, _ = read(wall, site_dir)
     sha = digest(data)
     try:
