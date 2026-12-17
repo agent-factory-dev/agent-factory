@@ -609,7 +609,7 @@ def main(argv):
     stub = os.environ.get("FACTORY_STUB") == "1"
     if not stub or show:
         claude_or_die()
-    if not stub:  # a real run loads the area's copy; --print-session only shows where it is (the static wall check reads it)
+    if not stub and not show:  # a real run loads the area's copy; --print-session only shows where it is (the static wall check reads it)
         plugin_or_die(site_dir)
     if show:
         print_session(site_dir, site)
