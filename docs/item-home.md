@@ -40,7 +40,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
 {"item": id, "state": "running|stopped|held|done|migrated", "stage": "queued|checking-item|building|
  checking-work|finish-merge|finish-export", "started": time, "attempt": builder attempt, "tries": times
  this stage was started, "pid": site-run's pid, "child": {"pid", "started"} of a running session or null,
- "budget_day": YYYYMMDD once counted, "since": epoch second this run started, "base": main the clone was made from, "tip": last checked bundle,
+ "budget_day": YYYYMMDD once counted, "base": main the clone was made from, "tip": last checked bundle,
  "passed_sha", "kind", "held_reason", "taken": time, "from": "inbox/<file>", "ended": time}
 ```
 Written before each stage starts, and at the end of a run. `running` and `stopped` are unfinished.
@@ -49,10 +49,11 @@ Written before each stage starts, and at the end of a run. `running` and `stoppe
 Before taking a new inbox file the runner looks for an unfinished item whose lock is free and that has no
 `drop.json` (checked again once the lock is taken: a drop may have begun in between). Then the sweep: it kills
 the group of a recorded `child` that is still the same process (if `ps` cannot tell, it kills the group anyway
-and holds the item `stuck`), and every process an earlier run left: any process holding `locks/<id>.mark` (a child
-killed before it was recorded, a setsid grandchild) and any with its cwd or a file in `work/<id>/` that started
-after that run's `since`. A process in `work/<id>/` that is older, one that will not die, or a `ps`/`lsof` that
-cannot be read holds the item `stuck`: `work/<id>` is never made again while an old process uses it. The same
+and holds the item `stuck`), and every process holding `locks/<id>.mark` (a child killed before it was recorded,
+a setsid grandchild). A process found only by its cwd or a file in `work/<id>/` may be a person's shell or editor:
+it is never killed; the item is held `stuck` with its pid and command in the record. So is one that will not die,
+or a `ps`/`lsof` that fails, exits non-zero or prints what cannot be parsed: `work/<id>` is never made again while
+an old process uses it. The same
 sweep runs after every session of a run. A child is started stopped, recorded in the journal, then continued.
 Then it redoes the last unfinished stage:
 
@@ -88,7 +89,9 @@ killed) and the item is held `stuck` ("time limit"). An inbox file older than `w
 site.yaml may set it) is reported on every run and written once to `notify-outbox.jsonl`.
 
 ## Drop (site-drop, on the item home only)
-Under the item's lock, each step checked before the next; a rerun repeats from the first unfinished one:
+Under the item's lock, first the same sweep (marker holders killed, a stopped child too; a process found only
+by its cwd in the work clone, or an unreadable `ps`/`lsof`: refused, nothing changed). Then each step checked
+before the next; a rerun repeats from the first unfinished one:
 1 write `items/<id>/drop.json` (state `dropping`, the archive folder); 2 bundle `refs/factory/<id>` into
 `items/<id>/item.bundle` and verify it names that ref and sha; 3 move a leftover `work/<id>` in;
 4 delete the ref (compare-and-swap); 5 rename `items/<id>` to `archive/dropped/<id>/<time>`; 6 event

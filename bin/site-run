@@ -176,7 +176,7 @@ def group_run(cmd, env, timeout, input=None, cwd=None, track=False):
         except (ProcessLookupError, PermissionError):
             pass
         p.wait()
-    killed, why = SWEEP() if track and SWEEP else ([], "")  # a setsid grandchild (marker or cwd in the work clone)
+    killed, why = SWEEP() if track and SWEEP else ([], "")  # a setsid grandchild (it holds the marker)
     SWEPT.extend(killed)
     if why:
         raise RuntimeError(why)
@@ -664,13 +664,13 @@ def main(argv):
         run.binary, run.plugin = claude_or_die(), wall.installed_version(home())
     run.recipe_sha256, run.recipe_version = hashlib.sha256(recipe_text.encode("utf-8")).hexdigest(), recipe.version
     branch = f"item-{item_id}"
-    code = None
+    code, busy = None, True  # busy: work/<id> may be in use by a process not ours (until the sweep passes): left as is
     try:  # what a killed run left running is stopped before its stage is redone; then this run's marker (docs/item-home.md)
         mark = site_dir / "locks" / f"{item_id}.mark"
-        j.reap(partial(sandbox.leftovers, mark, [run.work], j.get("since") or time.time()))
+        j.reap(partial(sandbox.leftovers, mark, [run.work]))
+        busy = False
         sandbox.INHERIT = (os.open(mark, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600),)
-        j.set(since=int(time.time()))
-        SWEEP = partial(sandbox.leftovers, mark, [run.work], j.get("since"))
+        SWEEP = partial(sandbox.leftovers, mark, [run.work])
         if "broken" in j.d or not (h / "item.md").is_file():
             raise RuntimeError(j.d.get("broken") or f"items/{item_id}/item.md is missing")
         item_text = (h / "item.md").read_text(encoding="utf-8")
@@ -699,9 +699,10 @@ def main(argv):
         else:
             code = 0
     finally:
-        if code in (1, None):  # held (or crashed): keep the work clone for a person to look at
+        if code in (1, None) and not busy:  # held (or crashed): keep the work clone for a person to look at
             run.archive = items.archive_work(run.work, h / "runs", item_id)
-        items.remove_tree(run.work)
+        if not busy:
+            items.remove_tree(run.work)
         shutil.rmtree(run.tmp, ignore_errors=True)
         rec = run.write()
         if code in (0, 1):  # the record first: a kill before this line redoes the stage, and finish is idempotent

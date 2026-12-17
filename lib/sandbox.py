@@ -229,13 +229,14 @@ class Watch(threading.Thread):
 
 def _lsof_under(dirs):
     """{pid: names under dirs} of this user's processes with a cwd, executable or any open file under one of
-    dirs (a dir may also be a single file); None if lsof could not be run or gave nothing (it always lists us)."""
+    dirs (a dir may also be a single file). None (never trusted) if lsof could not run, exited non-zero (even with
+    some output), gave nothing (it always lists us) or printed a line that is not a p, f or n field."""
     try:
         r = subprocess.run(["/usr/sbin/lsof", "-n", "-w", "-a", "-u", str(os.getuid()), "-F", "pn"],
                            capture_output=True, timeout=60, check=False, env=TOOL_ENV)  # fmt: skip
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if not r.stdout.strip():
+    if r.returncode != 0 or not r.stdout.strip():
         return None
     prefixes = tuple(str(Path(d).resolve()).encode() for d in dirs)
     found, pid = {}, None
@@ -247,33 +248,29 @@ def _lsof_under(dirs):
             hit = [d for d in prefixes if name == d or name.startswith(d + b"/")]
             if hit:
                 found.setdefault(pid, set()).update(hit)
+        elif ln[:1] != b"f" or pid is None:
+            return None
     return found
 
 
-def leftovers(marker, dirs, since):
-    """Kill every process an earlier run of an item left behind: one holding the run's marker file (every child of a
-    run inherits it, through setsid and sandbox-exec), or one with its cwd or a file under dirs (the item's work
-    clone) that started at or after `since` (epoch seconds: the run's start). Never this process. Returns (what was
-    killed, problem): problem is '' only when no such process is left; otherwise why survivors cannot be ruled out
-    (ps or lsof unreadable, a process not started by a run of the item still using dirs, one that will not die)."""
+def leftovers(marker, dirs):
+    """Kill every process holding the run's marker file (every child of a run inherits it, through setsid and
+    sandbox-exec; a child killed before it was recorded is still stopped and holds it). Never this process. A
+    process found only by its cwd or a file under dirs (the item's work clone) may be a person's shell or editor:
+    it is never killed, only named. Returns (what was killed, problem): problem is '' only when no such process is
+    left; otherwise why the work folder cannot be used (ps or lsof unreadable, a process found by cwd, with its pid
+    and command, or one that will not die): the caller holds the item stuck (site-drop refuses)."""
     killed, mark = [], str(Path(marker).resolve()).encode()
     for _ in range(5):
         rows, held = _ps_table(), _lsof_under([marker, *dirs])
         if rows is None or held is None:
             return killed, "could not read the process table (ps or lsof)"
-        pids, foreign = set(), []
-        for pid, names in held.items():
-            t = _started(rows[pid][1]) if pid in rows else None
-            if pid == os.getpid():
-                continue
-            if mark in names or (t is not None and t >= int(since)):
-                pids.add(pid)
-            elif pid in rows:
-                foreign.append(f"{pid} {rows[pid][2][:80]}")
-        if foreign:
-            return killed, "processes not started by a run of this item use its work folder: " + "; ".join(foreign[:5])
+        held.pop(os.getpid(), None)
+        pids = {pid for pid, names in held.items() if mark in names}
+        cwd_only = [f"{pid} {rows[pid][2][:80] if pid in rows else '?'}" for pid in sorted(set(held) - pids)]
         if not pids:
-            return killed, ""
+            why = "processes not started by this item's runs use its work folder (not killed): " + "; ".join(cwd_only[:5])
+            return killed, why if cwd_only else ""
         for pid in sorted(pids):
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGKILL)

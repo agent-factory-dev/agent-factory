@@ -9,7 +9,9 @@ step checked before the next (docs/item-home.md):
   items/<item>/item.bundle and verify it names that ref and sha   3 move a leftover work clone work/<item> in
   4 delete the ref (only if it still has that sha)   5 rename items/<item> to the archive folder
   6 a `dropped` event, then state `dropped`.
-Run again to finish a drop that stopped: it repeats from the first unfinished step. A file put back in inbox/
+First (before any step) every process a run of the item left is killed: each holding locks/<item>.mark,
+also a child left stopped by a kill (lib/sandbox.py leftovers); a process found only by its cwd in the work clone
+is not killed: the drop refuses, naming it. Run again to finish a drop that stopped: it repeats from the first unfinished step. A file put back in inbox/
 later is a new item (a new id). Takes the item's lock (lib/lock.py) and refuses (exit 1) if it is held, or if
 nothing is known about the item. Exit status: 0 dropped, 1 refused, 2 bad use.
 """
@@ -33,6 +35,7 @@ def load(name, rel):
 
 
 records, wall, lock = load("records", "lib/records.py"), load("wall", "lib/wall.py"), load("lock", "lib/lock.py")
+sandbox = load("sandbox", "lib/sandbox.py")
 
 
 def refuse(msg, code=1):
@@ -176,6 +179,11 @@ def main(argv):
         else:
             gone = (site_dir / "archive" / "dropped" / item).is_dir()
             return refuse(f"{item!r} is already dropped" if gone else f"no item {item!r} in site {site!r} (items/{item}/ does not exist)")
+        killed, why = sandbox.leftovers(site_dir / "locks" / f"{item}.mark", [site_dir / "work" / item, home / "work-clone"])
+        for k in killed:
+            print(f"site-drop: killed a process left by a run of {item}: {k}")
+        if why:
+            return refuse(f"{why}; nothing changed")
         c = {"site": site, "site_dir": site_dir, "item": item, "ref": ref, "tip": tip, "reason": reason, "state": state, "home": home}
         for step in steps:
             step(c)
