@@ -54,7 +54,10 @@ a setsid grandchild). A process found only by its cwd or a file in `work/<id>/` 
 it is never killed; the item is held `stuck` with its pid and command in the record. So is one that will not die,
 or a `ps`/`lsof` that fails, exits non-zero or prints what cannot be parsed: `work/<id>` is never made again while
 an old process uses it. The same
-sweep runs after every session of a run. A child is started stopped, recorded in the journal, then continued.
+sweep runs after every session of a run, and after every sandboxed command (lib/sandbox.py sweep, marker only
+since item 22: what the watch saw below the command, or what holds the marker, is killed; one started during the
+command with only its cwd or a file in the run's folders is never killed, and the item is held `stuck` naming it).
+A child is started stopped, recorded in the journal, then continued.
 Then it redoes the last unfinished stage:
 
 | Stage in journal | Redo |

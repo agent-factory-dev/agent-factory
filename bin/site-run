@@ -653,7 +653,7 @@ def main(argv):
         mark = site_dir / "locks" / f"{item_id}.mark"
         j.reap(partial(sandbox.leftovers, mark, [run.work]))
         busy = False
-        sandbox.INHERIT = (os.open(mark, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600),)
+        sandbox.INHERIT, sandbox.MARK = (os.open(mark, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600),), mark
         SWEEP = partial(sandbox.leftovers, mark, [run.work])
         if "broken" in j.d or not (h / "item.md").is_file():
             raise RuntimeError(j.d.get("broken") or f"items/{item_id}/item.md is missing")
