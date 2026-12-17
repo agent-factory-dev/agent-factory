@@ -629,9 +629,15 @@ def pick_item(site_dir, arg):
         (f for f in inbox.glob("*.md") if f.is_file()),
         key=lambda f: (f.stat().st_mtime, f.name),
     )
-    if not files:
-        die(f"nothing in {inbox}", 0)
-    return files[0]
+    for f in files:  # a refused file is skipped (and said), never left to block the ones behind it
+        try:
+            st = lock.drop_state(site_dir, f.stem) if lock.valid(f.stem) else {"state": "dropping"}
+        except (OSError, ValueError):
+            st = {"state": "dropping"}
+        if not st or st.get("state") != "dropping":
+            return f
+        print(f"site-run: skipping {f.name}: not a plain name, or its drop is unfinished (site-drop <site> <item>)", file=sys.stderr)
+    die(f"nothing to run in {inbox}", 0)
 
 
 def take(site_dir, path):
@@ -654,9 +660,6 @@ def untake(site_dir, path):
         shutil.move(str(path), str(dest))
         return dest
     return path
-
-
-NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 def resume_check(site_dir, repo, item_id, marker):
@@ -781,27 +784,24 @@ def main(argv):
     except recipe_lib.RecipeError as e:
         die(f"the recipe is refused; no run, item left in inbox/: {e}")
     pol = policy(recipe)
-
     arg = argv[1] if len(argv) == 2 else None
     guess = (Path(arg).stem if Path(arg).is_file() else arg) if arg else ""
-    if NAME.fullmatch(guess) and not Path(arg or "").is_file():
+    if lock.valid(guess) and not Path(arg or "").is_file():
         lock.guard(site_dir, guess, None, die)  # a bare id: a dropped one says so; otherwise "no item file"
     marker = site_dir / "runs" / f"{guess}.approved"
-    resuming = bool(NAME.fullmatch(guess)) and marker.exists()
+    resuming = lock.valid(guess) and marker.exists()
     if resuming:
-        flock = lock.guard(site_dir, guess, None, die)
+        flock, readded = lock.guard(site_dir, guess, None, die)
         item_id, item_path, item_text = guess, None, ""
         resume_check(site_dir, repo, item_id, marker)
     else:
         picked = pick_item(site_dir, arg)
-        if not NAME.fullmatch(picked.stem) or picked.stem.startswith("."):
-            die(f"{picked.name!r} is not a plain item name (letters, digits, - _ . only, not starting with a dot)")
-        flock = lock.guard(site_dir, picked.stem, picked, die)  # held until the record is written; before the item moves
+        flock, readded = lock.guard(site_dir, picked.stem, picked, die)  # held until the record is written; before the item moves
         item_path = take(site_dir, picked)
         item_id = item_path.stem
         item_text = item_path.read_text(encoding="utf-8")
     run = Run(site, site_dir, item_id)
-    run.flock = flock  # the item's lock: held until the record is written (the OS frees it if we die)
+    run.flock, run.readded = flock, readded  # the item's lock: held until the record is written (the OS frees it if we die)
     run.pol, run.resumed, run.finish, run.source = pol, resuming, finish, run_source
     run.tmp = Path(tempfile.mkdtemp(prefix="run-")).resolve()
     if not stub:
@@ -940,7 +940,7 @@ def drive(
     title,
 ):
     # 1. item check (bin/item-check sends the checking-item events and holds a vague item)
-    event(site, item_id, "queued", "taken from the inbox", title=title, actor="person")
+    event(site, item_id, "queued", "taken from the inbox", title=title, actor="person", reason="readded" if run.readded else None)
     per_day = run.pol[2]
     if per_day is not None:
         try:

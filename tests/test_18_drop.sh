@@ -34,15 +34,15 @@ ls "$S/runs"/stuck-2*.md >/dev/null 2>&1 && [ -f "$S/inbox/taken/stuck.md" ] || 
 bin/site-drop test nosuch >/dev/null 2>&1; [ $? = 1 ]; ok "unknown item refused" $?
 bin/site-drop test "../x" >/dev/null 2>&1; [ $? = 2 ]; ok "bad name refused (exit 2)" $?
 bin/site-drop test stuck --reason "not needed" >"$H/o3" 2>&1; rc=$?; cat "$H/o3"; [ $rc = 0 ]; ok "site-drop test stuck" $?
-D="$(ls -d "$S/archive/dropped/stuck-"* | head -1)"
-[ -f "$D/item.bundle" ] && [ -f "$D/dropped.json" ] && ls "$D/runs"/stuck-2*.md >/dev/null 2>&1 && ls "$D/runs"/stuck-2*.json >/dev/null 2>&1 && ls "$D/runs"/stuck-check-*.md >/dev/null 2>&1 && ls "$D/runs"/stuck-work*.tar.gz >/dev/null 2>&1 && ls "$D/item"/*stuck.md >/dev/null 2>&1; ok "archive holds bundle, item, records (md+json), item-check, work archive, sidecar" $?
+D="$(ls -d "$S/archive/dropped/stuck/"* | head -1)"; SC="$S/drops/stuck.drop.json"
+[ -f "$D/item.bundle" ] && [ -f "$SC" ] && ls "$D/runs"/stuck-2*.md >/dev/null 2>&1 && ls "$D/runs"/stuck-2*.json >/dev/null 2>&1 && ls "$D/runs"/stuck-check-*.md >/dev/null 2>&1 && ls "$D/runs"/stuck-work*.tar.gz >/dev/null 2>&1 && ls "$D/item"/*stuck.md >/dev/null 2>&1; ok "archive holds bundle, item, records (md+json), item-check, work archive, sidecar" $?
 git bundle verify "$D/item.bundle" >/dev/null 2>&1 && git bundle list-heads "$D/item.bundle" | grep -q "refs/factory/stuck"; ok "bundle is valid and holds refs/factory/stuck" $?
 ! git -C "$S/repo" rev-parse -q --verify refs/factory/stuck >/dev/null; ok "trusted repo no longer has refs/factory/stuck" $?
 [ -z "$(ls "$S/runs"/stuck-* 2>/dev/null)" ] && [ ! -e "$S/inbox/taken/stuck.md" ] && [ ! -e "$S/inbox/stuck.md" ]; ok "nothing of the item is left in runs/ or inbox/" $?
 python3 -I -c "
 import json
-d=json.load(open('$D/dropped.json'))
-assert d['stage']=='dropped' and d['reason']=='not needed' and d['ref']=='refs/factory/stuck' and len(d['ref_sha'])==40, d"; ok "sidecar says dropped, with reason and the ref's sha" $?
+d=json.load(open('$SC'))
+assert d['state']=='dropped' and d['reason']=='not needed' and d['ref']=='refs/factory/stuck' and len(d['ref_sha'])==40, d"; ok "sidecar says dropped, with reason and the ref's sha" $?
 [ "$(ev test stuck | awk '{print $NF}')" = dropped ]; ok "last event of the item is dropped" $?
 grep '"item": "stuck"' "$H/events/test.jsonl" | tail -1 | grep -q '"actor": "person"'; ok "the dropped event's actor is a person" $?
 cp "$D/item/inbox-taken-stuck.md" "$OUT/stuck.md"; bin/site-run test "$OUT/stuck.md" >"$H/o4" 2>&1; rc=$?; [ $rc != 0 ] && grep -q "dropped" "$H/o4"; ok "site-run of the dropped item's file refuses" $?
@@ -53,7 +53,7 @@ sed 's/^# .*/# Stuck one again/' tests/fixtures/item-clear.md > "$S/inbox/stuck.
 bin/site-run test >"$H/o6" 2>&1; ok "re-added to inbox/ by a person: it runs" $?
 grep -q "outcome: done" "$S"/runs/stuck-2*.md; ok "the re-run completed" $?
 bin/site-drop test stuck >/dev/null 2>&1; ok "a done (merged) item can be dropped too" $?
-[ "$(ls -d "$S/archive/dropped/stuck-"* | wc -l | tr -d ' ')" = 2 ]; ok "two archives, none overwritten" $?
+[ "$(ls -d "$S/archive/dropped/stuck/"* | wc -l | tr -d ' ')" = 2 ]; ok "two archives, none overwritten" $?
 
 # ---- 3. an item that passed but is not exported (source site: held needs-approval)
 SRC="$OUT/src"; mkdir -p "$SRC"; G -C "$SRC" init -q -b main; echo hi > "$SRC/a.txt"; G -C "$SRC" add a.txt; G -C "$SRC" commit -q -m one
@@ -63,7 +63,7 @@ bin/site-run tsrc >"$H/o7" 2>&1; [ $? = 1 ] && grep -q needs-approval "$T"/runs/
 git -C "$T/repo" rev-parse -q --verify refs/factory/pending >/dev/null; ok "it has refs/factory/pending" $?
 bin/site-approve tsrc pending >/dev/null 2>&1; ok "approved" $?
 bin/site-drop tsrc pending --reason "changed my mind" >/dev/null 2>&1; ok "site-drop tsrc pending" $?
-D2="$(ls -d "$T/archive/dropped/pending-"* | head -1)"
+D2="$(ls -d "$T/archive/dropped/pending/"* | head -1)"
 [ -f "$D2/item.bundle" ] && [ -f "$D2/runs/pending.approved" ] && ls "$D2/runs"/pending-2*.json >/dev/null 2>&1 && ls "$D2/item"/*pending.md >/dev/null 2>&1; ok "archive holds bundle, approval marker, records, item" $?
 ! git -C "$T/repo" rev-parse -q --verify refs/factory/pending >/dev/null; ok "trusted repo no longer has refs/factory/pending" $?
 [ "$(ev tsrc pending | awk '{print $NF}')" = dropped ]; ok "event says dropped" $?
@@ -72,7 +72,7 @@ bin/site-run tsrc pending >"$H/o8" 2>&1; rc=$?; cat "$H/o8"; [ $rc != 0 ] && gre
 # no deletes: every archived file is still there
 python3 -I -c "
 import json
-d=json.load(open('$D2/dropped.json'))
+d=json.load(open('$T/drops/pending.drop.json'))
 import os
-assert all(os.path.lexists('$D2/'+m) for m in d['moved']), d"; ok "every file listed in the sidecar is in the archive" $?
+assert d['moved'] and all(os.path.lexists('$D2/'+m) for m in d['moved']), d"; ok "every file listed in the sidecar is in the archive" $?
 exit $fail

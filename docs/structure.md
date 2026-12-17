@@ -54,7 +54,7 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 ├── work/         throwaway clones, one per run
 ├── runs/         run records (.md for people, .json the factory trusts)
 ├── locks/        one lock file per item: site-run and site-drop never touch an item at the same time
-├── archive/      dropped items (`dropped/<item>-<time>/`), never deleted
+├── archive/      dropped items (`dropped/<item>/<time>/`; the drop's sidecar is `drops/<item>.drop.json`), never deleted
 ├── config/       the site's own Claude config folder (login, settings)
 └── shell/, gh/, gitconfig   the site's own shell, gh and git settings
 ```

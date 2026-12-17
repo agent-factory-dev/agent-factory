@@ -57,14 +57,14 @@ grep -q "outcome: done" "$S"/runs/chk-2*.md; ok "the first run finished normally
 bin/site-drop test chk >/dev/null 2>&1; ok "once the run has ended, the drop works" $?
 bin/site-run test chk >"$H/o1c" 2>&1; [ $? != 0 ] && grep -q "dropped" "$H/o1c"; ok "no resurrection: site-run of the dropped id refuses" $?
 # a run record newer than the drop (what the old race produced) does not undo it
-cp "$(ls -d "$S"/archive/dropped/chk-*)/runs/"chk-2*.json "$S/runs/chk-29991231T235959000000Z.json"; : > "$S/runs/chk-29991231T235959000000Z.md"
-cp "$(ls -d "$S"/archive/dropped/chk-*)/item/"*chk.md "$OUT/chk.md"; bin/site-run test "$OUT/chk.md" >"$H/o1d" 2>&1; [ $? != 0 ] && grep -q dropped "$H/o1d"; ok "a newer run record cannot undo a drop" $?
+cp "$(ls -d "$S"/archive/dropped/chk/*)/runs/"chk-2*.json "$S/runs/chk-29991231T235959000000Z.json"; : > "$S/runs/chk-29991231T235959000000Z.md"
+cp "$(ls -d "$S"/archive/dropped/chk/*)/item/"*chk.md "$OUT/chk.md"; bin/site-run test "$OUT/chk.md" >"$H/o1d" 2>&1; [ $? != 0 ] && grep -q dropped "$H/o1d"; ok "a newer run record cannot undo a drop" $?
 rm -f "$S/runs"/chk-2999*
 
 # ---- 2. building phase
 touch "$H/slow-build"; item bld; bin/site-run test >"$H/o2" 2>&1 &
 RUN=$!; waitfor "$H/started-build"; ok "run is in the building phase" $?
-bin/site-drop test bld >"$H/d2" 2>&1; [ $? = 1 ] && grep -q "being run or dropped" "$H/d2" && [ -d "$S/work/bld" ] && ! ls "$S/archive/dropped"/bld-* >/dev/null 2>&1; ok "drop refused while building; nothing moved" $?
+bin/site-drop test bld >"$H/d2" 2>&1; [ $? = 1 ] && grep -q "being run or dropped" "$H/d2" && [ -d "$S/work/bld" ] && ! ls "$S/archive/dropped"/bld/* >/dev/null 2>&1; ok "drop refused while building; nothing moved" $?
 wait $RUN; rm "$H/slow-build"
 git -C "$S/repo" rev-parse -q --verify refs/factory/bld >/dev/null && grep -q "outcome: done" "$S"/runs/bld-2*.md; ok "the run finished; its ref is intact" $?
 
@@ -85,11 +85,12 @@ S="$S0"
 
 # ---- 4. a drop a crash left half-done counts as dropped, and site-drop finishes it
 item half; bin/site-run test "$S/inbox/half.md" >/dev/null 2>&1
-D="$S/archive/dropped/half-20200101T000000000000Z"; mkdir -p "$D/runs" "$D/item"
-echo '{"item":"half","state":"dropping","stage":"dropped","moved":[],"ref":null,"ref_sha":null,"reason":""}' > "$D/dropped.json"
-cp "$S/inbox/taken/half.md" "$OUT/half.md"; bin/site-run test "$OUT/half.md" >"$H/o4" 2>&1; [ $? != 0 ] && grep -q dropped "$H/o4"; ok "a half-done drop (dropping) already counts as dropped" $?
+echo 1 > "$H/kill-after"; ( python3 -I tests/drop_kill.py test half ) >/dev/null 2>&1; rm "$H/kill-after"
+SC="$S/drops/half.drop.json"; D="$S/$(python3 -I -c "import json;print(json.load(open('$SC'))['folder'])")"
+grep -q '"state": "dropping"' "$SC"; ok "a drop killed after step 1 is left in state dropping" $?
+cp "$S/inbox/taken/half.md" "$OUT/half.md"; bin/site-run test "$OUT/half.md" >"$H/o4" 2>&1; [ $? != 0 ] && grep -q "site-drop test half" "$H/o4"; ok "a half-done drop (dropping) is refused, with the command to finish it" $?
 bin/site-drop test half >/dev/null 2>&1; ok "site-drop finishes it" $?
-grep -q '"state": "dropped"' "$D/dropped.json" && ls "$D/runs"/half-2*.md >/dev/null 2>&1 && ! git -C "$S/repo" rev-parse -q --verify refs/factory/half >/dev/null; ok "finished in the same archive: state dropped, records moved, ref gone" $?
+grep -q '"state": "dropped"' "$SC" && ls "$D/runs"/half-2*.md >/dev/null 2>&1 && ! git -C "$S/repo" rev-parse -q --verify refs/factory/half >/dev/null; ok "finished in the same archive: state dropped, records moved, ref gone" $?
 # a person re-adds it (a new file in inbox/, newer than the drop): it runs again
 item half; bin/site-run test >"$H/o5" 2>&1; rc=$?; grep -q "^Record:" "$H/o5" && ! grep -q "was dropped" "$H/o5"; ok "re-added by a person: it runs again (not refused)" $?
 bin/site-run test half >/dev/null 2>&1; [ $? != 0 ]; ok "(bare id without a file is still refused)" $?
