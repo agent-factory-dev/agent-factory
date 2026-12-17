@@ -327,7 +327,7 @@ def sweep(seen, dirs, since=0.0, left=None):
     left alone and listed in left. Returns (what was killed, as text; whether the process table could be
     read). If it could not, only what the watch saw is killed (by pid) and the caller must hold the item."""
     killed, floor, readable = [], int(since), True
-    for _ in range(3):
+    for n in range(3):
         rows = _ps_table()
         if rows is None:
             readable, rows = False, {}
@@ -343,6 +343,10 @@ def sweep(seen, dirs, since=0.0, left=None):
             elif left is not None and pid in rows and not any(x.startswith(f"{pid} ") for x in left):
                 left.append(f"{pid} {rows[pid][2][:80]} (not ours, left alone)")
         pids -= {os.getpid()}
+        unsure = set(under) - set(rows) - {os.getpid()}  # started between ps and lsof: look again
+        if not pids and (unsure or (n == 0 and seen)):  # it forked: a setsid grandchild may start a moment later
+            time.sleep(0.2)
+            continue
         if not pids:
             break
         for pid in sorted(pids):
