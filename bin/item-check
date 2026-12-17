@@ -45,13 +45,23 @@ INSTRUCTIONS = """Check the item below against the site recipe. Reply in this or
 1. "What changes": one or two lines, in your own words.
 2. "Where": the files, places or systems the item names.
 3. "How done is checked": the commands or observations that would prove it, as the item states them.
-4. "Questions": every question or contradiction that would stop a builder from starting: missing
-   what/where/how-to-check, vague wording ("better", "clean up"), lines that contradict each other,
-   a "Done when" that cannot be checked by a command or an observation. Write "none" if there are none.
+4. "Questions": ONLY what would leave a builder unable to know what "done" means. Ask a question when:
+   - the item does not say what to change, or where (no file, place or system a builder could find);
+   - a "Done when" line cannot be checked by any command or observation ("looks good", "fast enough");
+   - two lines contradict each other, so no result can satisfy both;
+   - a word like "better", "nicer", "clean up" or "up to date" stands in for what is wanted, with no
+     concrete change named.
+   Do NOT ask about small choices a builder can make and mention in its reply: whether a file ends with a
+   newline, a blank line before or after an added line, the exact spot when the item says "at the end" or
+   "at the top", wording that is given in quotes, ordinary formatting, or how to run a command the recipe
+   already describes. If the item names what, where and how to check, it is clear even if you would have
+   written it differently. When unsure whether a gap is small, ask yourself: could two sensible builders
+   produce results that fail the same "Done when" line? If not, it is not a question.
+   Write "none" if there are none.
 
 Finish with ONE last line of JSON and nothing after it, exactly this shape:
 {"questions": ["question 1", "question 2"]}
-Use {"questions": []} only if the item is clear enough to build with no questions asked.
+Use {"questions": []} when the item is clear enough to build; list a question only for a real gap as defined above.
 """
 
 
@@ -157,9 +167,14 @@ def ask_agent(site_dir, site, prompt):
             or "Not logged in" in out
             or "/login" in out
         ):
-            return None, model
+            return None, model, 0
         die(f"the agent gave no answer (exit {r.returncode}): {out.strip()[:300]}", 4)
-    return result, model
+    u = data.get("usage") or {}
+    tokens = sum(
+        int(u.get(k) or 0)
+        for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    )  # fmt: skip
+    return result, model, tokens
 
 
 def main(argv):
@@ -184,10 +199,10 @@ def main(argv):
     )
 
     if os.environ.get("FACTORY_STUB") == "1":
-        model = "stub"
+        model, tokens = "stub", 0
         answer, questions = stub(item_text)
     else:
-        answer, model = ask_agent(site_dir, site, prompt)
+        answer, model, tokens = ask_agent(site_dir, site, prompt)
         if answer is None:
             print(
                 f"item-check: site {site!r} is not logged in. The item was NOT held.\n"
@@ -209,6 +224,7 @@ def main(argv):
         f"- site: {site}",
         f"- time: {now.strftime('%Y-%m-%dT%H:%M:%SZ')}",
         f"- model: {model}",
+        f"- tokens: {tokens}",
         f"- verdict: {'passed' if passed else 'held'}",
     ]
     if not passed:
@@ -227,7 +243,7 @@ def main(argv):
             "item is clear: 0 questions, ready to build",
             f"reason=passed ({record.name})",
         )
-        print(f"PASS {item}: no questions. Record: {record}")
+        print(f"PASS {item}: no questions. Tokens: {tokens}. Record: {record}")
         return 0
     reason = "; ".join(questions)
     event(
@@ -237,7 +253,7 @@ def main(argv):
         f"item held: {len(questions)} question(s): {reason[:400]}",
         "reason=unclear",
     )
-    print(f"HELD {item}: {len(questions)} question(s). Record: {record}")
+    print(f"HELD {item}: {len(questions)} question(s). Tokens: {tokens}. Record: {record}")
     for q in questions:
         print(f"  - {q}")
     return 1

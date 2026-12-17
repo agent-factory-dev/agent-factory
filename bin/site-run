@@ -77,6 +77,7 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import stat
@@ -106,7 +107,8 @@ _cspec.loader.exec_module(source)
 _sspec = importlib.util.spec_from_file_location("sandbox", ROOT / "lib" / "sandbox.py")
 sandbox = importlib.util.module_from_spec(_sspec)
 _sspec.loader.exec_module(sandbox)
-TOOLS_CHECKER = "Read,Grep,Glob"  # the tools the checker has; what it may use is path-scoped below
+REPLY_CAP = 20000  # characters of one agent reply kept in the markdown record
+TOOLS_CHECKER = "Read,Grep,Glob,Skill"  # the tools the checker has; what it may use is path-scoped below
 
 
 class NotLoggedIn(Exception):
@@ -522,9 +524,10 @@ def oneline(text):
 
 
 def fenced(items, empty):
-    """Agent text for the human record: one code block, any fence inside the text neutralised.
+    """Agent text for the human record: one code block (each reply whole, up to REPLY_CAP characters),
+    any fence inside the text neutralised.
     Decisions never read this; they read the record's sidecar .json."""
-    lines = [oneline(re.sub(r"`{3,}|~{3,}", "'" * 3, str(v))) for v in items] or [empty]
+    lines = [re.sub(r"`{3,}|~{3,}", "'" * 3, str(v))[:REPLY_CAP] for v in items] or [empty]
     return "```\n" + "\n".join(lines) + "\n```"
 
 
@@ -622,6 +625,11 @@ class Run:
             try:
                 with path.open("x", encoding="utf-8") as fh:
                     fh.write("\n".join(L))
+            except FileExistsError:
+                n += 1
+                path = runs / f"{base}-run{n}.md"
+                continue
+            try:  # no record without state: if the sidecar cannot be written, the markdown goes too
                 state = {
                     "site": self.site, "item": self.item, "record": path.name,
                     "started": stamp(self.start), "ended": stamp(), "outcome": oneline(self.outcome),
@@ -632,15 +640,15 @@ class Run:
                 }  # fmt: skip
                 write_sidecar(records.sidecar(path), state)
                 return path
-            except FileExistsError:
-                n += 1
-                path = runs / f"{base}-run{n}.md"
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
 
 
 def write_sidecar(side, state):
     """Atomic and never over an existing file: write a temp file in runs/, then hard-link it into place
     (link fails if the name exists) and drop the temp. A reader sees no sidecar or the whole one."""
-    tmp = side.with_name(f".{side.name}.{os.getpid()}.tmp")
+    tmp = side.with_name(f".{side.name}.{secrets.token_hex(8)}.tmp")
     try:
         with tmp.open("x", encoding="utf-8") as fh:
             json.dump(state, fh, indent=1)
@@ -994,8 +1002,10 @@ def drive(
     mins = round((time.monotonic() - t0) / 60, 2)
     m = re.search(r"Record: (\S+)", r.stdout)
     run.item_check_record = m.group(1) if m else ""
+    mt = re.search(r"Tokens: (\d+)\.", r.stdout)
+    check_tokens = int(mt.group(1)) if mt else 0
     run.stages.append(
-        {"stage": "checking-item", "start": stamp(s), "end": stamp(), "minutes": mins, "tokens": 0,
+        {"stage": "checking-item", "start": stamp(s), "end": stamp(), "minutes": mins, "tokens": check_tokens,
          "result": {0: "passed", 1: "held"}.get(r.returncode, f"stopped (exit {r.returncode})")}
     )  # fmt: skip
     sys.stdout.write(r.stdout)
@@ -1039,7 +1049,7 @@ def drive(
                 real_builder, site_dir, site, item_id, item_text, recipe, work, branch, reasons
             )
         said, tokens, minutes = run.timed(f"building ({label})", fn)
-        run.builder_said.append(f"{label}: " + str(said)[:600])
+        run.builder_said.append(f"{label}: " + str(said))
         event(
             site,
             item_id,

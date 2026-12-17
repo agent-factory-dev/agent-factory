@@ -384,6 +384,10 @@ def leaked_names(env):
     )
 
 
+# only the factory plugin's own skill (permissions docs: Skill(name) rule); no other skill, no bare Skill
+SKILL_RULE = "Skill(agent-factory:work-item)"
+
+
 def scoped_rules(tool, folder):
     return [f"{tool}({abs_rule(p)})" for p in path_variants(folder)]
 
@@ -399,11 +403,12 @@ def builder_allowed(repo):
         "Bash(git log *)", "Bash(git checkout *)", "Bash(git branch *)",
         "Bash(python3 *)", "Bash(bash tests/*)", "Bash(ls *)", "Bash(grep *)", "Bash(cat *)",
     ]  # fmt: skip
+    rules.append(SKILL_RULE)
     return ",".join(rules)
 
 
 def checker_allowed(repo):
-    return ",".join([*scoped_rules("Read", repo), "Grep", "Glob"])
+    return ",".join([*scoped_rules("Read", repo), "Grep", "Glob", SKILL_RULE])
 
 
 def bare_tools_in(allowed):
