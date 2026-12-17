@@ -5,6 +5,9 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"; cd "$ROOT" || exit 1
 J=5; [ "${1:-}" = -j ] && J="${2:-5}"
+# test folders an earlier killed run left in the gitignored .test-areas/ (tests/tmpdir.sh): never one whose test is
+# still running (its pid file), the rest only if over an hour old
+tests/sweep-test-areas.sh "$ROOT"
 OUT="$(mktemp -d "${TMPDIR:-/tmp}/factory-verify.XXXXXX")" || { echo "verify: no temp dir"; exit 1; }
 T0=$(date +%s)
 tests/run-all.sh -j "$J" > "$OUT/with.txt" 2>&1 & P1=$!
