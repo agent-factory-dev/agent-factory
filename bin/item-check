@@ -17,11 +17,6 @@ rerun), 4 the agent's answer could not be read.
 Environment:
   FACTORY_STUB=1        fake answer, no Claude call: passes if the item has a "Done when" section
                         with at least one checkable line (a list line of 4+ words), else held.
-  FACTORY_HOST_LOGIN=1  TEST ONLY. Uses the installer's own login instead of the site's
-                        (CLAUDE_CONFIG_DIR left alone), with --setting-sources "" (no user,
-                        project or local settings, so no hooks), --strict-mcp-config,
-                        --disable-slash-commands, --tools "", a replacement system prompt and the
-                        run started in an empty temp folder (no CLAUDE.md found). Not for sites.
 """
 
 import importlib.util
@@ -30,7 +25,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -130,14 +124,9 @@ def ask_agent(site_dir, site, prompt):
         "--disable-slash-commands", "--system-prompt", SYSTEM,
         "--plugin-dir", str(plugin),
     ]  # fmt: skip
-    if os.environ.get("FACTORY_HOST_LOGIN") == "1":
-        cmd += ["--setting-sources", ""]
-        env = wall.host_login_env(site_dir, binary)  # TEST ONLY
-        cwd = tempfile.mkdtemp(prefix="item-check-")
-    else:
-        cmd += ["--setting-sources", "user"]
-        (site_dir / "work").mkdir(exist_ok=True)  # never the trusted repo: sessions only see work/
-        cwd = str(site_dir / "work")
+    cmd += ["--setting-sources", "user"]
+    (site_dir / "work").mkdir(exist_ok=True)  # never the trusted repo: sessions only see work/
+    cwd = str(site_dir / "work")
     try:
         r = subprocess.run(
             cmd,

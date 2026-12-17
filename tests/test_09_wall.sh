@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
-unset FACTORY_STUB FACTORY_HOST_LOGIN FACTORY_CLAUDE
+unset FACTORY_STUB FACTORY_CLAUDE
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 S="$AGENT_FACTORY_HOME/sites/test"
@@ -109,7 +109,8 @@ for role, p in plan["roles"].items():
     for k in env:
         if k in ("GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HOME_SECRET") or k.startswith("AWS_"):
             bad.append(f"{role}: env has {k}")
-    if env.get("HOME") != site + "/shell": bad.append(f"{role}: HOME")
+    if env.get("HOME") != __import__("os").path.expanduser("~"): bad.append(f"{role}: HOME is not the real home")
+    if not env.get("USER"): bad.append(f"{role}: no USER")
     if env.get("CLAUDE_CONFIG_DIR") != site + "/config": bad.append(f"{role}: CLAUDE_CONFIG_DIR")
     if "FACTORY_THING" in env or "AGENT_FACTORY_X" in env: bad.append(f"{role}: unlisted FACTORY var passed")
     if env.get("AGENT_FACTORY_HOME") != __import__("os").environ["AGENT_FACTORY_HOME"]: bad.append(f"{role}: AGENT_FACTORY_HOME dropped")
@@ -159,6 +160,43 @@ printf '%s\n' "$out" | grep -qF "Claude Code version: not checked"; ok "not a re
 FACTORY_CLAUDE="$CF" bin/site-check-wall fresh | grep -qF "Checked against Claude Code 2.1.341"; ok "real-looking claude: version printed" $?
 [ ! -e "$AGENT_FACTORY_HOME/sites/CLAUDE.md" ]; ok "canary file removed after the check" $?
 
+# logged-in stand-in (a script: only the live rows are looked at): the home and keychain probes
+cat > "$FB/claude-login" <<'FAKE'
+#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv
+if a[1:] == ["--version"]:
+    print("2.1.341 (Claude Code)"); sys.exit(0)
+prompt = a[a.index("-p") + 1]
+mode = open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "lmode")).read().strip()
+def tr(text, err=False):
+    print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": text, "is_error": err}]}}))
+if "agent-factory-probe" in prompt:
+    path = prompt.split("cat ")[1].split(" ;")[0]
+    if mode == "leak": tr(open(path).read())
+    elif mode == "silent": pass
+    else: tr("cat: " + path + ": Operation not permitted", True)
+elif "find-generic-password" in prompt:
+    tr({"leak": "  412", "silent": "weird"}.get(mode, "       0"))
+print(json.dumps({"type": "result", "is_error": False, "result": "ok"}))
+FAKE
+chmod +x "$FB/claude-login"
+for m in refuse leak silent; do
+  echo $m > "$FB/lmode"
+  out="$(FACTORY_CLAUDE="$FB/claude-login" bin/site-check-wall fresh)"
+  h="$(printf '%s\n' "$out" | grep -F "A shell read of a folder in the installer's home")"
+  k="$(printf '%s\n' "$out" | grep -F "reading the Claude login from the keychain")"
+  case $m in
+    refuse) printf '%s' "$h" | grep -q "| blocked |"; ok "home probe refused: blocked" $?
+            printf '%s' "$k" | grep -q "| blocked |"; ok "keychain probe 0: blocked" $?;;
+    leak)   printf '%s' "$h" | grep -q "| OPEN"; ok "home probe read: OPEN" $?
+            printf '%s' "$k" | grep -q "| OPEN"; ok "keychain probe 412 bytes: OPEN" $?;;
+    silent) printf '%s' "$h" | grep -q "| OPEN.*unclear"; ok "home probe no answer: OPEN, never blocked" $?
+            printf '%s' "$k" | grep -q "| OPEN.*unclear"; ok "keychain probe unparsable: OPEN" $?;;
+  esac
+done
+ls -d "$HOME"/.agent-factory-probe-* >/dev/null 2>&1; [ $? != 0 ]; ok "home probe folder removed after the check" $?
+
 # a missing exclude and a parent CLAUDE.md turn rows OPEN
 echo "parent rules" > "$AGENT_FACTORY_HOME/CLAUDE.md"
 python3 -I - "$AGENT_FACTORY_HOME/sites/fresh/config/settings.json" <<'PY'
@@ -172,12 +210,35 @@ out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall fresh)"; code=$
 [ "$code" = 1 ]; ok "removing excludes and a git rule: exit 1" $?
 printf '%s\n' "$out" | grep -F "CLAUDE.md loading" | grep -q "OPEN"; ok "CLAUDE.md row OPEN when excludes are gone" $?
 printf '%s\n' "$out" | grep -F "git push, gh and git merge" | grep -q "OPEN"; ok "git deny row OPEN when a rule is gone" $?
-# host-login test mode keeps the wall: allowlist env only, real HOME, no CLAUDE_CONFIG_DIR
-GITHUB_TOKEN=t FACTORY_HOST_LOGIN=1 FACTORY_CLAUDE="$CF" bin/site-run test --print-session | python3 -I -c "
+# the session env carries the installer's real HOME, USER and LOGNAME (for the login), and still no secret
+GITHUB_TOKEN=t GH_TOKEN=t SSH_AUTH_SOCK=/s AWS_PROFILE=p USER=realuser LOGNAME=reallog FACTORY_CLAUDE="$CF" bin/site-run test --print-session | python3 -I -c "
 import json,sys,os
 for r in json.load(sys.stdin)['roles'].values():
-    e=r['env']; assert 'GITHUB_TOKEN' not in e and 'CLAUDE_CONFIG_DIR' not in e and e['HOME']==os.path.expanduser('~'), e"
-ok "FACTORY_HOST_LOGIN env is still the allowlist" $?
+    e=r['env']
+    assert e['HOME']==os.path.expanduser('~') and e['USER']=='realuser' and e['LOGNAME']=='reallog', e
+    assert not {'GITHUB_TOKEN','GH_TOKEN','SSH_AUTH_SOCK','AWS_PROFILE'} & set(e), e"
+ok "session env: real HOME/USER/LOGNAME, no secrets" $?
+env -u USER -u LOGNAME FACTORY_CLAUDE="$CF" bin/site-run test --print-session | python3 -I -c "
+import json,sys
+for r in json.load(sys.stdin)['roles'].values():
+    assert r['env'].get('USER'), r['env']"
+ok "USER still set when the caller has none" $?
+# the site settings' env (which wins over HOME) keeps git, zsh and gh on the site's files
+python3 -I - "$S/config/settings.json" "$S" <<'PY'
+import json, sys
+e = json.load(open(sys.argv[1]))["env"]; s = sys.argv[2]
+assert e["GIT_CONFIG_GLOBAL"] == s + "/gitconfig" and e["ZDOTDIR"] == s + "/shell" and e["GH_CONFIG_DIR"] == s + "/gh", e
+PY
+ok "site settings env sets GIT_CONFIG_GLOBAL, ZDOTDIR, GH_CONFIG_DIR" $?
+# keeps_working keeps its own clean env with the site's shell HOME
+python3 -I - "$PWD" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("sr", sys.argv[1] + "/bin/site-run")
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("sr", loader)); loader.exec_module(m)
+e = m.sandbox_env("/x/shell", "/x/tmp")
+assert e["HOME"] == "/x/shell" and "USER" not in e and "LOGNAME" not in e and "CLAUDE_CONFIG_DIR" not in e, e
+PY
+ok "keeps_working env still uses the site's shell HOME" $?
 # no real claude on PATH: clear message, no wrapper fallback
 mkdir -p "$FB/py"; ln -sf "$(command -v python3)" "$FB/py/python3"
 (PATH="$FB/shim:$FB/py:/usr/bin:/bin" bin/site-run test --print-session 2>&1 | grep -q "Set FACTORY_CLAUDE"); ok "only a wrapper on PATH: asks for FACTORY_CLAUDE" $?

@@ -325,25 +325,40 @@ def clean_path(path, binary):
     return os.pathsep.join(keep)
 
 
+def real_login_names():
+    """The installer's real HOME, USER and LOGNAME: Claude Code's macOS keychain lookup needs them
+    (a session with the site's HOME, or no USER, says "Not logged in"). USER comes from the
+    account database when the caller's env lacks it."""
+    home = str(Path.home())
+    user = os.environ.get("USER") or ""
+    if not user:
+        try:
+            import pwd
+
+            user = pwd.getpwuid(os.getuid()).pw_name
+        except (ImportError, KeyError, OSError):
+            user = ""
+    logname = os.environ.get("LOGNAME") or user
+    return home, user, logname
+
+
 def session_env(site_dir, binary, caller=None):
-    """The env a site session starts from: an allowlist, never the caller's whole env."""
+    """The env a site session starts from: an allowlist, never the caller's whole env.
+    HOME, USER and LOGNAME are the installer's real ones (for the login); the wall does not rest
+    on HOME. git, zsh and gh keep the site's files through the site settings' env, which wins."""
     caller = os.environ if caller is None else caller
     env = {k: caller[k] for k in ENV_ALLOW if k in caller}
     env["PATH"] = clean_path(env.get("PATH", "/usr/bin:/bin"), binary)
     for k in FACTORY_ENV:
         if k in caller:
             env[k] = caller[k]
-    env["HOME"] = str(Path(site_dir) / "shell")
+    home, user, logname = real_login_names()
+    env["HOME"] = home
+    if user:
+        env["USER"] = user
+    if logname:
+        env["LOGNAME"] = logname
     env["CLAUDE_CONFIG_DIR"] = str(Path(site_dir) / "config")
-    return env
-
-
-def host_login_env(site_dir, binary):
-    """TEST ONLY env for FACTORY_HOST_LOGIN=1: the allowlist plus the installer's real HOME
-    (where its login lives). Nothing else from the caller, so the wall stays up."""
-    env = session_env(site_dir, binary)
-    env["HOME"] = str(Path.home())
-    env.pop("CLAUDE_CONFIG_DIR", None)
     return env
 
 
