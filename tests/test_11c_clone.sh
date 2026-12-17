@@ -298,12 +298,12 @@ for how in ("gitdir", "link", "dir", "v1"):
     except RuntimeError: pass
     else: raise SystemExit("collect accepted a swapped bundle: " + how)
     assert not mark.exists(), "a planted fsmonitor ran: " + how
-m.BUNDLE_MAX = 100
+m.sandbox.BUNDLE_MAX = 100
 m.sgit = swapped("big")
 try: m.collect(run, repo, "item-sw", "sw")
 except RuntimeError as e: assert "larger" in str(e), e
 else: raise SystemExit("collect accepted an oversize bundle")
-m.BUNDLE_MAX = 200 * 1024 * 1024
+m.sandbox.BUNDLE_MAX = 200 * 1024 * 1024
 m.sgit = swapped("ok")
 tip = m.collect(run, repo, "item-sw", "sw")      # the real bundle, copied: fetched from the copy
 assert len(tip) == 40 and (run.tmp / "safe" / "item.bundle").is_file()

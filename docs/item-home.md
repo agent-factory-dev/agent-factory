@@ -20,13 +20,15 @@ Now a taken item has one home folder, and the factory writes where it is before 
   archive/dropped/<id>/<time>/   a dropped item's whole folder, plus item.bundle (its ref)
   archive/layout-<time>/  the old layout (inbox/taken, runs/, drops/) after migration
   locks/<id>.lock         lib/lock.py: one run or drop of an item at a time (the OS frees it on a kill)
+  locks/<id>.mark         an empty file each run holds open; every child it starts inherits it (the sweep below)
   work/<id>/              the throwaway clone of a running item (removed at the end; a leftover is redone)
   notify-outbox.jsonl     notices for people (inbox file waiting too long); item 20 sends them
 ```
 
 ## Taking an item (lib/items.py `take`)
 - Under the lock of the chosen id: the id is the file name without `.md`, made plain (anything but letters,
-  digits, `- _ .` becomes `-`). If `items/<id>`, `archive/dropped/<id>` or `refs/factory/<id>` exists, the id
+  digits, `- _ .` becomes `-`; then a valid git ref component: `..` becomes `-`, no leading or trailing dot, a
+  final `.lock` becomes `-lock`). The one id rule is lib/lock.py `valid`; a named id that breaks it is refused. If `items/<id>`, `archive/dropped/<id>` or `refs/factory/<id>` exists, the id
   is `<name>-2`, `-3`, ... An event says so. Nothing is refused or overwritten, so no file blocks the queue.
 - Steps: `mkdir items/<id>` (claims the id) -> move the inbox file to `items/<id>/item.md` -> write the journal.
   Killed after the mkdir: an empty folder, ignored. Killed after the move: `item.md` without a journal is a
@@ -45,8 +47,15 @@ Written before each stage starts, and at the end of a run. `running` and `stoppe
 
 ## Resume (on every `site-run <site>`)
 Before taking a new inbox file the runner looks for an unfinished item whose lock is free and that has no
-`drop.json`; it kills the group of a recorded `child` that is still the same process, then redoes the
-last unfinished stage:
+`drop.json` (checked again once the lock is taken: a drop may have begun in between). Then the sweep: it kills
+the group of a recorded `child` that is still the same process (if `ps` cannot tell, it kills the group anyway
+and holds the item `stuck`), and every process holding `locks/<id>.mark` (a child killed before it was recorded,
+a setsid grandchild). A process found only by its cwd or a file in `work/<id>/` may be a person's shell or editor:
+it is never killed; the item is held `stuck` with its pid and command in the record. So is one that will not die,
+or a `ps`/`lsof` that fails, exits non-zero or prints what cannot be parsed: `work/<id>` is never made again while
+an old process uses it. The same
+sweep runs after every session of a run. A child is started stopped, recorded in the journal, then continued.
+Then it redoes the last unfinished stage:
 
 | Stage in journal | Redo |
 | --- | --- |
@@ -56,9 +65,13 @@ last unfinished stage:
 | finish-merge | if main already contains `passed_sha`: done, nothing merged again; else the merge |
 | finish-export | if the source's `factory/<id>` is already at `passed_sha`: done; else the export |
 
-A stage started 3 times without ending (killed or stopped each time) is held `stuck` with a record.
+A stage started 3 times without ending (killed or stopped each time) is held `stuck` with a record. Before
+holding for this or a time limit, the runner checks whether the checked commit is already merged (main contains
+`passed_sha`) or exported (the source's `factory/<id>` is at it): then the item is done, not held.
 `refs/factory/<id>` is reset to the journal's `tip` before a resumed build (a kill during a fetch leaves
-nothing unchecked behind). A missing or unreadable journal or item file holds the item `stuck`.
+nothing unchecked behind). A missing journal holds the item `stuck`, unless the home has no state at all (only `item.md`, and no
+`refs/factory/<id>`: killed right after the take, a queued item). An unreadable journal or a missing item file
+also holds it `stuck`.
 Not logged in (exit 3): the item stays in its home, journal `stopped` (this try not counted), nothing held;
 the next run redoes the stage. An unreadable answer (exit 4) is the same, but counts a try.
 An unfinished item can also be named: `site-run <site> <id>`. A held or done one is not run again (a held
@@ -76,7 +89,9 @@ killed) and the item is held `stuck` ("time limit"). An inbox file older than `w
 site.yaml may set it) is reported on every run and written once to `notify-outbox.jsonl`.
 
 ## Drop (site-drop, on the item home only)
-Under the item's lock, each step checked before the next; a rerun repeats from the first unfinished one:
+Under the item's lock, first the same sweep (marker holders killed, a stopped child too; a process found only
+by its cwd in the work clone, or an unreadable `ps`/`lsof`: refused, nothing changed). Then each step checked
+before the next; a rerun repeats from the first unfinished one:
 1 write `items/<id>/drop.json` (state `dropping`, the archive folder); 2 bundle `refs/factory/<id>` into
 `items/<id>/item.bundle` and verify it names that ref and sha; 3 move a leftover `work/<id>` in;
 4 delete the ref (compare-and-swap); 5 rename `items/<id>` to `archive/dropped/<id>/<time>`; 6 event

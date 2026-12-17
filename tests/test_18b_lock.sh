@@ -34,7 +34,7 @@ if ! tests/make-stub-claude.sh "$H/claude-stub" "$H/builder.sh"; then echo "SKIP
 export FACTORY_CLAUDE="$H/claude-stub"
 bin/site-new test >/dev/null; bin/factory-install >/dev/null; S="$H/sites/test"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
-waitfor() { for _ in $(seq 100); do [ -e "$1" ] && return 0; sleep 0.1; done; return 1; }
+waitfor() { for _ in $(seq 300); do [ -e "$1" ] && return 0; sleep 0.1; done; return 1; }  # 30 s: slow when many tests run at once
 state() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['state'])" "$1"; }
 holder() { python3 -I - "$ROOT" "$S" "$1" <<'PY' &
 import importlib.util, sys, time

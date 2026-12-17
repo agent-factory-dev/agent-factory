@@ -88,3 +88,14 @@ def checker_prompt(item_id, item_text, recipe, kind, diff):
         + (f"=== SITE'S EXTRA RULES ===\n{extra}\n" if extra else "")
         + f"=== DIFF (git diff from the merge base of main and refs/factory/{item_id}) ===\n{diff}\n"
     )
+
+
+def verdict_of(text):
+    """The checker's verdict from its first non-empty line: "PASS", "SEND BACK", or None (unreadable)."""
+    first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    first = re.sub(r"^[\s#*`>_-]+", "", first).upper()
+    if first.startswith("SEND BACK"):
+        return "SEND BACK"
+    if first.startswith("PASS"):
+        return "PASS"
+    return None

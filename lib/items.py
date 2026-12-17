@@ -27,12 +27,20 @@ def old_layout(site_dir):
 
 
 def plain(name):
-    """A plain id from a file name: anything but letters, digits, - _ . becomes -, no leading dot."""
-    return PLAIN.sub("-", name).lstrip(".")[:100] or "item"
+    """A plain id from a file name: anything but letters, digits, - _ . becomes -; then made a valid git ref
+    component (lib/lock.py valid): no ".." (becomes -), no leading or trailing dot, no ".lock" at the end."""
+    out = re.sub(r"\.\.+", "-", PLAIN.sub("-", name))[:100].strip(".")
+    return out[:-5] + "-lock" if out.endswith(".lock") else out or "item"
 
 
 def in_use(site_dir, item, ref_exists):
     return any(os.path.lexists(p) for p in (home(site_dir, item), Path(site_dir) / "archive" / "dropped" / item)) or ref_exists(item)
+
+
+def stateless(site_dir, item, ref_exists):
+    """True if the item has no state at all: its home holds only item.md and refs/factory/<id> does not exist (killed
+    right after the take, before the journal). Only then is a missing journal a queued item; else it is held stuck."""
+    return {p.name for p in home(site_dir, item).iterdir()} <= {"item.md"} and not ref_exists(item)
 
 
 def inbox_files(site_dir):
