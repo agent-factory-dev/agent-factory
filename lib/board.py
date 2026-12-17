@@ -5,15 +5,21 @@ is kept in <area>/.factory/board.json (mode 600; no address in it) and every ref
 A message that was deleted (404) is posted again. Lanes: Queued, Building, Checking, Held (reason and next
 command), Done (last DONE_N). What it shows comes from ONE reader, lib/review_queue.py site_state(): item ids and
 fixed words only (never a title or agent text). Nothing is read back from Discord except the id of a message
-it just posted. A refresh is rate-limited (MIN_SECONDS per area; an unchanged board is not sent) and never raises:
-a failure is reported by error type only, the address never.
+it just posted. A refresh is rate-limited (MIN_SECONDS per area, with or without a stored id; an unchanged board is
+not sent) and never raises: a failure is reported by error type only, the address never. A refresh skipped by the
+limit (or because another one holds <area>/.factory/board.lock) leaves <area>/.factory/board.dirty; the end of a run
+refreshes with final=True, which waits out the rest of the window (at most MIN_SECONDS) so the board matches the final
+state. A POST that timed out may still have reached Discord: the next refresh can then post a second message.
 """
 
+import contextlib
+import fcntl
 import hashlib
 import importlib.util
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -84,17 +90,40 @@ def _read(path):
 
 
 def _write(path, data):
-    tmp = Path(path).with_name(f".board.{os.getpid()}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(data, fh)
-    os.replace(tmp, path)
+    """Atomic: a private temp file in the same folder (mkstemp, mode 600), then rename over the target."""
+    fd, tmp = tempfile.mkstemp(prefix=".board.", suffix=".tmp", dir=Path(path).parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
-def refresh(site_dir, url=None, now=None, min_seconds=MIN_SECONDS):
-    """Post or edit the area's board. Returns "posted", "edited", "same", "limited", or "off" (no Discord hook).
-    `url` overrides the configured address (tests, against a server on 127.0.0.1)."""
-    site_dir, now = Path(site_dir), time.time() if now is None else now
+def _dirty(site_dir, on):
+    mark = Path(site_dir) / "board.dirty"
+    try:
+        if on:
+            os.close(os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+        else:
+            mark.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def is_dirty(site_dir):
+    return (Path(site_dir) / "board.dirty").exists()
+
+
+def refresh(site_dir, url=None, now=None, min_seconds=MIN_SECONDS, final=False):
+    """Post or edit the area's board. Returns "posted", "edited", "same", "limited", "failed", or "off" (no Discord
+    hook). `url` overrides the configured address (tests, against a server on 127.0.0.1). final: at the end of a run,
+    wait out the rest of the rate window (at most min_seconds) instead of skipping."""
+    site_dir = Path(site_dir)
     if url is None:
         try:
             cfg = notify.load(notify.config_path(site_dir))
@@ -103,15 +132,41 @@ def refresh(site_dir, url=None, now=None, min_seconds=MIN_SECONDS):
         if cfg["kind"] != "discord":
             return "off"
         url = cfg["url"]
+    lock = os.open(site_dir / "board.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            _dirty(site_dir, True)  # another refresh is running: it, or the end of the run, shows this change
+            return "limited"
+        return _refresh_locked(site_dir, url, now, min_seconds, final)
+    finally:
+        os.close(lock)  # releases the lock
+
+
+def _refresh_locked(site_dir, url, now, min_seconds, final):
     path = site_dir / "board.json"
     rec = _read(path)
-    text = render(area.label(site_dir.parent), review_queue.site_state(area.label(site_dir.parent), site_dir))
+    label = area.label(site_dir.parent)
+    _dirty(site_dir, False)  # a change made from here on re-marks it; one made before is in the text rendered next
+    text = render(label, review_queue.site_state(label, site_dir))
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     mid = rec.get("message_id") if isinstance(rec.get("message_id"), str) and rec["message_id"].isdigit() else None
     if mid and rec.get("hash") == digest:
         return "same"
-    if mid and now - float(rec.get("time") or 0) < min_seconds:
-        return "limited"  # a later refresh (the next stage change) shows it
+    now = time.time() if now is None else now
+    wait = min_seconds - (now - float(rec.get("time") or 0))
+    if wait > 0:
+        if not (final and mid and not rec.get("failed")):
+            _dirty(site_dir, True)
+            return "limited"
+        time.sleep(min(wait, min_seconds))  # the end of a run: the last change is shown, not left stale
+        now = time.time()
+        _dirty(site_dir, False)
+        text = render(label, review_queue.site_state(label, site_dir))
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if rec.get("hash") == digest:
+            return "same"
     body = {"content": text, "allowed_mentions": {"parse": []}}
     result = None
     try:
@@ -130,8 +185,13 @@ def refresh(site_dir, url=None, now=None, min_seconds=MIN_SECONDS):
                 raise ValueError("no message id")
             mid, result = new, "posted"
     except Exception as e:  # noqa: BLE001  by type only: never the address
-        _write(path, {**rec, "time": now})  # a failing server is not hammered either
+        _dirty(site_dir, True)
+        with contextlib.suppress(Exception):
+            _write(path, {**rec, "time": now, "failed": True})  # a failing server is not hammered either
         print(f"site-run: board: {type(e).__name__}", file=sys.stderr)
         return "failed"
-    _write(path, {"message_id": mid, "hash": digest, "time": now})
+    try:
+        _write(path, {"message_id": mid, "hash": digest, "time": now})
+    except Exception as e:  # noqa: BLE001  the message went out; only its id was not kept
+        print(f"site-run: board: {type(e).__name__}", file=sys.stderr)
     return result

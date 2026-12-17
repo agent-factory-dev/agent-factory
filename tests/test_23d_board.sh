@@ -9,9 +9,9 @@ trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 H="$AGENT_FACTORY_HOME"
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-for n in one two; do mkdir -p "$H/areas/$n"; printf '# %s\n' "$n" > "$H/areas/$n/README.md"; bin/site-new "$H/areas/$n" >/dev/null; ok "site-new $n" $?; done
+for n in one two three four five; do mkdir -p "$H/areas/$n"; printf '# %s\n' "$n" > "$H/areas/$n/README.md"; bin/site-new "$H/areas/$n" >/dev/null; ok "site-new $n" $?; done
 python3 -I - "$ROOT" "$H" <<'PY'
-import contextlib, http.server, importlib.util, io, json, os, sys, threading
+import contextlib, http.server, importlib.util, io, json, os, socket, sys, threading, time
 root, home = sys.argv[1], sys.argv[2]
 def load(name):
     s = importlib.util.spec_from_file_location(name, f"{root}/lib/{name}.py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
@@ -25,6 +25,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def _do(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         seen.append((self.command, self.path, body))
+        if "/slow" in self.path:
+            time.sleep(0.6)
         if "/fail" in self.path:
             self.send_response(500); self.end_headers(); return
         if self.command == "PATCH":
@@ -103,6 +105,46 @@ ok("no notify.json: board off", board.refresh(area("one")) == "off")
 open(f"{area('one')}/notify.json", "w").write('{"kind": "log"}'); os.chmod(f"{area('one')}/notify.json", 0o600)
 ok("a log hook: board off", board.refresh(area("one")) == "off")
 ok("refresh_board never raises (bad folder)", notify.refresh_board("/nonexistent/x") is None)
+# send-back 1, finding 1: a change skipped by the limit is marked dirty and shown by the end-of-run refresh
+item("four", "x1", stage="building")
+r, _ = board.refresh(area("four"), url=f"{base}/a4/{SECRET}"), None
+ok("four: posted", r == "posted")
+item("four", "x1", stage="checking-work")
+r = board.refresh(area("four"), url=f"{base}/a4/{SECRET}", min_seconds=2)
+ok("a change inside the window is skipped and marked dirty", r == "limited" and board.is_dirty(area("four")) and not any(m == "PATCH" for m, p, _ in seen if p.startswith("/a4/")))
+item("four", "x1", state="done", stage="done", ended="2026-12-17T12:00:00Z")
+t0 = time.time()
+r = board.refresh(area("four"), url=f"{base}/a4/{SECRET}", min_seconds=2, final=True)
+last = [b for m, p, b in seen if p.startswith("/a4/") and m == "PATCH"][-1]["content"]
+ok("end of run: waits out the window (bounded), then the board matches the final state", r == "edited" and time.time() - t0 < 3.5 and "Done: x1" in last and "Checking: -" in last and not board.is_dirty(area("four")))
+ok("and nothing more is sent afterwards", board.refresh(area("four"), url=f"{base}/a4/{SECRET}", min_seconds=2, final=True) == "same")
+
+# finding 2: simultaneous refreshes post once
+item("three", "c1", stage="building")
+out = []
+ts = [threading.Thread(target=lambda: out.append(board.refresh(area("three"), url=f"{base}/a3/slow/{SECRET}"))) for _ in range(3)]
+[t.start() for t in ts]; [t.join() for t in ts]
+posts = [1 for m, p, _ in seen if m == "POST" and p.startswith("/a3/slow/")]
+ok("3 simultaneous refreshes, no board.json: exactly one POST", len(posts) == 1 and sorted(out).count("posted") == 1 and out.count("limited") == 2)
+ok("no temp files left, lock file private", not [f for f in os.listdir(area("three")) if f.startswith(".board.") and f.endswith(".tmp")] and oct(os.stat(f"{area('three')}/board.lock").st_mode & 0o777) == "0o600")
+
+# finding 3: a hanging server with no stored id costs at most one timeout per window; two failures stop the run's tries
+ls = socket.socket(); ls.bind(("127.0.0.1", 0)); ls.listen(8)
+hang = f"http://127.0.0.1:{ls.getsockname()[1]}/h/{SECRET}"
+item("five", "h1", stage="building")
+t0 = time.time(); r1 = board.refresh(area("five"), url=hang); d1 = time.time() - t0
+item("five", "h1", stage="checking-work")
+t0 = time.time(); r2 = board.refresh(area("five"), url=hang); d2 = time.time() - t0
+ok("hanging server, no id: first call times out (failed), the next inside the window is skipped at once", r1 == "failed" and r2 == "limited" and d1 < notify.TIMEOUT + 3 and d2 < 1)
+stub = f"{home}/stub_board.py"; open(stub, "w").write("n = []\ndef refresh(d, final=False):\n    n.append(1)\n    return 'failed'\n")
+real = importlib.util.spec_from_file_location
+importlib.util.spec_from_file_location = lambda name, path, *a, **k: real(name, stub if name == "_board" else path, *a, **k)
+notify._board_fails = 0
+try:
+    for _ in range(5): notify.refresh_board(area("five"))
+finally:
+    importlib.util.spec_from_file_location = real
+ok("refresh_board gives up for the rest of the run after 2 consecutive failures", notify._board_fails == 2)
 sys.exit(0 if all(c for _, c in res) else 1)
 PY
 [ $? = 0 ] || fail=1
