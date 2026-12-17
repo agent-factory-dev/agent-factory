@@ -22,11 +22,11 @@ py() { python3 -I - "$ROOT" "$S" "$@"; }
 
 # ---- 1. no copy yet: site-run refuses with the next command
 bin/site-run "$A" >"$T/o0" 2>&1; [ $? = 2 ] && grep -q "no plugin copy.*factory-install --area $A" "$T/o0"; ok "no area copy: site-run exit 2, names factory-install --area" $?
-bin/factory-install --area "$A" >"$T/o1" 2>&1; [ $? = 1 ] && grep -q "run  factory-install  first" "$T/o1" && [ ! -e "$S/plugin" ]; ok "no factory-wide install: --area refuses, nothing made" $?
+bin/factory-install --area "$A" >"$T/o1" 2>&1; [ $? = 1 ] && grep -q "run  factory-install  first" "$T/o1" && [ ! -e "$S/plugin" ]; ok "no machine-wide install: --area refuses, nothing made" $?
 
 # ---- 2. factory-install writes a lock; --area pins a copy in the area
 bin/factory-install >"$T/i1" 2>&1; ok "factory-install (temp home)" $?
-cur="$(readlink "$H/plugin/current")"; [ -f "$H/plugin/$cur.lock" ] && grep -q "^tree: [0-9a-f]\{64\}$" "$H/plugin/$cur.lock" && [ -f "$H/plugin/current/core/ontology.yaml" ]; ok "the factory-wide install has <name>.lock (version, commit, tree) and holds core/ontology.yaml (the floors)" $?
+cur="$(readlink "$H/plugin/current")"; [ -f "$H/plugin/$cur.lock" ] && grep -q "^tree: [0-9a-f]\{64\}$" "$H/plugin/$cur.lock" && [ -f "$H/plugin/current/core/ontology.yaml" ]; ok "the machine-wide install has <name>.lock (version, commit, tree) and holds core/ontology.yaml (the floors)" $?
 bin/factory-install --area "$A" >"$T/i2" 2>&1; ok "factory-install --area exits 0" $?
 [ -f "$S/plugin/.claude-plugin/plugin.json" ] && [ -f "$S/plugin/agents/builder.md" ] && [ -f "$S/plugin/skills/work-item/SKILL.md" ] && [ -f "$S/plugin/core/ontology.yaml" ]; ok "the copy holds .claude-plugin/, agents/, skills/ and core/" $?
 py <<'PY'; ok "plugin.lock: version, commit and tree; the tree is the copy's hash" $?
@@ -50,7 +50,7 @@ bad = [r for r, x in p['roles'].items() if x['argv'][x['argv'].index('--plugin-d
 sys.exit(1 if bad or not p['roles'] else 0)" "$T/plan.json" "$S/plugin"; ok "--plugin-dir is the area's copy (<area>/.factory/plugin), for every role" $?
 
 # ---- 4. the wall: the copy is readable and never writable by a session
-py <<'PY'; ok "wall settings: the copy is in denyWrite and Edit/Write deny rules, readable, not writable; the factory-wide install is not readable" $?
+py <<'PY'; ok "wall settings: the copy is in denyWrite and Edit/Write deny rules, readable, not writable; the machine-wide install is not readable" $?
 import importlib.util, json, os, sys
 from pathlib import Path
 s = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
@@ -65,7 +65,7 @@ assert str(cp) in fs["denyWrite"] and os.path.realpath(cp) in fs["denyWrite"]
 for v in w.path_variants(cp):
     assert f"Edit({w.abs_rule(v)})" in st["permissions"]["deny"] and f"Write({w.abs_rule(v)})" in st["permissions"]["deny"]
 home = Path(os.environ["AGENT_FACTORY_HOME"]) / "plugin" / "current"
-assert not w.reach(st, home / "agents" / "builder.md")[0], "the factory-wide install is readable"
+assert not w.reach(st, home / "agents" / "builder.md")[0], "the machine-wide install is readable"
 PY
 bin/site-check-wall --static "$A" >"$T/w1"; rc=$?; grep -q "^| Installed plugin: write *| blocked" "$T/w1"; ok "site-check-wall: the plugin write row (now the area's copy) is blocked" $?
 [ $rc = 0 ] || { grep OPEN "$T/w1"; false; }; ok "site-check-wall --static passes with the area copy" $?
@@ -98,7 +98,7 @@ rm "$S/inbox/t1.md"
 printf 'x\n' >> "$S/plugin/agents/checker.md"
 bin/factory-install --area "$A" >"$T/r1" 2>&1; [ $? = 0 ] && bin/site-run "$A" >/dev/null 2>&1 && ls -d "$S"/archive/plugin-* >/dev/null 2>&1 \
   && grep -q "^x$" "$(ls -d "$S"/archive/plugin-* | head -1)/agents/checker.md"; ok "a tampered copy of the pinned tree is repaired without approval; the tampered copy is archived" $?
-# a newer factory-wide install (another version): made as factory-install makes it, with its lock
+# a newer machine-wide install (another version): made as factory-install makes it, with its lock
 py "$H" <<'PY' || { echo "FAIL could not make a second install"; fail=1; }
 import importlib.util, json, os, shutil, sys
 from pathlib import Path
@@ -167,20 +167,20 @@ if t:
     for sp in (up, "/private" + up):
         for p in (sp + "/C/area", sp + "/0/area", sp + "/area"):
             assert "holds the temp folder" in w.uncovered(p), (p, w.uncovered(p))
-assert ".factory" in w.uncovered("/Users/nobody/a/.factory/b"), w.uncovered("/Users/nobody/a/.factory/b")
-assert ".factory" in w.uncovered("/Users/nobody/a/.Factory/work/b")
-assert w.uncovered("/Users/nobody/a/b") == ""
+assert ".factory" in w.uncovered("/Volumes/nobody/a/.factory/b"), w.uncovered("/Volumes/nobody/a/.factory/b")
+assert ".factory" in w.uncovered("/Volumes/nobody/a/.Factory/work/b")
+assert w.uncovered("/Volumes/nobody/a/b") == ""
 PY
 py <<'PY'; ok "tool_rule_problems: splits only outside parentheses; a write rule that does not parse is a problem" $?
 import importlib.util, sys
 from pathlib import Path
 s = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
-site = Path("/Users/nobody/x, y/.factory")  # an area path with a comma and a space
+site = Path("/Volumes/nobody/x, y/.factory")  # an area path with a comma and a space
 assert w.split_rules("Read(//a,b/**),Grep Edit(//c d/**)") == ["Read(//a,b/**)", "Grep", "Edit(//c d/**)"]
 good = w.builder_allowed(site / "work" / "it")
 assert w.tool_rule_problems(site, {"builder": good}) == [], w.tool_rule_problems(site, {"builder": good})
-for bad in ("Edit(//x", "Edit(//Users/nobody/x, y/.factory/work/**", "Write", "Read(//a) Edit", "NotebookEdit(//etc/**)",
-            "Edit(//Users/nobody/x, y/.factory/work/**))", "Grep,Write(//tmp/**)"):
+for bad in ("Edit(//x", "Edit(//Volumes/nobody/x, y/.factory/work/**", "Write", "Read(//a) Edit", "NotebookEdit(//etc/**)",
+            "Edit(//Volumes/nobody/x, y/.factory/work/**))", "Grep,Write(//tmp/**)"):
     assert w.tool_rule_problems(site, {"builder": bad}), bad
 assert "does not parse" in w.tool_rule_problems(site, {"b": "Edit(//x"})[0]
 assert w.tool_rule_problems(site, {"b": "Edit2(//x),EditX"}) == []  # other tools: not write grants

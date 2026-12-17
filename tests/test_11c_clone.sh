@@ -70,7 +70,7 @@ export FACTORY_CLAUDE="$H/claude-stub"
 A="$H/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new test" $?
-bin/factory-install >/dev/null; ok "factory-install" $?
+bin/factory-install >/dev/null && bin/factory-install --area "$A" >/dev/null; ok "factory-install (and --area)" $?
 S="$A/.factory"; EV="$H/events/$(cat "$A/.factory/id").jsonl"; REPO="$S/repo"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"; : > "$EV"
 _sfgit "$A" cat-file blob main:factory.md > "$H/recipe.good"

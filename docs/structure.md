@@ -35,12 +35,17 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 | Setting | Where | Default | Allowed |
 | --- | --- | --- | --- |
 | `send_backs` | `factory.md` settings | 2 | 1 to 4 |
-| `models.builder`, `models.checker`, `models.item_check` | `factory.md` settings | sonnet, opus, sonnet | any model name; the checker is never haiku |
+| `models.builder`, `models.checker`, `models.item_check` | `factory.md` settings | sonnet, opus, sonnet | any model name; the checker names sonnet or higher, never haiku |
 | `finish` | `factory.md` settings | `local-merge` | a folder under `finish/` |
 | source | `.factory/source` | none | an absolute local folder path (set once by `site-new --source`); needs `finish: export` |
 | `words`, `approvals`, `budget`, `keeps_working` | `factory.md` front matter | see [site recipe](site-recipe.md) | |
 
 `factory-config [<area>] <key>` prints the value in force (from the approved, committed `factory.md`). A value out of range, or a setting nobody reads, is refused with a message.
+
+The floors (checker model at least sonnet and never haiku, `send_backs` 1 to 4, red for `export`, `site-file-change`
+and `plugin-change`) live in the plugin's `core/ontology.yaml`, so in each area's pinned copy too: the stricter of the
+running code's and the copy's applies. The site file can never lower one, name a plugin version, or set a wall key
+(`wall`, `sandbox`, `permissions`, `plugin`, `floors` ...): the wall is built by code only. Unknown keys are refused.
 
 ## An area's state
 
@@ -62,6 +67,8 @@ each command takes the area's path, or finds the area from the folder it runs in
 ├── locks/        one lock file per item: site-run and site-drop never touch an item at the same time
 ├── archive/      dropped items (`dropped/<item>/<time>/`, with drop.json), the old layout (`layout-<time>/`); never deleted
 ├── config/       the site's own Claude config folder (login, settings)
+├── plugin/, plugin.lock   the area's pinned plugin copy (what its sessions load) and its lock: version, commit, tree
+│                 hash (factory-install --area; an update needs the owner's typed tree hash; old copies go to archive/)
 ├── notify.json, notify.log   the area's own alert hook (no fallback anywhere); with none, alerts go to notify.log
 └── shell/ (shell/tmp), gh/, gitconfig   the site's own shell (read-only .zshrc, .zshenv, also in the settings' denyWrite; sessions write only shell/tmp), gh and git settings
 ```
@@ -73,8 +80,10 @@ re-opened to every area). From inside a folder, the nearest folder with `.factor
 that is not an area is refused. For a plain folder, secret-looking files (`.env`, `.env.*`, `*.pem`, `*.key`,
 `id_rsa*`, `id_ed25519*`, `.npmrc`, `.netrc`, `.pypirc`, `credentials*`, `*.p12`, `*.keystore`) are not copied
 into `repo/`; their names are printed once. Until item 27e, events still go to
-`~/.agent-factory/events/<area id>.jsonl` (the area's random id; its folder name is shown, never a key) and the installed plugin copy to `~/.agent-factory/plugin/current`; the
-factory home holds no area's state.
+`~/.agent-factory/events/<area id>.jsonl` (the area's random id; its folder name is shown, never a key). The
+machine-wide install `~/.agent-factory/plugin/current` (with `<version>-<sha>.lock`) is only the source that
+`factory-install --area` copies from: no session loads or reads it. `site-run` refuses (exit 2) while the area's
+`plugin/` is missing, has no `plugin.lock`, or is not the tree the lock pins. The factory home holds no area's state.
 
 ## Roles
 

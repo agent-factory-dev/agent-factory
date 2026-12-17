@@ -1,8 +1,8 @@
 """An area's pinned plugin copy (item 27d): <area>/.factory/plugin/ and its lock <area>/.factory/plugin.lock. Loaded by
 path; standard library only.
 
-Sessions load the AREA's copy (--plugin-dir <area>/.factory/plugin), never the factory-wide install and never the dev
-folder. `factory-install --area <area>` makes it from the factory-wide install (<home>/plugin/current, made by
+Sessions load the AREA's copy (--plugin-dir <area>/.factory/plugin), never the machine-wide install and never the dev
+folder. `factory-install --area <area>` makes it from the machine-wide install (<home>/plugin/current, made by
 `factory-install`, with its own lock <home>/plugin/<name>.lock) and writes plugin.lock: version, commit, tree. The tree
 is tree_hash() of the copy: every path, its exec bit and the sha256 of its bytes. Before a session starts, verify()
 hashes the copy again: a missing copy, a missing or unreadable lock, or another tree refuses (fail closed), naming the
@@ -105,7 +105,7 @@ def _raise(e):
 
 
 def read_lock(path):
-    """{'version', 'commit', 'tree', 'installed at'} from a lock file (plugin.lock, or the factory-wide <name>.lock).
+    """{'version', 'commit', 'tree', 'installed at'} from a lock file (plugin.lock, or the machine-wide <name>.lock).
     None if there is none. PluginCopyError if it is not exactly as write_lock() writes it."""
     path = Path(path)
     if not os.path.lexists(path):
@@ -224,7 +224,7 @@ def checker_model_problems(model, fl, ranks):
 
 
 def source(home):
-    """(folder, lock) of the factory-wide install (<home>/plugin/current and <home>/plugin/<name>.lock), checked
+    """(folder, lock) of the machine-wide install (<home>/plugin/current and <home>/plugin/<name>.lock), checked
     against its lock. PluginCopyError if it is missing, has no lock (installed before item 27d) or differs."""
     root = Path(home) / "plugin"
     cur = root / "current"
@@ -233,10 +233,10 @@ def source(home):
     real = cur.resolve()
     lock = read_lock(root / f"{real.name}.lock")
     if lock is None:
-        raise PluginCopyError(f"the factory-wide install {real.name} has no lock (made before item 27d): run  factory-install  again")
+        raise PluginCopyError(f"the machine-wide install {real.name} has no lock (made before item 27d): run  factory-install  again")
     have = tree_hash(real)
     if have != lock["tree"]:
-        raise PluginCopyError(f"the factory-wide install {real} is not what its lock pins (changed by hand?): run  factory-install  again")
+        raise PluginCopyError(f"the machine-wide install {real} is not what its lock pins (changed by hand?): run  factory-install  again")
     return real, lock
 
 
@@ -263,7 +263,7 @@ def _archive(site_dir, path, what):
 
 
 def install(site_dir, home, approve=None):
-    """Make or update the area's copy from the factory-wide install. Returns (changed, lines to print). Updating a
+    """Make or update the area's copy from the machine-wide install. Returns (changed, lines to print). Updating a
     pinned copy to another tree needs approve == the new tree hash (red: the owner types it); without it nothing
     changes and PluginCopyError says what would change and what to type."""
     site_dir = Path(site_dir)
@@ -298,7 +298,7 @@ def install(site_dir, home, approve=None):
         if tree_hash(tmp) != new:
             _archive(site_dir, tmp, "plugin-bad-copy")
             raise PluginCopyError(
-                "the copy came out different from the factory-wide install (changed meanwhile?): nothing changed; run it again"
+                "the copy came out different from the machine-wide install (changed meanwhile?): nothing changed; run it again"
             )
         kept = _archive(site_dir, cp, "plugin") if os.path.lexists(cp) else None
         os.rename(tmp, cp)

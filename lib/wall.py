@@ -78,7 +78,7 @@ MCP_ARGS = ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
 
 
 def plugin_root(home):
-    """Where factory-install puts the factory-wide plugin: <home>/plugin/<version>-<sha>/, `current` -> newest. Since
+    """Where factory-install puts the machine-wide plugin: <home>/plugin/<version>-<sha>/, `current` -> newest. Since
     item 27d it is only the source of each area's copy (factory-install --area); no session loads or reads it."""
     return Path(home) / "plugin"
 

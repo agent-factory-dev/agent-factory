@@ -18,7 +18,7 @@ A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/READM
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 approve_new "$A"; ok "approve the site file" $?
-bin/factory-install >/dev/null; ok "factory-install" $?
+bin/factory-install >/dev/null && bin/factory-install --area "$A" >/dev/null; ok "factory-install (and --area)" $?
 S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"
 stages() { python3 -c "

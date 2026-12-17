@@ -6,7 +6,7 @@ Usage: factory-install [--dirty]
 
 factory-install copies the plugin to $AGENT_FACTORY_HOME/plugin/<version>-<short git sha>/, writes
 <version>-<short sha>.lock beside it (version, commit, tree hash) and points $AGENT_FACTORY_HOME/plugin/current at
-it. This factory-wide install is only the SOURCE of each area's copy: no session loads or reads it. The copy is made
+it. This machine-wide install is only the SOURCE of each area's copy: no session loads or reads it. The copy is made
 from the COMMITTED tree (`git archive HEAD` of .claude-plugin/, agents/, skills/ and core/, which holds the floors),
 never the working tree, so an untracked or edited file is never installed. It refuses if those folders have
 uncommitted changes (edited, staged or untracked files) unless --dirty is given (the install is still the commit,

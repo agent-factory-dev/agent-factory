@@ -88,7 +88,7 @@ ok "old site: upgrade kept the site's own additions" $?
 # ---- 2b. site-run needs an installed plugin: stops with exit 2, item untouched
 mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/noplug.md"
 FACTORY_CLAUDE="$CF" bin/site-run "$A" >"$AGENT_FACTORY_HOME/oi" 2>&1; [ $? = 2 ]; ok "no installed plugin: site-run exit 2" $?
-grep -q "run factory-install" "$AGENT_FACTORY_HOME/oi"; ok "no installed plugin: message says run factory-install" $?
+grep -q "factory-install --area $A" "$AGENT_FACTORY_HOME/oi"; ok "no installed plugin: message says run factory-install --area <area>" $?
 [ -f "$S/inbox/noplug.md" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "no installed plugin: item untouched, no item home, no run record" $?
 rm "$S/inbox/noplug.md"
 bin/factory-install >"$AGENT_FACTORY_HOME/inst" 2>&1; ok "factory-install" $?
@@ -96,6 +96,7 @@ v="$(python3 -I -c "import json;print(json.load(open('.claude-plugin/plugin.json
 P="$AGENT_FACTORY_HOME/plugin"
 [ -L "$P/current" ] && [ -f "$P/current/.claude-plugin/plugin.json" ] && [ -f "$P/current/skills/work-item/SKILL.md" ] && [ -f "$P/current/agents/builder.md" ] && [ "$(readlink "$P/current")" = "$v-$sha" -o "$(readlink "$P/current")" = "$v-$sha-dirty" ]; ok "factory-install: <version>-<sha> folder, current points at it" $?
 [ "$(ls -A "$AGENT_FACTORY_HOME" | grep -v -e '^areas$' -e '^plugin$' -e fakebin -e '^plan.json$' -e '^o[0-9i]*$' -e "^inst$" | wc -l | tr -d " ")" = 0 ]; ok "factory-install touched nothing else in the home" $?
+bin/factory-install --area "$A" >"$AGENT_FACTORY_HOME/inst" 2>&1 && [ -f "$S/plugin.lock" ]; ok "factory-install --area pins the copy in the area (27d)" $?
 
 # ---- 3. the session site-run builds: allowlisted env, scoped tools, pinned real binary
 mkdir -p "$FB/shim" "$FB/real"
@@ -134,13 +135,13 @@ for role, p in plan["roles"].items():
 for b in bad: print("  ", b)
 sys.exit(1 if bad else 0)
 PY
-python3 -I - "$plan" "$AGENT_FACTORY_HOME" <<'PY'
+python3 -I - "$plan" "$S" <<'PY'
 import json, sys
-plan = json.load(open(sys.argv[1])); home = sys.argv[2]
-bad = [r for r, p in plan["roles"].items() if p["argv"][p["argv"].index("--plugin-dir") + 1] != home + "/plugin/current"]
+plan = json.load(open(sys.argv[1])); site = sys.argv[2]
+bad = [r for r, p in plan["roles"].items() if p["argv"][p["argv"].index("--plugin-dir") + 1] != site + "/plugin"]
 sys.exit(1 if bad or not plan["roles"] else 0)
 PY
-ok "site-run --print-session: --plugin-dir is \$AGENT_FACTORY_HOME/plugin/current" $?
+ok "site-run --print-session: --plugin-dir is the area's copy <area>/.factory/plugin (27d)" $?
 ok "session env has none of GITHUB_TOKEN, GH_TOKEN, SSH_AUTH_SOCK, AWS_*; scoped --allowedTools; --setting-sources user; pinned binary" $?
 FACTORY_CLAUDE="$CF" bin/site-run "$A" --print-session | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['claude'].endswith('${CF##*/}') else 1)"; ok "FACTORY_CLAUDE wins" $?
 

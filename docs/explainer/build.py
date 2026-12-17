@@ -41,6 +41,8 @@ LEVELS = {
 ACTIONS = {
     "merge": "Join the item's branch into the area's own main.",
     "export": "Hand the branch to the owner's own repo.",
+    "site-file-change": "A new factory.md. The owner reads it and types its hash.",
+    "plugin-change": "A new plugin copy in the area. The owner types its tree hash.",
 }
 ACTORS = {
     "person": "The owner. Drops items in, answers questions, approves red actions.",
@@ -54,7 +56,10 @@ LAYOUT = [
         "area/.factory/",
         "The area's own state on this machine: items, journals, locks, login, trusted copy. Not committed (git's exclude file); a moved or copied area refuses to run until it is rebound.",
     ),
-    ("plugin copy", "A pinned copy of the factory inside the area. It holds the floors and knows no other area."),
+    (
+        "area/.factory/plugin/",
+        "The area's pinned copy of the factory (plugin.lock: version, commit, tree hash). Its sessions load it and none can write it; it holds the floors. A changed copy refuses to run.",
+    ),
 ]
 # Scenarios: (id, label, [(stage, note, extra)]). extra: held reason, action, or "kill".
 SCEN = [

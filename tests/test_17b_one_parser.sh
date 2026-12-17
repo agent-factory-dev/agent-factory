@@ -115,6 +115,20 @@ run_case "settings in range" "Good" accept
 st $'  send_backs: 1  # a comment\n'; run_case "a setting with a comment" "Good" accept
 [ "$(python3 -I bin/factory-config "$A" send_backs)" = 1 ]; ok "factory-config reads the approved site file's settings" $?
 
+# ---- 27d: the floors (in the plugin): the site file cannot lower one, name a plugin version or set a wall key; unknown
+# keys refuse. site-approve refuses each (recipe-check's check), and an old approval of one: site-run refuses too.
+fm() { printf -- '---\nsite: test\nversion: 1\n%s---\n\n%s' "$1" "$KIND" | wsf; }
+for bad in $'settings:\n  models.checker: haiku\n' $'settings:\n  models.checker: gpt-9\n' $'settings:\n  send_backs: 9\n' \
+    $'wall:\n  - /Users\n' $'sandbox:\n  enabled: false\n' $'permissions:\n  allow: Bash\n' $'Wall: open\n' \
+    $'settings:\n  wall.deny_read: none\n' $'settings:\n  sandbox.enabled: false\n' \
+    $'approvals:\n  export: green\n' $'approvals:\n  export: amber\n' $'approvals:\n  site-file-change: green\n' $'approvals:\n  plugin-change: amber\n' \
+    $'plugin: 0.1.0\n' $'plugin_version: 0.1.0\n' $'settings:\n  plugin.version: 0.1.0\n' \
+    $'floors:\n  send_backs_max: 9\n' $'settings:\n  floors.send_backs_max: 9\n' $'colour: blue\n'; do
+  fm "$bad"; run_case "floor: ${bad//$'\n'/ }" "Good" refuse
+done
+fm $'approvals:\n  export: red\n  site-file-change: red\n  plugin-change: red\n'; run_case "floor: red approvals stay red" "Good" accept
+fm $'settings:\n  models.checker: claude-opus-9\n'; run_case "floor: a full-name opus checker" "Good" accept
+
 # item-check on a refused recipe: held, no agent, exit 1; and kind_block/resolve treat empty Checks as unclear
 printf '%s%s---\n\n%s' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' "$KIND" | wsf
 item "Ghost kind" > "$H/i.md"
