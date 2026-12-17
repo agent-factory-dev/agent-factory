@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """Set up and test the owner's phone or channel notifications (Discord by default; ntfy still works).
 
-usage: factory-notify setup [--discord] <site>   read a Discord webhook address from stdin (typed without echo, or piped;
-                                never an argument, never printed) and make <site folder>/notify.json (mode 600).
-       factory-notify setup --ntfy <site>   make notify.json with a random ntfy topic; prints the subscribe line once.
-       factory-notify test <site>                send one generic test message
-Each site has its own notify.json (<factory home>/sites/<site>/); there is no shared one. Setup refuses if the
-file is already there. (home: $AGENT_FACTORY_HOME, default ~/.agent-factory.)
+usage: factory-notify setup [--discord] [<area>]   read a Discord webhook address from stdin (typed without echo, or
+                                piped; never an argument, never printed) and make <area>/.factory/notify.json (mode 600).
+       factory-notify setup --ntfy [<area>]   make notify.json with a random ntfy topic; prints the subscribe line once.
+       factory-notify test [<area>]           send one generic test message
+(no area: the one holding the current folder.) Each area has its own notify.json; there is no shared one. Setup
+refuses if the file is already there.
 Exit status: 0 done, 1 failed or refused, 2 bad use.
 """
 
 import importlib.util
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -20,6 +19,9 @@ ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("notify", ROOT / "lib" / "notify.py")
 notify = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(notify)
+_aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
+area = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(area)
 
 
 def read_url():
@@ -34,15 +36,17 @@ def read_url():
 def main(argv):
     flags = [a for a in argv[1:] if a.startswith("--")]
     rest = [a for a in argv[1:] if not a.startswith("--")]
-    if argv[:1] == ["setup"] and flags in ([], ["--discord"], ["--ntfy"]) and len(rest) == 1:
+    if argv[:1] == ["setup"] and flags in ([], ["--discord"], ["--ntfy"]) and len(rest) <= 1:
         kind = "ntfy" if flags == ["--ntfy"] else "discord"
-    elif not (argv[:1] == ["test"] and not flags and len(rest) == 1):
+    elif not (argv[:1] == ["test"] and not flags and len(rest) <= 1):
         print(__doc__.strip())
         return 2
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", rest[0]) or not (notify.home() / "sites" / rest[0]).is_dir():
-        print(f"factory-notify: no site called that under {notify.home() / 'sites'}", file=sys.stderr)
+    try:
+        where = area.find(rest[0] if rest else None)
+    except area.NotArea:  # the argument is never echoed (a pasted webhook address must not be printed)
+        print("factory-notify: not an area: give the area's path (make one with site-new <path>), or run from inside one", file=sys.stderr)
         return 1
-    path = notify.config_path(notify.home() / "sites" / rest[0])
+    path = notify.config_path(area.state(where))
     if argv[0] == "setup":
         if os.path.lexists(path):
             print(f"factory-notify: {path} already exists; not overwritten (move it aside first to make a new one).", file=sys.stderr)

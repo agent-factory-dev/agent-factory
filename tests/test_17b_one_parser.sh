@@ -12,8 +12,9 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 H="$AGENT_FACTORY_HOME"
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit 0; fi
 export FACTORY_CLAUDE="$H/claude-stub"
-bin/site-new test >/dev/null; bin/factory-install >/dev/null
-S="$H/sites/test"
+A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
+bin/site-new "$A" >/dev/null; bin/factory-install >/dev/null
+S="$A/.factory"
 item() { printf '# T\nKind: %s\n\n## Done when\n- [ ] The line `Hello` is the last line of README.md.\n' "$1"; }
 FM=$'---\nsite: test\nversion: 1\n'
 KIND=$'## Kinds of work\n### Good\n- Checks: be good.\n'
@@ -21,9 +22,9 @@ KIND=$'## Kinds of work\n### Good\n- Checks: be good.\n'
 # name | recipe text | kind the item names | expected: refuse or accept
 run_case() {  # name kind expect  (recipe text in $S/recipe.md)
   local name="$1" kind="$2" want="$3" a b id="odd-${1//[^a-z]/}"
-  python3 -I bin/recipe-check test >"$H/rc" 2>&1; a=$?
+  python3 -I bin/recipe-check "$A" >"$H/rc" 2>&1; a=$?
   item "$kind" > "$S/inbox/$id.md"
-  FACTORY_STUB=1 python3 -I bin/site-run test >"$H/sr" 2>&1; b=$?
+  FACTORY_STUB=1 python3 -I bin/site-run "$A" >"$H/sr" 2>&1; b=$?
   local merged=1; git -C "$S/repo" log --oneline main | grep -q "$id" && merged=0
   if [ "$want" = refuse ]; then
     [ "$a" != 0 ] && [ "$b" = 2 ] && [ "$merged" = 1 ] && [ -f "$S/inbox/$id.md" ]; ok "$name: recipe-check and site-run both refuse, nothing merged" $?
@@ -73,7 +74,7 @@ run_case "closed comment and fence are fine" "Good" accept
 # item-check on a refused recipe: held, no agent, exit 1; and kind_block/resolve treat empty Checks as unclear
 printf '%s%s---\n\n%s' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' "$KIND" > "$S/recipe.md"
 item "Ghost kind" > "$H/i.md"
-FACTORY_STUB=1 python3 -I bin/item-check test "$H/i.md" >"$H/o" 2>&1; [ $? = 1 ] && grep -q "refused" "$H/o"; ok "item-check holds an item when the recipe is refused" $?
+FACTORY_STUB=1 python3 -I bin/item-check "$A" "$H/i.md" >"$H/o" 2>&1; [ $? = 1 ] && grep -q "refused" "$H/o"; ok "item-check holds an item when the recipe is refused" $?
 python3 -I - "$ROOT" <<'PY'; ok "kind_block and resolve treat an empty Checks as unclear" $?
 import importlib.util, sys
 def load(n):

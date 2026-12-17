@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Check an item before work starts: a fresh agent sees only the item and the site recipe.
 
-usage: item-check <site> <item-file>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+usage: item-check [<area>] <item-file>      (no area: the one holding the current folder)
 
 The agent restates what changes, where, and how done is checked, and lists every question or
 contradiction. Zero questions: the item passes (events: checking-item at start and again with
 "ready to build"; the run driver moves it on to building). Otherwise: event `held` with the
 reasons. Either way a record is written: items/<id>/runs/<id>-check-<time>.md for an item in its
-home (<site>/items/<id>/item.md), else <site>/checks/<file name>-check-<time>.md.
+home (<area>/.factory/items/<id>/item.md), else <area>/.factory/checks/<file name>-check-<time>.md.
 
-The agent runs INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, model from
-`factory-config <site> models.item_check`, no tools, no MCP, no skills.
+The agent runs INSIDE the site: CLAUDE_CONFIG_DIR=<area>/.factory/config, model from
+`factory-config <area> models.item_check`, no tools, no MCP, no skills.
 
 Exit status: 0 passes, 1 held, 2 bad use, 3 the site is not logged in (item NOT held; log in,
 rerun), 4 the agent's answer could not be read.
@@ -40,6 +40,9 @@ _kspec.loader.exec_module(kinds)
 _rspec = importlib.util.spec_from_file_location("recipe", ROOT / "lib" / "recipe.py")
 recipe_lib = importlib.util.module_from_spec(_rspec)
 _rspec.loader.exec_module(recipe_lib)
+_aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
+area = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(area)
 NOT_LOGGED_IN = 3
 
 SYSTEM = (
@@ -76,10 +79,6 @@ Use {"questions": [], "kind": "<kind name>"} when the item is clear enough to bu
 for a real gap as defined above. "kind" is the name of the one kind of work (from the recipe's kinds) that
 fits the item best, copied exactly; if the recipe lists no kinds, or none fits, use "".
 """
-
-
-def home():
-    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
 
 
 def die(msg, code=2):
@@ -192,12 +191,13 @@ def ask_agent(site_dir, site, prompt):
 
 
 def main(argv):
-    if len(argv) != 2:
-        die("usage: item-check <site> <item-file>")
-    site, item_file = argv
-    site_dir = home() / "sites" / site
-    if not (site_dir / "site.yaml").exists():
-        die(f"no site {site!r} at {site_dir} (make it with: site-new {site})")
+    if len(argv) not in (1, 2):
+        die("usage: item-check [<area>] <item-file>")
+    try:
+        where, (item_file,) = area.split(argv, (1,))
+    except area.NotArea as e:
+        die(str(e))
+    site, site_dir = str(where), area.state(where)  # site: the area's path, as factory-config and factory-event take it
     item_path = Path(item_file)
     if not item_path.is_file():
         die(f"no item file {item_file!r}")
@@ -250,7 +250,7 @@ def main(argv):
         answer, model, tokens = ask_agent(site_dir, site, prompt)
         if answer is None:
             print(
-                f"item-check: site {site!r} is not logged in. The item was NOT held.\n"
+                f"item-check: the area {site} is not logged in. The item was NOT held.\n"
                 "Log in, then run item-check again:\n"
                 f"  CLAUDE_CONFIG_DIR={site_dir / 'config'} claude    # then type /login\n",
                 file=sys.stderr,
@@ -270,7 +270,7 @@ def main(argv):
     lines = [
         f"# Item check: {item}",
         "",
-        f"- site: {site}",
+        f"- site: {area.label(where)}",
         f"- time: {now.strftime('%Y-%m-%dT%H:%M:%SZ')}",
         f"- model: {model}",
         f"- tokens: {tokens}",

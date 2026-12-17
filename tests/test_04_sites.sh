@@ -16,9 +16,10 @@ chmod +x "$AGENT_FACTORY_HOME/claude-fake"
 if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub" "$AGENT_FACTORY_HOME/claude-fake"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-S="$AGENT_FACTORY_HOME/sites/test"
+A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
+S="$A/.factory"
 
-bin/site-new test >/dev/null; ok "site-new exits 0" $?
+bin/site-new "$A" >/dev/null; ok "site-new exits 0" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
 for p in config config/settings.json site.yaml recipe.md inbox repo/HEAD items; do
   [ -e "$S/$p" ]; ok "has $p" $?
@@ -36,24 +37,24 @@ _b="$(echo extra | git -C "$S/repo" hash-object -w --stdin)"; _t="$(printf '1006
 _c="$(GIT_CONFIG_GLOBAL=/dev/null git -C "$S/repo" -c user.name=t -c user.email=t@t commit-tree "$_t" -p main -m second)"; git -C "$S/repo" update-ref refs/heads/main "$_c"
 before="$(cd "$S" && find . -path ./repo -prune -o -type f -print | sort | xargs shasum | shasum)"
 head_before="$(git -C "$S/repo" rev-parse HEAD)"
-out="$(bin/site-new test)"; ok "second run exits 0" $?
+out="$(bin/site-new "$A")"; ok "second run exits 0" $?
 after="$(cd "$S" && find . -path ./repo -prune -o -type f -print | sort | xargs shasum | shasum)"
 [ "$before" = "$after" ]; ok "second run changed no file" $?
 [ "$head_before" = "$(git -C "$S/repo" rev-parse HEAD)" ]; ok "second run kept the repo history" $?
 case "$out" in *"nothing (already complete)"*) ok "second run says nothing was made" 0;; *) ok "second run says nothing was made" 1;; esac
 
 # a missing piece is filled in, the rest untouched
-rm -rf "$S/inbox"; bin/site-new test >/dev/null
+rm -rf "$S/inbox"; bin/site-new "$A" >/dev/null
 [ -d "$S/inbox" ] && grep -q "my recipe edit" "$S/recipe.md"; ok "missing inbox refilled, recipe edit kept" $?
 
 # a second site: since item 09 sites no longer list each other (reads outside the working
 # folder are blocked instead), so the first site's settings are left alone
-bin/site-new other >/dev/null
-! grep -q "sites/other" "$S/config/settings.json" && grep -q blockReadsOutsideWorkingDirectories "$AGENT_FACTORY_HOME/sites/other/config/settings.json"; ok "sites do not list each other; each blocks reads outside its folder" $?
-bin/site-new "bad name" >/dev/null 2>&1; [ $? = 2 ]; ok "bad name refused" $?
+B="$AGENT_FACTORY_HOME/areas/other"; mkdir -p "$B"; printf '# other\n' > "$B/README.md"; bin/site-new "$B" >/dev/null
+! grep -q "areas/other" "$S/config/settings.json" && grep -q blockReadsOutsideWorkingDirectories "$B/.factory/config/settings.json"; ok "sites do not list each other; each blocks reads outside its folder" $?
+bin/site-new "$AGENT_FACTORY_HOME/areas/missing" >/dev/null 2>&1; [ $? = 2 ] && [ ! -e "$AGENT_FACTORY_HOME/areas/missing" ]; ok "site-new on a folder that does not exist: exit 2, nothing made" $?
 
 # wall check: a row per source
-out="$(bin/site-check-wall test)"; code=$?
+out="$(bin/site-check-wall "$A")"; code=$?
 n=0
 for src in "Claude file tools reading another site" "A shell command reading another site" "CLAUDE.md" "hooks" "plugins" "Installer's settings" "memory" "Global git settings" "Shell settings"; do
   printf '%s\n' "$out" | grep -q "^| .*$src" && n=$((n+1)) || echo "FAIL missing row: $src"
@@ -73,7 +74,7 @@ d["env"].pop("ZDOTDIR")
 d["hooks"] = {"Stop": []}
 json.dump(d, open(p, "w"))
 PY
-out="$(bin/site-check-wall test)"; code=$?
+out="$(bin/site-check-wall "$A")"; code=$?
 [ "$code" = 1 ]; ok "exit 1 when something is OPEN" $?
 for want in "OPEN: permissions.blockReadsOutsideWorkingDirectories is not True" "OPEN: sandbox.enabled is not True" "OPEN: the site's settings define hooks" "OPEN: the site's settings do not point GIT_CONFIG_GLOBAL" "OPEN: the site's settings do not point ZDOTDIR"; do
   printf '%s\n' "$out" | grep -qF "$want"; ok "OPEN row: $want" $?
@@ -81,13 +82,13 @@ done
 printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "login command printed" $?
 
 # an older site (a working-tree repo/) is upgraded: bare, same history, old one kept (never deleted)
-bin/site-new oldsite >/dev/null
-O="$AGENT_FACTORY_HOME/sites/oldsite"; rm -rf "$O/repo"
+OA="$AGENT_FACTORY_HOME/areas/oldsite"; mkdir -p "$OA"; printf '# old\n' > "$OA/README.md"; bin/site-new "$OA" >/dev/null
+O="$OA/.factory"; rm -rf "$O/repo"
 git init -q -b main "$O/repo" && echo old > "$O/repo/f.txt" && git -C "$O/repo" add f.txt \
   && git -C "$O/repo" -c user.name=t -c user.email=t@t commit -qm "old history" \
   && git -C "$O/repo" update-ref refs/factory/x HEAD && git -C "$O/repo" tag keepme
 old_head="$(git -C "$O/repo" rev-parse main)"
-out="$(bin/site-new oldsite)"; ok "site-new on an older site exits 0" $?
+out="$(bin/site-new "$OA")"; ok "site-new on an older site exits 0" $?
 [ "$(git -C "$O/repo" rev-parse --is-bare-repository)" = true ] && [ ! -e "$O/repo/.git" ]; ok "upgrade: repo/ is bare now" $?
 [ "$(git -C "$O/repo" rev-parse main)" = "$old_head" ] && [ "$(git -C "$O/repo" rev-parse refs/factory/x)" = "$old_head" ] && git -C "$O/repo" tag -l | grep -q keepme; ok "upgrade: same history (main, refs/factory/*, tags)" $?
 ls -d "$O"/repo-old-* >/dev/null 2>&1 && [ -f "$O"/repo-old-*/f.txt ]; ok "upgrade: the old repo is kept as repo-old-<date>" $?
@@ -98,7 +99,7 @@ s = importlib.util.spec_from_file_location("wall", sys.argv[1]); w = importlib.u
 assert w.repo_problems(sys.argv[2]) == [], w.repo_problems(sys.argv[2])
 PY
 ok "upgrade: the wall's repo check accepts the new repo" $?
-n1="$(ls -d "$O"/repo-old-* | wc -l)"; bin/site-new oldsite >/dev/null; [ "$(ls -d "$O"/repo-old-* | wc -l)" = "$n1" ]; ok "upgrade: a second run keeps one old copy and changes nothing" $?
+n1="$(ls -d "$O"/repo-old-* | wc -l)"; bin/site-new "$OA" >/dev/null; [ "$(ls -d "$O"/repo-old-* | wc -l)" = "$n1" ]; ok "upgrade: a second run keeps one old copy and changes nothing" $?
 
 # the earlier items still pass is checked by running their tests separately
 exit $fail

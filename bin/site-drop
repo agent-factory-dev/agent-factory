@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Drop an item: a person runs this, never an agent. Nothing is deleted; inbox/ is never touched.
 
-usage: site-drop <site> <item> [--reason "<text>"]      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+usage: site-drop [<area>] <item> [--reason "<text>"]      (no area: the one holding the current folder)
 
-Archives the item's home <site>/items/<item>/ as <site>/archive/dropped/<item>/<time>/, in this order, each
+Archives the item's home <area>/.factory/items/<item>/ as .factory/archive/dropped/<item>/<time>/, in this order, each
 step checked before the next (docs/item-home.md):
   1 write items/<item>/drop.json (state `dropping`, the archive folder)   2 bundle refs/factory/<item> into
   items/<item>/item.bundle and verify it names that ref and sha   3 move a leftover work clone work/<item> in
@@ -35,7 +35,7 @@ def load(name, rel):
 
 
 records, wall, lock = load("records", "lib/records.py"), load("wall", "lib/wall.py"), load("lock", "lib/lock.py")
-sandbox = load("sandbox", "lib/sandbox.py")
+sandbox, area = load("sandbox", "lib/sandbox.py"), load("area", "lib/area.py")
 
 
 def refuse(msg, code=1):
@@ -150,14 +150,14 @@ def main(argv):
             return refuse("--reason needs text", 2)
         reason = argv[i + 1]
         argv = argv[:i] + argv[i + 2 :]
-    if len(argv) != 2 or not (lock.valid(argv[0]) and lock.valid(argv[1])):
+    if len(argv) not in (1, 2) or not lock.valid(argv[-1]):
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    site, item = argv
-    fhome = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
-    site_dir = fhome / "sites" / site
-    if not (site_dir / "site.yaml").exists():
-        return refuse(f"no site {site!r} at {site_dir}", 2)
+    try:
+        where, (item,) = area.split(argv, (1,))
+    except area.NotArea as e:
+        return refuse(str(e), 2)
+    site, site_dir = str(where), area.state(where)  # site: the area's path (factory-event takes it)
     try:
         flock = lock.acquire(site_dir, item)  # the same lock site-run holds for a whole run
     except lock.Locked as e:
@@ -178,7 +178,7 @@ def main(argv):
             state = json.loads((arch / "drop.json").read_text(encoding="utf-8"))
         else:
             gone = (site_dir / "archive" / "dropped" / item).is_dir()
-            return refuse(f"{item!r} is already dropped" if gone else f"no item {item!r} in site {site!r} (items/{item}/ does not exist)")
+            return refuse(f"{item!r} is already dropped" if gone else f"no item {item!r} in the area {site} (items/{item}/ does not exist)")
         killed, why = sandbox.leftovers(site_dir / "locks" / f"{item}.mark", [site_dir / "work" / item, home / "work-clone"])
         for k in killed:
             print(f"site-drop: killed a process left by a run of {item}: {k}")

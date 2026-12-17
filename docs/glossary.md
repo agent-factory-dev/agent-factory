@@ -32,7 +32,8 @@ flowchart TB
 | Claude Code | Anthropic's program that runs Claude agents |
 | Plugin | An add-on for Claude Code. The factory is one plugin, installed once with `factory-install` |
 | Core | The part every site shares: `core/ontology.yaml` plus the scripts |
-| Site home | `~/.agent-factory/sites/<site>/`: everything a site owns |
+| Area | A folder of yours (usually a git repo) a site lives in; commands take its path or run inside it. Nothing lists areas |
+| Site home | `<area>/.factory/`: everything a site owns (excluded from git in `.git/info/exclude`) |
 | Builder agent | The Claude session that does the work, in a throwaway clone |
 | Checker agent | A separate fresh Claude session that judges the diff. It can't change anything |
 | Trusted repo | The site's own bare copy of its repo (no working files). Only the factory writes to it |

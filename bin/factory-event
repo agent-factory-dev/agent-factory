@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Append one event to $AGENT_FACTORY_HOME/events/<site>.jsonl (see docs/events.md)."""
+"""Append one event to $AGENT_FACTORY_HOME/events/<site>.jsonl (see docs/events.md).
+
+<site> is a plain name, or an area's path (then its name is the area's label, lib/area.py). The events stay in
+the factory home until item 27e moves them into each area."""
 
 import importlib.util
 import json
@@ -12,10 +15,13 @@ from pathlib import Path
 _spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
+_aspec = importlib.util.spec_from_file_location("area", Path(__file__).resolve().parent.parent / "lib" / "area.py")
+area = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(area)
 ONTOLOGY = ontology.load()
 STAGES = ONTOLOGY["stages"]
 OPTIONAL = {"actor", "title", "minutes", "tokens", "reason"}
-USAGE = 'usage: factory-event <site> <item> <stage> "<doing>" [key=value ...]'
+USAGE = 'usage: factory-event <site or area path> <item> <stage> "<doing>" [key=value ...]'
 
 
 def fail(msg):
@@ -27,6 +33,8 @@ def main(argv):
     if len(argv) < 4:
         fail(USAGE)
     site, item, stage, doing, *pairs = argv
+    if site.startswith("/"):
+        site = area.label(site)
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", site) or site.startswith("."):
         fail(f"bad site name {site!r}: use letters, digits, - _ . only")
     if stage not in STAGES:

@@ -41,26 +41,36 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 | `source` | `site.yaml` | none | an absolute local folder path; needs `finish: export` |
 | `words`, `approvals`, `budget`, `keeps_working` | `recipe.md` front matter | see [site recipe](site-recipe.md) | |
 
-`factory-config <site> <key>` prints the value in force. A value out of range, or a setting nobody reads, is refused with a message.
+`factory-config [<area>] <key>` prints the value in force. A value out of range, or a setting nobody reads, is refused with a message.
 
-## A site's home
+## An area's state
+
+An **area** is a folder of yours (usually a git repo). `site-new <area>` makes its state folder `<area>/.factory/`
+and adds `/.factory/` to `<area>/.git/info/exclude` (never `.gitignore`: nothing is committed). Nothing lists areas:
+each command takes the area's path, or finds the area from the folder it runs in (lib/area.py).
 
 ```
-~/.agent-factory/sites/<site>/
+<area>/.factory/
+├── id, path      a random id; the area's real path when it was made (a moved or copied area: runs refuse until
+│                 site-new --rebind <area>, which archives the old path and settings in archive/rebind-<time>/)
 ├── recipe.md     the site recipe
 ├── site.yaml     this site's settings
 ├── inbox/        new items from people (only); a taken one moves to items/<id>/
-├── repo/         the trusted repo (bare)
+├── repo/         the trusted repo (bare): a clone of the area's main, or seeded from a plain folder's files
 ├── work/         throwaway clones, one per run
 ├── items/<id>/   one item: item.md, journal.json (its state, written by the factory), runs/ (records: .md for people,
 │                 .json the factory trusts), approved (docs/item-home.md)
 ├── locks/        one lock file per item: site-run and site-drop never touch an item at the same time
 ├── archive/      dropped items (`dropped/<item>/<time>/`, with drop.json), the old layout (`layout-<time>/`); never deleted
 ├── config/       the site's own Claude config folder (login, settings)
-└── shell/, gh/, gitconfig   the site's own shell, gh and git settings
+├── notify.json, notify.log   the area's own alert hook (no fallback anywhere); with none, alerts go to notify.log
+└── shell/ (shell/tmp), gh/, gitconfig   the site's own shell, gh and git settings
 ```
 
-Events go to `~/.agent-factory/events/<site>.jsonl`; the installed plugin copy to `~/.agent-factory/plugin/current`.
+`site-run` refuses (exit 2, one line with the next command) a moved or copied area, `.factory/` not excluded from
+git, or any `.factory/` path tracked on the trusted repo's main. Until item 27e, events still go to
+`~/.agent-factory/events/<area name>.jsonl` and the installed plugin copy to `~/.agent-factory/plugin/current`; the
+factory home holds no area's state.
 
 ## Roles
 

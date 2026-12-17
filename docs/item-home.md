@@ -6,7 +6,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
 
 ## Layout
 ```
-<site>/
+<area>/.factory/          the area's state (docs/structure.md; lib/area.py)
   inbox/                  people put new .md files here; only the factory takes them out
   items/<id>/             everything about one item
     item.md               the item text (moved from inbox/, or copied if named from elsewhere)
@@ -45,7 +45,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
 ```
 Written before each stage starts, and at the end of a run. `running` and `stopped` are unfinished.
 
-## Resume (on every `site-run <site>`)
+## Resume (on every `site-run <area>`)
 Before taking a new inbox file the runner looks for an unfinished item whose lock is free and that has no
 `drop.json` (checked again once the lock is taken: a drop may have begun in between). Then the sweep: it kills
 the group of a recorded `child` that is still the same process (if `ps` cannot tell, it kills the group anyway
@@ -74,7 +74,7 @@ nothing unchecked behind). A missing journal holds the item `stuck`, unless the 
 also holds it `stuck`.
 Not logged in (exit 3): the item stays in its home, journal `stopped` (this try not counted), nothing held;
 the next run redoes the stage. An unreadable answer (exit 4) is the same, but counts a try.
-An unfinished item can also be named: `site-run <site> <id>`. A held or done one is not run again (a held
+An unfinished item can also be named: `site-run <area> <id>`. A held or done one is not run again (a held
 `needs-approval` one goes to finish only after `site-approve`); to run it again, put a file in inbox/.
 
 ## Budget
@@ -107,7 +107,7 @@ Nothing is deleted; each move is a rename, and a rerun skips what is already mov
 
 ## Dashboard: waiting on you and scores (item 23, lib/review_queue.py)
 `factory-dashboard` shows, above the lanes, every held item with its reason and the exact next command (the
-text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <site> <id>`; unclear `edit items/<id>/item.md, then site-run <site> <id>`; stuck `read items/<id>/runs/<record>, then site-run <site> <id> or site-drop <site> <id>`; time limit `read ...<record>, then site-run <site> <id>`; unreadable `read items/<id>/<file>`; the phone message names the folder `runs/` when the record is not written yet). Under
+text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; the phone message names the folder `runs/` when the record is not written yet). Under
 it, per site, the last 7 days (items whose journal ended `done` in that time): items done, done without help
 (no held record, no resumed record, no send-back), send-backs per done item (journal `attempt` - 1), inbox
 wait (`item.md` time to `taken`), held wait (a held record's end to the next record's start) and tokens per

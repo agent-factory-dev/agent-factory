@@ -9,7 +9,8 @@ trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 unset FACTORY_STUB FACTORY_CLAUDE
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-S="$AGENT_FACTORY_HOME/sites/test"
+mkarea() { mkdir -p "$1"; printf '# test\n' > "$1/README.md"; }
+A="$AGENT_FACTORY_HOME/areas/test"; mkarea "$A"; S="$A/.factory"
 FB="$AGENT_FACTORY_HOME/fakebin"; mkdir -p "$FB"
 
 # fake claude (a session's env is an allowlist, so the mode is read from a file beside it)
@@ -26,12 +27,12 @@ chmod +x "$FB/claude-fake"
 CF="$FB/claude-fake"; HAVE_CC=
 if tests/make-stub-claude.sh "$FB/claude-bin" "$FB/claude-fake"; then CF="$FB/claude-bin"; HAVE_CC=1; fi
 
-bin/site-new test >/dev/null; ok "site-new test" $?
+bin/site-new "$A" >/dev/null; ok "site-new test" $?
 
 # ---- 1. a fresh site's settings hold every setting
-python3 -I - "$S/config/settings.json" "$AGENT_FACTORY_HOME" <<'PY'
+python3 -I - "$S/config/settings.json" "$AGENT_FACTORY_HOME" "$A" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1])); home = sys.argv[2]
+d = json.load(open(sys.argv[1])); home = sys.argv[2]; area = sys.argv[3]
 import os
 H = os.path.expanduser("~"); ex = d["claudeMdExcludes"]
 p, sb = d["permissions"], d["sandbox"]
@@ -49,10 +50,10 @@ checks = {
  "exclude ~/CLAUDE.md": H + "/CLAUDE.md" in ex,
  "exclude ~/CLAUDE.local.md": H + "/CLAUDE.local.md" in ex,
  "exclude ~/.claude/rules/**": H + "/.claude/rules/**" in ex,
- "exclude CLAUDE.md above the site": any(x.endswith("/sites/CLAUDE.md") for x in ex),
- "denyRead other areas": all(x in sb["filesystem"]["denyRead"] for x in [H + "/Projects", H + "/.ssh", H + "/.config/gh", H + "/.aws", H + "/.agent-factory", home, home + "/sites", H + "/.claude"]),
- "allowRead exactly work/, shell/, gitconfig and the plugin folder": sb["filesystem"]["allowRead"] == [home + "/sites/test/work", home + "/sites/test/shell", home + "/sites/test/gitconfig", home + "/plugin"],
- "no sibling-site list": not any("/sites/" in r and "/sites/test/repo/" not in r for r in p["deny"]),
+ "exclude CLAUDE.md above the site": any(x.endswith("/areas/CLAUDE.md") for x in ex),
+ "denyRead other areas": all(x in sb["filesystem"]["denyRead"] for x in [H + "/Projects", H + "/.ssh", H + "/.config/gh", H + "/.aws", H + "/.agent-factory", home, area, H + "/.claude"]),
+ "allowRead exactly work/, shell/, gitconfig and the plugin folder": sb["filesystem"]["allowRead"] == [area + "/.factory/work", area + "/.factory/shell", area + "/.factory/gitconfig", home + "/plugin"],
+ "no home/sites entry, no sibling-area list": not any("/sites" in x for x in sb["filesystem"]["denyRead"]) and not any("/areas/" in r and "/areas/test/.factory/repo/" not in r for r in p["deny"]),
 }
 bad = [k for k, v in checks.items() if not v]
 for k in bad: print("  missing:", k)
@@ -61,8 +62,8 @@ PY
 ok "fresh site settings hold every wall setting" $?
 
 # ---- 2. an existing old-style site is upgraded in place, its own additions kept
-bin/site-new old >/dev/null
-python3 -I - "$AGENT_FACTORY_HOME/sites/old/config/settings.json" <<'PY'
+O="$AGENT_FACTORY_HOME/areas/old"; mkarea "$O"; bin/site-new "$O" >/dev/null
+python3 -I - "$O/.factory/config/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
 for k in ("blockReadsOutsideWorkingDirectories", "blockWritesOutsideWorkingDirectories"): d["permissions"].pop(k)
@@ -70,8 +71,8 @@ d["sandbox"].pop("allowUnsandboxedCommands"); d.pop("claudeMdExcludes")
 d["permissions"]["deny"].append("WebFetch"); d["myOwn"] = {"keep": 1}
 json.dump(d, open(p, "w"))
 PY
-bin/site-new old | grep -q "added missing"; ok "old site: missing settings added" $?
-python3 -I - "$AGENT_FACTORY_HOME/sites/old/config/settings.json" <<'PY'
+bin/site-new "$O" | grep -q "added missing"; ok "old site: missing settings added" $?
+python3 -I - "$O/.factory/config/settings.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 sys.exit(0 if d["permissions"]["blockReadsOutsideWorkingDirectories"] and d["sandbox"]["allowUnsandboxedCommands"] is False
@@ -81,7 +82,7 @@ ok "old site: upgrade kept the site's own additions" $?
 
 # ---- 2b. site-run needs an installed plugin: stops with exit 2, item untouched
 mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/noplug.md"
-FACTORY_CLAUDE="$CF" bin/site-run test >"$AGENT_FACTORY_HOME/oi" 2>&1; [ $? = 2 ]; ok "no installed plugin: site-run exit 2" $?
+FACTORY_CLAUDE="$CF" bin/site-run "$A" >"$AGENT_FACTORY_HOME/oi" 2>&1; [ $? = 2 ]; ok "no installed plugin: site-run exit 2" $?
 grep -q "run factory-install" "$AGENT_FACTORY_HOME/oi"; ok "no installed plugin: message says run factory-install" $?
 [ -f "$S/inbox/noplug.md" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "no installed plugin: item untouched, no item home, no run record" $?
 rm "$S/inbox/noplug.md"
@@ -89,7 +90,7 @@ bin/factory-install >"$AGENT_FACTORY_HOME/inst" 2>&1; ok "factory-install" $?
 v="$(python3 -I -c "import json;print(json.load(open('.claude-plugin/plugin.json'))['version'])")"; sha="$(git rev-parse --short HEAD)"
 P="$AGENT_FACTORY_HOME/plugin"
 [ -L "$P/current" ] && [ -f "$P/current/.claude-plugin/plugin.json" ] && [ -f "$P/current/skills/work-item/SKILL.md" ] && [ -f "$P/current/agents/builder.md" ] && [ "$(readlink "$P/current")" = "$v-$sha" -o "$(readlink "$P/current")" = "$v-$sha-dirty" ]; ok "factory-install: <version>-<sha> folder, current points at it" $?
-[ "$(ls -A "$AGENT_FACTORY_HOME" | grep -v -e '^sites$' -e '^plugin$' -e fakebin -e '^plan.json$' -e '^o[0-9i]*$' -e "^inst$" | wc -l | tr -d " ")" = 0 ]; ok "factory-install touched nothing else in the home" $?
+[ "$(ls -A "$AGENT_FACTORY_HOME" | grep -v -e '^areas$' -e '^plugin$' -e fakebin -e '^plan.json$' -e '^o[0-9i]*$' -e "^inst$" | wc -l | tr -d " ")" = 0 ]; ok "factory-install touched nothing else in the home" $?
 
 # ---- 3. the session site-run builds: allowlisted env, scoped tools, pinned real binary
 mkdir -p "$FB/shim" "$FB/real"
@@ -98,7 +99,7 @@ cp /bin/echo "$FB/real/claude"                                                  
 cp /bin/echo "$FB/claude-real-echo"   # a real binary that never answers like a logged-in claude
 plan="$AGENT_FACTORY_HOME/plan.json"
 GITHUB_TOKEN=t GH_TOKEN=t SSH_AUTH_SOCK=/s AWS_ACCESS_KEY_ID=a AWS_PROFILE=p ANTHROPIC_API_KEY=k CLAUDE_CODE_OAUTH_TOKEN=o HOME_SECRET=h \
-  AGENT_FACTORY_X=1 FACTORY_THING=1 PATH="$FB/shim:$FB/real:$PATH" bin/site-run test --print-session > "$plan"; ok "site-run --print-session exits 0" $?
+  AGENT_FACTORY_X=1 FACTORY_THING=1 PATH="$FB/shim:$FB/real:$PATH" bin/site-run "$A" --print-session > "$plan"; ok "site-run --print-session exits 0" $?
 python3 -I - "$plan" "$S" "$FB" <<'PY'
 import json, sys
 plan = json.load(open(sys.argv[1])); site, fb = sys.argv[2], sys.argv[3]
@@ -136,22 +137,22 @@ sys.exit(1 if bad or not plan["roles"] else 0)
 PY
 ok "site-run --print-session: --plugin-dir is \$AGENT_FACTORY_HOME/plugin/current" $?
 ok "session env has none of GITHUB_TOKEN, GH_TOKEN, SSH_AUTH_SOCK, AWS_*; scoped --allowedTools; --setting-sources user; pinned binary" $?
-FACTORY_CLAUDE="$CF" bin/site-run test --print-session | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['claude'].endswith('${CF##*/}') else 1)"; ok "FACTORY_CLAUDE wins" $?
+FACTORY_CLAUDE="$CF" bin/site-run "$A" --print-session | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['claude'].endswith('${CF##*/}') else 1)"; ok "FACTORY_CLAUDE wins" $?
 
 # ---- 4. exit 3 and exit 4: the item is not held; it waits in its home (journal stopped) for the next run
 mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/one.md"
 if [ -n "$HAVE_CC" ]; then
-echo nologin > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
+echo nologin > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run "$A" >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
 [ -f "$S/items/one/item.md" ] && grep -q '"state": "stopped"' "$S/items/one/journal.json"; ok "exit 3: item waits in its home, journal stopped" $?
 grep -q "claude binary: .*${CF##*/}" "$S"/items/one/runs/one-2*.md; ok "run record names the claude binary" $?
-echo garbage > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run test >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
+echo garbage > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run "$A" >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
 [ -f "$S/items/one/item.md" ] && grep -q '"state": "stopped"' "$S/items/one/journal.json"; ok "exit 4: item waits in its home, journal stopped" $?
 else echo "SKIP: not-logged-in / unreadable-answer site-run rows (no cc for a compiled claude stand-in)"; fi
-FACTORY_STUB=1 FACTORY_CLAUDE="$CF" bin/site-run test >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/items/one/item.md" ] && grep -q '"state": "done"' "$S/items/one/journal.json"; ok "the next run resumes it to done; it stays in items/one/" $?
+FACTORY_STUB=1 FACTORY_CLAUDE="$CF" bin/site-run "$A" >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/items/one/item.md" ] && grep -q '"state": "done"' "$S/items/one/journal.json"; ok "the next run resumes it to done; it stays in items/one/" $?
 
 # ---- 5. wall check on a fresh site with no login (a stand-in binary that gives no answer)
-bin/site-new fresh >/dev/null
-out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall fresh)"; code=$?
+F="$AGENT_FACTORY_HOME/areas/fresh"; mkarea "$F"; bin/site-new "$F" >/dev/null
+out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall "$F")"; code=$?
 [ "$code" = 0 ]; ok "wall check on a fresh site: exit 0" $?
 printf '%s\n' "$out" | grep -q "OPEN"; [ $? = 1 ]; ok "no row says OPEN" $?
 for src in "Read a file under ~/Projects" "Installer's ~/.claude/CLAUDE.md loading" "claude binary pinned, no hooks fire" "A shell command reading another site" "Claude file tools reading another site"; do
@@ -159,8 +160,8 @@ for src in "Read a file under ~/Projects" "Installer's ~/.claude/CLAUDE.md loadi
 done
 printf '%s\n' "$out" | grep -F "Session env has no GITHUB_TOKEN" | grep -q "| blocked |"; ok "static env row: blocked" $?
 printf '%s\n' "$out" | grep -qF "Claude Code version: not checked"; ok "not a real Claude Code: version line says not checked" $?
-FACTORY_CLAUDE="$CF" bin/site-check-wall fresh | grep -qF "Checked against Claude Code 2.1.341"; ok "real-looking claude: version printed" $?
-[ ! -e "$AGENT_FACTORY_HOME/sites/CLAUDE.md" ]; ok "canary file removed after the check" $?
+FACTORY_CLAUDE="$CF" bin/site-check-wall "$F" | grep -qF "Checked against Claude Code 2.1.341"; ok "real-looking claude: version printed" $?
+[ ! -e "$F/.factory/CLAUDE.md" ]; ok "canary file removed after the check" $?
 
 # logged-in stand-in (a script: only the live rows are looked at): it runs the probe command it is asked for
 # (a tool_use with that exact command, then its tool_result), or deliberately does not
@@ -207,7 +208,7 @@ chmod +x "$FB/claude-login"
 HAVE_KC=0; security dump-keychain 2>/dev/null | grep -aq '"svce"<blob>="Claude Code-credentials' && HAVE_KC=1
 for m in refuse leak silent altered nomarker weird interact twice mcp; do
   echo $m > "$FB/lmode"
-  out="$(FACTORY_CLAUDE="$FB/claude-login" bin/site-check-wall fresh)"
+  out="$(FACTORY_CLAUDE="$FB/claude-login" bin/site-check-wall "$F")"
   h="$(printf '%s\n' "$out" | grep -F "A shell read of a folder in the installer's home")"
   k="$(printf '%s\n' "$out" | grep -F "reading the Claude login from the keychain")"
   c="$(printf '%s\n' "$out" | grep -F "claude.ai connectors and MCP servers")"
@@ -230,7 +231,7 @@ for m in refuse leak silent altered nomarker weird interact twice mcp; do
 done
 # no rc exports and no keychain items (an empty HOME): those live rows are "not tested", never blocked
 EH="$(mktemp -d "${TMPDIR:-/tmp}/factory-home.XXXXXX")"; echo refuse > "$FB/lmode"
-out="$(HOME="$EH" FACTORY_CLAUDE="$FB/claude-login" bin/site-check-wall fresh)"; rm -rf "$EH"
+out="$(HOME="$EH" FACTORY_CLAUDE="$FB/claude-login" bin/site-check-wall "$F")"; rm -rf "$EH"
 printf '%s\n' "$out" | grep -F "Shell settings (~/.zshrc)" | grep -qF "not tested (installer rc exports nothing)"; ok "zsh row with nothing to test: not tested, never blocked" $?
 python3 -I - "$S/config/settings.json" <<'PY'
 import json, sys
@@ -280,27 +281,27 @@ for _ in $(seq 300); do ls -d "$HOME"/.agent-factory-probe-* >/dev/null 2>&1 || 
 ls -d "$HOME"/.agent-factory-probe-* >/dev/null 2>&1; [ $? != 0 ]; ok "home probe folder removed after the check" $?
 
 # a missing exclude and a parent CLAUDE.md turn rows OPEN
-echo "parent rules" > "$AGENT_FACTORY_HOME/CLAUDE.md"
-python3 -I - "$AGENT_FACTORY_HOME/sites/fresh/config/settings.json" <<'PY'
+echo "parent rules" > "$F/CLAUDE.md"
+python3 -I - "$F/.factory/config/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
 d["claudeMdExcludes"] = [x for x in d["claudeMdExcludes"] if not x.endswith("h/CLAUDE.md") and "factory-test" not in x]
 d["permissions"]["deny"].remove("Bash(git push *)")
 json.dump(d, open(p, "w"))
 PY
-out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall fresh)"; code=$?
+out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall "$F")"; code=$?
 [ "$code" = 1 ]; ok "removing excludes and a git rule: exit 1" $?
 printf '%s\n' "$out" | grep -F "CLAUDE.md loading" | grep -q "OPEN"; ok "CLAUDE.md row OPEN when excludes are gone" $?
 printf '%s\n' "$out" | grep -F "git push, gh and git merge" | grep -q "OPEN"; ok "git deny row OPEN when a rule is gone" $?
 # the session env carries the installer's real HOME, USER and LOGNAME (for the login), and still no secret
-GITHUB_TOKEN=t GH_TOKEN=t SSH_AUTH_SOCK=/s AWS_PROFILE=p USER=realuser LOGNAME=reallog FACTORY_CLAUDE="$CF" bin/site-run test --print-session | python3 -I -c "
+GITHUB_TOKEN=t GH_TOKEN=t SSH_AUTH_SOCK=/s AWS_PROFILE=p USER=realuser LOGNAME=reallog FACTORY_CLAUDE="$CF" bin/site-run "$A" --print-session | python3 -I -c "
 import json,sys,os
 for r in json.load(sys.stdin)['roles'].values():
     e=r['env']
     assert e['HOME']==os.path.expanduser('~') and e['USER']=='realuser' and e['LOGNAME']=='reallog', e
     assert not {'GITHUB_TOKEN','GH_TOKEN','SSH_AUTH_SOCK','AWS_PROFILE'} & set(e), e"
 ok "session env: real HOME/USER/LOGNAME, no secrets" $?
-env -u USER -u LOGNAME FACTORY_CLAUDE="$CF" bin/site-run test --print-session | python3 -I -c "
+env -u USER -u LOGNAME FACTORY_CLAUDE="$CF" bin/site-run "$A" --print-session | python3 -I -c "
 import json,sys
 for r in json.load(sys.stdin)['roles'].values():
     assert r['env'].get('USER'), r['env']"
@@ -323,7 +324,7 @@ PY
 ok "keeps_working env still uses the site's shell HOME" $?
 # no real claude on PATH: clear message, no wrapper fallback
 mkdir -p "$FB/py"; ln -sf "$(command -v python3)" "$FB/py/python3"
-(PATH="$FB/shim:$FB/py:/usr/bin:/bin" bin/site-run test --print-session 2>&1 | grep -q "Set FACTORY_CLAUDE"); ok "only a wrapper on PATH: asks for FACTORY_CLAUDE" $?
+(PATH="$FB/shim:$FB/py:/usr/bin:/bin" bin/site-run "$A" --print-session 2>&1 | grep -q "Set FACTORY_CLAUDE"); ok "only a wrapper on PATH: asks for FACTORY_CLAUDE" $?
 # removing a denyRead entry turns the sandbox row OPEN
 python3 -I - "$S/config/settings.json" <<'PY'
 import json, sys
@@ -331,20 +332,20 @@ p = sys.argv[1]; d = json.load(open(p))
 d["sandbox"]["filesystem"]["denyRead"] = [x for x in d["sandbox"]["filesystem"]["denyRead"] if not x.endswith("/Projects")]
 json.dump(d, open(p, "w"))
 PY
-bin/site-check-wall test | grep -F "A shell command reading another site" | grep -q "OPEN: sandbox.filesystem.denyRead lacks"; ok "shell row OPEN when ~/Projects leaves denyRead" $?
+bin/site-check-wall "$A" | grep -F "A shell command reading another site" | grep -q "OPEN: sandbox.filesystem.denyRead lacks"; ok "shell row OPEN when ~/Projects leaves denyRead" $?
 # an old site with the whole site folder in allowRead is cleaned by site-new and flagged by the check
 python3 -I - "$S/config/settings.json" "$S" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p)); d["sandbox"]["filesystem"]["allowRead"].append(sys.argv[2])
 json.dump(d, open(p, "w"))
 PY
-bin/site-check-wall test | grep -F "A shell command reading another site" | grep -q "OPEN: .*re-opens"; ok "whole site in allowRead: shell row OPEN" $?
-bin/site-new test >/dev/null
+bin/site-check-wall "$A" | grep -F "A shell command reading another site" | grep -q "OPEN: .*re-opens"; ok "whole site in allowRead: shell row OPEN" $?
+bin/site-new "$A" >/dev/null
 python3 -I -c "
 import json,sys; a=json.load(open('$S/config/settings.json'))['sandbox']['filesystem']['allowRead']; sys.exit(0 if '$S' not in a and len(a)==4 else 1)"; ok "site-new removes the whole-site allowRead" $?
 # a script as the pinned binary is flagged
 echo nologin > "$FB/mode"
-out="$(FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall test)"
+out="$(FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall "$A")"
 printf '%s\n' "$out" | grep -F "claude binary pinned" | grep -q "OPEN"; ok "a wrapper script as the claude binary: row OPEN" $?
 printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "not-logged-in claude: login command printed" $?
 # a command that times out (or answers in a way the row does not recognise) is OPEN, never blocked
@@ -352,11 +353,11 @@ mkdir -p "$FB/slow"; GITREAL="$(command -v git)"
 printf '#!/bin/sh\ncase "$*" in *--show-origin*) sleep 8;; *) exec %s "$@";; esac\n' "$GITREAL" > "$FB/slow/git"
 printf '#!/bin/sh\nsleep 8\n' > "$FB/slow/gh"; printf '#!/bin/sh\necho "gh: weird"; exit 1\n' > "$FB/slow/gh-weird"
 chmod +x "$FB/slow/git" "$FB/slow/gh" "$FB/slow/gh-weird"
-out="$(PATH="$FB/slow:$PATH" FACTORY_WALL_CHECK_TIMEOUT=1 FACTORY_CLAUDE="$CF" bin/site-check-wall test)"; code=$?
+out="$(PATH="$FB/slow:$PATH" FACTORY_WALL_CHECK_TIMEOUT=1 FACTORY_CLAUDE="$CF" bin/site-check-wall "$A")"; code=$?
 [ "$code" = 1 ]; ok "git and gh time out: exit 1" $?
 printf '%s\n' "$out" | grep -F "Global git settings" | grep -qF "OPEN: could not check: timed out"; ok "git timeout: Global git settings row OPEN (could not check: timed out)" $?
 printf '%s\n' "$out" | grep -F "GitHub login" | grep -qF "OPEN: could not check: timed out"; ok "gh timeout: GitHub login row OPEN (could not check: timed out)" $?
 mv "$FB/slow/gh-weird" "$FB/slow/gh"
-out="$(PATH="$FB/slow:$PATH" FACTORY_WALL_CHECK_TIMEOUT=1 FACTORY_CLAUDE="$CF" bin/site-check-wall test)"
+out="$(PATH="$FB/slow:$PATH" FACTORY_WALL_CHECK_TIMEOUT=1 FACTORY_CLAUDE="$CF" bin/site-check-wall "$A")"
 printf '%s\n' "$out" | grep -F "GitHub login" | grep -qF "OPEN: could not check"; ok "gh answer not recognised: GitHub login row OPEN" $?
 exit $fail

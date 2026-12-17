@@ -1,12 +1,12 @@
 # Agent Factory
 
-A Claude Code plugin that takes pieces of work (items) and gets them done in walled-off places called sites. Everything runs on this Mac. No GitHub board, issues, pull requests or pushes.
+A Claude Code plugin that takes pieces of work (items) and gets them done in walled-off places called sites. A site lives in an **area**: a folder of yours (usually a git repo), whose factory state is its own `.factory/` folder. Nothing lists areas; no area knows another. Everything runs on this Mac. No GitHub board, issues, pull requests or pushes.
 
 ```mermaid
 flowchart LR
   you([You]) -- "drop an item file<br/>in inbox/" --> run
 
-  subgraph siteA["Site A (walled off, home ~/.agent-factory/sites/A)"]
+  subgraph siteA["Area A (walled off, state in A/.factory)"]
     run["site-run"] --> check["item check"] --> build["builder"] --> verify["checker"]
     verify -- "PASS" --> fin{"finish step"}
     fin -- "no source" --> merge["merged into the site's own main"]
@@ -14,13 +14,14 @@ flowchart LR
     recipe["recipe.md<br/>words, kinds, levels, budget"] --> run
   end
 
-  siteA ~~~ siteB["Site B (can't see A)"]
+  siteA ~~~ siteB["Area B (can't see A)"]
 ```
 
 | Term | Means |
 | --- | --- |
 | Claude Code | Anthropic's program that runs Claude agents. A **plugin** is an add-on for it |
 | Site | One walled place with its own recipe, login, repo copy and rules. It can't see other sites |
+| Area | The folder a site lives in. Its state is `<area>/.factory/` (excluded from git in `.git/info/exclude`); every command takes the area's path, or runs from inside it |
 | Site recipe | The one file a site brings (`recipe.md`): its words, kinds of work, approval levels, budget |
 | Item | One piece of work, a markdown file dropped in the site's `inbox/` |
 
@@ -42,7 +43,7 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 
 | Command | Does |
 | --- | --- |
-| `site-new` | Makes a site's folder in `~/.agent-factory/sites/` |
+| `site-new` | Makes a folder an area: its `<area>/.factory/` (`--rebind` after the area moved) |
 | `site-run` | Runs one item through the site |
 | `site-approve` | A person approves an item held `needs-approval` |
 | `site-drop` | A person drops an item: everything about it is archived, nothing deleted |
@@ -51,6 +52,6 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | `item-check` | Says whether an item is clear enough to build |
 | `factory-config` | Prints a setting in force |
 | `factory-event` | Writes one event line |
-| `factory-notify` | `setup <site>` saves the site's Discord webhook (or `--ntfy`); `test <site>` sends one test message |
+| `factory-notify` | `setup [<area>]` saves the area's Discord webhook (or `--ntfy`); `test [<area>]` sends one test message |
 | `factory-dashboard` | Serves the read-only dashboard on 127.0.0.1:7419 |
 | `factory-install` | Copies the committed plugin to `~/.agent-factory/plugin/` |

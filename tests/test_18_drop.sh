@@ -26,14 +26,15 @@ import json,sys
 print(' '.join(json.loads(l)['stage'] for l in open('$H/events/$1.jsonl') if json.loads(l)['item']=='$2'))"; }
 
 # ---- 2. a held item (local site)
-bin/site-new test >/dev/null; S="$H/sites/test"
+A="$H/areas/test"; TA="$H/areas/tsrc"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
+bin/site-new "$A" >/dev/null; S="$A/.factory"
 sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
-FACTORY_STUB_CHECKER=fail bin/site-run test >"$H/o1" 2>&1; [ $? = 1 ]; ok "an always-failing check holds the item" $?
+FACTORY_STUB_CHECKER=fail bin/site-run "$A" >"$H/o1" 2>&1; [ $? = 1 ]; ok "an always-failing check holds the item" $?
 git -C "$S/repo" rev-parse -q --verify refs/factory/stuck >/dev/null; ok "held item has refs/factory/stuck" $?
 ls "$S/items/stuck/runs"/stuck-2*.md >/dev/null 2>&1 && [ -f "$S/items/stuck/item.md" ]; ok "item file and run records are in its home" $?
-bin/site-drop test nosuch >/dev/null 2>&1; [ $? = 1 ]; ok "unknown item refused" $?
-bin/site-drop test "../x" >/dev/null 2>&1; [ $? = 2 ]; ok "bad name refused (exit 2)" $?
-bin/site-drop test stuck --reason "not needed" >"$H/o3" 2>&1; rc=$?; cat "$H/o3"; [ $rc = 0 ]; ok "site-drop test stuck" $?
+bin/site-drop "$A" nosuch >/dev/null 2>&1; [ $? = 1 ]; ok "unknown item refused" $?
+bin/site-drop "$A" "../x" >/dev/null 2>&1; [ $? = 2 ]; ok "bad name refused (exit 2)" $?
+bin/site-drop "$A" stuck --reason "not needed" >"$H/o3" 2>&1; rc=$?; cat "$H/o3"; [ $rc = 0 ]; ok "site-drop test stuck" $?
 D="$(ls -d "$S/archive/dropped/stuck/"* | head -1)"
 [ -f "$D/item.bundle" ] && [ -f "$D/drop.json" ] && [ -f "$D/journal.json" ] && ls "$D/runs"/stuck-2*.md >/dev/null 2>&1 && ls "$D/runs"/stuck-2*.json >/dev/null 2>&1 && ls "$D/runs"/stuck-check-*.md >/dev/null 2>&1 && ls "$D/runs"/stuck-work*.tar.gz >/dev/null 2>&1 && [ -f "$D/item.md" ]; ok "archive holds bundle, item, journal, records (md+json), item-check, work archive, drop.json" $?
 git bundle verify "$D/item.bundle" >/dev/null 2>&1 && git bundle list-heads "$D/item.bundle" | grep -q "refs/factory/stuck"; ok "bundle is valid and holds refs/factory/stuck" $?
@@ -45,27 +46,28 @@ d=json.load(open('$D/drop.json'))
 assert d['state']=='dropped' and d['reason']=='not needed' and d['ref']=='refs/factory/stuck' and len(d['ref_sha'])==40, d"; ok "drop.json says dropped, with reason and the ref's sha" $?
 [ "$(ev test stuck | awk '{print $NF}')" = dropped ]; ok "last event of the item is dropped" $?
 grep '"item": "stuck"' "$H/events/test.jsonl" | tail -1 | grep -q '"actor": "person"'; ok "the dropped event's actor is a person" $?
-bin/site-run test stuck >"$H/o5" 2>&1; rc=$?; [ $rc != 0 ] && grep -q "dropped" "$H/o5"; ok "site-run of the dropped id refuses" $?
-bin/site-drop test stuck >"$H/o5b" 2>&1; [ $? = 1 ] && grep -q "already dropped" "$H/o5b"; ok "dropping it again: refused, already dropped" $?
+bin/site-run "$A" stuck >"$H/o5" 2>&1; rc=$?; [ $rc != 0 ] && grep -q "dropped" "$H/o5"; ok "site-run of the dropped id refuses" $?
+bin/site-drop "$A" stuck >"$H/o5b" 2>&1; [ $? = 1 ] && grep -q "already dropped" "$H/o5b"; ok "dropping it again: refused, already dropped" $?
 # a person puts it back in inbox/: it runs again as a new id (and drops again, getting its own archive)
 sed 's/^# .*/# Stuck one again/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
-bin/site-run test >"$H/o6" 2>&1; ok "re-added to inbox/ by a person: it runs" $?
+bin/site-run "$A" >"$H/o6" 2>&1; ok "re-added to inbox/ by a person: it runs" $?
 grep -q "outcome: done" "$S"/items/stuck-2/runs/stuck-2-2*.md; ok "the re-run completed as stuck-2" $?
-bin/site-drop test stuck-2 >/dev/null 2>&1; ok "a done (merged) item can be dropped too" $?
+bin/site-drop "$A" stuck-2 >/dev/null 2>&1; ok "a done (merged) item can be dropped too" $?
 [ -d "$S/archive/dropped/stuck-2" ] && [ "$(ls -d "$S/archive/dropped/stuck/"* | wc -l | tr -d ' ')" = 1 ]; ok "each has its own archive, none overwritten" $?
 
 # ---- 3. an item that passed but is not exported (source site: held needs-approval)
 SRC="$OUT/src"; mkdir -p "$SRC"; G -C "$SRC" init -q -b main; echo hi > "$SRC/a.txt"; G -C "$SRC" add a.txt; G -C "$SRC" commit -q -m one
-bin/site-new tsrc --source "$SRC" >/dev/null 2>&1; ok "site-new with a source" $?
-T="$H/sites/tsrc"; cp tests/fixtures/item-clear.md "$T/inbox/pending.md"
-bin/site-run tsrc >"$H/o7" 2>&1; [ $? = 1 ] && grep -q needs-approval "$T"/items/pending/runs/pending-2*.md; ok "passed item waits for approval (done, not exported)" $?
+mkdir -p "$TA"; bin/site-new "$TA" --source "$SRC" >/dev/null 2>&1
+ok "site-new with a source" $?
+T="$TA/.factory"; cp tests/fixtures/item-clear.md "$T/inbox/pending.md"
+bin/site-run "$TA" >"$H/o7" 2>&1; [ $? = 1 ] && grep -q needs-approval "$T"/items/pending/runs/pending-2*.md; ok "passed item waits for approval (done, not exported)" $?
 git -C "$T/repo" rev-parse -q --verify refs/factory/pending >/dev/null; ok "it has refs/factory/pending" $?
-bin/site-approve tsrc pending >/dev/null 2>&1; ok "approved" $?
-bin/site-drop tsrc pending --reason "changed my mind" >/dev/null 2>&1; ok "site-drop tsrc pending" $?
+bin/site-approve "$TA" pending >/dev/null 2>&1; ok "approved" $?
+bin/site-drop "$TA" pending --reason "changed my mind" >/dev/null 2>&1; ok "site-drop tsrc pending" $?
 D2="$(ls -d "$T/archive/dropped/pending/"* | head -1)"
 [ -f "$D2/item.bundle" ] && [ -f "$D2/approved" ] && ls "$D2/runs"/pending-2*.json >/dev/null 2>&1 && [ -f "$D2/item.md" ]; ok "archive holds bundle, approval marker, records, item" $?
 ! git -C "$T/repo" rev-parse -q --verify refs/factory/pending >/dev/null; ok "trusted repo no longer has refs/factory/pending" $?
 [ "$(ev tsrc pending | awk '{print $NF}')" = dropped ]; ok "event says dropped" $?
-bin/site-run tsrc pending >"$H/o8" 2>&1; rc=$?; cat "$H/o8"; [ $rc != 0 ] && grep -q dropped "$H/o8"; ok "site-run of that id refuses (no approved run, no export)" $?
+bin/site-run "$TA" pending >"$H/o8" 2>&1; rc=$?; cat "$H/o8"; [ $rc != 0 ] && grep -q dropped "$H/o8"; ok "site-run of that id refuses (no approved run, no export)" $?
 ! G -C "$SRC" rev-parse -q --verify factory/pending >/dev/null; ok "nothing was exported to the source" $?
 exit $fail

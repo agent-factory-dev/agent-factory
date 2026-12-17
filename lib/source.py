@@ -34,9 +34,9 @@ def problems(wall, site_dir, src, home):
     if not p.is_absolute() or not p.is_dir():
         return [f"source {src} is not an existing folder"]
     real = p.resolve()
-    for guard in ((Path(home) / "sites").resolve(), Path(site_dir).resolve()):
-        if real == guard or guard in real.parents:
-            return [f"source {src} is inside the factory's sites folder"]
+    guard = Path(site_dir).resolve()
+    if real == guard or guard in real.parents:
+        return [f"source {src} is inside the area's state folder {guard}"]
     fhome = Path(home).resolve()  # the factory home holds the plugin folder, events and every site
     if real == fhome or fhome in real.parents or real in fhome.parents:
         return [f"source {src} is inside (or contains) the factory home {fhome}"]

@@ -16,11 +16,12 @@ fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$H/claude-stub"
-bin/factory-install >/dev/null; bin/site-new test >/dev/null; S="$H/sites/test"
+A="$H/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
+bin/factory-install >/dev/null; bin/site-new "$A" >/dev/null; S="$A/.factory"
 sed -i '' 's/items_per_day: 5/items_per_day: 100/' "$S/recipe.md"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
-held() { item "$1"; FACTORY_STUB_CHECKER=fail bin/site-run test "$S/inbox/$1.md" >/dev/null 2>&1; git -C "$S/repo" rev-parse -q --verify "refs/factory/$1" >/dev/null; }
-kill_after() { echo "$2" > "$H/kill-after"; ( python3 -I tests/drop_kill.py test "$1" ) >/dev/null 2>&1; rc=$?; rm -f "$H/kill-after"; [ $rc = 137 ]; }
+held() { item "$1"; FACTORY_STUB_CHECKER=fail bin/site-run "$A" "$S/inbox/$1.md" >/dev/null 2>&1; git -C "$S/repo" rev-parse -q --verify "refs/factory/$1" >/dev/null; }
+kill_after() { echo "$2" > "$H/kill-after"; ( python3 -I tests/drop_kill.py "$A" "$1" ) >/dev/null 2>&1; rc=$?; rm -f "$H/kill-after"; [ $rc = 137 ]; }
 json() { python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));print(d$2)" "$1"; }
 sha() { git -C "$S/repo" rev-parse "refs/factory/$1"; }
 files() { (cd "$1" && find . -type f ! -name drop.json ! -name item.bundle ! -name '.*' | sort); }
@@ -30,11 +31,11 @@ held foo-bar; held foo; ok "two items with refs: foo-bar, foo" $?
 SB="$(sha foo-bar)"; SF="$(sha foo)"
 kill_after foo-bar 2; ok "foo-bar killed after step 2" $?
 [ "$(json "$S/items/foo-bar/drop.json" "['state']")" = dropping ] && git -C "$S/repo" rev-parse -q --verify refs/factory/foo-bar >/dev/null; ok "foo-bar: drop.json dropping, ref still there" $?
-bin/site-drop test foo >/dev/null 2>&1; ok "drop foo" $?
+bin/site-drop "$A" foo >/dev/null 2>&1; ok "drop foo" $?
 DF="$(ls -d "$S"/archive/dropped/foo/*)"
 git bundle list-heads "$DF/item.bundle" | grep -q "^$SF refs/factory/foo$" && ls "$DF"/runs/foo-2*.md >/dev/null 2>&1 && ! ls "$DF"/runs/foo-bar* >/dev/null 2>&1; ok "foo's bundle and files are in foo's folder, none of foo-bar's" $?
 [ -d "$S/items/foo-bar" ] && [ ! -e "$S/archive/dropped/foo-bar" ]; ok "foo-bar was not touched by dropping foo" $?
-bin/site-drop test foo-bar >/dev/null 2>&1; ok "rerun foo-bar finishes" $?
+bin/site-drop "$A" foo-bar >/dev/null 2>&1; ok "rerun foo-bar finishes" $?
 DB="$(ls -d "$S"/archive/dropped/foo-bar/*)"
 git bundle list-heads "$DB/item.bundle" | grep -q "^$SB refs/factory/foo-bar$" && ! git -C "$S/repo" rev-parse -q --verify refs/factory/foo-bar >/dev/null; ok "foo-bar finished in its own folder; bundle has its ref and sha; ref gone" $?
 
@@ -43,7 +44,7 @@ for n in 1 2 3 4 5 6 move; do
   it="k$n"; held "$it"; T="$(sha "$it")"; mkdir -p "$S/work/$it"; echo x > "$S/work/$it/f"
   before="$(files "$S/items/$it")"; item "$it"; N="$(cat "$S/inbox/$it.md")"  # a person's new file of the same name
   kill_after "$it" "$n"; ok "kill after step $n" $?
-  bin/site-drop test "$it" >/dev/null 2>&1; rc=$?
+  bin/site-drop "$A" "$it" >/dev/null 2>&1; rc=$?
   if [ "$n" = 6 ]; then [ $rc = 1 ]; else [ $rc = 0 ]; fi; ok "rerun after $n: exit as expected (after 6: already dropped)" $?
   D="$(ls -d "$S"/archive/dropped/"$it"/*)"
   [ "$(json "$D/drop.json" "['state']")" = dropped ] && [ ! -e "$S/items/$it" ] && ! git -C "$S/repo" rev-parse -q --verify "refs/factory/$it" >/dev/null; ok "after $n: dropped, home gone, ref gone" $?
@@ -51,10 +52,10 @@ for n in 1 2 3 4 5 6 move; do
   [ "$(files "$D" | grep -v '^./work-clone/')" = "$before" ] && [ -f "$D/work-clone/f" ]; ok "after $n: every file of the home is in the archive, plus the work clone" $?
   [ "$(cat "$S/inbox/$it.md")" = "$N" ]; ok "after $n: the person's inbox file was not touched" $?
 done
-for i in $(seq 8); do bin/site-run test >/dev/null 2>&1; done
+for i in $(seq 8); do bin/site-run "$A" >/dev/null 2>&1; done
 ls "$S/items" | grep -q "^k1-2$" && [ -z "$(ls "$S/inbox")" ]; ok "the inbox files of dropped names ran as new ids (k1-2, ...)" $?
 
 # ---- 3. a second drop of the same name keeps the first archive
-held sd; bin/site-drop test sd >/dev/null 2>&1; item sd; bin/site-run test >/dev/null 2>&1; bin/site-drop test sd-2 >/dev/null 2>&1
+held sd; bin/site-drop "$A" sd >/dev/null 2>&1; item sd; bin/site-run "$A" >/dev/null 2>&1; bin/site-drop "$A" sd-2 >/dev/null 2>&1
 [ -f "$(ls -d "$S"/archive/dropped/sd/*)/drop.json" ] && [ -f "$(ls -d "$S"/archive/dropped/sd-2/*)/drop.json" ]; ok "both drops' archives and drop.json kept" $?
 exit $fail

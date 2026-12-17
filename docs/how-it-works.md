@@ -49,7 +49,7 @@ flowchart LR
 | The site has | PASS leads to | Level | A person must |
 | --- | --- | --- | --- |
 | no `source:` | A local no-ff merge into the site's own main (compare-and-swap, in the bare repo) | `merge` amber: done, and told to the person in the record | nothing |
-| `source:` (your own repo) | Held `needs-approval`; after approval, branch `factory/<item>` appears in your repo | `export` red | run `site-approve <site> <item>`, then `site-run <site> <item>`; you merge the branch yourself (see the note below) |
+| `source:` (your own repo) | Held `needs-approval`; after approval, branch `factory/<item>` appears in your repo | `export` red | run `site-approve <area> <item>`, then `site-run <area> <item>`; you merge the branch yourself (see the note below) |
 
 Export only adds branch `factory/<item>` to your repo: no push, and your main and working files are untouched. Read the branch before you merge it. If your repo runs hooks from its own files (husky, for example), merging runs code the builder wrote.
 
@@ -70,7 +70,7 @@ A recipe may raise a level (a green/amber/red action) but never lower the core's
 
 ```mermaid
 flowchart LR
-  subgraph test["Site: test, home ~/.agent-factory/sites/test"]
+  subgraph test["Area: test, state in test/.factory"]
     cfg["Own Claude config folder<br/>login, settings, history"]
     clone["Work in a throwaway clone<br/>trusted repo never writable"]
     sb["Sandbox on every git command<br/>and keeps-working run"]
@@ -80,7 +80,7 @@ flowchart LR
   test -. "can't see" .-x other["Any other site, or your ~/.claude"]
 ```
 
-`site-check-wall <site>` tests it; each row says `blocked` or `OPEN`. The wall stops mistakes and was proven against a real builder that tried to get round it ([proof](proof-milestone-1.md)). A site that needs more can run as its own Mac user (not built).
+`site-check-wall <area>` tests it; each row says `blocked` or `OPEN`. The wall stops mistakes and was proven against a real builder that tried to get round it ([proof](proof-milestone-1.md)). A site that needs more can run as its own Mac user (not built).
 
 ## The parts
 
@@ -93,4 +93,4 @@ flowchart LR
 | Core | `core/ontology.yaml` | Words, stages, held reasons, levels, actions, floors | Get loosened by a recipe |
 
 ## Alerts (`factory-notify`, lib/notify.py)
-Each site owns its alerts: `<factory home>/sites/<site>/notify.json` (mode 600), and there is no shared or fallback config. One Discord server per site, a channel for alerts. Set up: create a server, make a channel, Channel settings, Integrations, Webhooks, New webhook, copy the address; then `factory-notify setup <site>` and paste it when asked (it is read without echo, never taken as an argument, never printed); `factory-notify test <site>` sends one generic message. `setup --ntfy <site>` still makes an ntfy topic config instead. Setup never overwrites or follows a symlink. A site with no `notify.json` writes its alerts to `<site>/notify.log` and prints a one-line warning; it never looks in the factory home. `site-run` sends one message, once per item and state, when an item is held, held `needs-approval`, merged at amber, or stopped by a time limit: `<site>: <item> <state> (<reason>). Next: <command>`. Fixed fields only, never a title or agent text; Discord messages carry empty `allowed_mentions`, so nothing pings. A push that fails never fails or delays a run (errors are logged by type, never the address); a wrong `notify.json` is reported on stderr. Sessions cannot read `notify.json` (the factory home is in denyRead) or reach discord.com or ntfy.sh; `site-check-wall` has a row for each.
+Each area owns its alerts: `<area>/.factory/notify.json` (mode 600), and there is no shared or fallback config (item 27a). One Discord server per area, a channel for alerts. Set up: create a server, make a channel, Channel settings, Integrations, Webhooks, New webhook, copy the address; then `factory-notify setup [<area>]` and paste it when asked (it is read without echo, never taken as an argument, never printed); `factory-notify test [<area>]` sends one generic message. `setup --ntfy [<area>]` still makes an ntfy topic config instead. Setup never overwrites or follows a symlink. An area with no `notify.json` writes its alerts to `<area>/.factory/notify.log` and prints a one-line warning; it never looks in the factory home. `site-run` sends one message, once per item and state, when an item is held, held `needs-approval`, merged at amber, or stopped by a time limit: `<site>: <item> <state> (<reason>). Next: <command>`. Fixed fields only, never a title or agent text; Discord messages carry empty `allowed_mentions`, so nothing pings. A push that fails never fails or delays a run (errors are logged by type, never the address); a wrong `notify.json` is reported on stderr. Sessions cannot read `notify.json` (the factory home is in denyRead) or reach discord.com or ntfy.sh; `site-check-wall` has a row for each.

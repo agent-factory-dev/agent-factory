@@ -110,8 +110,8 @@ def home():
 
 
 def config_path(site_dir):
-    """The one place that says where an area's notify config is: <site_dir>/notify.json. No fallback to the factory
-    home or the plugin: an area with none logs locally (the area's own state folder replaces the site folder, 27a)."""
+    """The one place that says where an area's notify config is: <area>/.factory/notify.json (site_dir is the area's
+    state folder, lib/area.py state()). No fallback to the factory home or the plugin: an area with none logs locally."""
     return Path(site_dir) / "notify.json"
 
 

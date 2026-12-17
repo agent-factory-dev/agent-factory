@@ -14,19 +14,19 @@ export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
 unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-S="$AGENT_FACTORY_HOME/sites/test"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"
+A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"; S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"
 
-bin/site-new test >/dev/null; ok "site-new test" $?
+bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
 cp "$S/recipe.md" "$AGENT_FACTORY_HOME/recipe.good"; cp "$S/site.yaml" "$AGENT_FACTORY_HOME/site.good"
 
 # ---- 1. the template recipe passes
-out="$(bin/recipe-check test)"; [ $? = 0 ] && [ "$out" = OK ]; ok "template recipe passes (OK, exit 0)" $?
+out="$(bin/recipe-check "$A")"; [ $? = 0 ] && [ "$out" = OK ]; ok "template recipe passes (OK, exit 0)" $?
 
 # ---- 2. each refusal has its own failing recipe and a line naming the problem
 # refuse NAME EXPECTED-TEXT  (the recipe.md / site.yaml are already edited; restored after)
 refuse() {
-  out="$(bin/recipe-check test 2>&1)"; rc=$?
+  out="$(bin/recipe-check "$A" 2>&1)"; rc=$?
   [ $rc = 1 ] && printf '%s\n' "$out" | grep -qF -- "$2"; ok "refuses: $1" $?
   [ "$(printf '%s\n' "$out" | wc -l)" -ge 1 ] || ok "problem lines for $1" 1
   cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"; cp "$AGENT_FACTORY_HOME/site.good" "$S/site.yaml"
@@ -64,19 +64,19 @@ edit "words:
 edit "items_per_day: 5" "items_per_day: ٥";              refuse "a non-ASCII digit budget" "items_per_day"
 printf -- '---\n\tbad: [\n---\n' > "$S/recipe.md";       refuse "unparsable front matter" "recipe-check:"
 printf '\xff\xfe not utf8' > "$S/recipe.md";             refuse "a recipe that is not text" "could not check"
-! bin/recipe-check test 2>&1 | grep -q Traceback;        ok "recipe-check never prints a traceback" $?
-printf 'models:\n  checker: opus\nsend_backs: 4\n' > "$S/site.yaml"; out="$(bin/recipe-check test)"; [ "$out" = OK ]; ok "stricter site.yaml (opus, 4) passes" $?
+! bin/recipe-check "$A" 2>&1 | grep -q Traceback;        ok "recipe-check never prints a traceback" $?
+printf 'models:\n  checker: opus\nsend_backs: 4\n' > "$S/site.yaml"; out="$(bin/recipe-check "$A")"; [ "$out" = OK ]; ok "stricter site.yaml (opus, 4) passes" $?
 cp "$AGENT_FACTORY_HOME/site.good" "$S/site.yaml"
 edit "approvals:
   merge: amber" "approvals:
   merge: red
-  export: red";                                          out="$(bin/recipe-check test)"; [ "$out" = OK ]; ok "raising a level passes" $?
+  export: red";                                          out="$(bin/recipe-check "$A")"; [ "$out" = OK ]; ok "raising a level passes" $?
 cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"
 
 # ---- 3. site-run on a bad recipe stops before any stage; the item stays in inbox/
 cp tests/fixtures/item-clear.md "$S/inbox/one.md"
 edit "items_per_day: 5" "items_per_day: 0"
-bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
+bin/site-run "$A" >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
 [ $rc = 2 ]; ok "bad recipe: site-run exits 2" $?
 [ -f "$S/inbox/one.md" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "bad recipe: item still in inbox/ (no item home)" $?
 [ ! -s "$EV" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "bad recipe: no event, no record" $?
@@ -125,19 +125,19 @@ bin/factory-event test x held "stopped" reason=whatever >/dev/null 2>&1; [ $? = 
 bin/factory-event test x held "stopped" >/dev/null 2>&1; [ $? = 2 ]; ok "factory-event refuses a held event with no reason" $?
 mkdir -p "$(dirname "$EV")"; : > "$EV"
 rm -f "$S/inbox/"*.md; sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
-FACTORY_STUB_CHECKER=fail bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "send-back limit: exit 1" $?
+FACTORY_STUB_CHECKER=fail bin/site-run "$A" >/dev/null 2>&1; [ $? = 1 ]; ok "send-back limit: exit 1" $?
 grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "sent-back-limit"'; ok "send-back limit -> reason sent-back-limit" $?
 grep -q "^- held reason: sent-back-limit" "$S"/items/stuck/runs/stuck-2*.md; ok "record has held reason sent-back-limit" $?
 want="$(shasum -a 256 "$S/recipe.md" | cut -d' ' -f1)"
 grep -q "^- recipe sha256: $want" "$S"/items/stuck/runs/stuck-2*.md; ok "record carries the recipe's sha256" $?
 : > "$EV"; cp tests/fixtures/item-vague.md "$S/inbox/vague.md"
-bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "vague item: exit 1" $?
+bin/site-run "$A" >/dev/null 2>&1; [ $? = 1 ]; ok "vague item: exit 1" $?
 grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "unclear"'; ok "item check -> reason unclear" $?
 grep -q "^- held reason: unclear" "$S"/items/vague/runs/vague-check-*.md; ok "item-check record has held reason unclear" $?
 # a merge that cannot happen holds the item as stuck
 : > "$EV"; sed 's/^# .*/# Merge clash/' tests/fixtures/item-clear.md > "$S/inbox/clash.md"
 printf '\nstub-builder: dirty\n' >> "$S/inbox/clash.md"  # commits a README change on its branch; the stub also moves the trusted main's README meanwhile: the merge conflicts
-bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "git failure at finish: exit 1" $?
+bin/site-run "$A" >/dev/null 2>&1; [ $? = 1 ]; ok "git failure at finish: exit 1" $?
 grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "stuck"'; ok "git failure at finish -> reason stuck" $?
 
 # ---- 6. the site's words are display only: in the builder prompt, never in events or records
@@ -161,17 +161,17 @@ import json, sys
 p = sys.argv[1]; d = json.load(open(p)); d["sandbox"]["enabled"] = False
 json.dump(d, open(p, "w"))
 PY
-bin/site-run test >"$AGENT_FACTORY_HOME/o7" 2>&1; rc=$?
+bin/site-run "$A" >"$AGENT_FACTORY_HOME/o7" 2>&1; rc=$?
 [ $rc = 2 ]; ok "OPEN wall row: site-run exits 2" $?
 [ -f "$S/inbox/two.md" ] && [ ! -s "$EV" ]; ok "OPEN wall row: item in inbox/, no event" $?
 grep -q "OPEN" "$AGENT_FACTORY_HOME/o7"; ok "OPEN wall row: the row is printed" $?
 # the wall check itself crashing (settings.json is not JSON) must refuse too, never go
 echo '{bad' > "$S/config/settings.json"
-bin/site-run test >"$AGENT_FACTORY_HOME/o7b" 2>&1; rc=$?
+bin/site-run "$A" >"$AGENT_FACTORY_HOME/o7b" 2>&1; rc=$?
 [ $rc = 2 ]; ok "wall check crash: site-run exits 2" $?
 [ -f "$S/inbox/two.md" ] && [ ! -s "$EV" ]; ok "wall check crash: item in inbox/, no event" $?
 cp "$AGENT_FACTORY_HOME/settings.good" "$S/config/settings.json"
-bin/site-run test >/dev/null 2>&1; ok "wall restored: site-run goes" $?
+bin/site-run "$A" >/dev/null 2>&1; ok "wall restored: site-run goes" $?
 
 # ---- 7b. every python subprocess the factory starts uses -I; no test bypass in bin/ or lib/
 ! grep -rn "FACTORY_TEST_FAKE_CLAUDE" bin lib; ok "no FACTORY_TEST_FAKE_CLAUDE in bin/ or lib/" $?

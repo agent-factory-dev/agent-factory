@@ -1,8 +1,8 @@
 """What is waiting on a person, and the scores per site (item 23). Loaded by path; stdlib only; read only.
 
-ONE reader of the factory's state for the dashboard: sites_dir() says where the sites are, site_state()
-reads one site from its item homes (journal.json, runs/*.json sidecars; docs/item-home.md). Item 27a moves
-the state into each area's own folder: only sites_dir() and site_dirs() change. Nothing here parses a file
+ONE reader of the factory's state for the dashboard: site_dirs() says which area's state it reads (the area
+holding the current folder, lib/area.py: nothing lists areas), site_state() reads it from its item homes
+(journal.json, runs/*.json sidecars; docs/item-home.md). Nothing here parses a file
 itself: the journal is read by lib/journal.py, a sidecar by lib/records.py. Agent text is never read: an item's
 title, a record's markdown and an outcome sentence stay where they are; what comes out is ids, fixed words
 and numbers. A file that cannot be read is listed as UNREADABLE (never hidden, never counted as fine).
@@ -26,21 +26,16 @@ def _load(name):
     return mod
 
 
-journal, records, notify = _load("journal"), _load("records"), _load("notify")
-
-
-def sites_dir():
-    """The one place that says where the sites' state is (item 27a: each area's own .factory/ replaces it)."""
-    return notify.home() / "sites"
+journal, records, notify, area = _load("journal"), _load("records"), _load("notify"), _load("area")
 
 
 def site_dirs():
-    """(name, folder) of every site, by name. The template folder (leading underscore) is not a site."""
-    base = sites_dir()
+    """[(the area's label, its .factory folder)] for the area holding the current folder; [] outside any area."""
     try:
-        return sorted((p.name, p) for p in base.iterdir() if p.is_dir() and not p.name.startswith(("_", ".")))
-    except OSError:
+        where = area.find()
+    except (area.NotArea, OSError):
         return []
+    return [(area.label(where), area.state(where))]
 
 
 def _time(text):
@@ -164,7 +159,7 @@ def _scores(done):
 
 
 def read_all(now=None):
-    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...]} for every site."""
+    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...]} for the area (site_dirs)."""
     waiting, scores, unreadable = [], {}, []
     for name, d in site_dirs():
         s = site_state(name, d, now)

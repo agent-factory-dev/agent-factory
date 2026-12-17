@@ -17,9 +17,10 @@ export FACTORY_CLAUDE="$H/claude-stub"
 unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-bin/site-new test >/dev/null; ok "site-new test" $?
+A="$H/areas/test"; D="$H/areas/dtest"; mkdir -p "$A" "$D"; printf '# test\n' > "$A/README.md"
+bin/site-new "$A" >/dev/null; ok "site-new test" $?
 bin/factory-install >/dev/null; ok "factory-install (temp home)" $?
-S="$H/sites/test"; LOG="$H/notify.log"
+S="$A/.factory"; LOG="$H/notify.log"
 cp "$S/recipe.md" "$H/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
 fresh() { cp "$H/recipe.good" "$S/recipe.md"; mv "$S/items" "$(mktemp -d "$H/old-items.XXXXXX")/"; mkdir "$S/items"; }
@@ -41,9 +42,9 @@ PY
 
 # ---- no config yet: reported on stderr, the run's exit code is the same
 fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; item second; touch -t 202001010000 "$S/inbox/first.md"
-bin/site-run test "$S/inbox/first.md" >/dev/null 2>&1; [ $? = 0 ]; ok "setup for budget: first item done" $?
+bin/site-run "$A" "$S/inbox/first.md" >/dev/null 2>&1; [ $? = 0 ]; ok "setup for budget: first item done" $?
 printf '%s\n' '{"kind": "log"}' > "$H/notify.json"; chmod 600 "$H/notify.json"  # a config in the factory home must NOT be used for the site
-bin/site-run test second >"$H/o0" 2>&1; bin/site-run test "$S/inbox/second.md" >"$H/o0" 2>&1; rc=$?
+bin/site-run "$A" "$S/inbox/second.md" >"$H/o0" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "notify: no notifications set up" "$H/o0" && [ "$(grep -c "notify: " "$H/o0")" = 1 ] && [ ! -e "$LOG" ] \
   && grep -q "test: second held (over-budget). Next: factory-dashboard$" "$S/notify.log"; ok "no site notify.json (one in the factory home): nothing sent, home config unused, one warning line, alert in the site's own log, exit 1 as before" $?
 mv "$H/notify.json" "$H/notify.json.unused"
@@ -51,8 +52,8 @@ mv "$H/notify.json" "$H/notify.json.unused"
 # ---- held (any reason): one line; a second run of the same state: none
 rm -rf "$S/items/second/notified-held.json"; conf '{"kind": "log"}'
 fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; item second; touch -t 202001010000 "$S/inbox/first.md"
-bin/site-run test "$S/inbox/first.md" >/dev/null 2>&1; : > "$LOG"
-bin/site-run test "$S/inbox/second.md" >"$H/o1" 2>&1; rc=$?
+bin/site-run "$A" "$S/inbox/first.md" >/dev/null 2>&1; : > "$LOG"
+bin/site-run "$A" "$S/inbox/second.md" >"$H/o1" 2>&1; rc=$?
 [ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: second held (over-budget). Next: factory-dashboard$" "$LOG"; ok "held over-budget: exit 1, exactly one line with the fixed fields" $?
 N 'import os; r = n.tell(sys.argv[3], sys.argv[4], "test", "second", "held", "over-budget"); assert r is None' "$S" "$S/items/second"
 [ "$(lines)" = 1 ]; ok "the same item and state again: no second line" $?
@@ -83,18 +84,18 @@ n.clear(sys.argv[3]); n.tell(sys.argv[4], sys.argv[3], "test", "kq", "held", "st
 [ "$(lines)" = 2 ]; ok "another teller holds the lock: no second message from this one" $?
 # a rerun of a held item (resumed after approval) clears the marker, so it can be told again
 : > "$LOG"; fresh; edit "  merge: amber" "  merge: red"; item again
-bin/site-run test "$S/inbox/again.md" >/dev/null 2>&1; bin/site-approve test again >/dev/null; bin/site-run test again >/dev/null 2>&1
+bin/site-run "$A" "$S/inbox/again.md" >/dev/null 2>&1; bin/site-approve "$A" again >/dev/null; bin/site-run "$A" again >/dev/null 2>&1
 ls "$S/items/again/" | grep -q "^notified-cleared-"; ok "site-run on a held item archives its marker when it runs again" $?
 
 # ---- needs-approval and amber, then approval writes no new line
 fresh; : > "$LOG"; edit "  merge: amber" "  merge: red"; item gated
-bin/site-run test "$S/inbox/gated.md" >/dev/null 2>&1; rc=$?
+bin/site-run "$A" "$S/inbox/gated.md" >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: gated needs-approval (needs-approval). Next: site-approve test gated$" "$LOG"; ok "red merge: one needs-approval line naming the approve command" $?
-bin/site-run test gated >/dev/null 2>&1; [ $? = 2 ] && [ "$(lines)" = 1 ]; ok "second run of the same held state: no new line" $?
-bin/site-approve test gated >/dev/null; bin/site-run test gated >/dev/null 2>&1; rc=$?
+bin/site-run "$A" gated >/dev/null 2>&1; [ $? = 2 ] && [ "$(lines)" = 1 ]; ok "second run of the same held state: no new line" $?
+bin/site-approve "$A" gated >/dev/null; bin/site-run "$A" gated >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(lines)" = 1 ]; ok "approved and merged: done (red) writes no line" $?
 fresh; : > "$LOG"; item amber
-bin/site-run test "$S/inbox/amber.md" >/dev/null 2>&1; rc=$?
+bin/site-run "$A" "$S/inbox/amber.md" >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(lines)" = 1 ] && grep -q "test: amber amber-done (none). Next: none$" "$LOG"; ok "amber merge: one amber-done line" $?
 
 # ---- time limit
@@ -106,7 +107,7 @@ SH
 T47="$$$RANDOM"; sed -i "" -e "s/SLEEPTAG/$T47/" -e "s|SLOWPID|$H/slow.pid|" "$H/slow.sh"; chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
 cp "$S/site.yaml" "$H/site.good"
 fresh; : > "$LOG"; printf 'stage_minutes:\n  building: 0.05\n' >> "$S/site.yaml"; item slow
-(unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-slow" bin/site-run test "$S/inbox/slow.md" >/dev/null 2>&1); rc=$?
+(unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-slow" bin/site-run "$A" "$S/inbox/slow.md" >/dev/null 2>&1); rc=$?
 [ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: slow time-limit (stuck)" "$LOG"; ok "a stage over its time limit: one time-limit line, exit 1" $?
 P47="$(cat "$H/slow.pid" 2>/dev/null)"; [ -n "$P47" ] && ps -o command= -p "$P47" | grep -q "sleep 47.$T47" && kill -9 "$P47"  # only the pid it recorded
 cp "$H/site.good" "$S/site.yaml"  # the 3 s limit must not leak into the slower tests
@@ -114,7 +115,7 @@ cp "$H/site.good" "$S/site.yaml"  # the 3 s limit must not leak into the slower 
 # ---- no title or record text in a message
 fresh; : > "$LOG"; edit "  merge: amber" "  merge: red"; item zebra
 sed -i "" "s/^# zebra/# ZEBRA-DISTINCTIVE-TITLE-7731/" "$S/inbox/zebra.md"; printf '\nBODYTEXT-QUOKKA-4419\n' >> "$S/inbox/zebra.md"
-bin/site-run test "$S/inbox/zebra.md" >/dev/null 2>&1
+bin/site-run "$A" "$S/inbox/zebra.md" >/dev/null 2>&1
 [ "$(lines)" = 1 ] && ! grep -q "ZEBRA\|QUOKKA\|DISTINCTIVE" "$LOG" && grep -q "^[0-9TZ:-]* test: zebra needs-approval" "$LOG"; ok "message holds no item title or record text (grep the log)" $?
 N 'e = n.Event("s\nx", "../etc/passwd", "held", "evil reason, with text"); t = e.text(); assert t == "?: ? held (none). Next: factory-dashboard", t
 e = n.Event("a-site", "item_1", "bogus", "stuck"); assert e.text().startswith("a-site: item_1 ? (stuck)"), e.text()'
@@ -122,35 +123,35 @@ ok "names, reason and state that do not look right become ? / none" $?
 
 # ---- a notifier that fails or a wrong config: exit code unchanged
 fresh; rm -f "$LOG"; mkdir "$LOG"; edit "  merge: amber" "  merge: red"; item brk
-bin/site-run test "$S/inbox/brk.md" >"$H/o5" 2>&1; rc=$?
+bin/site-run "$A" "$S/inbox/brk.md" >"$H/o5" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q '"failed": "IsADirectoryError"' "$S/items/brk/notified.json"; ok "a notifier that raises (notify.log is a folder): exit 1 unchanged, failure kept in the item home" $?
 rmdir "$LOG"
 for bad in 'not json' '{"kind": "carrier-pigeon"}' '{"kind": "ntfy"}' '{"kind": "discord"}' '{"kind": "discord", "url": "http://discord.com/api/webhooks/1/tok"}'; do
-  fresh; conf "$bad"; item cfg; bin/site-run test "$S/inbox/cfg.md" >"$H/o6" 2>&1; rc=$?
+  fresh; conf "$bad"; item cfg; bin/site-run "$A" "$S/inbox/cfg.md" >"$H/o6" 2>&1; rc=$?
   [ $rc = 0 ] && grep -q "site-run: notify:" "$H/o6" && ! grep -q "carrier\|not json" "$H/o6" || { echo "bad: $bad rc=$rc"; false; }; ok "config error ($bad): reported, run exit unchanged" $?
 done
-fresh; conf '{"kind": "log"}'; chmod 644 "$S/notify.json"; item loose; bin/site-run test "$S/inbox/loose.md" >"$H/o7" 2>&1
+fresh; conf '{"kind": "log"}'; chmod 644 "$S/notify.json"; item loose; bin/site-run "$A" "$S/inbox/loose.md" >"$H/o7" 2>&1
 grep -q "must be mode 600" "$H/o7"; ok "notify.json readable by others: reported" $?
 conf '{"kind": "log"}'
 
 # ---- config_path: the one lookup
 N 'import os, pathlib
-h = pathlib.Path(os.environ["AGENT_FACTORY_HOME"]); site = h / "sites" / "test"
+h = pathlib.Path(os.environ["AGENT_FACTORY_HOME"]); site = pathlib.Path(sys.argv[3])
 assert n.config_path(site) == site / "notify.json"
 (h / "notify.json").write_text("{}"); assert n.config_path(site) == site / "notify.json"; (h / "notify.json").unlink()
 try: n.config_path()
 except TypeError: pass
-else: raise SystemExit("config_path without a site")'
-ok "config_path: always <site>/notify.json, never the factory home (no fallback)" $?
-grep -rIn "notify.json" bin lib | grep -v "^lib/notify.py\|^bin/factory-notify\|^bin/site-check-wall" | grep -v "#" | grep -q . && n=1 || n=0
+else: raise SystemExit("config_path without a site")' "$S"
+ok "config_path: always <area>/.factory/notify.json, never the factory home (no fallback)" $?
+grep -rIn "notify.json" bin lib | grep -v "^lib/notify.py\|^lib/area.py\|^bin/factory-notify\|^bin/site-check-wall" | grep -v "#" | grep -q . && n=1 || n=0
 [ $n = 0 ]; ok "notify.json is named only in lib/notify.py (one parser) and its tools" $?
 
 # ---- factory-notify: setup never overwrites, test sends one generic line
-rm -f "$S/notify.json" "$LOG"; bin/factory-notify setup --ntfy test >"$H/s1" 2>&1; rc=$?
+rm -f "$S/notify.json" "$LOG"; bin/factory-notify setup --ntfy "$A" >"$H/s1" 2>&1; rc=$?
 mode="$(stat -f %Lp "$S/notify.json")"; cp "$S/notify.json" "$H/notify.before"
 [ $rc = 0 ] && [ "$mode" = 600 ] && grep -q "topic: " "$H/s1"; ok "setup: writes mode 600 with a random topic and prints the subscribe line" $?
 python3 -I -c "import json,sys; d=json.load(open('$S/notify.json')); assert d['kind']=='ntfy' and len(d['topic'])>=21"; ok "setup: kind ntfy, topic of 128 bits" $?
-bin/factory-notify setup --ntfy test >"$H/s2" 2>&1; rc=$?
+bin/factory-notify setup --ntfy "$A" >"$H/s2" 2>&1; rc=$?
 [ $rc = 1 ] && cmp -s "$S/notify.json" "$H/notify.before" && ! grep -qF -e "$(python3 -I -c "import json;print(json.load(open('$S/notify.json'))['topic'])")" "$H/s2"; ok "setup again: refuses, file unchanged, topic not printed" $?
 ln -s "$H/elsewhere" "$H/link.json"; python3 -I -c "
 import importlib.util
@@ -158,7 +159,7 @@ s = importlib.util.spec_from_file_location('n', '$ROOT/lib/notify.py'); n = impo
 try: n.setup('$H/link.json')
 except OSError: pass
 else: raise SystemExit(1)"; ok "setup refuses a symlink in its place" $?
-conf '{"kind": "log"}'; bin/factory-notify test test >"$H/t1" 2>&1; rc=$?
+conf '{"kind": "log"}'; bin/factory-notify test "$A" >"$H/t1" 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(lines)" = 1 ] && grep -q "agent-factory: test message. Nothing to do.$" "$LOG"; ok "factory-notify test: one generic line" $?
 bin/factory-notify bogus >/dev/null 2>&1; [ $? = 2 ]; ok "factory-notify: bad use exits 2" $?
 
@@ -207,7 +208,7 @@ assert time.time() - t0 < 4
 try: n.post_discord("http://127.0.0.1:1/x", "x")
 except OSError as e: assert str(e) == "discord push failed: URLError", str(e)
 import contextlib, io, pathlib
-home = pathlib.Path(os.environ["AGENT_FACTORY_HOME"]); site = home / "sites" / "test"; ih = pathlib.Path(sys.argv[3]); ih.mkdir(exist_ok=True)
+site = pathlib.Path(sys.argv[5]); ih = pathlib.Path(sys.argv[3]); ih.mkdir(exist_ok=True)
 cfg = site / "notify.json"; cfg.write_text(json.dumps({"kind": "discord", "url": sys.argv[4]})); cfg.chmod(0o600)
 for code, mark in (("429", "sending"), ("500", "sending"), ("ok", "sent")):
     for f in ih.glob("notified*"): f.unlink()
@@ -220,16 +221,16 @@ for code, mark in (("429", "sending"), ("500", "sending"), ("ok", "sent")):
 n.notifier = lambda c: n.DiscordNotifier(base + "/slow"); n.TIMEOUT = 1
 for f in ih.glob("notified*"): f.unlink()
 t0 = time.time(); n.tell(site, ih, "test", "second", "held", "stuck"); assert time.time() - t0 < 4
-assert json.loads((ih / "notified.json").read_text())["status"] == "sending"' "$H/dih" "$WH"
+assert json.loads((ih / "notified.json").read_text())["status"] == "sending"' "$H/dih" "$WH" "$S"
 ok "discord send vs a fake server (127.0.0.1): fixed body, allowed_mentions empty, headers; 429/500/redirect/timeout by type; tell() exit unchanged; no URL in marker or stderr" $?
 conf '{"kind": "log"}'; rm -f "$S/notify.json"
-printf '%s\n' "$WH" | bin/factory-notify setup test >"$H/d1" 2>&1; rc=$?
+printf '%s\n' "$WH" | bin/factory-notify setup "$A" >"$H/d1" 2>&1; rc=$?
 mode="$(stat -f %Lp "$S/notify.json")"; cp "$S/notify.json" "$H/notify.dbefore"
 [ $rc = 0 ] && [ "$mode" = 600 ] && ! grep -q "abcDEF" "$H/d1" && python3 -I -c "import json; d=json.load(open('$S/notify.json')); assert d=={'kind':'discord','url':'$WH'}"; ok "setup (default discord): URL read from stdin, mode 600, file holds it, output does not" $?
-printf '%s\n' "https://discord.com/api/webhooks/9/other" | bin/factory-notify setup --discord test >"$H/d2" 2>&1; rc=$?
+printf '%s\n' "https://discord.com/api/webhooks/9/other" | bin/factory-notify setup --discord "$A" >"$H/d2" 2>&1; rc=$?
 [ $rc = 1 ] && cmp -s "$S/notify.json" "$H/notify.dbefore" && ! grep -q "abcDEF\|other" "$H/d2"; ok "setup again: refuses, file unchanged, URL not printed" $?
 rm -f "$S/notify.json"; ln -s "$H/elsewhere" "$S/notify.json"
-printf '%s\n' "$WH" | bin/factory-notify setup test >"$H/d3" 2>&1; rc=$?
+printf '%s\n' "$WH" | bin/factory-notify setup "$A" >"$H/d3" 2>&1; rc=$?
 [ $rc = 1 ] && [ ! -e "$H/elsewhere" ] && [ -L "$S/notify.json" ]; ok "setup refuses a symlink (even a dangling one) in its place, writes nothing through it" $?
 rm -f "$S/notify.json"
 python3 -I -c "
@@ -241,14 +242,14 @@ except OSError: pass
 else: raise SystemExit(1)
 assert not os.path.exists('$H/elsewhere2')"; ok "setup_discord: O_EXCL|O_NOFOLLOW refuses a symlink" $?
 for u in "http://discord.com/api/webhooks/1/abcdefg" "https://example.com/api/webhooks/1/SECRETTOK" ""; do
-  printf '%s\n' "$u" | bin/factory-notify setup test >"$H/d4" 2>&1; rc=$?
+  printf '%s\n' "$u" | bin/factory-notify setup "$A" >"$H/d4" 2>&1; rc=$?
   [ $rc = 1 ] && [ ! -e "$S/notify.json" ] && ! grep -q "abcdefg\|SECRETTOK" "$H/d4"; ok "setup refuses a bad address ('${u:0:12}'): nothing written, not echoed" $?
 done
 bin/factory-notify setup "$WH" >"$H/d5" 2>&1; [ $? != 0 ] && [ ! -e "$S/notify.json" ] && ! grep -q abcDEF "$H/d5"; ok "setup never takes the URL as an argument (refused, not echoed)" $?
 conf '{"kind": "log"}'
 
 # ---- wall check rows
-bin/site-check-wall --static test > "$H/w" 2>&1
+bin/site-check-wall --static "$A" > "$H/w" 2>&1
 grep -q "| Notify topic .*| blocked |" "$H/w" && grep -q "| ntfy reachable from a session .*| blocked |" "$H/w"; ok "wall check: Notify topic and ntfy reachable from a session are blocked" $?
 python3 -I - "$S/config/settings.json" <<'PY'
 import json, sys
@@ -256,40 +257,40 @@ p = sys.argv[1]; d = json.load(open(p)); h = d["sandbox"]["filesystem"]["denyRea
 d["sandbox"]["filesystem"]["denyRead"] = [x for x in h if x.endswith("/repo")]
 json.dump(d, open(p, "w"))
 PY
-bin/site-check-wall --static test 2>&1 | grep -q "| Notify topic .*| OPEN: .*under no sandbox.filesystem.denyRead"; ok "wall check: Notify topic OPEN when the site folder leaves denyRead" $?
-bin/site-new test >/dev/null 2>&1
+bin/site-check-wall --static "$A" 2>&1 | grep -q "| Notify topic .*| OPEN: .*under no sandbox.filesystem.denyRead"; ok "wall check: Notify topic OPEN when the site folder leaves denyRead" $?
+bin/site-new "$A" >/dev/null 2>&1
 python3 -I - "$S/config/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
 d["permissions"]["deny"] = [x for x in d["permissions"]["deny"] if "ntfy" not in x]
 json.dump(d, open(p, "w"))
 PY
-bin/site-check-wall --static test 2>&1 | grep -q "| ntfy reachable from a session .*| OPEN: .*lacks 'WebFetch(domain:ntfy.sh)'"; ok "wall check: ntfy row OPEN when the deny rules are gone" $?
+bin/site-check-wall --static "$A" 2>&1 | grep -q "| ntfy reachable from a session .*| OPEN: .*lacks 'WebFetch(domain:ntfy.sh)'"; ok "wall check: ntfy row OPEN when the deny rules are gone" $?
 for case in 'd["sandbox"]["network"] = {"allowedDomains": ["ntfy.sh"]}|sandbox.network is set' 'd["sandbox"]["enabled"] = False|sandbox.enabled is not true' 'd["sandbox"]["allowUnsandboxedCommands"] = True|allowUnsandboxedCommands is not false' 'd["sandbox"]["network"] = {"allowedDomains": ["10.0.0.1"]}|sandbox.network is set'; do
-  bin/site-new test >/dev/null 2>&1
+  bin/site-new "$A" >/dev/null 2>&1
   python3 -I - "$S/config/settings.json" "${case%%|*}" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p)); exec(sys.argv[2]); json.dump(d, open(p, "w"))
 PY
-  bin/site-check-wall --static test 2>&1 | grep "| ntfy reachable from a session" | grep -q "OPEN: .*${case##*|}"; ok "ntfy row OPEN: ${case%%|*}" $?
+  bin/site-check-wall --static "$A" 2>&1 | grep "| ntfy reachable from a session" | grep -q "OPEN: .*${case##*|}"; ok "ntfy row OPEN: ${case%%|*}" $?
 done
-bin/site-new test >/dev/null 2>&1
-bin/site-new dtest >/dev/null 2>&1  # a fresh site: site-new only adds missing rules, it does not reset edited ones
-bin/site-check-wall --static dtest 2>&1 | grep -q "| Discord reachable from a session .*| blocked |"; ok "wall check: Discord reachable from a session is blocked (no network from a shell)" $?
-python3 -I - "$H/sites/dtest/config/settings.json" <<'PY'
+bin/site-new "$A" >/dev/null 2>&1
+bin/site-new "$D" >/dev/null 2>&1  # a fresh site: site-new only adds missing rules, it does not reset edited ones
+bin/site-check-wall --static "$D" 2>&1 | grep -q "| Discord reachable from a session .*| blocked |"; ok "wall check: Discord reachable from a session is blocked (no network from a shell)" $?
+python3 -I - "$D/.factory/config/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
 d["permissions"]["deny"] = [x for x in d["permissions"]["deny"] if "discord" not in x]
 json.dump(d, open(p, "w"))
 PY
-bin/site-check-wall --static dtest 2>&1 | grep -q "| Discord reachable from a session .*| OPEN: .*lacks 'WebFetch(domain:discord.com)'"; ok "wall check: Discord row OPEN when its deny rules are gone" $?
-bin/site-new dtest >/dev/null 2>&1
-python3 -I - "$H/sites/dtest/config/settings.json" <<'PY'
+bin/site-check-wall --static "$D" 2>&1 | grep -q "| Discord reachable from a session .*| OPEN: .*lacks 'WebFetch(domain:discord.com)'"; ok "wall check: Discord row OPEN when its deny rules are gone" $?
+bin/site-new "$D" >/dev/null 2>&1
+python3 -I - "$D/.factory/config/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p)); d["sandbox"]["network"] = {"allowedDomains": ["discord.com"]}; json.dump(d, open(p, "w"))
 PY
-bin/site-check-wall --static dtest 2>&1 | grep "| Discord reachable from a session" | grep -q "OPEN: .*sandbox.network is set"; ok "wall check: Discord row OPEN when the sandbox allows a network host" $?
-bin/site-new dtest >/dev/null 2>&1
+bin/site-check-wall --static "$D" 2>&1 | grep "| Discord reachable from a session" | grep -q "OPEN: .*sandbox.network is set"; ok "wall check: Discord row OPEN when the sandbox allows a network host" $?
+bin/site-new "$D" >/dev/null 2>&1
 python3 -I - "$ROOT" <<'PY'
 import importlib.util, sys
 s = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
