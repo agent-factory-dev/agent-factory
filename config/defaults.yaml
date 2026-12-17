@@ -15,19 +15,5 @@ models:
   # item_check: reads an item before work starts and says if it is clear enough to build.
   item_check: sonnet
 
-# Minutes an item may sit without progress before it is marked Held. Allowed: 1 to 10080 (one week).
-held_after_minutes: 60
-
-# Where items come from. Name of a folder under item-sources/.
-item_source: inbox-folder
-
 # What "done" does with finished work. Name of a folder under finish/.
 finish: local-merge
-
-# Who fills each role in the team: "agent" (an AI does it) or "person" (a human does it).
-# The plugin never assumes a role is an AI. See docs/structure.md.
-roles:
-  requester: person
-  builder: agent
-  checker: agent
-  finisher: agent

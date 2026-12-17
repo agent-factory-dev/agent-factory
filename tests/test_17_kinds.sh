@@ -127,7 +127,7 @@ rm -f "$S/inbox/nokinds.md"
 ! git -C "$S/repo" log --oneline main | grep -q nokinds; ok "no-kinds item not merged" $?
 cp "$H/recipe.good" "$S/recipe.md"
 # the recipe changes between the item check and the run: held unclear, not a silently dropped kind block
-W="$H/wrapped"; mkdir -p "$W"; for d in agents bin config core finish item-checks item-sources lib roles sites skills templates; do cp -R "$d" "$W/" 2>/dev/null; done
+W="$H/wrapped"; mkdir -p "$W"; for d in agents bin config core finish lib sites skills templates; do cp -R "$d" "$W/" 2>/dev/null; done
 mv "$W/bin/item-check" "$W/bin/item-check.real"
 cat > "$W/bin/item-check" <<WRAP
 #!/usr/bin/env python3

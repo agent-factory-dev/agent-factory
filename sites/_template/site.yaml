@@ -4,7 +4,6 @@
 # send_backs: 3
 # models:
 #   builder: opus
-# held_after_minutes: 120
 #
 # source: /Users/you/Projects/account/repo   # your own git repo (absolute local path, never a URL).
 #   site-new clones its main into the site's trusted repo; site-run fast-forwards from it before each

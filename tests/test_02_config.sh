@@ -13,20 +13,16 @@ eq() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1: got '$2', want '$3'
 
 eq "default send_backs" "$(bin/factory-config none send_backs)" 2
 eq "default models.checker" "$(bin/factory-config none models.checker)" opus
-eq "default item_source" "$(bin/factory-config none item_source)" inbox-folder
+eq "default finish" "$(bin/factory-config none finish)" local-merge
 eq "override send_backs" "$(bin/factory-config over send_backs)" 3
 eq "override models.builder" "$(bin/factory-config over models.builder)" opus
 eq "unset key falls back" "$(bin/factory-config over models.checker)" opus
 out="$(bin/factory-config bad send_backs 2>&1)"; code=$?
 eq "out-of-range exit code" "$code" 2
 case "$out" in *"send_backs"*"1 to 4"*) echo "ok   refusal message: $out";; *) echo "FAIL message: $out"; fail=1;; esac
-eq "default roles.requester" "$(bin/factory-config none roles.requester)" person
-eq "default roles.builder" "$(bin/factory-config none roles.builder)" agent
-mkdir -p "$AGENT_FACTORY_HOME/sites/team" "$AGENT_FACTORY_HOME/sites/badrole"
-printf 'roles:\n  checker: person\n' > "$AGENT_FACTORY_HOME/sites/team/site.yaml"
-printf 'roles:\n  builder: robot\n' > "$AGENT_FACTORY_HOME/sites/badrole/site.yaml"
-eq "override roles.checker" "$(bin/factory-config team roles.checker)" person
-out="$(bin/factory-config badrole roles.builder 2>&1)"; code=$?
-eq "bad role exit code" "$code" 2
-case "$out" in *"roles.builder"*"agent or person"*) echo "ok   role refusal: $out";; *) echo "FAIL role message: $out"; fail=1;; esac
+mkdir -p "$AGENT_FACTORY_HOME/sites/old"
+printf 'held_after_minutes: 5\n' > "$AGENT_FACTORY_HOME/sites/old/site.yaml"
+out="$(bin/factory-config old send_backs 2>&1)"; code=$?
+eq "a removed key (held_after_minutes) is refused: exit code" "$code" 2
+case "$out" in *"unknown setting"*"held_after_minutes"*) echo "ok   removed key message: $out";; *) echo "FAIL removed key message: $out"; fail=1;; esac
 [ "$fail" = 0 ] && echo "ALL PASSED" || { echo "FAILED"; exit 1; }
