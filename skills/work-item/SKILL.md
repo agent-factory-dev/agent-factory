@@ -13,4 +13,6 @@ You are the builder. Do these steps in order.
 5. **Commit.** Plain message, no co-author line. Never push.
 6. **Report.** Short: files changed, the commit id, and for each "Done when" line the command you ran and its output.
 
+If anything is blocked (a permission, a sandbox rule, a command that fails because it may not read or write something), never work around it: no environment-variable overrides, no alternative paths or tools. Stop and report exactly what was blocked, with the error text.
+
 You do not judge the work or call it finished. The checker judges; the finisher closes. If sent back, fix only the reasons given, then repeat steps 5 and 6.

@@ -355,6 +355,9 @@ def stub_builder(run, item_id, work, attempt, reasons, item_text=""):
         blob = gout_in(repo, b"main changed it too\n", "hash-object", "-w", "--stdin")
         tree = gout_in(repo, f"100644 blob {blob}\tREADME.md\n".encode(), "mktree")
         git(repo, "update-ref", "refs/heads/main", gout(repo, "commit-tree", tree, "-p", "main", "-m", "stub: main moved"))
+    m = re.search(r"^stub-reply:[ \t]*(.*)$", item_text, re.MULTILINE)  # a hostile reply, for tests ("\\n" = newline)
+    if m:
+        return m.group(1).replace("\\n", "\n"), 100
     return f"(stub) built {item_id}, attempt {attempt}", 100
 
 
@@ -425,25 +428,30 @@ def verify(run, repo, item_id, marker=None):
 
 def records_today(site_dir):
     """How many items this site has taken today (UTC): run records started today, not counting
-    over-budget holds, resumes after approval, or runs that stopped for a login. A runs/ folder or
-    a run record that cannot be read or understood raises ValueError (the item is held)."""
-    today, n = datetime.now(UTC).strftime("%Y-%m-%d"), 0
+    over-budget holds, resumes after approval, or runs that stopped for a login. Read from each
+    record's sidecar .json (the factory's own); a record without one counts (its time is in its name).
+    A runs/ folder or sidecar that cannot be read raises ValueError (the item is held)."""
+    today, n = datetime.now(UTC).strftime("%Y%m%d"), 0
     runs = site_dir / "runs"
     try:
         names = sorted(os.listdir(runs)) if os.path.lexists(runs) else []  # raises if unreadable
-        for f in (runs / n for n in names if n.endswith(".md")):
-            text = f.read_text(encoding="utf-8")
-            if not text.startswith("# Run:"):
-                continue
-            m = re.search(r"^- started: (\d{4}-\d\d-\d\d)T", text, re.MULTILINE)
+        for name in names:
+            m = re.fullmatch(r"[A-Za-z0-9_.-]+?-(\d{8})T\d{12}Z(?:-run\d+)?\.md", name)
             if not m:
-                raise ValueError(f"{f.name} has no start time")
-            if m.group(1) != today:
                 continue
-            if re.search(r"^- (held reason: over-budget|resumed: yes|outcome: stopped)", text, re.MULTILINE):
+            if not (runs / name).read_text(encoding="utf-8").startswith("# Run:"):
+                continue
+            state = records.read_state(runs / name)
+            if state is None:
+                if m.group(1) == today:
+                    n += 1
+                continue
+            if str(state.get("started", ""))[:10].replace("-", "") != today:
+                continue
+            if state.get("held_reason") == "over-budget" or state.get("resumed") is True or state.get("outcome_kind") == "stopped":
                 continue
             n += 1
-    except (OSError, ValueError) as e:  # UnicodeDecodeError is a ValueError
+    except (OSError, ValueError) as e:  # UnicodeDecodeError and bad JSON are ValueErrors
         raise ValueError(f"cannot count today's records: {e}") from e
     return n
 
@@ -488,6 +496,18 @@ def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None
 
 
 # ---------------------------------------------------------------- the run
+
+
+def oneline(text):
+    """Agent text or anything else on one line, so it can never start a line of its own."""
+    return " ".join(str(text).split())
+
+
+def fenced(items, empty):
+    """Agent text for the human record: one code block, any fence inside the text neutralised.
+    Decisions never read this; they read the record's sidecar .json."""
+    lines = [oneline(re.sub(r"`{3,}|~{3,}", "'" * 3, str(v))) for v in items] or [empty]
+    return "```\n" + "\n".join(lines) + "\n```"
 
 
 class Run:
@@ -553,7 +573,7 @@ class Run:
             f"- plugin version: {self.plugin}",
             f"- started: {stamp(self.start)}",
             f"- ended: {stamp()}",
-            f"- outcome: {self.outcome}",
+            f"- outcome: {oneline(self.outcome)}",
             *([f"- held reason: {self.held_reason}"] if self.held_reason else []),
             f"- item check record: {self.item_check_record or '(none)'}",
             *([f"- passed sha: {self.passed_sha}"] if self.passed_sha else []),
@@ -572,14 +592,24 @@ class Run:
                 f"| {s['stage']} | {s['start']} | {s['end']} | {s['minutes']} | {s['tokens']} | {s['result']} |"
             )
         L += [f"| total | | | {total_m} | {total_t} | |", "", "## Checker verdicts", ""]
-        L += [f"- {v}" for v in self.verdicts] or ["- (none)"]
-        L += ["", "## Builder said", ""] + ([f"- {v}" for v in self.builder_said] or ["- (nothing; stub or no attempt)"])
+        L += [fenced(self.verdicts, "(none)")]
+        L += ["", "## Builder said", "", fenced(self.builder_said, "(nothing; stub or no attempt)")]
         L += ["", "## Told Eoin", ""] + ([f"- {x}" for x in self.told] or ["- (nothing)"])
-        L += ["", "## Outcome", "", self.outcome, ""]
+        L += ["", "## Outcome", "", oneline(self.outcome), ""]
         while True:  # created exclusively: an existing record is never overwritten
             try:
                 with path.open("x", encoding="utf-8") as fh:
                     fh.write("\n".join(L))
+                state = {
+                    "site": self.site, "item": self.item, "record": path.name,
+                    "started": stamp(self.start), "ended": stamp(), "outcome": oneline(self.outcome),
+                    "outcome_kind": self.outcome.split(":", 1)[0], "held_reason": self.held_reason,
+                    "passed_sha": self.passed_sha, "resumed": self.resumed, "recipe_sha256": self.recipe_sha256,
+                    "recipe_version": self.recipe_version, "tokens": total_t, "minutes": total_m,
+                    "stages": self.stages,
+                }  # fmt: skip
+                with records.sidecar(path).open("x", encoding="utf-8") as fh:
+                    json.dump(state, fh, indent=1)
                 return path
             except FileExistsError:
                 n += 1
@@ -632,14 +662,16 @@ def resume_check(site_dir, repo, item_id, marker):
     and the person approved it. Anything else: refuse (exit 2), nothing changes."""
     try:
         approved = approved_sha(marker)
-        _, last = records.latest(site_dir / "runs", item_id)
+        _, state = records.latest(site_dir / "runs", item_id)
         tip = gout(repo, "rev-parse", "--verify", f"refs/factory/{item_id}^{{commit}}")
     except (OSError, ValueError, RuntimeError) as e:
         die(f"cannot resume {item_id}: {e}")
     if approved != tip:
         die(f"cannot resume {item_id}: the approval ({approved[:10]}) does not match refs/factory/{item_id} ({tip[:10]}); "
             f"delete runs/{item_id}.approved and run site-approve again")
-    if f"- passed sha: {tip}\n" not in last or "- held reason: needs-approval\n" not in last:
+    if state is None:
+        die(f"cannot resume {item_id}: the latest record has no sidecar .json (an older record): not approvable")
+    if not records.held_for_approval(state, tip):
         die(f"cannot resume {item_id}: the latest record does not show a PASS on this commit held for approval")
 
 
@@ -966,8 +998,7 @@ def drive(
                 real_builder, site_dir, site, item_id, item_text, recipe, work, branch, reasons
             )
         said, tokens, minutes = run.timed(f"building ({label})", fn)
-        if not stub:
-            run.builder_said.append(f"{label}: " + " ".join(str(said).split())[:600])
+        run.builder_said.append(f"{label}: " + str(said)[:600])
         event(
             site,
             item_id,

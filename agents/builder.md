@@ -15,3 +15,4 @@ Rules:
 - You never judge your own work and never decide it is finished. Report what you built and the proof for each "Done when" line; the checker judges it and the finisher closes it.
 - If sent back, you get the checker's reasons. Fix exactly those, commit, report again.
 - If the item is unclear, say what is unclear and stop. Do not guess.
+- If something is blocked (a permission, a sandbox rule, a missing file), never work around it: no environment-variable overrides, no alternative paths or tools. Stop and report exactly what was blocked and the error text.

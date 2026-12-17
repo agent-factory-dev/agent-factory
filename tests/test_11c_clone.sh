@@ -261,7 +261,7 @@ bin/site-run test "$S/inbox/kw.md" >"$H/o6" 2>&1; rc=$?; [ $rc = 0 ] || cat "$H/
 ! pgrep -x Calculator >/dev/null; ok "keeps_working: Calculator was not started" $?
 # ---- 7. send-back 1: the bundle the sandbox wrote is never trusted where it lies; a copy is checked and fetched
 python3 -I - "$ROOT" "$S" "$H" <<'PY'
-import importlib.machinery, importlib.util, os, subprocess, sys, tempfile
+import importlib.machinery, importlib.util, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 root, site, h = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 loader = importlib.machinery.SourceFileLoader("sr", root + "/bin/site-run")
@@ -371,7 +371,7 @@ ok "sandbox: tools work; another temp folder, /Volumes, /Users, HOME and the fac
 
 # ---- 8b. 11d: python3 under the installer's HOME is not read-widened; keeps_working is held stuck
 python3 -I - "$ROOT" <<'PY'
-import importlib.machinery, importlib.util, os, subprocess, sys, tempfile
+import importlib.machinery, importlib.util, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 root = sys.argv[1]
 fh = Path(tempfile.mkdtemp(prefix="fakehome-")).resolve(); (fh / "bin").mkdir()
@@ -385,6 +385,7 @@ spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_
 try: m.keeps_failure(fh, fh, "refs/factory/x", ["true"])
 except RuntimeError as e: assert "HOME" in str(e) and "homebrew" in str(e), e
 else: raise SystemExit("keeps_working ran with python3 under HOME")
+finally: shutil.rmtree(fh, ignore_errors=True)
 PY
 ok "python3 under HOME: reads not widened, keeps_working refused (stuck) with a use-system-python message" $?
 
