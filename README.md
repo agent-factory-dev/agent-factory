@@ -30,7 +30,7 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 
 | I want to | Read |
 | --- | --- |
-| See how one item gets done | [How it works](docs/how-it-works.md) |
+| See how one item gets done | [How it works](docs/how-it-works.md), or the [animated explainer](docs/explainer/) (rebuild: `python3 -I docs/explainer/build.py`) |
 | Set up a site | [Set up a site](docs/how-to/set-up-a-site.md) |
 | Hand a site an item | [Run an item](docs/how-to/run-an-item.md) |
 | Write or change a recipe | [Site recipe](docs/site-recipe.md) |
@@ -51,5 +51,6 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | `item-check` | Says whether an item is clear enough to build |
 | `factory-config` | Prints a setting in force |
 | `factory-event` | Writes one event line |
+| `factory-notify` | `setup` makes the phone-notification topic (ntfy); `test` sends one test message |
 | `factory-dashboard` | Serves the read-only dashboard on 127.0.0.1:7419 |
 | `factory-install` | Copies the committed plugin to `~/.agent-factory/plugin/` |

@@ -59,6 +59,8 @@ SECRET_NAMES = ("GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK")
 SECRET_PREFIXES = ("AWS_",)
 CLAUDE_MD_NAMES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
 GIT_DENY = ["Bash(git push *)", "Bash(gh *)", "Bash(git merge *)"]
+# a session never reaches the owner's phone channel (item 20): no fetch of, and no network command naming, ntfy.sh
+NTFY_DENY = ["WebFetch(domain:ntfy.sh)", "Bash(curl *ntfy.sh*)", "Bash(wget *ntfy.sh*)", "Bash(python3 *ntfy.sh*)"]
 BARE_TOOLS = ("Read", "Write", "Edit", "Bash")
 
 
@@ -283,7 +285,7 @@ def deny_read(site_dir, installer):
 def wall_settings(site_dir, installer):
     """The settings every site needs (site-new writes them; check-wall tests them)."""
     site_dir = Path(site_dir)
-    deny = ["SendMessage", "ListAgents", *GIT_DENY]
+    deny = ["SendMessage", "ListAgents", *GIT_DENY, *NTFY_DENY]
     for p in [*path_variants(installer), *path_variants(site_dir / "repo")]:
         deny += [f"Read({abs_rule(p)})", f"Edit({abs_rule(p)})"]
     return {
@@ -454,6 +456,27 @@ def builder_allowed(repo):
 
 def checker_allowed(repo):
     return ",".join([*scoped_rules("Read", repo), "Grep", "Glob", SKILL_RULE])
+
+
+def notify_config_problems(settings, config_file, site_dir):
+    """Why a session's shell could read the notify config (the topic), or []: it must sit under a denyRead
+    entry and under no allowRead entry of the site's settings."""
+    fs = (settings.get("sandbox") or {}).get("filesystem") or {}
+    deny, allow = fs.get("denyRead") or [], fs.get("allowRead") or []
+    mine = [Path(x) for x in path_variants(config_file)]
+    under = lambda p, d: p == Path(d) or Path(d) in p.parents
+    out = [f"{p} is under no sandbox.filesystem.denyRead entry" for p in mine if not any(under(p, d) for d in deny)]
+    return out + [f"sandbox.filesystem.allowRead re-opens {d}" for d in allow for p in mine if under(p, d)]
+
+
+def ntfy_problems(settings, builder_rules, checker_rules):
+    """Why a session could reach ntfy.sh, or []: the deny rules are there and no allow rule opens the network."""
+    deny = (settings.get("permissions") or {}).get("deny") or []
+    out = [f"permissions.deny lacks {x!r}" for x in NTFY_DENY if x not in deny]
+    for who, rules in (("builder", builder_rules), ("checker", checker_rules)):
+        bad = [x for x in rules.split(",") if x.split("(")[0] in ("WebFetch", "WebSearch") or re.match(r"Bash\((curl|wget|nc|ssh)\b", x)]
+        out += [f"the {who} may use {x}" for x in bad]
+    return out
 
 
 def bare_tools_in(allowed):

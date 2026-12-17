@@ -101,15 +101,15 @@ n_items="$(ls "$S/items" | wc -l | tr -d ' ')"; held_or_done="$(cat "$S"/items/*
 # ---- 6. a stage over its time limit is stopped and held stuck; an old inbox file is reported once
 cat > "$H/slow.sh" <<'SH'
 #!/bin/sh
-case "$*" in *agent-factory:builder*) exec sleep 47.25;; esac
+case "$*" in *agent-factory:builder*) exec sleep 47.SLEEPTAG;; esac
 printf '%s\n' '{"type":"result","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
 SH
-chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
+sed -i "" "s/SLEEPTAG/$$/" "$H/slow.sh"; chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
 printf 'stage_minutes:\n  building: 0.05\n' >> "$S/site.yaml"
 item slow slow; t0=$(date +%s)
 (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-slow" bin/site-run test >"$H/slow.out" 2>&1); rc=$?; t1=$(date +%s)
 [ $rc = 1 ] && [ "$(jget slow held_reason)" = stuck ] && grep -q "time limit: building" "$S/items/slow/runs/"slow-2*.md; ok "a builder over its limit (3 s): held stuck, 'time limit' in the record" $?
-[ $((t1 - t0)) -lt 40 ] && ! pgrep -f "sleep 47.25" >/dev/null; ok "the stage was stopped (its process is gone; took $((t1 - t0)) s)" $?
+[ $((t1 - t0)) -lt 40 ] && ! pgrep -f "sleep 47.$$" >/dev/null; ok "the stage was stopped (its process is gone; took $((t1 - t0)) s)" $?
 item old old; touch -t 200001010000 "$S/inbox/old.md"
 bin/site-run test no-such-item >"$H/w1" 2>&1; bin/site-run test no-such-item >"$H/w2" 2>&1
 grep -q "waiting: old.md has waited" "$H/w1" && [ "$(grep -c '"file": "old.md"' "$S/notify-outbox.jsonl")" = 1 ]; ok "an inbox file older than wait_hours is reported, written once to notify-outbox.jsonl" $?

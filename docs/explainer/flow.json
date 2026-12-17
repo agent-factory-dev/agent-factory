@@ -1,0 +1,295 @@
+{
+ "stages": [
+  {
+   "name": "queued",
+   "lane": true,
+   "meaning": "The item file is waiting its turn.",
+   "actor": "script"
+  },
+  {
+   "name": "checking-item",
+   "lane": true,
+   "meaning": "A checker reads the item and asks: is it clear enough to build?",
+   "actor": "checker"
+  },
+  {
+   "name": "building",
+   "lane": true,
+   "meaning": "The builder works in its own copy and commits to the item's own branch.",
+   "actor": "builder"
+  },
+  {
+   "name": "checking-work",
+   "lane": true,
+   "meaning": "A second checker reads the item and the change, then says PASS or SEND BACK.",
+   "actor": "checker"
+  },
+  {
+   "name": "done",
+   "lane": true,
+   "meaning": "The change is finished: merged, or exported for the owner.",
+   "actor": "script"
+  },
+  {
+   "name": "sent-back",
+   "lane": false,
+   "meaning": "The checker found a gap, so the item goes back to the builder with notes.",
+   "actor": "checker"
+  },
+  {
+   "name": "held",
+   "lane": false,
+   "meaning": "The run stops and waits for a person. The reason says why.",
+   "actor": "person"
+  },
+  {
+   "name": "dropped",
+   "lane": false,
+   "meaning": "A person ended the item. Nothing more happens.",
+   "actor": "person"
+  }
+ ],
+ "held_reasons": [
+  {
+   "name": "unclear",
+   "meaning": "The item is too vague to build; the owner must clarify it."
+  },
+  {
+   "name": "sent-back-limit",
+   "meaning": "The checker sent it back too many times."
+  },
+  {
+   "name": "needs-approval",
+   "meaning": "A red action is waiting for the owner to say yes."
+  },
+  {
+   "name": "over-budget",
+   "meaning": "The area's items-per-day budget is used up."
+  },
+  {
+   "name": "stuck",
+   "meaning": "A stage ran over its time limit, or a guard tripped."
+  }
+ ],
+ "levels": [
+  {
+   "name": "green",
+   "meaning": "Just do it; it is written in the record."
+  },
+  {
+   "name": "amber",
+   "meaning": "Do it, and tell the owner in the run summary."
+  },
+  {
+   "name": "red",
+   "meaning": "Stop. The item waits until the owner approves."
+  }
+ ],
+ "actions": [
+  {
+   "name": "merge",
+   "level": "amber",
+   "meaning": "Join the item's branch into the area's own main."
+  },
+  {
+   "name": "export",
+   "level": "red",
+   "meaning": "Hand the branch to the owner's own repo."
+  }
+ ],
+ "floors": {
+  "checker_model_not": "haiku",
+  "send_backs_min": 1,
+  "send_backs_max": 4,
+  "finish_folder": "finish"
+ },
+ "actors": [
+  {
+   "name": "person",
+   "meaning": "The owner. Drops items in, answers questions, approves red actions."
+  },
+  {
+   "name": "script",
+   "meaning": "The factory's script (site-run). Moves the item along; never changes code."
+  },
+  {
+   "name": "builder",
+   "meaning": "An AI agent that builds and commits. It never merges, pushes or judges its own work."
+  },
+  {
+   "name": "checker",
+   "meaning": "A different AI agent that reads and judges. It edits nothing."
+  }
+ ],
+ "layout": [
+  {
+   "path": "area/factory.md",
+   "meaning": "Committed with the area. The one file of words, kinds, checks and approvals."
+  },
+  {
+   "path": "area/.factory/",
+   "meaning": "The area's own state on this machine: items, journals, locks, login, trusted copy. Not committed."
+  },
+  {
+   "path": "plugin copy",
+   "meaning": "A pinned copy of the factory inside the area. It holds the floors and knows no other area."
+  }
+ ],
+ "scenarios": [
+  {
+   "id": "clean",
+   "label": "Clean run",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "The owner drops an item file in the inbox."
+    },
+    {
+     "stage": "checking-item",
+     "note": "The checker finds it clear."
+    },
+    {
+     "stage": "building",
+     "note": "The builder builds and commits."
+    },
+    {
+     "stage": "checking-work",
+     "note": "The second checker says PASS."
+    },
+    {
+     "stage": "done",
+     "note": "The script merges into the area's main.",
+     "action": "merge"
+    }
+   ]
+  },
+  {
+   "id": "sent-back",
+   "label": "Sent back once",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives."
+    },
+    {
+     "stage": "checking-item",
+     "note": "The checker finds it clear."
+    },
+    {
+     "stage": "building",
+     "note": "The builder builds."
+    },
+    {
+     "stage": "checking-work",
+     "note": "The checker says SEND BACK, with notes."
+    },
+    {
+     "stage": "sent-back",
+     "note": "The notes go back to the builder."
+    },
+    {
+     "stage": "building",
+     "note": "The builder fixes it."
+    },
+    {
+     "stage": "checking-work",
+     "note": "The checker says PASS."
+    },
+    {
+     "stage": "done",
+     "note": "Merged.",
+     "action": "merge"
+    }
+   ]
+  },
+  {
+   "id": "red",
+   "label": "Red action waits for approval",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives from a repo the owner wants changes exported to."
+    },
+    {
+     "stage": "checking-item",
+     "note": "Clear."
+    },
+    {
+     "stage": "building",
+     "note": "Built."
+    },
+    {
+     "stage": "checking-work",
+     "note": "PASS."
+    },
+    {
+     "stage": "held",
+     "note": "Exporting is red, so the run stops and waits.",
+     "reason": "needs-approval",
+     "action": "export"
+    },
+    {
+     "stage": "done",
+     "note": "The owner approves; the script exports the branch.",
+     "action": "export",
+     "approve": 1
+    }
+   ]
+  },
+  {
+   "id": "unclear",
+   "label": "Held unclear",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives."
+    },
+    {
+     "stage": "checking-item",
+     "note": "The checker has questions it cannot answer alone."
+    },
+    {
+     "stage": "held",
+     "note": "The item waits for the owner to clarify it.",
+     "reason": "unclear"
+    },
+    {
+     "stage": "queued",
+     "note": "The owner edits the item and clears the hold; it starts again."
+    }
+   ]
+  },
+  {
+   "id": "killed",
+   "label": "Killed mid-build, then resumed",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives."
+    },
+    {
+     "stage": "checking-item",
+     "note": "Clear."
+    },
+    {
+     "stage": "building",
+     "note": "The builder is working. The journal says: building.",
+     "kill": 1
+    },
+    {
+     "stage": "building",
+     "note": "The next run reads the journal and redoes only the unfinished stage."
+    },
+    {
+     "stage": "checking-work",
+     "note": "PASS."
+    },
+    {
+     "stage": "done",
+     "note": "Merged.",
+     "action": "merge"
+    }
+   ]
+  }
+ ]
+}

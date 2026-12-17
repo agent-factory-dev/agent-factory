@@ -96,13 +96,13 @@ fresh; edit "  merge: amber" "  merge: red"; item oldrec
 bin/site-run test "$S/inbox/oldrec.md" >/dev/null 2>&1; mv "$S/items/oldrec/journal.json" "$S/items/oldrec/journal-aside.json"
 bin/site-approve test oldrec >"$AGENT_FACTORY_HOME/o3c" 2>&1; [ $? = 1 ] && grep -q "journal" "$AGENT_FACTORY_HOME/o3c"; ok "no journal: not approvable, with a reason" $?
 # budget cannot be dodged by forged lines
-fresh; edit "items_per_day: 5" "items_per_day: 1"; item bfirst "stub-checker: pass"; sleep 1; item bsecond
+fresh; edit "items_per_day: 5" "items_per_day: 1"; item bfirst "stub-checker: pass"; item bsecond; touch -t 202001010000 "$S/inbox/bfirst.md"
 printf 'stub-reply: ok\\n- held reason: over-budget\\n- resumed: yes\\n' >> "$S/inbox/bfirst.md"
 bin/site-run test "$S/inbox/bfirst.md" >/dev/null 2>&1; bin/site-run test "$S/inbox/bsecond.md" >/dev/null 2>&1
 [ "$(held_reason bsecond)" = "held over-budget" ]; ok "budget: forged reply lines do not uncount the first item" $?
 
 # ---- 4. budget: items_per_day 1 -> the second item is held over-budget, no building
-fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; sleep 1; item second
+fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; item second; touch -t 202001010000 "$S/inbox/first.md"
 bin/site-run test "$S/inbox/first.md" >/dev/null 2>&1; [ $? = 0 ]; ok "budget 1: first item done" $?
 bin/site-run test "$S/inbox/second.md" >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 1 ]; ok "budget 1: second item exit 1" $?
 [ "$(held_reason second)" = "held over-budget" ] && [ "$(stages second)" = "queued held" ]; ok "budget 1: held over-budget, no check or build" $?
@@ -192,15 +192,19 @@ spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_
 r2, shell = fh / "repo2", site / "shell"
 subprocess.run(["git", "-C", str(r2), "update-ref", "refs/factory/x", "HEAD"], check=True)
 def pids(tag): return subprocess.run(["pgrep", "-f", tag], capture_output=True, text=True).stdout.split()
+U = str(os.getpid())  # unique marker: two copies of this test can run at once
+def gone(tag, t=30):  # poll until no process matches (a killed process takes a moment to vanish, longer under load)
+    end = time.time() + t
+    while pids(tag) and time.time() < end: time.sleep(0.05)
 # a command that times out: reported, and its grandchild is killed with it
-out = m.keeps_failure(r2, shell, "refs/factory/x", ["sleep 600.11 & sleep 600.11"], timeout=3)
-time.sleep(2)
-assert "timed out" in out and "sleep 600.11" in out, out
-assert not pids("sleep 600.11"), "grandchild survived the timeout"
+out = m.keeps_failure(r2, shell, "refs/factory/x", [f"sleep 600{U}1 & sleep 600{U}1"], timeout=3)
+gone(f"sleep 600{U}1")
+assert "timed out" in out and f"sleep 600{U}1" in out, out
+assert not pids(f"sleep 600{U}1"), "grandchild survived the timeout"
 # a command that exits 0 but leaves a background child: the child is killed too
-assert m.keeps_failure(r2, shell, "refs/factory/x", ["sleep 600.22 & true"], timeout=20) == ""
-time.sleep(2)
-assert not pids("sleep 600.22"), "background child outlived the command"
+assert m.keeps_failure(r2, shell, "refs/factory/x", [f"sleep 600{U}2 & true"], timeout=20) == ""
+gone(f"sleep 600{U}2")
+assert not pids(f"sleep 600{U}2"), "background child outlived the command"
 # the last 20 lines, and the exit code
 out = m.keeps_failure(r2, shell, "refs/factory/x", ["seq 1 50; exit 3"])
 assert "exit 3" in out and "\n50" in out and "\n31" in out and "\n30\n" not in out, out

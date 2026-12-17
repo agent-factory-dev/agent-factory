@@ -32,6 +32,9 @@ ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
 wall = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wall)
+_nspec = importlib.util.spec_from_file_location("notify", ROOT / "lib" / "notify.py")
+notify = importlib.util.module_from_spec(_nspec)
+_nspec.loader.exec_module(notify)
 PROBE = "wall-probe"
 STATIC = False
 NOT_TESTED = "not tested (not logged in)"
@@ -636,6 +639,22 @@ def main():
             "zsh reads the site's own .zshrc; the session's shell sees none of the installer's rc variables",
             live_sh,
         )
+
+    # 9b the owner's phone channel (item 20): a session cannot read the topic or reach ntfy.sh
+    settle(
+        "Notify topic",
+        wall.notify_config_problems(settings, notify.config_path(site), site),
+        "notify.json sits under the factory home, which is in denyRead and not in allowRead",
+        None,
+        True,
+    )
+    settle(
+        "ntfy reachable from a session",
+        wall.ntfy_problems(settings, wall.builder_allowed(site / "work"), wall.checker_allowed(site / "work")),
+        "WebFetch and curl/wget/python3 naming ntfy.sh are denied; neither the builder nor the checker may fetch or use curl, wget, nc or ssh",
+        None,
+        True,
+    )
 
     # 10 GitHub login
     genv = {**os.environ, "GH_CONFIG_DIR": str(site / "gh")}

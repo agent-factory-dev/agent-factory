@@ -23,7 +23,7 @@ print(' '.join(json.loads(l)['stage'] for l in open('$EV') if json.loads(l)['ite
 
 # ---- 1. one item to done (checker fails once, then passes: one send-back)
 sed 's/^# .*/# Add a version flag/' tests/fixtures/item-clear.md > "$S/inbox/aaa-good.md"
-sleep 1; cp tests/fixtures/item-clear.md "$S/inbox/zzz-second.md"
+cp tests/fixtures/item-clear.md "$S/inbox/zzz-second.md"; touch -t 202001010000 "$S/inbox/aaa-good.md"  # aaa is the older file (no sleep)
 FACTORY_STUB_CHECKER=fail-once bin/site-run test >"$AGENT_FACTORY_HOME/o1" 2>&1; ok "oldest inbox item runs; exit 0" $?
 [ -f "$S/items/aaa-good/item.md" ] && [ ! -f "$S/inbox/aaa-good.md" ] && [ -f "$S/inbox/zzz-second.md" ]; ok "the oldest item moved to its home items/aaa-good/, the other stayed" $?
 git -C "$S/repo" log --oneline main | grep -q "Merge item-aaa-good"; ok "branch item-aaa-good merged into main" $?

@@ -116,6 +116,7 @@ source, kinds, recipe_lib, sandbox = (
     _load("sandbox", "lib/sandbox.py"),
 )
 items, journal = _load("items", "lib/items.py"), _load("journal", "lib/journal.py")
+notify = _load("notify", "lib/notify.py")
 stamp = records.stamp
 JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
 SWEEP, SWEPT = None, []  # SWEEP(): kill what this run started that outlived its session (lib/sandbox.py leftovers)
@@ -144,6 +145,12 @@ def config(site, key, _cache={}):  # noqa: B006  one factory-config call per sit
         _cache[site] = json.loads(subprocess.run([sys.executable, "-I", str(BIN / "factory-config"), site, "--all"],
                                                  capture_output=True, text=True, check=True).stdout)  # fmt: skip
     return _cache[site][key]
+
+
+def tell(run, state, reason=""):  # the owner's phone (lib/notify.py): once per item+state, never fails or delays a run
+    msg = notify.tell(run.site_dir, run.home, run.site, run.item, state, reason)
+    if msg:
+        print(f"site-run: {msg}", file=sys.stderr)
 
 
 def event(site, item, stage, doing, actor="builder", **extra):
@@ -487,6 +494,8 @@ class Run:
         self.outcome, self.held_reason = f"held: {why}"[:500], reason
         event(self.site, self.item, "held", (doing or why)[:500], actor=actor, reason=reason)
         print(f"HELD {self.item}: {why}")
+        state = "time-limit" if isinstance(sys.exc_info()[1], journal.TimeLimit) else "held"
+        tell(self, state, reason)
         return 1
 
     def write(self):
@@ -984,6 +993,7 @@ def do_finish(run, site, repo, branch, item_id, marker):
             if level == "amber":
                 run.told.append(f"merged {branch} into main (merge is amber)")
                 print(f"Told the owner: merged {branch} into main (merge is amber)")
+                tell(run, "amber-done")
         used(marker)
     run.outcome = f"done: {branch} merged into main"
     event(site, item_id, "done", f"{branch} merged into main", actor="finisher")

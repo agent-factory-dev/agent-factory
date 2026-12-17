@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Done-when checks for item 01. Uses a temp AGENT_FACTORY_HOME and port 7499; never touches .factory-home."""
+"""Done-when checks for item 01. Uses a temp AGENT_FACTORY_HOME and a free port; never touches .factory-home."""
 
 import json
 import os
@@ -14,7 +14,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FIX = ROOT / "tests" / "fixtures" / "events"
-PORT = "7499"
+
+
+def _free_port():  # a free port per run, so two copies of this test (or another service) never collide
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return str(s.getsockname()[1])
+
+
+PORT = _free_port()
 failures = []
 
 

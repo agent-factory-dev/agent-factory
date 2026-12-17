@@ -7,6 +7,7 @@
 # <home>/locks/live-probe.lock (SKIP if another copy holds it; the OS frees it if this one dies), names its
 # probe site probe-src-<pid>-<random>, removes only that site and only if this run made it, and puts back
 # every site's settings.json as it found them (making a site adds its source to every site's denyRead).
+# LIVE-TEST: touches the real factory home; tests/run-all.sh skips it unless --live.
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -P)"
