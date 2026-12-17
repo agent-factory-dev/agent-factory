@@ -3,15 +3,14 @@
 
 usage: site-run [<area>] [item-file | item-id]      (no area: the one holding the current folder; state: <area>/.factory)
 
-Refuses (exit 2, nothing touched; lib/area.py) a moved or copied area (until site-new --rebind), .factory/ not excluded from git or tracked in repo/.
-The site file is factory.md on the trusted main (lib/sitefile.py), read ONCE as bytes: checked, hashed, parsed, used
-(never the working tree's). Never approved: refuse (exit 2). Not the approved sha256: the item is held `site-file-changed`
-before any stage, until `site-approve <area> --site-file`; then `site-run <area> <item>` runs it from where it was.
-First resumes an unfinished item (its journal says a stage started and never ended, e.g. after a kill, and
-its lock is free), else takes the oldest file in <site>/inbox/ (or the file named): it gets an id (the file
-name, made plain; a name in use gets -2, -3, ...) and MOVES to its home <site>/items/<id>/item.md (a file
-from elsewhere is copied). Everything about the item lives there: journal.json (written before each stage),
-runs/, approved (docs/item-home.md). Steps, each sending an event (docs/events.md, "Order of a run"):
+Refuses (exit 2, nothing touched; lib/area.py) a moved or copied area (until site-new --rebind), .factory/ not excluded from git or
+tracked in repo/. The site file is factory.md on the trusted main (lib/sitefile.py), read ONCE as bytes: checked, hashed, parsed, used
+(never the working tree's). Never approved: refuse (exit 2). Not the approved sha256: the item is held `site-file-changed` before any
+stage, until `site-approve <area> --site-file`; then `site-run <area> <item>` runs it from where it was. First resumes an unfinished
+item (its journal says a stage started and never ended, e.g. after a kill, and its lock is free), else takes the oldest file in
+<site>/inbox/ (or the file named): it gets an id (the file name, made plain; a name in use gets -2, -3, ...) and MOVES to its home
+<site>/items/<id>/item.md (a file from elsewhere is copied). Everything about the item lives there: journal.json (written before each
+stage), runs/, approved (docs/item-home.md). Steps, each sending an event (docs/events.md, "Order of a run"):
 
   item-check -> clone the trusted repo into <site>/work/<id>/ (inside sandbox-exec), branch
   item-<id> -> builder there -> bundle of its commits (made inside sandbox-exec) fetched into the
@@ -21,56 +20,48 @@ runs/, approved (docs/item-home.md). Steps, each sending an event (docs/events.m
   -> PASS: finish step export (see below) or local-merge (a no-ff merge of refs/factory/<id> made in the BARE trusted repo with merge-tree,
      commit-tree and a compare-and-swap update-ref: no working tree, a conflict = held stuck) -> event done
 
-Writes <site>/items/<id>/runs/<id>-<time>.md: item, site file version, every stage with start and end
-times, minutes and tokens, checker verdicts, outcome. A resume redoes the journal's unfinished stage from a
-fresh clone; merge and export first check whether they already happened (never twice). Each stage has a time
-limit (settings stage_minutes, else core/ontology.yaml): over it, its process group is stopped and the item
-is held stuck. A stage started 3 times without ending is held stuck. Inbox files older than wait_hours are
-reported (and written once to <site>/notify-outbox.jsonl).
+Writes <site>/items/<id>/runs/<id>-<time>.md: item, site file version, every stage with start and end times, minutes and tokens,
+checker verdicts, outcome. A resume redoes the journal's unfinished stage from a fresh clone; merge and export first check whether
+they already happened (never twice). Each stage has a time limit (settings stage_minutes, else core/ontology.yaml): over it, its
+process group is stopped and the item is held stuck. A stage started 3 times without ending is held stuck. Inbox files older than
+wait_hours are reported (and written once to <site>/notify-outbox.jsonl).
 
-The wall's rule: the factory runs no code a builder could have written, except inside a sandbox.
-The builder and checker sessions have the work clone as their working folder and cannot see
-<site>/repo (the trusted repo; only the factory writes to it). Every git command in a work clone
-(clone, checkout, bundle, the stub builder's commits) runs under sandbox-exec; the factory reads
-the work only as a bundle file: copied (a plain file under 200 MB starting `# v2 git bundle`) into a folder no sandbox
-can write, then `git bundle verify`-ed and fetched from that copy only.
-A missing or invalid bundle, or one that does not build on the main the clone was made from, holds
-the item `stuck`. Before every run the trusted repo's config, hooks and info are checked (lib/wall.py
-repo_problems): no hooks, drivers, filters, fsmonitor, hooksPath, attributesFile, commondir,
-worktrees; anything unexpected = refuse (exit 2). The work clone is removed after the run
-(held items: archived to <site>/items/<id>/runs/<id>-work.tar.gz first).
+The wall's rule: the factory runs no code a builder could have written, except inside a sandbox. The builder and checker sessions have
+the work clone as their working folder and cannot see <site>/repo (the trusted repo; only the factory writes to it). Every git command
+in a work clone (clone, checkout, bundle, the stub builder's commits) runs under sandbox-exec; the factory reads the work only as a
+bundle file: copied (a plain file under 200 MB starting `# v2 git bundle`) into a folder no sandbox can write, then `git bundle
+verify`-ed and fetched from that copy only. A missing or invalid bundle, or one that does not build on the main the clone was made
+from, holds the item `stuck`. Before every run the trusted repo's config, hooks and info are checked (lib/wall.py repo_problems): no
+hooks, drivers, filters, fsmonitor, hooksPath, attributesFile, commondir, worktrees; anything unexpected = refuse (exit 2). The work
+clone is removed after the run (held items: archived to <site>/items/<id>/runs/<id>-work.tar.gz first).
 
-Sessions run INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, the installer's real HOME, USER and
-LOGNAME (the login needs them; the wall does not rest on HOME), an env built
-from an allowlist (PATH, LANG, TERM, FACTORY_*; never a token, key or SSH agent from the caller),
---setting-sources user, path-scoped --allowedTools (no bare Read/Write/Edit/Bash), the plugin
-loaded with --plugin-dir <home>/plugin/current (made by factory-install), model per role from factory-config, and the real claude binary
-(FACTORY_CLAUDE, else the first non-wrapper `claude` on PATH), named in the run record.
-`site-run <site> --print-session` prints that env, binary and arguments as JSON and runs nothing.
+Sessions run INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, the installer's real HOME, USER and LOGNAME (the login needs them; the
+wall does not rest on HOME), an env built from an allowlist (PATH, LANG, TERM, FACTORY_*; never a token, key or SSH agent from the
+caller), --setting-sources user, path-scoped --allowedTools (no bare Read/Write/Edit/Bash), the plugin loaded with --plugin-dir
+<home>/plugin/current (made by factory-install), model per role from factory-config, and the real claude binary (FACTORY_CLAUDE, else
+the first non-wrapper `claude` on PATH), named in the run record. `site-run <site> --print-session` prints that env, binary and
+arguments as JSON and runs nothing.
 
-Before anything else (no event, item untouched in inbox/): the trusted repo check, `recipe-check <site>` and
-the static rows of `site-check-wall --static <site>` must pass; any problem or OPEN row = exit 2. The run record
-carries the site file's sha256. Held events and records use a reason from core/ontology.yaml:
-unclear (item check), sent-back-limit, stuck (git, bundle or merge failure), site-file-changed.
+Before anything else (no event, item untouched in inbox/): the trusted repo check, `recipe-check <site>` and the static rows of
+`site-check-wall --static <site>` must pass; any problem or OPEN row = exit 2. The run record carries the site file's sha256. Held
+events and records use a reason from core/ontology.yaml: unclear (item check), sent-back-limit, stuck (git, bundle or merge failure),
+site-file-changed.
 
-A site with a source (.factory/source and `finish: export`, lib/source.py): before each new item (not a resume
-after approval) the trusted repo's main is fast-forwarded from the source's main (fetch only, safe git options);
-if the source's main was rewritten (no fast-forward) or the fetch fails, the item is held `stuck`. The trusted
-main is never merged into locally. After PASS the finish step `export` holds the item `needs-approval` (export
-is red); once `site-approve` and `site-run <site> <item>` have run, the checked commit is fetched into the source
-as branch factory/<item> (never main, never a push, never its working tree), and the item is done.
+A site with a source (.factory/source and `finish: export`, lib/source.py): before each new item (not a resume after approval) the
+trusted repo's main is fast-forwarded from the source's main (fetch only, safe git options); if the source's main was rewritten (no
+fast-forward) or the fetch fails, the item is held `stuck`. The trusted main is never merged into locally. After PASS the finish step
+`export` holds the item `needs-approval` (export is red); once `site-approve` and `site-run <site> <item>` have run, the checked
+commit is fetched into the source as branch factory/<item> (never main, never a push, never its working tree), and the item is done.
 
-Governance (core/ontology.yaml, the recipe): the script's own action (merge) runs at the core's
-level or the recipe's if higher: green do, amber do and list under "Told the owner" (record and
-summary), red hold `needs-approval` until a person runs `site-approve <site> <item>`; then
-`site-run <site> <item>` goes straight to finish (refs/factory/<id> must still be the commit the
-checker passed, and the approval names it). `budget: items_per_day` in the recipe: that many
-records today -> a new item is held `over-budget` before any Claude call. Each `keeps_working:`
-command runs after every builder turn in a fresh checkout of refs/factory/<id> made inside
-sandbox-exec (no network, no mach-lookup so open/osascript/launchctl fail, writes only to the
-checkout and a temp dir, reads only the system folders plain tools need, the checkout and the
-site's shell; a command can signal only its own sandbox; anything it leaves running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a 5-minute timeout; any
-failure is a SEND BACK naming the command and its last 20 lines.
+Governance (core/ontology.yaml, the recipe): the script's own action (merge) runs at the core's level or the recipe's if higher: green
+do, amber do and list under "Told the owner" (record and summary), red hold `needs-approval` until a person runs `site-approve <site>
+<item>`; then `site-run <site> <item>` goes straight to finish (refs/factory/<id> must still be the commit the checker passed, and the
+approval names it). `budget: items_per_day` in the recipe: that many records today -> a new item is held `over-budget` before any
+Claude call. Each `keeps_working:` command runs after every builder turn in a fresh checkout of refs/factory/<id> made inside
+sandbox-exec (no network, no mach-lookup so open/osascript/launchctl fail, writes only to the checkout and a temp dir, reads only the
+system folders plain tools need, the checkout and the site's shell; a command can signal only its own sandbox; anything it leaves
+running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a 5-minute timeout; any failure is a
+SEND BACK naming the command and its last 20 lines.
 
 Exit status: 0 done, 1 held, 2 bad use or a refused recipe or wall, 3 the site is not logged in (nothing held; the item
 waits in its home: log in, then run site-run <site> again), 4 an answer could not be read (the next run redoes the stage).
@@ -475,7 +466,7 @@ class Run:
         self.binary, self.plugin = "(stub: no claude)", "(stub: none)"
 
     def limit(self, stage):
-        """The stage's time limit (site.yaml stage_minutes, else the core's): past it, TimeLimit (held stuck)."""
+        """The stage's time limit (settings stage_minutes, else the core's): past it, TimeLimit (held stuck)."""
         return journal.limit(float(config(self.site, f"stage_minutes.{stage}")), stage)
 
     def timed(self, stage, fn):

@@ -211,7 +211,7 @@ def main():
     cwd = site / "work"
     try:
         want = wall.wall_settings(site, installer)
-    except wall.SourceError as e:  # a site.yaml that cannot be parsed: the denyRead list cannot be known
+    except wall.SourceError as e:  # a source file (.factory/source) that cannot be read: the denyRead list cannot be known
         print(f"Wall check for site '{name}' ({site})\n")
         print("| Source | Result | Detail |\n| --- | --- | --- |")
         print(f"| Site sources | OPEN: {e} (no source can be proven denied) | static test |")

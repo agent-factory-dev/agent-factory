@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Item 17b: one recipe parser (lib/recipe.py). recipe-check, item-check and site-run must agree on odd recipes
 # (refuse <=> refuse), and a kind hidden in the front matter never reaches the checker. Stub only; temp home.
+# Item 27b: the recipe is the site file factory.md on the trusted main (committed and approved here with
+# tests/site-file.sh); the fuzz set is extended with its settings: block.
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -P)"
@@ -13,14 +15,16 @@ H="$AGENT_FACTORY_HOME"
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit 0; fi
 export FACTORY_CLAUDE="$H/claude-stub"
 A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
-bin/site-new "$A" >/dev/null; bin/factory-install >/dev/null
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install >/dev/null
 S="$A/.factory"
+wsf() { cat > "$H/sf.md"; put_site_file "$A" "$H/sf.md"; }  # stdin -> factory.md on the trusted main, approved
 item() { printf '# T\nKind: %s\n\n## Done when\n- [ ] The line `Hello` is the last line of README.md.\n' "$1"; }
 FM=$'---\nsite: test\nversion: 1\n'
 KIND=$'## Kinds of work\n### Good\n- Checks: be good.\n'
 
 # name | recipe text | kind the item names | expected: refuse or accept
-run_case() {  # name kind expect  (recipe text in $S/recipe.md)
+run_case() {  # name kind expect  (the site file is factory.md on the trusted main)
   local name="$1" kind="$2" want="$3" a b id="odd-${1//[^a-z]/}"
   python3 -I bin/recipe-check "$A" >"$H/rc" 2>&1; a=$?
   item "$kind" > "$S/inbox/$id.md"
@@ -36,24 +40,24 @@ run_case() {  # name kind expect  (recipe text in $S/recipe.md)
   rm -f "$S/inbox/$id.md"
 }
 
-printf '%s%s---\n\n## Kinds of work\n### Real\n- Checks: real.\n' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' > "$S/recipe.md"
+printf '%s%s---\n\n## Kinds of work\n### Real\n- Checks: real.\n' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' | wsf
 run_case "ghost kind in the front matter" "Ghost kind" refuse
-printf '%s%s---\n\n%s' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' "$KIND" > "$S/recipe.md"
+printf '%s%s---\n\n%s' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' "$KIND" | wsf
 run_case "ghost kind in the front matter (real kind below)" "Ghost kind" refuse
-printf '%s---\n\n## Kinds of work\n### Good\n- For: x\n- Checks:\n\n## Extra rules\n- r\n' "$FM" > "$S/recipe.md"
+printf '%s---\n\n## Kinds of work\n### Good\n- For: x\n- Checks:\n\n## Extra rules\n- r\n' "$FM" | wsf
 run_case "empty Checks" "Good" refuse
-printf '%s---\n\n%s### Good\n- Checks: again.\n' "$FM" "$KIND" > "$S/recipe.md"
+printf '%s---\n\n%s### Good\n- Checks: again.\n' "$FM" "$KIND" | wsf
 run_case "duplicate kind" "Good" refuse
-printf '%s\n%s' "$FM" "$KIND" > "$S/recipe.md"
+printf '%s\n%s' "$FM" "$KIND" | wsf
 run_case "front matter never closed" "Good" refuse
-printf '%s---\n\n%s' "$FM" "$KIND" | sed 's/$/\r/' > "$S/recipe.md"
+printf '%s---\n\n%s' "$FM" "$KIND" | sed 's/$/\r/' | wsf
 run_case "CRLF line endings" "Good" accept
-printf '%s---\n\n## Kinds of work  \n###   Good   \n- Checks: be good.\n' "$FM" > "$S/recipe.md"
+printf '%s---\n\n## Kinds of work  \n###   Good   \n- Checks: be good.\n' "$FM" | wsf
 run_case "kind heading with trailing spaces" "Good" accept
 
 # ---- 17b send-back 1: loose parsing
 OPEN=$'---\nsite: test\nversion: 1\n---\n\n'
-r() { printf '%s' "$OPEN$1" > "$S/recipe.md"; }
+r() { printf '%s' "$OPEN$1" | wsf; }
 r $'## Kinds of work\n```\n### Ghost\n- Checks:\n```\n### Good\n- Checks: be good.\n'
 run_case "heading and empty Checks inside a code fence" "Ghost" hold
 r $'## Kinds of work\n### Good\n- Checks: be good.\n```\n### Ghost\n- Checks: x\n'
@@ -71,8 +75,24 @@ run_case "Checks that are only punctuation" "Good" refuse
 r $'## Kinds of work\n<!-- fine, closed -->\n### Good\n- Checks: be good.\n```\ncode\n```\n'
 run_case "closed comment and fence are fine" "Good" accept
 
+# ---- 27b: the settings: block (bin/factory-config reads it; recipe-check and site-run agree on every error)
+st() { printf -- '---\nsite: test\nversion: 1\nsettings:\n%s---\n\n%s' "$1" "$KIND" | wsf; }
+for bad in $'  colour: blue\n' $'  send_backs: 9\n' $'  send_backs: 0\n' $'  send_backs: two\n' $'  send_backs: ٢\n' \
+    $'  models.checker: haiku\n' $'  models.checker: claude-haiku-9\n' $'  models.writer: opus\n' $'  models.builder: a b\n' \
+    $'  finish: nowhere\n' $'  finish: export\n' $'  finish: ../finish/local-merge\n' $'  source: /tmp\n' \
+    $'  stage_minutes.building: 0\n' $'  stage_minutes.building: -5\n' $'  stage_minutes.lunch: 5\n' $'  wait_hours: soon\n' \
+    $'  - send_backs\n' $'  send_backs:\n' $'  Send Backs: 2\n' $'  send_backs: 2\n  send_backs: 3\n' $'  models:\n' \
+    $'  models.builder: {x: 1}\n'; do
+  st "$bad"; run_case "settings ${bad//$'\n'/ }" "Good" refuse
+done
+printf -- '---\nsite: test\nversion: 1\nsettings: 3\n---\n\n%s' "$KIND" | wsf; run_case "settings as a plain value" "Good" refuse
+st $'  send_backs: 1\n  models.builder: opus\n  models.checker: sonnet\n  stage_minutes.building: 30\n  wait_hours: 2.5\n  finish: local-merge\n'
+run_case "settings in range" "Good" accept
+st $'  send_backs: 1  # a comment\n'; run_case "a setting with a comment" "Good" accept
+[ "$(python3 -I bin/factory-config "$A" send_backs)" = 1 ]; ok "factory-config reads the approved site file's settings" $?
+
 # item-check on a refused recipe: held, no agent, exit 1; and kind_block/resolve treat empty Checks as unclear
-printf '%s%s---\n\n%s' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' "$KIND" > "$S/recipe.md"
+printf '%s%s---\n\n%s' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' "$KIND" | wsf
 item "Ghost kind" > "$H/i.md"
 FACTORY_STUB=1 python3 -I bin/item-check "$A" "$H/i.md" >"$H/o" 2>&1; [ $? = 1 ] && grep -q "refused" "$H/o"; ok "item-check holds an item when the recipe is refused" $?
 python3 -I - "$ROOT" <<'PY'; ok "kind_block and resolve treat an empty Checks as unclear" $?
