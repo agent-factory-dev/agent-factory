@@ -11,10 +11,11 @@ Sessions work in throwaway clones under <site>/work/; <site>/repo (the trusted r
 sandbox) is outside every allow list. An older site with a working-tree repo/ is upgraded: a bare copy
 with the same history becomes repo/ and the old one is kept as repo-old-<date>/ (never deleted).
 
-A site may name a SOURCE (site.yaml `source: /abs/path`, or --source when the site.yaml is first made): the
+A site may name a SOURCE (site.yaml `source: /abs/path` with `finish: export`; --source writes both when the site.yaml is first made): the
 trusted repo is then a bare clone of the source's main (no hooks, safe git options; the source's own
 config is treated as untrusted) instead of an empty repo. `site-run` fast-forwards it from the source
-before each item; `site-export` sends approved work back as branch factory/<item> in the source.
+before each item (the trusted main is never merged into locally); an approved item is exported by
+`site-run` as branch factory/<item> in the source (finish step `export`, finish/export/README.md).
 """
 
 import importlib.machinery
@@ -208,7 +209,7 @@ def main():
     write_if_missing(
         site / "site.yaml",
         "# Overrides for this site; empty to start. See sites/_template/site.yaml.\n"
-        + (f"source: {flag_src}\n" if flag_src else ""),
+        + (f"source: {flag_src}\nfinish: export\n" if flag_src else ""),
         made,
     )
     recipe = (

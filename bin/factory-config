@@ -78,6 +78,10 @@ def check(cfg):
         if cfg.get(f"roles.{role}") not in ("agent", "person"):
             raise ConfigError(f"roles.{role} is {cfg.get(f'roles.{role}')!r}: must be agent or person")
     check_source(cfg.get("source", ""))
+    if cfg.get("source") and cfg.get("finish") != "export":
+        raise ConfigError("a site with a source must have `finish: export` (its trusted main only follows the source; no local merge)")
+    if cfg.get("finish") == "export" and not cfg.get("source"):
+        raise ConfigError("`finish: export` needs a `source:` in site.yaml")
     known = {"send_backs", "held_after_minutes", "item_source", "finish", "source"}
     known |= {f"models.{r}" for r in ROLES} | {f"roles.{r}" for r in TEAM_ROLES}
     for key in cfg:

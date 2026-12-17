@@ -62,8 +62,9 @@ def clone_bare(wall, site_dir, src, repo):
 
 
 def refresh(wall, site_dir, repo, src):
-    """Fetch the source's main into the trusted repo and fast-forward main to it, never otherwise.
-    Returns '' (moved, or nothing new, or the trusted main is already ahead) else why not (diverged, fetch failed)."""
+    """Fetch the source's main into the trusted repo and fast-forward main to it, never otherwise. The trusted
+    main is never merged into locally, so it only ever lags the source; a rewritten source main (no fast-forward)
+    is the one failure. Returns '' (moved, or nothing new) else why not."""
     r = git(wall, site_dir, repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
             str(src), "+refs/heads/main:refs/factory-source/main")  # fmt: skip
     if r.returncode != 0:
@@ -72,9 +73,29 @@ def refresh(wall, site_dir, repo, src):
     old = git(wall, site_dir, repo, "rev-parse", "--verify", "refs/heads/main^{commit}").stdout.decode().strip()
     if len(new) < 40 or len(old) < 40:
         return "cannot read main in the trusted repo or the source"
-    if new == old or git(wall, site_dir, repo, "merge-base", "--is-ancestor", new, old).returncode == 0:
-        return ""  # nothing new (or the site's main already has everything the source has)
+    if new == old:
+        return ""
     if git(wall, site_dir, repo, "merge-base", "--is-ancestor", old, new).returncode != 0:
-        return f"the source's main ({new[:10]}) and the site's main ({old[:10]}) have diverged: no fast-forward"
+        return f"the source's main ({new[:10]}) is not a fast-forward of the site's main ({old[:10]}): was the source's history rewritten?"
     r = git(wall, site_dir, repo, "update-ref", "-m", "refresh from source", "refs/heads/main", new, old)
     return "" if r.returncode == 0 else "main moved while refreshing: " + text(r)
+
+
+def export(wall, site_dir, repo, src, item, tip):
+    """Fetch the checked commit `tip` from the trusted repo into the source as refs/heads/factory/<item>. Only a
+    fetch run in the source with the safe options: no `+` in the refspec, so an existing branch that is not an
+    ancestor of tip is refused by git. Never main, never a push, never the working tree (git refuses a
+    checked-out branch). Returns '' or why not."""
+    ref = f"refs/heads/factory/{item}"
+    if git(wall, site_dir, repo, "check-ref-format", ref).returncode != 0:
+        return f"{item!r} cannot be a branch name"
+    p = Path(src)
+    url = git(wall, site_dir, p, "ls-remote", "--get-url", str(repo)).stdout.decode().strip()
+    if url != str(repo):
+        return "the source's git config rewrites the trusted repo's address; refusing"
+    r = git(wall, site_dir, p, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+            str(repo), f"{tip}:{ref}")  # fmt: skip
+    if r.returncode != 0:
+        return f"git refused to put {tip[:10]} at factory/{item} in the source (an existing branch that is not an ancestor, or a checked-out one?): {text(r)}"
+    got = git(wall, site_dir, p, "rev-parse", "--verify", f"{ref}^{{commit}}").stdout.decode().strip()
+    return "" if got == tip else f"factory/{item} in the source is at {got[:10]}, not {tip[:10]}"

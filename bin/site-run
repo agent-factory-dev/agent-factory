@@ -12,7 +12,7 @@ event (docs/events.md, "Order of a run"):
   trusted repo as refs/factory/<id> -> checker on `git diff main..refs/factory/<id>`
   -> SEND BACK: event sent-back, builder again with the reasons, at most `send_backs` times
      (factory-config), then event held
-  -> PASS: finish step local-merge (a no-ff merge of refs/factory/<id> made in the BARE trusted repo with merge-tree,
+  -> PASS: finish step export (see below) or local-merge (a no-ff merge of refs/factory/<id> made in the BARE trusted repo with merge-tree,
      commit-tree and a compare-and-swap update-ref: no working tree, a conflict = held stuck) -> event done
 
 Writes <site>/runs/<item>-<time>.md: item, recipe version, every stage with start and end
@@ -43,10 +43,12 @@ the static rows of `site-check-wall --static <site>` must pass; any problem or O
 carries the recipe's sha256. Held events and records use a reason from core/ontology.yaml:
 unclear (item check), sent-back-limit, stuck (git, bundle or merge failure).
 
-A site with a source (site.yaml `source:`, lib/source.py): before each new item (not a resume after approval) the
-trusted repo's main is fast-forwarded from the source's main (fetch only, safe git options); if the two have
-diverged, or the fetch fails, the item is held `stuck`. Work goes back to the source only through
-`site-export` (never main, never a push).
+A site with a source (site.yaml `source:` and `finish: export`, lib/source.py): before each new item (not a resume
+after approval) the trusted repo's main is fast-forwarded from the source's main (fetch only, safe git options);
+if the source's main was rewritten (no fast-forward) or the fetch fails, the item is held `stuck`. The trusted
+main is never merged into locally. After PASS the finish step `export` holds the item `needs-approval` (export
+is red); once `site-approve` and `site-run <site> <item>` have run, the checked commit is fetched into the source
+as branch factory/<item> (never main, never a push, never its working tree), and the item is done.
 
 Governance (core/ontology.yaml, the recipe): the script's own action (merge) runs at the core's
 level or the recipe's if higher: green do, amber do and list under "Told Eoin" (record and
@@ -544,6 +546,9 @@ class Run:
         self.archive = ""
         self.waiting = ""  # "merge (red): site-approve <site> <item>" while held for approval
         self.passed_sha = ""
+        self.finish = ""  # the finish step in force: local-merge or export
+        self.source = ""  # the site's source repo ("" if none)
+        self.exported = ""  # "<source> factory/<item> <sha>" once exported
         self.resumed = False
         self.told = []
         self.left = []  # processes found under the run's folders that the factory did not start
@@ -593,6 +598,7 @@ class Run:
             *([f"- held reason: {self.held_reason}"] if self.held_reason else []),
             f"- item check record: {self.item_check_record or '(none)'}",
             *([f"- passed sha: {self.passed_sha}"] if self.passed_sha else []),
+            *([f"- exported: {self.exported}"] if self.exported else []),
             *([f"- work clone archived: {self.archive}"] if self.archive else []),
             *([f"- waiting for approval: {self.waiting}"] if self.waiting else []),
             *(["- resumed: yes"] if self.resumed else []),
@@ -620,7 +626,7 @@ class Run:
                     "site": self.site, "item": self.item, "record": path.name,
                     "started": stamp(self.start), "ended": stamp(), "outcome": oneline(self.outcome),
                     "outcome_kind": self.outcome.split(":", 1)[0], "held_reason": self.held_reason,
-                    "passed_sha": self.passed_sha, "resumed": self.resumed, "recipe_sha256": self.recipe_sha256,
+                    "passed_sha": self.passed_sha, "exported": self.exported, "finish": self.finish, "resumed": self.resumed, "recipe_sha256": self.recipe_sha256,
                     "recipe_version": self.recipe_version, "tokens": total_t, "minutes": total_m,
                     "stages": self.stages,
                 }  # fmt: skip
@@ -787,8 +793,9 @@ def main(argv):
         return 0
     stub = os.environ.get("FACTORY_STUB") == "1"
     finish = config(site, "finish")
-    if finish != "local-merge":
-        die(f"finish step {finish!r} is not built yet; only local-merge is")
+    if finish not in ("local-merge", "export"):
+        die(f"finish step {finish!r} is not built yet; only local-merge and export are")
+    run_source = config(site, "source")
     send_backs = int(config(site, "send_backs"))
     recipe_path = site_dir / "recipe.md"
     try:
@@ -819,7 +826,7 @@ def main(argv):
         item_id = item_path.stem
         item_text = item_path.read_text(encoding="utf-8")
     run = Run(site, site_dir, item_id)
-    run.pol, run.resumed = pol, resuming
+    run.pol, run.resumed, run.finish, run.source = pol, resuming, finish, run_source
     run.tmp = Path(tempfile.mkdtemp(prefix="run-")).resolve()
     if not stub:
         run.binary = claude_or_die()
@@ -974,7 +981,7 @@ def drive(
             event(site, item_id, "held", f"over budget: {over}"[:500], actor="finisher", reason="over-budget")
             print(f"HELD {item_id}: over budget: {over}")
             return 1
-    src = config(site, "source")
+    src = run.source
     if src:  # refresh from the owner's repo before anything is built (fast-forward only, else held stuck)
         bad = source.problems(wall, site_dir, src, home()) or [source.refresh(wall, site_dir, repo, src)]
         if bad[0]:
@@ -1108,7 +1115,7 @@ def drive(
             reason=short,
         )
 
-    # 3. finish: local-merge
+    # 3. finish: local-merge, or export for a site with a source
     return do_finish(run, site, repo, branch, item_id, None)
 
 
@@ -1136,8 +1143,11 @@ def merge_main(repo, branch, item_id):
 
 def do_finish(run, site, repo, branch, item_id, marker):
     """The script's own action: merge into main, at the core's level or the recipe's if higher.
-    marker: the approval file when resuming (consumed after the merge), else None."""
+    marker: the approval file when resuming (consumed after the merge), else None.
+    Finish step `export` (a site with a source): the action is export, not merge; see export_item."""
     verify(run, repo, item_id, marker)  # right before the action: nothing moved since the PASS
+    if run.finish == "export":
+        return export_item(run, site, repo, branch, item_id, marker)
     level = ontology.effective_level(run.pol[0], run.pol[1], "merge")
     if level == "red" and not marker:
         clear = f"site-approve {site} {item_id}"
@@ -1167,6 +1177,39 @@ def do_finish(run, site, repo, branch, item_id, marker):
     run.outcome = f"done: {branch} merged into main"
     event(site, item_id, "done", f"{branch} merged into main", actor="finisher")
     print(f"DONE {item_id}: {branch} merged into main.")
+    return 0
+
+
+def export_item(run, site, repo, branch, item_id, marker):
+    """Finish step `export`: red (core), so held `needs-approval` until a person runs site-approve; then the
+    checked commit is fetched into the source as factory/<id> (lib/source.py). The trusted main is not touched."""
+    level = ontology.effective_level(run.pol[0], run.pol[1], "export")
+    if level == "red" and not marker:
+        clear = f"site-approve {site} {item_id}"
+        run.waiting = f"export (red): run `{clear}`, then `site-run {site} {item_id}`"
+        run.outcome, run.held_reason = f"held: export is red; waiting for `{clear}`", "needs-approval"
+        event(site, item_id, "held", f"needs approval: export {branch} to the source as factory/{item_id} (red). Clear it with: {clear}",
+              actor="finisher", reason="needs-approval")  # fmt: skip
+        print(f"HELD {item_id}: needs approval to export (red). Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
+        return 1
+    t0, s = time.monotonic(), datetime.now(UTC)
+    why = source.problems(wall, run.site_dir, run.source, home()) or source.export(wall, run.site_dir, repo, run.source, item_id, run.passed_sha)
+    row = {"stage": "finish (export)", "start": stamp(s), "end": stamp(),
+           "minutes": round((time.monotonic() - t0) / 60, 2), "tokens": 0, "result": "exported"}  # fmt: skip
+    run.stages.append(row)
+    if why:
+        row["result"] = "export failed"
+        reason = f"export failed: {why}"[:500]
+        run.outcome, run.held_reason = f"held: {reason}", "stuck"
+        event(site, item_id, "held", reason, actor="finisher", reason="stuck")
+        print(f"HELD {item_id}: {reason}")
+        return 1
+    if marker:
+        marker.unlink(missing_ok=True)
+    run.exported = f"{run.source} factory/{item_id} {run.passed_sha}"
+    run.outcome = f"done: {run.passed_sha[:10]} exported to the source as factory/{item_id}"
+    event(site, item_id, "done", f"exported to the source as factory/{item_id}", actor="finisher")
+    print(f"DONE {item_id}: exported {run.passed_sha[:10]} to {run.source} as factory/{item_id}. Nothing was pushed; its main is untouched.")
     return 0
 
 
