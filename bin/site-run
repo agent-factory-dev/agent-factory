@@ -625,18 +625,15 @@ def pick_item(site_dir, arg):
             die(f"no item file {arg!r}")
         return p
     inbox = site_dir / "inbox"
-    files = sorted(
-        (f for f in inbox.glob("*.md") if f.is_file()),
-        key=lambda f: (f.stat().st_mtime, f.name),
-    )
+    files = sorted((f for f in inbox.glob("*.md") if f.is_file()), key=lambda f: (f.stat().st_mtime, f.name))
     for f in files:  # a refused file is skipped (and said), never left to block the ones behind it
         try:
             st = lock.drop_state(site_dir, f.stem) if lock.valid(f.stem) else {"state": "dropping"}
         except (OSError, ValueError):
             st = {"state": "dropping"}
-        if not st or st.get("state") != "dropping":
+        if (not st or st.get("state") != "dropping") and not (inbox / "taken" / f.name).exists():
             return f
-        print(f"site-run: skipping {f.name}: not a plain name, or its drop is unfinished (site-drop <site> <item>)", file=sys.stderr)
+        print(f"site-run: skipping {f.name}: bad name, unfinished drop (site-drop <site> <item>), or inbox/taken/ has it", file=sys.stderr)
     die(f"nothing to run in {inbox}", 0)
 
 
@@ -648,6 +645,8 @@ def take(site_dir, path):
     taken = inbox / "taken"
     taken.mkdir(exist_ok=True)
     dest = taken / path.name
+    if dest.exists():
+        die(f"{dest} already exists; refusing to overwrite it (item left in inbox/)")
     shutil.move(str(path), str(dest))
     return dest
 

@@ -13,6 +13,8 @@ export FACTORY_STUB=1
 unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
+export FACTORY_CLAUDE="$H/claude-stub"
 bin/factory-install >/dev/null; bin/site-new test >/dev/null; S="$H/sites/test"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
 held() { item "$1"; FACTORY_STUB_CHECKER=fail bin/site-run test "$S/inbox/$1.md" >/dev/null 2>&1; git -C "$S/repo" rev-parse -q --verify "refs/factory/$1" >/dev/null; }
@@ -69,7 +71,31 @@ for i in 1 2 3; do bin/site-run test >"$H/r$i" 2>"$H/e$i"; ok "run $i of the que
 for k in ra1 ra2 ra3; do ls "$S/runs/$k"-2*.md >/dev/null 2>&1 && grep -q '"reason": "readded"' "$H/events/test.jsonl"; ok "$k re-added: ran" $?; done
 grep -q '"item": "ra1".*"reason": "readded"' "$H/events/test.jsonl"; ok "a readded event was written for ra1" $?
 grep -q "skipping ra4.md" "$H/e1" && [ -f "$S/inbox/ra4.md" ]; ok "ra4 (drop unfinished) refused with a note, file left" $?
-bin/site-run test ra4 >"$H/r5" 2>&1; [ $? != 0 ] && grep -q "site-drop test ra4" "$H/r5"; ok "refusal names the command to finish the drop" $?
-bin/site-drop test ra1 >/dev/null 2>&1; bin/site-run test ra1 >"$H/r6" 2>&1; [ $? != 0 ] && grep -q dropped "$H/r6"; ok "a dropped item with no file in inbox/ is refused" $?
-[ $fail = 0 ] || { cat "$H/r5" "$H/r6"; }
+L="$H/log"; : > "$L"  # full output of the two checks that flaked once; shown on FAIL
+{ echo "--- site-run test ra4"; bin/site-run test ra4; echo "rc=$?"; } >"$H/r5" 2>&1; cat "$H/r5" >> "$L"
+grep -q "rc=[1-9]" "$H/r5" && grep -q "site-drop test ra4" "$H/r5"; ok "refusal names the command to finish the drop" $?
+{ echo "--- drop ra1 then run ra1"; bin/site-drop test ra1; bin/site-run test ra1; echo "rc=$?"; } >"$H/r6" 2>&1; cat "$H/r6" >> "$L"
+grep -q "rc=[1-9]" "$H/r6" && grep -q "was dropped" "$H/r6"; ok "a dropped item with no file in inbox/ is refused" $?
+
+# ---- 4. a new inbox file during a stopped drop is never archived or in the way
+item rb; kill_after rb 3; ok "never-run rb killed after step 3" $?
+sed 's/^# .*/# rb again/' tests/fixtures/item-clear.md > "$S/inbox/rb.md"; N="$(cat "$S/inbox/rb.md")"
+bin/site-drop test rb >"$H/r7" 2>&1; ok "(a) rerun finishes although a new rb.md is in inbox/" $?
+[ "$(json "$S/drops/rb.drop.json" "['state']")" = dropped ] && [ "$(cat "$S/inbox/rb.md")" = "$N" ] && [ -f "$(folder rb)/item/inbox-rb.md" ]; ok "(a) the new file stays; the old one is in the archive" $?
+held rc; kill_after rc 1; ok "ran item rc killed after step 1" $?
+sed 's/^# .*/# rc again/' tests/fixtures/item-clear.md > "$S/inbox/rc.md"; N="$(cat "$S/inbox/rc.md")"
+bin/site-drop test rc >"$H/r8" 2>&1; ok "(b) rerun finishes" $?
+[ "$(cat "$S/inbox/rc.md")" = "$N" ] && [ ! -e "$(folder rc)/item/inbox-rc.md" ] && [ -f "$(folder rc)/item/inbox-taken-rc.md" ]; ok "(b) the person's new file was not archived" $?
+
+# ---- 5. a second drop of the same item keeps the first sidecar
+held sd; bin/site-drop test sd >/dev/null 2>&1; F1="$(folder sd)"
+item sd; bin/site-run test >/dev/null 2>&1; bin/site-drop test sd >/dev/null 2>&1; F2="$(folder sd)"
+[ "$F1" != "$F2" ] && [ "$(json "$F1/drop.json" "['folder']")" = "${F1#$S/}" ] && [ "$(json "$S/drops/sd.drop.json" "['folder']")" = "${F2#$S/}" ]; ok "both drops' sidecars kept (the first in its own folder)" $?
+
+# ---- 6. take() never overwrites inbox/taken/<name>
+item tk; mkdir -p "$S/inbox/taken"; echo orig > "$S/inbox/taken/tk.md"; touch -t 200001010000 "$S/inbox/tk.md"; item tk2
+bin/site-run test "$S/inbox/tk.md" >"$H/r9" 2>&1; rc=$?
+[ $rc != 0 ] && [ "$(cat "$S/inbox/taken/tk.md")" = orig ] && [ -f "$S/inbox/tk.md" ]; ok "run of a file whose inbox/taken/ name exists refuses; nothing overwritten" $?
+for i in 1 2 3 4; do bin/site-run test >>"$H/r10" 2>&1; done; ls "$S/runs"/tk2-2*.md >/dev/null 2>&1 && grep -q "skipping tk.md" "$H/r10"; ok "the queue skips it and runs the next item" $?
+[ $fail = 0 ] || { echo "---- log"; cat "$L" "$H/r7" "$H/r9" "$H/r10"; ls -R "$S/inbox" "$S/drops"; }
 exit $fail

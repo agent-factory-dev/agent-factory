@@ -67,6 +67,16 @@ def things(site_dir, item):
     return out
 
 
+def plan(site_dir, item):
+    """What to move, fixed at step 1: path (relative to the site), name in the archive, inode and size.
+    Step 3 moves exactly these and nothing that appeared later (a new inbox file stays where it is)."""
+    out = []
+    for src, name in things(site_dir, item):
+        st = src.lstat()
+        out.append({"path": str(src.relative_to(site_dir)), "name": name, "ino": st.st_ino, "size": st.st_size})
+    return out
+
+
 def have(dest):
     """Names in the archive folder: the `moved` list is always rebuilt from what is really there."""
     return sorted(f"{d}/{f.name}" for d in ("runs", "item") if (dest / d).is_dir() for f in (dest / d).iterdir()) + (
@@ -87,8 +97,13 @@ def step1(c):
         c["dest"].mkdir(parents=True)  # exclusive: never into an existing folder
         for sub in ("runs", "item"):
             (c["dest"] / sub).mkdir()
+        old = lock.drop_file(c["site_dir"], c["item"])
+        if old.is_file():  # an earlier drop's sidecar goes into its own folder (a second link: nothing overwritten)
+            keep = c["site_dir"] / lock.drop_state(c["site_dir"], c["item"])["folder"] / "drop.json"
+            if not keep.exists():
+                os.link(old, keep)
         c["state"] = {"item": c["item"], "site": c["site"], "state": "dropping", "folder": str(c["dest"].relative_to(c["site_dir"])),
-                      "reason": c["reason"], "ref": c["ref"] if c["tip"] else None, "ref_sha": c["tip"] or None, "moved": []}  # fmt: skip
+                      "reason": c["reason"], "ref": c["ref"] if c["tip"] else None, "ref_sha": c["tip"] or None, "plan": plan(c["site_dir"], c["item"]), "moved": []}  # fmt: skip
         lock.save_drop(c["site_dir"], c["item"], c["state"])
     if not c["dest"].is_dir():
         raise RuntimeError(f"the folder {c['dest']} named by the sidecar is missing")
@@ -110,14 +125,18 @@ def step2(c):
 
 
 def step3(c):
-    """Move everything of the item in; the sidecar's `moved` list is saved after each move."""
-    for src, name in things(c["site_dir"], c["item"]):
-        move(src, c["dest"], name)
+    """Move what step 1 listed, and only that; the sidecar's `moved` list is saved after each move."""
+    for e in c["state"]["plan"]:
+        src = c["site_dir"] / e["path"]
+        if os.path.lexists(c["dest"] / e["name"]):
+            continue  # moved before a stop
+        st = src.lstat() if os.path.lexists(src) else None
+        if not st or (st.st_ino, st.st_size) != (e["ino"], e["size"]):
+            raise RuntimeError(f"{e['path']} is no longer the file that was listed, and is not in the archive")
+        move(src, c["dest"], e["name"])
         c["state"]["moved"] = have(c["dest"])
         lock.save_drop(c["site_dir"], c["item"], c["state"])
     c["state"]["moved"] = have(c["dest"])
-    if things(c["site_dir"], c["item"]):
-        raise RuntimeError("something of the item is still outside the archive")
 
 
 def step4(c):
