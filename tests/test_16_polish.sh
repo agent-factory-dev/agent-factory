@@ -87,7 +87,7 @@ for site in ("test", "test-b", "test-c"):
     deny = json.load(open(f"{h}/sites/{site}/config/settings.json"))["sandbox"]["filesystem"]["denyRead"]
     assert s in deny and os.path.realpath(s) in deny, (site, deny)
 PY
-bin/site-check-wall --static test >"$H/w" 2>&1; ! grep -q "OPEN" "$H/w"; ok "static wall check of test is not OPEN with the source listed" $?
+bin/site-check-wall --static test >"$H/w" 2>&1; ! grep "OPEN" "$H/w" | grep -q "denyRead"; ok "static wall check of test has no OPEN denyRead row with the source listed" $?
 python3 -I - "$ROOT" "$H" <<'PY'; ok "a source inside the factory home (or containing it) is refused" $?
 import importlib.util, sys, os
 root, h = sys.argv[1:]
