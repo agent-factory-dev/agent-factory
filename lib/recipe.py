@@ -117,14 +117,14 @@ def load(text):
         fm = ontology.parse("\n".join(front), "recipe front matter")
     except ValueError as e:
         raise RecipeError(str(e)) from None
+    for key in ("site", "version"):
+        if not fm.get(key) or not isinstance(fm[key], str):
+            raise RecipeError(f"missing {key}")
     for key in fm:
         if key not in FRONT_KEYS:
             raise RecipeError(
                 f"unknown front-matter key {key!r} (allowed: {', '.join(FRONT_KEYS)}; settings belong in site.yaml)"
             )
-    for key in ("site", "version"):
-        if not fm.get(key) or not isinstance(fm[key], str):
-            raise RecipeError(f"missing {key}")
     words = fm.get("words") or {}
     approvals = fm.get("approvals") or {}
     if not isinstance(words, dict):

@@ -87,16 +87,7 @@ def die(msg, code=2):
 
 
 def event(site, item, stage, doing, *extra):
-    cmd = [
-        sys.executable,
-        "-I",
-        str(BIN / "factory-event"),
-        site,
-        item,
-        stage,
-        doing,
-        *extra,
-    ]
+    cmd = [sys.executable, "-I", str(BIN / "factory-event"), site, item, stage, doing, *extra]
     subprocess.run(cmd, check=True)
 
 
