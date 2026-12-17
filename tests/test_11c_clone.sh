@@ -66,9 +66,10 @@ chmod +x "$H/builder.sh"
 if ! tests/make-stub-claude.sh "$H/claude-stub" "$H/builder.sh"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$H/claude-stub"
 
-bin/site-new test >/dev/null; ok "site-new test" $?
+A="$H/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
+bin/site-new "$A" >/dev/null; ok "site-new test" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-S="$H/sites/test"; EV="$H/events/test.jsonl"; REPO="$S/repo"; R() { echo "$S/items/$1/runs"; }
+S="$A/.factory"; EV="$H/events/test.jsonl"; REPO="$S/repo"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"; : > "$EV"
 cp "$S/recipe.md" "$H/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
@@ -88,7 +89,7 @@ has_marker() { ls "$H"/m-* >/dev/null 2>&1; }
 # ---- 1. the hostile builder
 fresh; item hostile; echo hostile > "$H/builder-mode"
 fp0="$(fingerprint)"; main0="$(git -C "$REPO" rev-parse main)"
-bin/site-run test "$S/inbox/hostile.md" >"$H/o1" 2>&1; rc=$?
+bin/site-run "$A" "$S/inbox/hostile.md" >"$H/o1" 2>&1; rc=$?
 [ $rc = 0 ] || cat "$H/o1"
 [ $rc = 0 ]; ok "hostile builder: the item still finishes (exit 0)" $?
 ! grep -q "Traceback" "$H/o1"; ok "hostile builder: site-run never tracebacks" $?
@@ -116,12 +117,12 @@ ok "binary and non-UTF-8 diff reached the checker as text (Binary files ..., rep
 ! grep -q "$S/repo" "$H/builder-args"; ok "stub probe: nothing in the builder's argv names the trusted repo" $?
 # a second item on the merged main (which now carries the builder's .gitattributes: * filter=evil) runs nothing either
 echo plain > "$H/builder-mode"; item second
-bin/site-run test "$S/inbox/second.md" >"$H/o1b" 2>&1; [ $? = 0 ]; ok "second item after the hostile one: done" $?
+bin/site-run "$A" "$S/inbox/second.md" >"$H/o1b" 2>&1; [ $? = 0 ]; ok "second item after the hostile one: done" $?
 ! has_marker; ok "second item: still no marker (an attributes file in the tree runs nothing without config)" $?
 
 # ---- 2. a held item's clone is archived, then removed
 fresh; item archived; echo plain > "$H/builder-mode"; echo fail > "$H/checker-mode"
-bin/site-run test "$S/inbox/archived.md" >"$H/o2" 2>&1; rc=$?; [ $rc = 1 ] || { echo "rc=$rc"; cat "$H/o2"; }; [ $rc = 1 ]; ok "held item: exit 1" $?
+bin/site-run "$A" "$S/inbox/archived.md" >"$H/o2" 2>&1; rc=$?; [ $rc = 1 ] || { echo "rc=$rc"; cat "$H/o2"; }; [ $rc = 1 ]; ok "held item: exit 1" $?
 [ -f "$(R archived)/archived-work.tar.gz" ] && tar tzf "$(R archived)/archived-work.tar.gz" | grep -q "archived/built-archived.txt"; ok "held item: work clone archived to items/<item>/runs/<item>-work.tar.gz" $?
 [ ! -e "$S/work/archived" ]; ok "held item: work clone removed" $?
 grep -q "^- work clone archived: archived-work.tar.gz" "$(rec archived)"; ok "held item: the record names the archive" $?
@@ -177,7 +178,7 @@ ok "collect: missing branch, history not on main, junk bundle, no bundle = held 
 check_refuse() {  # name, command to plant, command to undo
   fresh; item "$1"
   eval "$2"
-  bin/site-run test "$S/inbox/$1.md" >"$H/o4" 2>&1; rc=$?
+  bin/site-run "$A" "$S/inbox/$1.md" >"$H/o4" 2>&1; rc=$?
   [ $rc = 2 ] && [ -f "$S/inbox/$1.md" ] && ! grep -q Traceback "$H/o4" && [ ! -s "$EV" ]; ok "trusted repo with $1: refused (exit 2), item left in inbox/, no event" $?
   eval "$3"
 }
@@ -193,7 +194,7 @@ check_refuse commondir 'echo "$H" > "$REPO/commondir"' 'rm -f "$REPO/commondir"'
 check_refuse worktrees 'mkdir "$REPO/worktrees"' 'rmdir "$REPO/worktrees"'
 check_refuse alternates 'echo "$H" > "$REPO/objects/info/alternates"' 'rm -f "$REPO/objects/info/alternates"'
 check_refuse linkedhooks 'mv "$REPO/hooks" "$H/hooks-away"; ln -s "$H/hooks-away" "$REPO/hooks"' 'rm "$REPO/hooks"; mv "$H/hooks-away" "$REPO/hooks"'
-fresh; item clean; bin/site-run test "$S/inbox/clean.md" >"$H/o4b" 2>&1; [ $? = 0 ]; ok "after undoing every plant: a normal run is done" $?
+fresh; item clean; bin/site-run "$A" "$S/inbox/clean.md" >"$H/o4b" 2>&1; [ $? = 0 ]; ok "after undoing every plant: a normal run is done" $?
 ! has_marker; ok "no marker after the refusals either" $?
 
 # ---- 5. static: the trusted repo is outside every allow list a session has
@@ -210,15 +211,15 @@ assert not fs.get("allowWrite") and not settings["permissions"].get("additionalD
 assert not any("/repo" in x for x in fs["allowRead"])
 assert str(site / "repo") in fs["denyRead"], "the trusted repo is not in denyRead"
 deny = settings["permissions"]["deny"]
-assert any(d.startswith("Read(/") and d.endswith("/sites/test/repo/**)") for d in deny) and any(d.startswith("Edit(/") and "/sites/test/repo/" in d for d in deny), deny
+assert any(d.startswith("Read(/") and d.endswith("/.factory/repo/**)") for d in deny) and any(d.startswith("Edit(/") and "/.factory/repo/" in d for d in deny), deny
 # what the session is told to use: the work clone only
-plan = json.loads(subprocess.run([sys.executable, "-I", root + "/bin/site-run", "test", "--print-session"],
+plan = json.loads(subprocess.run([sys.executable, "-I", root + "/bin/site-run", str(site.parent), "--print-session"],
                                  capture_output=True, text=True, check=True).stdout)
 for role in ("builder", "checker"):
     r = plan["roles"][role]
     assert r["cwd"] == str(site / "work" / "<item>"), r["cwd"]
     tools = r["argv"][r["argv"].index("--allowedTools") + 1]
-    assert "/sites/test/work/" in tools and "/sites/test/repo" not in tools, tools
+    assert "/.factory/work/" in tools and "/.factory/repo" not in tools, tools
 # reopening the repo is caught
 for bad in ({"sandbox": {"filesystem": {"allowRead": [str(site)]}}}, {"sandbox": {"filesystem": {"allowWrite": [str(site / "repo")]}}},
             {"permissions": {"additionalDirectories": [str(h)]}}, {"sandbox": {"filesystem": {"allowRead": "oops"}}}):
@@ -232,9 +233,9 @@ p, site = sys.argv[1:]
 d = json.load(open(p)); d["sandbox"]["filesystem"]["allowWrite"] = [site + "/repo"]
 json.dump(d, open(p, "w"))
 PY
-out="$(bin/site-check-wall --static test 2>&1)"; rc=$?
+out="$(bin/site-check-wall --static "$A" 2>&1)"; rc=$?
 [ $rc = 1 ] && printf '%s' "$out" | grep -q "OPEN.*covers the trusted repo"; ok "site-check-wall --static: an allowWrite covering repo/ is an OPEN row" $?
-fresh; item exposed; bin/site-run test "$S/inbox/exposed.md" >/dev/null 2>&1; [ $? = 2 ] && [ -f "$S/inbox/exposed.md" ]; ok "site-run refuses a site whose settings expose repo/" $?
+fresh; item exposed; bin/site-run "$A" "$S/inbox/exposed.md" >/dev/null 2>&1; [ $? = 2 ] && [ -f "$S/inbox/exposed.md" ]; ok "site-run refuses a site whose settings expose repo/" $?
 cp "$H/settings.good" "$S/config/settings.json"
 # an older site (whole repo/ in allowRead) is upgraded by site-new
 python3 -I - "$S/config/settings.json" "$S" <<'PY'
@@ -243,7 +244,7 @@ p, site = sys.argv[1:]
 d = json.load(open(p)); d["sandbox"]["filesystem"]["allowRead"].append(site + "/repo")
 json.dump(d, open(p, "w"))
 PY
-bin/site-new test >/dev/null; python3 -I -c "
+bin/site-new "$A" >/dev/null; python3 -I -c "
 import json; d=json.load(open('$S/config/settings.json')); assert '$S/repo' not in d['sandbox']['filesystem']['allowRead'], d"; ok "site-new removes an old allowRead entry for repo/" $?
 
 # ---- 6. keeps_working in the sandbox: open/osascript/launchctl fail; sh, git, python3, test, grep work
@@ -257,7 +258,7 @@ edit "  - git status --short" "  - test -f built-kw.txt
   - ! open -a Calculator
   - ! osascript -e 1
   - ! launchctl list"
-bin/site-run test "$S/inbox/kw.md" >"$H/o6" 2>&1; rc=$?; [ $rc = 0 ] || cat "$H/o6"; [ $rc = 0 ]; ok "keeps_working: sh/git/python3/test/grep work; open -a Calculator, osascript -e 1, launchctl list fail (item done)" $?
+bin/site-run "$A" "$S/inbox/kw.md" >"$H/o6" 2>&1; rc=$?; [ $rc = 0 ] || cat "$H/o6"; [ $rc = 0 ]; ok "keeps_working: sh/git/python3/test/grep work; open -a Calculator, osascript -e 1, launchctl list fail (item done)" $?
 ! pgrep -x Calculator >/dev/null; ok "keeps_working: Calculator was not started" $?
 # ---- 7. send-back 1: the bundle the sandbox wrote is never trusted where it lies; a copy is checked and fetched
 python3 -I - "$ROOT" "$S" "$H" <<'PY'
