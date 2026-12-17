@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Print the config value in force for a site: site.yaml override, else config/defaults.yaml.
 
-usage: factory-config <site> <key>      (key like send_backs, models.builder, stage_minutes.building; --all: JSON)
-Sites live at $AGENT_FACTORY_HOME/sites/<site>/site.yaml (default home ~/.agent-factory).
+usage: factory-config [<area>] <key>      (key like send_backs, models.builder, stage_minutes.building; --all: JSON)
+The area's settings are <area>/.factory/site.yaml (no area given: the one holding the current folder).
 Refuses a value that is out of range, with a message and exit status 2.
 """
 
 import importlib.util
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -18,6 +17,9 @@ DEFAULTS = ROOT / "config" / "defaults.yaml"
 _spec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
+_aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
+area = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(area)
 FLOORS = ontology.load()["floors"]
 STAGE_MINUTES, WAIT_HOURS = ontology.load()["stage_minutes"], ontology.load()["wait_hours"]  # core defaults
 ROLES = {"builder", "checker", "item_check"}
@@ -90,11 +92,12 @@ def check(cfg):
             raise ConfigError(f"unknown setting {key!r}")
 
 
-def load(site):
-    if not NAME.fullmatch(site) or site.startswith("."):
-        raise ConfigError(f"bad site name {site!r}: use letters, digits, - _ . only")
-    home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
-    return load_file(home / "sites" / site / "site.yaml")
+def load(where=None):
+    """The config in force for the area at `where` (a path; None: the area holding the current folder)."""
+    try:
+        return load_file(area.state(area.find(where)) / "site.yaml")
+    except area.NotArea as e:
+        raise ConfigError(str(e)) from None
 
 
 def defaults():
@@ -116,12 +119,12 @@ def load_file(path):
 
 
 def main(argv):
-    if len(argv) != 2:
-        print("usage: factory-config <site> <key>", file=sys.stderr)
+    if len(argv) not in (1, 2):
+        print("usage: factory-config [<area>] <key>", file=sys.stderr)
         return 2
-    site, key = argv
+    where, key = (None, *argv) if len(argv) == 1 else argv
     try:
-        cfg = load(site)
+        cfg = load(where)
         if key == "--all":  # every value in force, as JSON (site-run reads them once)
             print(json.dumps(cfg))
             return 0

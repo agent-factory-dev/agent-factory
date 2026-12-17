@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Approve an item that is held `needs-approval`: a person runs this, never an agent.
 
-usage: site-approve <site> <item>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+usage: site-approve [<area>] <item>      (no area: the one holding the current folder)
 
-Writes <site>/items/<item>/approved, naming the exact commit (refs/factory/<item>) that the checker
-passed. Then `site-run <site> <item>` goes straight to finish. Refuses (exit 1, nothing written)
+Writes <area>/.factory/items/<item>/approved, naming the exact commit (refs/factory/<item>) that the checker
+passed. Then `site-run <area> <item>` goes straight to finish. Refuses (exit 1, nothing written)
 unless the item's journal (items/<item>/journal.json, the factory's own state) shows a PASS held for
 approval and refs/factory/<item> is still at that commit. Exit status: 0 approved, 1 refused, 2 bad use.
 """
 
 import importlib.util
-import os
 import re
 import subprocess
 import sys
@@ -27,6 +26,9 @@ _wspec.loader.exec_module(wall)
 _jspec = importlib.util.spec_from_file_location("journal", ROOT / "lib" / "journal.py")
 journal = importlib.util.module_from_spec(_jspec)
 _jspec.loader.exec_module(journal)
+_aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
+area = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(area)
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -36,17 +38,17 @@ def refuse(msg, code=1):
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] in ("-h", "--help"):
+    if len(argv) not in (1, 2) or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv and argv[0] in ("-h", "--help") else 2
-    site, item = argv
-    if not all(NAME.fullmatch(a) and not a.startswith(".") for a in argv):
-        return refuse("bad site or item name: use letters, digits, - _ . only", 2)
-    home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
-    site_dir = home / "sites" / site
+    try:
+        where, (item,) = area.split(argv, (1,))
+    except area.NotArea as e:
+        return refuse(str(e), 2)
+    if not (NAME.fullmatch(item) and not item.startswith(".")):
+        return refuse("bad item name: use letters, digits, - _ . only", 2)
+    site_dir = area.state(where)
     item_home, repo = site_dir / "items" / item, site_dir / "repo"
-    if not (site_dir / "site.yaml").exists():
-        return refuse(f"no site {site!r} at {site_dir}", 2)
     try:
         tip = subprocess.run(
             ["git", "-C", str(repo), *wall.GIT_SAFE, "rev-parse", "--verify", f"refs/factory/{item}^{{commit}}"],
@@ -64,7 +66,7 @@ def main(argv):
         )
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         return refuse(f"cannot approve {item}: {e}")
-    print(f"Approved {item} at {tip[:10]}. Now run:  site-run {site} {item}")
+    print(f"Approved {item} at {tip[:10]}. Now run:  site-run {where} {item}")
     return 0
 
 

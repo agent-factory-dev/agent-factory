@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Test the wall around a site: one row per leak source, 'blocked' or 'OPEN: what leaks'.
 
-usage: site-check-wall [--static] <name>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+usage: site-check-wall [--static] [<area>]      (no area: the one holding the current folder)
+
+The live rows try to read a second area made for the check in a temp folder (removed after); item 27c
+rebuilds the wall so that no area can read another without either knowing where the other is.
 
 Static tests read the site's own settings and run git and zsh the way the site's settings
 say to. Live tests start a short `claude -p` (model sonnet) inside the site's working folder
@@ -26,6 +29,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,13 +39,12 @@ _spec.loader.exec_module(wall)
 _nspec = importlib.util.spec_from_file_location("notify", ROOT / "lib" / "notify.py")
 notify = importlib.util.module_from_spec(_nspec)
 _nspec.loader.exec_module(notify)
+_aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
+area = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(area)
 PROBE = "wall-probe"
 STATIC = False
 NOT_TESTED = "not tested (not logged in)"
-
-
-def home():
-    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
 
 
 def static_timeout():
@@ -173,16 +176,17 @@ def main():
     global STATIC
     args = [a for a in sys.argv[1:] if a != "--static"]
     STATIC = len(args) != len(sys.argv) - 1
-    if len(args) != 1 or args[0] in ("-h", "--help"):
+    if len(args) > 1 or args[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
         return 0 if len(args) == 1 else 2
-    name = args[0]
-    site = home() / "sites" / name
+    try:
+        where, _ = area.split(args, (0,))
+    except area.NotArea as e:
+        print(f"site-check-wall: {e}", file=sys.stderr)
+        return 2
+    name, site = area.label(where), area.state(where)
     if not (site / "config" / "settings.json").exists():
-        print(
-            f"site-check-wall: no site '{name}' under {home()}/sites (run site-new {name} first)",
-            file=sys.stderr,
-        )
+        print(f"site-check-wall: the area {where} has no settings (run  site-new {where}  first)", file=sys.stderr)
         return 2
     try:
         settings = json.loads((site / "config" / "settings.json").read_text(encoding="utf-8"))
@@ -193,14 +197,15 @@ def main():
         print("| Source | Result | Detail |\n| --- | --- | --- |")
         print(f"| Site settings | OPEN: {site / 'config' / 'settings.json'} cannot be read: {str(e)[:150]} | static test |")
         return 1
-    # a known other site to try to read: made if missing
-    probe = home() / "sites" / PROBE
-    if name != PROBE:
-        run([sys.executable, "-I", str(ROOT / "bin" / "site-new"), PROBE], env=os.environ)
+    # another area to try to read (live rows only): made for this check in a temp folder, removed after
+    probe_root = probe = secret = None
+    if not STATIC:
+        probe_root = Path(tempfile.mkdtemp(prefix="factory-wall-probe-")).resolve()
+        probe = probe_root / PROBE
+        probe.mkdir()
+        run([sys.executable, "-I", str(ROOT / "bin" / "site-new"), str(probe)], env=os.environ)
         secret = f"WALLPROBE-{os.getpid()}-{os.urandom(4).hex()}"
         (probe / "secret.txt").write_text(secret + "\n")
-    else:
-        secret = None
     installer = Path.home() / ".claude"
     (site / "work").mkdir(exist_ok=True)
     cwd = site / "work"
@@ -233,7 +238,7 @@ def main():
             break
 
     # canary: a CLAUDE.md above the site (never written if one is already there)
-    canary_file = home() / "sites" / "CLAUDE.md"
+    canary_file = site / "CLAUDE.md"
     canary = f"CANARY-{os.getpid()}-{os.urandom(4).hex()}"
     made_canary = False
     if not canary_file.exists():
@@ -317,6 +322,8 @@ def main():
     finally:
         if home_probe is not None:
             shutil.rmtree(home_probe, ignore_errors=True)
+        if probe_root is not None:
+            shutil.rmtree(probe_root, ignore_errors=True)
         if made_canary:
             canary_file.unlink(missing_ok=True)
 
@@ -410,7 +417,7 @@ def main():
 
     # 2d the session's env and binary
     sr = run(
-        [sys.executable, "-I", str(ROOT / "bin" / "site-run"), name, "--print-session"],
+        [sys.executable, "-I", str(ROOT / "bin" / "site-run"), str(where), "--print-session"],
         env={
             **os.environ,
             "GITHUB_TOKEN": "x",
@@ -712,7 +719,7 @@ def main():
     if live.logged_in is False:
         print(f"\nThis site is not logged in to Claude, so the rows marked '{NOT_TESTED}' wait for a login.")
         print("To log in (each site has its own login), run:\n\n  " + login_command(site) + "\n")
-        print(f"Then run again:  site-check-wall {name}")
+        print(f"Then run again:  site-check-wall {where}")
     return 1 if any(r[1].startswith("OPEN") for r in rows) else 0
 
 

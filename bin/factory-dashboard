@@ -334,7 +334,8 @@ class Handler(BaseHTTPRequestHandler):
 USAGE = """usage: factory-dashboard [--port N]
 
 Serves the read-only dashboard on http://127.0.0.1:N (default 7419; FACTORY_PORT also sets it,
---port wins). Reads $AGENT_FACTORY_HOME/events (default ~/.agent-factory/events). Never writes.
+--port wins). Reads $AGENT_FACTORY_HOME/events (default ~/.agent-factory/events) and, run from inside an
+area, that area's waiting items and scores (<area>/.factory). Never writes.
 """
 
 

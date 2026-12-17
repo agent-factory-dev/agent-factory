@@ -50,8 +50,9 @@ class NoPlugin(Exception):
 
 
 def home_of(site_dir):
-    """The factory home that holds <home>/sites/<site>."""
-    return Path(site_dir).parent.parent
+    """The factory home (the installed plugin and, until item 27e, the events). It holds no area's state:
+    an area's state is <area>/.factory (lib/area.py)."""
+    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
 
 
 # names the wall check proves are absent from a session's env
@@ -252,9 +253,9 @@ class SourceError(Exception):
 
 
 def site_sources(site_dir):
-    """Every site's source path, this site's included, as loaded by factory-config (the only site.yaml
-    parser) and resolved. Any site.yaml that does not load, or a source check_source refuses, raises
-    SourceError: callers fail closed (wall check OPEN, site-run refuses)."""
+    """This area's own source path (if site.yaml names one), as loaded by factory-config (the only site.yaml
+    parser) and resolved. No other area is ever listed. A site.yaml that does not load, or a source check_source
+    refuses, raises SourceError: callers fail closed (wall check OPEN, site-run refuses)."""
     loader = importlib.machinery.SourceFileLoader(
         "factory_config_wall",
         str(Path(__file__).resolve().parents[1].joinpath("bin", "factory-config")),
@@ -262,12 +263,12 @@ def site_sources(site_dir):
     fc = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(fc)
     out = []
-    for yaml in sorted((home_of(site_dir) / "sites").glob("*/site.yaml")):
+    for yaml in [Path(site_dir) / "site.yaml"]:
         try:
             src = fc.load_file(yaml)["source"]
             fc.check_source(src)
         except (OSError, UnicodeDecodeError, ValueError, fc.ConfigError) as e:
-            raise SourceError(f"{yaml.parent.name}/site.yaml does not load: {str(e)[:150]}") from e
+            raise SourceError(f"{yaml} does not load: {str(e)[:150]}") from e
         if src:
             out += path_variants(src)
     return out
@@ -277,7 +278,7 @@ def deny_read(site_dir, installer):
     user = Path.home()
     paths = [
         installer, user / "Projects", user / ".ssh", user / ".config" / "gh", user / ".aws",
-        home_of(site_dir), home_of(site_dir) / "sites", user / ".agent-factory", Path(site_dir) / "repo",
+        home_of(site_dir), user / ".agent-factory", Path(site_dir).parent, Path(site_dir) / "repo",
     ]  # fmt: skip
     return list(dict.fromkeys([*(str(p) for p in paths), *site_sources(site_dir)]))
 

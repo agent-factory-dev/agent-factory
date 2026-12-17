@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Run one item through a site: check it, build it, check the work, send back, finish.
 
-usage: site-run <site> [item-file | item-id]      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+usage: site-run [<area>] [item-file | item-id]      (no area: the one holding the current folder)
 
+The area's state is <area>/.factory/ (lib/area.py; "<site>" below). Refuses (exit 2, nothing touched) when the area
+was moved or copied (until site-new --rebind), .factory/ is not excluded from git, or the trusted repo tracks .factory/.
 First resumes an unfinished item (its journal says a stage started and never ended, e.g. after a kill, and
 its lock is free), else takes the oldest file in <site>/inbox/ (or the file named): it gets an id (the file
 name, made plain; a name in use gets -2, -3, ...) and MOVES to its home <site>/items/<id>/item.md (a file
@@ -116,7 +118,7 @@ source, kinds, recipe_lib, sandbox = (
     _load("sandbox", "lib/sandbox.py"),
 )
 items, journal = _load("items", "lib/items.py"), _load("journal", "lib/journal.py")
-notify = _load("notify", "lib/notify.py")
+notify, area = _load("notify", "lib/notify.py"), _load("area", "lib/area.py")
 stamp = records.stamp
 JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
 SWEEP, SWEPT = None, []  # SWEEP(): kill what this run started that outlived its session (lib/sandbox.py leftovers)
@@ -147,8 +149,13 @@ def config(site, key, _cache={}):  # noqa: B006  one factory-config call per sit
     return _cache[site][key]
 
 
-def tell(run, state, reason=""):  # the owner's phone (lib/notify.py): never fails or delays a run
-    notify.tell(run.site_dir, run.home, run.site, run.item, state, reason)
+def tell(run, state, reason=""):  # the area's own hook (lib/notify.py): never fails or delays a run
+    if not notify.config_path(run.site_dir).exists():  # no hook set up: the alert stays in the area's notify.log
+        try:
+            notify.LogNotifier(run.site_dir / "notify.log").send(notify.Event(area.label(run.site), run.item, state, reason))
+        except Exception:  # noqa: BLE001, S110
+            pass
+    notify.tell(run.site_dir, run.home, area.label(run.site), run.item, state, reason)
 
 
 def event(site, item, stage, doing, actor="builder", **extra):
@@ -215,15 +222,15 @@ def sandbox_env(shell, tmp):
     }  # fmt: skip
 
 
-def hidden():
-    return [Path.home(), home()]
+def hidden(site_dir):
+    return [Path.home(), home(), Path(site_dir).parent]  # the area itself: only its shell/ and the clone are re-opened
 
 
 def sgit(run, cwd, *args, write, read=(), check=True, timeout=300):
     """git INSIDE sandbox-exec (the only way git touches a work clone). Returns (exit code or None
     on timeout, output bytes). check: anything but exit 0 is a RuntimeError (the item is held)."""
     code, out = sandbox.run(
-        [sandbox.git_binary(), *wall.GIT_SAFE, *args], write=write, read=[run.site_dir / "shell", cwd, *read], hidden=hidden(),
+        [sandbox.git_binary(), *wall.GIT_SAFE, *args], write=write, read=[run.site_dir / "shell", cwd, *read], hidden=hidden(run.site_dir),
         cwd=cwd, env=sandbox_env(run.site_dir / "shell", run.tmp), timeout=timeout, work=run.tmp, swept=run.swept, left=run.left,
     )  # fmt: skip
     if check and code != 0:
@@ -246,9 +253,7 @@ def preflight(site, recipe):
         return
     if w.returncode == 1 and open_rows:
         die(
-            "the wall has OPEN rows; no run, item left in inbox/ (run site-new "
-            + site
-            + " to refresh the site's settings):\n"
+            f"the wall has OPEN rows; no run, item left in inbox/ (run site-new {site} to refresh the area's settings):\n"
             + "\n".join(open_rows)
         )
     die(
@@ -422,7 +427,7 @@ def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None
         for step, read in ((["init", "-q", "."], ()), (["fetch", "-q", "--no-tags", str(repo), ref], (repo,)),
                            (["checkout", "-q", "FETCH_HEAD"], ())):  # fmt: skip
             code, out = sandbox.run(
-                [sandbox.git_binary(), *wall.GIT_SAFE, *step], write=[kw], read=[shell, *read], hidden=hidden(),
+                [sandbox.git_binary(), *wall.GIT_SAFE, *step], write=[kw], read=[shell, *read], hidden=hidden(Path(shell).parent),
                 cwd=kw, env=genv, timeout=timeout, work=scratch, swept=swept, left=left,
             )  # fmt: skip
             if code != 0:
@@ -431,7 +436,7 @@ def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None
         env = {"PATH": sandbox.path_value(), "HOME": str(shell), "TMPDIR": str(tmp)}
         for cmd in commands:
             code, out = sandbox.run(
-                ["/bin/sh", "-c", cmd], write=[kw, tmp], read=[shell], hidden=hidden(), cwd=kw, env=env, timeout=timeout,
+                ["/bin/sh", "-c", cmd], write=[kw, tmp], read=[shell], hidden=hidden(Path(shell).parent), cwd=kw, env=env, timeout=timeout,
                 work=scratch, swept=swept, left=left, on_start=JOURNAL and JOURNAL.child,
             )  # fmt: skip
             if code != 0:
@@ -526,7 +531,7 @@ def choose(site_dir, repo, arg):
         if not items.home(site_dir, arg).is_dir():
             die(f"{arg} was dropped or moved while waiting for its lock")
         if os.path.lexists(items.home(site_dir, arg) / "drop.json"):
-            die(f"{arg} has a drop that did not finish; finish it first: site-drop {site_dir.name} {arg}")
+            die(f"{arg} has a drop that did not finish; finish it first: site-drop {site_dir.parent} {arg}")
         return arg, flock, arg
     if arg:
         return items.take(site_dir, Path(arg), lock, exists, journal)
@@ -592,16 +597,19 @@ def main(argv):
     global JOURNAL, SWEEP
     show = "--print-session" in argv
     argv = [a for a in argv if a != "--print-session"]
-    if not argv or len(argv) > 2 or argv[0] in ("-h", "--help"):
+    if len(argv) > 2 or argv[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
-        return 0 if argv and argv[0] in ("-h", "--help") else 2
-    site = argv[0]
-    site_dir = home() / "sites" / site
-    if not (site_dir / "site.yaml").exists():
-        die(f"no site {site!r} at {site_dir} (make it with: site-new {site})")
+        return 0 if argv[:1] in (["-h"], ["--help"]) else 2
+    try:
+        where, argv = area.split(argv, (0, 1))
+    except area.NotArea as e:
+        die(str(e))
+    site, site_dir = str(where), area.state(where)  # site: the area's path (factory-config, checks and events take it)
     repo = site_dir / "repo"
     if not (repo / "HEAD").is_file():
-        die(f"site {site!r} has no repo at {repo} (run site-new {site}; an older working-tree repo is upgraded there)")
+        die(f"the area has no trusted repo at {repo}: run  site-new {site}")
+    for why in area.refusals(wall, where):
+        die(why)
     stub = os.environ.get("FACTORY_STUB") == "1"
     if not stub or show:
         claude_or_die()
@@ -630,7 +638,7 @@ def main(argv):
         die(f"the recipe is refused; no run, item left in inbox/: {e}")
     for line in items.overdue(site_dir, float(config(site, "wait_hours"))):
         print(f"site-run: waiting: {line}", file=sys.stderr)  # also in notify-outbox.jsonl (item 20 sends it)
-    item_id, flock, asked = choose(site_dir, repo, argv[1] if len(argv) == 2 else None)
+    item_id, flock, asked = choose(site_dir, repo, argv[0] if argv else None)
     h = items.home(site_dir, item_id)
     try:
         data = journal.read(h)
@@ -645,7 +653,7 @@ def main(argv):
     if approving:
         approval_check(j, repo, item_id, marker)
     elif j.get("state") == "held" and j.get("held_reason") == "needs-approval":
-        die(f"{item_id} is held needs-approval: a person approves it first with site-approve {site} {item_id}")
+        die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
     elif j.get("state") not in journal.UNFINISHED:
         die(
             f"{item_id} is {j.get('state')} {j.get('held_reason') or ''}: nothing to run (to run it again, put its file in inbox/: a new id)"
@@ -682,7 +690,7 @@ def main(argv):
     except NotLoggedIn:
         run.outcome = "stopped: the site is not logged in (nothing held; the item waits in its home)"
         j.set(state="stopped", tries=max(0, int(j.get("tries") or 0) - 1))  # a login stop is not a try
-        print(f"site-run: site {site!r} is not logged in. The item was NOT held; it waits in {h}.\n"
+        print(f"site-run: the area {site} is not logged in. The item was NOT held; it waits in {h}.\n"
               f"Log in, then run it again:\n  CLAUDE_CONFIG_DIR={site_dir / 'config'} claude    # then type /login\n"
               f"  site-run {site}", file=sys.stderr)  # fmt: skip
         code = 3

@@ -13,9 +13,10 @@ export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
 unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-bin/site-new test >/dev/null; ok "site-new test" $?
+A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
+bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-S="$AGENT_FACTORY_HOME/sites/test"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; R() { echo "$S/items/$1/runs"; }
+S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"
 stages() { python3 -c "
 import json,sys
@@ -24,7 +25,7 @@ print(' '.join(json.loads(l)['stage'] for l in open('$EV') if json.loads(l)['ite
 # ---- 1. one item to done (checker fails once, then passes: one send-back)
 sed 's/^# .*/# Add a version flag/' tests/fixtures/item-clear.md > "$S/inbox/aaa-good.md"
 cp tests/fixtures/item-clear.md "$S/inbox/zzz-second.md"; touch -t 202001010000 "$S/inbox/aaa-good.md"  # aaa is the older file (no sleep)
-FACTORY_STUB_CHECKER=fail-once bin/site-run test >"$AGENT_FACTORY_HOME/o1" 2>&1; ok "oldest inbox item runs; exit 0" $?
+FACTORY_STUB_CHECKER=fail-once bin/site-run "$A" >"$AGENT_FACTORY_HOME/o1" 2>&1; ok "oldest inbox item runs; exit 0" $?
 [ -f "$S/items/aaa-good/item.md" ] && [ ! -f "$S/inbox/aaa-good.md" ] && [ -f "$S/inbox/zzz-second.md" ]; ok "the oldest item moved to its home items/aaa-good/, the other stayed" $?
 git -C "$S/repo" log --oneline main | grep -q "Merge item-aaa-good"; ok "branch item-aaa-good merged into main" $?
 git -C "$S/repo" cat-file -e main:stub-aaa-good.txt; ok "built file is on main" $?
@@ -43,7 +44,7 @@ echo "--- run output:"; cat "$AGENT_FACTORY_HOME/o1"
 # ---- 2. one item to held after send_backs send-backs (default 2: three builds)
 : > "$EV"
 mkdir -p "$S/inbox"; sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
-FACTORY_STUB_CHECKER=fail bin/site-run test "$S/inbox/stuck.md" >"$AGENT_FACTORY_HOME/o2" 2>&1; [ $? = 1 ]; ok "always-failing checker: exit 1 (held)" $?
+FACTORY_STUB_CHECKER=fail bin/site-run "$A" "$S/inbox/stuck.md" >"$AGENT_FACTORY_HOME/o2" 2>&1; [ $? = 1 ]; ok "always-failing checker: exit 1 (held)" $?
 [ "$(stages stuck)" = "queued checking-item checking-item building building checking-work checking-work sent-back building building checking-work checking-work sent-back building building checking-work checking-work held" ]; ok "events: two send-backs, then held" $?
 grep '"item": "stuck"' "$EV" | tail -1 | grep -q '"stage": "held".*"reason": "..*"'; ok "held event has a reason" $?
 ! git -C "$S/repo" log --oneline main | grep -q "item-stuck"; ok "held item is not merged into main" $?
@@ -54,7 +55,7 @@ cat "$AGENT_FACTORY_HOME/o2"
 
 # ---- 3. a vague item is held by the item check, nothing built
 : > "$EV"; cp tests/fixtures/item-vague.md "$S/inbox/vague.md"
-bin/site-run test "$S/inbox/vague.md" >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?; cat "$AGENT_FACTORY_HOME/o3"; [ $rc = 1 ]; ok "vague item: exit 1" $?
+bin/site-run "$A" "$S/inbox/vague.md" >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?; cat "$AGENT_FACTORY_HOME/o3"; [ $rc = 1 ]; ok "vague item: exit 1" $?
 [ "$(stages item-vague)$(stages vague)" = "queued checking-item held" ]; ok "vague item: no building" $?
 
 # ---- 4. bug fix: "Not logged in" inside a good answer is not a login failure (fake claude on PATH)
@@ -69,7 +70,7 @@ FAKE
 chmod +x "$AGENT_FACTORY_HOME/fakebin/claude"
 : > "$EV"
 echo ok > "$AGENT_FACTORY_HOME/fakebin/mode"
-(unset FACTORY_STUB; FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check test tests/fixtures/item-clear.md >/dev/null 2>&1); ok "good answer mentioning 'Not logged in' passes item-check" $?
+(unset FACTORY_STUB; FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check "$A" tests/fixtures/item-clear.md >/dev/null 2>&1); ok "good answer mentioning 'Not logged in' passes item-check" $?
 echo nologin > "$AGENT_FACTORY_HOME/fakebin/mode"
-(unset FACTORY_STUB; FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check test tests/fixtures/item-clear.md >/dev/null 2>&1); [ $? = 3 ]; ok "no_credential failure exits 3" $?
+(unset FACTORY_STUB; FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check "$A" tests/fixtures/item-clear.md >/dev/null 2>&1); [ $? = 3 ]; ok "no_credential failure exits 3" $?
 exit $fail

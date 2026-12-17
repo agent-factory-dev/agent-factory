@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check a site's recipe and site.yaml against the core ontology (core/ontology.yaml).
 
-usage: recipe-check [--stdin] <site>      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+usage: recipe-check [--stdin] [<area>]      (no area: the one holding the current folder)
 
 --stdin takes the recipe text from standard input (site-run checks the very text it uses).
 Only exit 0 means the recipe is fine. Prints OK, or one line per problem, and exits 1. Exit 2 is bad use. Refuses: a word that is not
@@ -13,7 +13,6 @@ advisory and never checked.
 """
 
 import importlib.util
-import os
 import re
 import sys
 from importlib.machinery import SourceFileLoader
@@ -29,10 +28,6 @@ _rspec.loader.exec_module(recipe_lib)
 _fspec = importlib.util.spec_from_loader("factory_config", SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config")))
 _fc = importlib.util.module_from_spec(_fspec)
 _fspec.loader.exec_module(_fc)
-
-
-def home():
-    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
 
 
 def reserved(o):
@@ -76,11 +71,11 @@ def problems_in_recipe(o, text):
     return out
 
 
-def problems_in_site_yaml(o, site):
+def problems_in_site_yaml(o, site_dir):
     fl, out = o["floors"], []
     try:
         cfg = _fc.defaults()
-        path = home() / "sites" / site / "site.yaml"
+        path = Path(site_dir) / "site.yaml"
         if path.is_file():
             cfg.update(_fc.parse(path.read_text(), "site.yaml"))
     except _fc.ConfigError as e:
@@ -102,16 +97,16 @@ def problems_in_site_yaml(o, site):
     return out
 
 
-def check(site, text=None):
-    """List of problem lines for the site (empty = OK). text: the recipe text, else read recipe.md."""
+def check(site_dir, text=None):
+    """List of problem lines for the area's state folder (empty = OK). text: the recipe text, else read recipe.md."""
     try:
         o = ontology.load()
         if text is None:
-            rp = home() / "sites" / site / "recipe.md"
+            rp = Path(site_dir) / "recipe.md"
             if not rp.is_file():
                 return [f"recipe.md: not found at {rp}"]
             text = rp.read_text(encoding="utf-8")
-        return problems_in_recipe(o, text) + problems_in_site_yaml(o, site)
+        return problems_in_recipe(o, text) + problems_in_site_yaml(o, site_dir)
     except Exception as e:  # noqa: BLE001  never a traceback: one clear line, exit 1
         return [f"could not check the recipe: {type(e).__name__}: {e}"]
 
@@ -119,22 +114,25 @@ def check(site, text=None):
 def main(argv):
     use_stdin = "--stdin" in argv
     argv = [a for a in argv if a != "--stdin"]
-    if len(argv) != 1 or argv[0] in ("-h", "--help"):
+    if len(argv) > 1 or argv[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
         return 0 if argv and argv[0] in ("-h", "--help") else 2
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", argv[0]) or argv[0].startswith("."):
-        print(f"recipe-check: bad site name {argv[0]!r}", file=sys.stderr)
+    try:
+        where, _ = _fc.area.split(argv, (0,))
+    except _fc.area.NotArea as e:
+        print(f"recipe-check: {e}", file=sys.stderr)
         return 2
+    name = _fc.area.label(where)
     text = None
     if use_stdin:
         try:
             text = sys.stdin.buffer.read().decode("utf-8")
         except UnicodeDecodeError as e:
             text = None
-            print(f"recipe-check: {argv[0]}: recipe is not UTF-8 text: {e}")
+            print(f"recipe-check: {name}: recipe is not UTF-8 text: {e}")
             return 1
-    found = check(argv[0], text)
-    print("\n".join(f"recipe-check: {argv[0]}: {p}" for p in found) if found else "OK")
+    found = check(_fc.area.state(where), text)
+    print("\n".join(f"recipe-check: {name}: {p}" for p in found) if found else "OK")
     return 1 if found else 0
 
 

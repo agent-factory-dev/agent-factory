@@ -105,11 +105,9 @@ def home():
 
 
 def config_path(site_dir=None):
-    """The one place that says where the notify config is: <site_dir>/notify.json if it is there, else the
-    factory's (the area's own state folder will replace the site folder here, item 27a)."""
-    if site_dir is not None and os.path.lexists(Path(site_dir) / "notify.json"):
-        return Path(site_dir) / "notify.json"
-    return home() / "notify.json"
+    """The one place that says where the notify config is: the area's own <area>/.factory/notify.json, with no
+    fallback (item 27a). With no area: the factory's own (factory-notify, until it takes an area)."""
+    return Path(site_dir) / "notify.json" if site_dir is not None else home() / "notify.json"
 
 
 def log_path():
