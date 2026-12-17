@@ -634,6 +634,8 @@ def main(argv):
     approving = marker.exists()
     if approving:
         approval_check(j, repo, item_id, marker)
+    elif j.get("state") == "held" and j.get("held_reason") == "needs-approval":
+        die(f"{item_id} is held needs-approval: a person approves it first with site-approve {site} {item_id}")
     elif j.get("state") not in journal.UNFINISHED:
         die(
             f"{item_id} is {j.get('state')} {j.get('held_reason') or ''}: nothing to run (to run it again, put its file in inbox/: a new id)"

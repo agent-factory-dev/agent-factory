@@ -13,6 +13,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
     journal.json          the factory's state of the item (below); agent text never goes here
     runs/                 run records <id>-<time>.md + .json, item-check records, work-clone archives
     approved              approval marker written by site-approve (renamed approved-used-<time> after finish)
+    send-back.txt         the last send-back, given to the next builder (data: no decision reads it)
     drop.json             only while a drop is under way (site-drop)
   checks/                 item-check records for a file that is not an item (item-check run by hand)
   archive/dropped/<id>/<time>/   a dropped item's whole folder, plus item.bundle (its ref)
@@ -37,7 +38,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
  checking-work|finish-merge|finish-export", "started": time, "attempt": builder attempt, "tries": times
  this stage was started, "pid": site-run's pid, "child": {"pid", "started"} of a running session or null,
  "budget_day": YYYYMMDD once counted, "base": main the clone was made from, "tip": last checked bundle,
- "reasons": last send-back, "passed_sha", "kind", "held_reason", "taken": time, "from": "inbox/<file>"}
+ "passed_sha", "kind", "held_reason", "taken": time, "from": "inbox/<file>", "ended": time}
 ```
 Written before each stage starts, and at the end of a run. `running` and `stopped` are unfinished.
 
@@ -57,7 +58,10 @@ last unfinished stage:
 A stage started 3 times without ending (killed or stopped each time) is held `stuck` with a record.
 `refs/factory/<id>` is reset to the journal's `tip` before a resumed build (a kill during a fetch leaves
 nothing unchecked behind). A missing or unreadable journal or item file holds the item `stuck`.
-Not logged in: the item stays in its home, journal back to `queued`, nothing held; the next run redoes it.
+Not logged in (exit 3): the item stays in its home, journal `stopped` (this try not counted), nothing held;
+the next run redoes the stage. An unreadable answer (exit 4) is the same, but counts a try.
+An unfinished item can also be named: `site-run <site> <id>`. A held or done one is not run again (a held
+`needs-approval` one goes to finish only after `site-approve`); to run it again, put a file in inbox/.
 
 ## Budget
 `items_per_day` counts journals (in `items/` and `archive/dropped/`) whose `budget_day` is today. The day is
