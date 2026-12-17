@@ -15,8 +15,8 @@ approval and refs/factory/<item> is still at that commit. Exit status: 0 approve
 exact bytes, every non-printable character escaped) and the new sha256; writes nothing, exit 0. With the hash a
 person typed: reads the file again and records it in .factory/site-file.approved (the old approval kept in
 archive/) only if the hash is the sha256 of exactly those bytes, then names the held items to run again
-(site-run <area> <item>). A wrong hash, or a file the factory cannot use (empty, not UTF-8, a BOM, a control
-character, a recipe that does not load), is refused: exit 1, nothing written. The first approval is never made
+(site-run <area> <item>). A wrong hash, or a file the factory cannot use (empty, not UTF-8, or one that
+recipe-check --stdin <area> refuses: its lines are shown), is refused: exit 1, nothing written. The first approval is never made
 here: site-new <area> --approve-site-file <sha256>.
 """
 
@@ -71,7 +71,7 @@ def site_file(where, typed):
         if sha == old["sha256"]:
             print(f"The site file is already the approved one ({sha[:12]}); nothing to do.")
             return 0
-        sitefile.usable(data)  # an unusable file is never shown as approvable, never recorded
+        sitefile.usable(data, site_dir)  # an unusable file is never shown as approvable, never recorded
         if typed is None:
             shown = sitefile.diff(wall, site_dir, old, data)
             print(f"factory.md changed since it was approved ({old['sha256'][:12]} -> {sha[:12]}):")

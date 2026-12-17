@@ -124,7 +124,8 @@ import re, sys
 p = sys.argv[1]; t = open(p).read()
 open(p, "w").write(re.sub(r"## Kinds of work.*?(?=## Extra rules)", "", t, flags=re.DOTALL))
 PY
-put_site_file "$A" "$RF"
+put_site_file "$A" "$RF" 2>/dev/null; [ $? != 0 ]; ok "site-approve never approves a recipe with no kinds" $?
+approved_before "$A"  # as an older plugin may have approved it: every reader must still refuse
 python3 -I bin/recipe-check "$A" >"$H/o" 2>&1; [ $? != 0 ] && grep -q "no kinds of work" "$H/o"; ok "recipe-check refuses a recipe with no kinds" $?
 [ "$(IC "$H/no-kind.md")" = 1 ] && grep -q "no kinds of work" "$H/o"; ok "item-check holds an item when the recipe has no kinds" $?
 [ "$(IC "$H/named.md")" = 1 ]; ok "a Kind line is not ignored when the recipe has no kinds" $?

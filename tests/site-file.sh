@@ -7,6 +7,8 @@
 #   put_site_file <area> <file>     commit it and approve it by its typed hash (first: site-new --approve-site-file,
 #                                   later: site-approve <area> --site-file <sha256>)
 #   sed_site_file <area> <sed-expr> edit the committed factory.md with sed, commit it and approve it
+#   approved_before <area>          write an approval of main:factory.md by hand, as an older plugin may have made it
+#                                   before a check it now fails (site-approve refuses such a file): runs must still refuse
 _SF_ROOT="${ROOT:-$(pwd -P)}"
 _sfgit() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost \
   GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost git -c core.hooksPath=/dev/null --git-dir="$1/.factory/repo" "${@:2}"; }
@@ -26,4 +28,7 @@ put_site_file() {
 sed_site_file() {
   local f; f="$(mktemp "${TMPDIR:-/tmp}/sitefile.XXXXXX")" || return 1
   _sfgit "$1" cat-file blob main:factory.md | sed "$2" > "$f" && put_site_file "$1" "$f"; local rc=$?; rm -f "$f"; return $rc
+}
+approved_before() {
+  printf 'sha256: %s\nblob: %s\napproved at: 2026-01-01T00:00:00Z\n' "$(site_sha "$1")" "$(_sfgit "$1" rev-parse main:factory.md)" > "$1/.factory/site-file.approved"
 }

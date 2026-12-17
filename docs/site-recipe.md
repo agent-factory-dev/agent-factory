@@ -81,7 +81,7 @@ The factory reads `factory.md` only as committed on the main of the trusted bare
 | Before approval | Script | `site-run` refuses (exit 2) |
 | A later change | Script | If the trusted main's `factory.md` sha256 differs from the approved one, every item is held `site-file-changed` (red) before any stage |
 | Approve the change | You | `site-approve <area> --site-file` shows the diff and the new sha256 and writes nothing. You type `site-approve <area> --site-file <sha256>`: it records the new hash only if it is the hash of the file as read then (the old approval is archived) and lists the held items. Then `site-run <area> <item>` runs each from where it was |
-| A file the factory cannot use | Script | An empty file, one that is not UTF-8 or starts with a BOM, one with a control character (other than tab and newline), DEL, a C1 character or a bidi override, or a recipe that does not load is never approved. Every non-printable character in what is shown is escaped (`\xNN`, `\u{...}`) |
+| A file the factory cannot use | Script | An empty file, one that is not UTF-8, or one `recipe-check --stdin <area>` refuses is never shown as approvable or approved (`site-new` and `site-approve` call recipe-check's own check on the same bytes). Refused characters: a BOM, any character that is not printable except tab (controls, DEL, C1, bidi and other format characters, zero-width characters, U+2028/U+2029), and a combining mark at the start of a line. Only a newline ends a line. In what is shown, a tab after a line's indentation is `\t` and every other non-printable character is escaped (`\xNN`, `\u{...}`) |
 
 ## What the core fixes
 

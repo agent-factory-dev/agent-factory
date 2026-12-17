@@ -15,8 +15,8 @@ repo's main, never from the working tree (lib/sitefile.py). A new area with no f
 folder (a plain folder: in the first commit; a git area: commit it, then run site-new again: until a site file is
 approved, site-new fast-forwards the trusted main from the area's main, or the source's). site-new then shows the
 file and its sha256; nothing runs until the owner types it:  site-new <area> --approve-site-file <sha256>  (a wrong
-hash is refused, nothing written; so is a file the factory cannot use: empty, not UTF-8, a BOM, a control
-character, a recipe that does not load). The file is shown with every non-printable character escaped. The approval
+hash is refused, nothing written; so is a file the factory cannot use: empty, not UTF-8, or one that
+recipe-check --stdin <area> refuses, with its lines). The file is shown with every non-printable character escaped. The approval
 is .factory/site-file.approved. A later change: site-approve <area> --site-file (the diff and the hash), then
 site-approve <area> --site-file <sha256>.
 
@@ -379,7 +379,7 @@ def site_file(now, site, src, typed, made):
         print("site file: approved" if ok["sha256"] == sha else f"site file: changed since approved: run  site-approve {q} --site-file")
         return 0
     try:
-        sitefile.usable(data)  # never shown as approvable, never recorded: fix it, commit it, run site-new again
+        sitefile.usable(data, site)  # never shown as approvable, never recorded: fix it, commit it, run site-new again
     except sitefile.SiteFileError as e:
         print(f"site file: {e}: fix it, commit it, then run  site-new {q}", file=sys.stderr if typed else sys.stdout)
         return 1 if typed else 0

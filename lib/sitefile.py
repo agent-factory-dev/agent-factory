@@ -5,7 +5,7 @@ gives the exact bytes of main:factory.md in <area>/.factory/repo, read with safe
 area: wall.git_env, GIT_CONFIG_GLOBAL = the area's own gitconfig). Their sha256 is what the owner approves: the first
 time by typing it (site-new <area> --approve-site-file <sha>), later by typing it again (site-approve <area>
 --site-file shows the diff and the hash; site-approve <area> --site-file <sha> records it). Only a file that
-usable() accepts (UTF-8, no BOM, no control characters, a recipe lib/recipe.py loads) is ever recorded, and what a
+usable() accepts (UTF-8, and every check of recipe-check --stdin passes) is ever recorded, and what a
 person sees of it goes through shown() (every non-printable character escaped). The approval is
 <area>/.factory/site-file.approved; approved() is its one parser. lib/recipe.py parses the text (the one parser of
 the site file); bin/factory-config reads its settings.
@@ -17,6 +17,7 @@ import importlib.util
 import os
 import secrets
 import shlex
+import stat
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -93,23 +94,45 @@ def text(data):
         raise SiteFileError(f"{NAME} on the trusted main is not UTF-8 text: {e}") from None
 
 
-def usable(data):
-    """The text of these bytes if the factory can use them as the site file (not empty, UTF-8, no BOM, no control or
-    bidi characters, a recipe lib/recipe.py loads); else SiteFileError. Nothing else is ever approved."""
+def _recipe_check():
+    """bin/recipe-check as a module (loaded when first needed: it loads this file too)."""
+    from importlib.machinery import SourceFileLoader
+
+    spec = importlib.util.spec_from_loader(
+        "recipe_check", SourceFileLoader("recipe_check", str(TEMPLATE.parent.parent / "bin" / "recipe-check"))
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def usable(data, site_dir):
+    """The text of these bytes if the factory can use them as the site file of the area whose state folder is
+    site_dir: not empty, UTF-8, and every check of  recipe-check --stdin <area>  passes on them (the same function,
+    bin/recipe-check's check(): the one parser lib/recipe.py, the core ontology, the settings as factory-config reads
+    them). Else SiteFileError, with recipe-check's lines. Nothing else is ever shown as approvable or approved."""
     if not data:
         raise SiteFileError(f"{NAME} on the trusted main is empty")
     out = text(data)
-    try:
-        recipe.load(out)
-    except recipe.RecipeError as e:
-        raise SiteFileError(f"{NAME} on the trusted main is not a usable site file: {e}") from None
+    found = _recipe_check().check(site_dir, out)
+    if found:
+        raise SiteFileError(f"{NAME} on the trusted main is not a usable site file (as recipe-check says): " + "\n  ".join(found))
     return out
 
 
+def _esc(c):
+    return "\\t" if c == "\t" else f"\\x{ord(c):02x}" if ord(c) < 0x100 else f"\\u{{{ord(c):04x}}}"
+
+
 def shown(s):
-    """s as it is safe to print to a terminal: every non-printable character but newline and tab is escaped as \\xNN
-    or \\u{...} (so control bytes, escape sequences and bidi overrides cannot hide or move text)."""
-    return "".join(c if c in "\n\t" or c.isprintable() else (f"\\x{ord(c):02x}" if ord(c) < 0x100 else f"\\u{{{ord(c):04x}}}") for c in s)
+    """s as it is safe to print to a terminal: every non-printable character but newline is escaped as \\xNN or
+    \\u{...} (so control bytes, escape sequences and bidi overrides cannot hide or move text), and a tab as \\t
+    except in a line's leading indentation (a run of tabs cannot push the rest of a line out of sight)."""
+    out = []
+    for ln in s.split("\n"):
+        lead = len(ln) - len(ln.lstrip(" \t"))
+        out.append(ln[:lead] + "".join(c if c.isprintable() else _esc(c) for c in ln[lead:]))
+    return "\n".join(out)
 
 
 def approved(site_dir):
@@ -119,9 +142,23 @@ def approved(site_dir):
     if not os.path.lexists(p):
         return None
     try:
-        lines = p.read_text(encoding="utf-8").splitlines()
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # never through a link (it is refused)
+    except OSError as e:
+        raise ValueError(f"{p} cannot be read (a link, or not a plain file: the factory writes a plain file): {e}") from e
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"{p} is not a plain file (the factory writes a plain file)")
+        with os.fdopen(fd, "rb") as f:
+            fd = None
+            raw = f.read(4097)
+        if len(raw) > 4096:
+            raise ValueError(f"{p} is too big for an approval")
+        lines = raw.decode("utf-8").removesuffix("\n").split("\n")  # newline only, as everywhere in the site file
     except (OSError, UnicodeDecodeError) as e:
         raise ValueError(f"{p} cannot be read: {e}") from e
+    finally:
+        if fd is not None:
+            os.close(fd)
     out = {}
     for ln in lines:
         key, sep, value = ln.partition(": ")
@@ -146,8 +183,14 @@ def record(site_dir, data, blob):
             f.flush()
             os.fsync(f.fileno())
         if os.path.lexists(p):
+            if p.is_symlink() or not p.is_file():
+                raise ValueError(f"{p} is a link or not a plain file: move it into {site_dir / 'archive'}/ first")
             (site_dir / "archive").mkdir(exist_ok=True)
-            os.link(p, site_dir / "archive" / f"site-file-{now.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}.approved")
+            os.link(
+                p,
+                site_dir / "archive" / f"site-file-{now.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}.approved",
+                follow_symlinks=False,
+            )
         os.replace(tmp, p)
     finally:
         if os.path.lexists(tmp):  # our own temp file, never the approval: nothing half-written is left behind
@@ -203,7 +246,10 @@ def diff(wall, site_dir, old, data):
     r = _git(wall, site_dir, "cat-file", "blob", blob)
     if r.returncode != 0 or digest(r.stdout) != old["sha256"]:
         return None
-    a, b = (_split(x.decode("utf-8", "backslashreplace")) for x in (r.stdout, data))
+    a, b = (
+        [shown(ln[:-1]) + "\n" if ln.endswith("\n") else shown(ln) for ln in _split(x.decode("utf-8", "backslashreplace"))]
+        for x in (r.stdout, data)
+    )  # each line escaped on its own (its indentation is its own)
     out = "".join(ln if ln.endswith("\n") else ln + "\n\\ No newline at end of file\n"
                   for ln in difflib.unified_diff(a, b, "approved/factory.md", "main/factory.md"))  # fmt: skip
-    return shown(out)
+    return out

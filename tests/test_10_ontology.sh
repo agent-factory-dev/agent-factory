@@ -84,6 +84,8 @@ restore
 # ---- 3. site-run on a bad recipe stops before any stage; the item stays in inbox/
 cp tests/fixtures/item-clear.md "$S/inbox/one.md"
 edit "items_per_day: 5" "items_per_day: 0"
+grep -qx "sha256: $(site_sha "$A")" "$S/site-file.approved"; [ $? = 1 ]; ok "bad recipe: site-approve never approves it" $?
+approved_before "$A"  # as an older plugin may have approved it: site-run must still refuse
 bin/site-run "$A" >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
 [ $rc = 2 ]; ok "bad recipe: site-run exits 2" $?
 [ -f "$S/inbox/one.md" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "bad recipe: item still in inbox/ (no item home)" $?
