@@ -250,7 +250,6 @@ def main(argv):
     passed = not questions
     runs = site_dir / "runs"
     runs.mkdir(parents=True, exist_ok=True)
-    record = runs / f"{item}-check-{now.strftime('%Y%m%dT%H%M%SZ')}.md"
     lines = [
         f"# Item check: {item}", "",
         f"- site: {site}",
@@ -266,9 +265,18 @@ def main(argv):
     if not passed:
         lines += ["## Reasons", *[f"- {q}" for q in questions], ""]
     lines += ["## The agent's answer", "", answer.strip(), ""]
+    stem, n = f"{item}-check-{now.strftime('%Y%m%dT%H%M%SZ')}", 1
+    while True:  # a record is never overwritten: the sidecar (factory-written; the run driver reads the kind
+        side = runs / f"{stem}.json"  # from it, never from the text) claims the name, exclusively
+        try:
+            with side.open("x", encoding="utf-8") as fh:
+                fh.write(json.dumps({"item": item, "verdict": "passed" if passed else "held", "kind": kind}))
+            break
+        except FileExistsError:
+            n += 1
+            stem = f"{item}-check-{now.strftime('%Y%m%dT%H%M%SZ')}-{n}"
+    record = side.with_suffix(".md")
     record.write_text("\n".join(lines), encoding="utf-8")
-    side = record.with_suffix(".json")  # factory-written: the run driver reads the kind from here, never the text
-    side.write_text(json.dumps({"item": item, "verdict": "passed" if passed else "held", "kind": kind}), encoding="utf-8")
 
     if passed:
         event(

@@ -64,7 +64,7 @@ cat > "$AGENT_FACTORY_HOME/fakebin/claude" <<'FAKE'
 if [ "$(cat "$(dirname "$0")/mode" 2>/dev/null)" = nologin ]; then
   echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in - Please run /login"}'; exit 1
 fi
-echo '{"type":"result","is_error":false,"result":"Restated. Note: the item says Not logged in and /login are shown.\n{\"questions\": []}","usage":{"input_tokens":1}}'
+echo '{"type":"result","is_error":false,"result":"Restated. Note: the item says Not logged in and /login are shown.\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
 FAKE
 chmod +x "$AGENT_FACTORY_HOME/fakebin/claude"
 : > "$EV"

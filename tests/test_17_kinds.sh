@@ -74,6 +74,11 @@ open(p, "w").write(t)
 PY
 [ "$(IC "$H/no-kind.md")" = 1 ] && grep -q "Which kind of work" "$H/o"; ok "several kinds, none picked: held unclear" $?
 
+# ---- two item checks in the same second never share a record
+rm -f "$S"/runs/same-check-*
+item "" > "$H/same.md"; for i in 1 2 3; do FACTORY_STUB=1 bin/item-check test "$H/same.md" >/dev/null 2>&1 & done; wait
+[ "$(ls "$S"/runs/same-check-*.md | wc -l | tr -d ' ')" = 3 ] && [ "$(ls "$S"/runs/same-check-*.json | wc -l | tr -d ' ')" = 3 ]; ok "three item checks at once: three records, three sidecars" $?
+
 # ---- the item check's answer is parsed strictly (fake claude)
 mkdir -p "$H/fakebin"
 fake() { cat > "$H/fakebin/claude" <<FAKE

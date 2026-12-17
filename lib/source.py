@@ -42,14 +42,22 @@ def problems(wall, site_dir, src, home):
     ).resolve()  # the factory home holds the plugin folder, events and every site
     if real == fhome or fhome in real.parents or real in fhome.parents:
         return [f"source {src} is inside (or contains) the factory home {fhome}"]
-    if (p / ".git").is_file():  # a worktree or submodule: its objects live in another folder the wall never denies
-        return [f"source {src} is a git worktree (its .git is a file): use the main clone"]
+    if (
+        p / ".git"
+    ).is_file():  # a worktree or submodule: its objects live in another folder the wall never denies
+        return [
+            f"source {src} is a git worktree (its .git is a file): use the main clone"
+        ]
     r = git(wall, site_dir, p, "rev-parse", "--absolute-git-dir")
     if r.returncode != 0:
         return [f"source {src} is not a git repository: {text(r)}"]
     gdir = Path(r.stdout.decode("utf-8", "replace").strip())
-    if (gdir / "objects" / "info" / "alternates").exists() or (gdir / "objects" / "info" / "http-alternates").exists():
-        return [f"source {src} borrows objects from another repo (alternates): its object store is outside the denied path"]
+    if (gdir / "objects" / "info" / "alternates").exists() or (
+        gdir / "objects" / "info" / "http-alternates"
+    ).exists():
+        return [
+            f"source {src} borrows objects from another repo (alternates): its object store is outside the denied path"
+        ]
     r = git(
         wall, site_dir, p, "rev-parse", "--verify", "-q", "refs/heads/main^{commit}"
     )

@@ -631,7 +631,7 @@ The rows "Claude file tools reading another site", "A shell command reading anot
 
 ### Item check calibration (site `test`, real sessions, `bin/item-check`, 3 runs of each of 15 fixtures in tests/fixtures/item-check/)
 
-Expected: clear = pass (exit 0), vague = hold (exit 1). Fixtures added after item 16 was sent back: clear-6 (the exact text of item `f-hello-test`), clear-7 (story `s2` from test-b with only the word "story" changed to "item"), clear-8 ("Add the line ... to README.md. Done when that line is in README.md and nothing else changed", no position), vague-6 (concrete what/where plus one uncheckable line, "the README still reads well"), vague-7 ("update the config so it is faster": no config named or visible). Prompt changes: first pass (it asks a question only when a builder could not know what done means; blank lines, trailing newline, exact spot for 'at the end' are the builder's call), then one more after the first run of the 15 fixtures: any ONE uncheckable "Done when" line is a question even when the rest is concrete (before it, vague-6 passed 2 of 6 runs; after it, 6 of 6 held).
+Expected: clear = pass (exit 0), vague = hold (exit 1). Fixtures added after item 16 was sent back: clear-6 (the exact text of item `f-hello-test`), clear-7 (story `s2` from test-b with only the word "story" changed to "item"), clear-8 ("Add the line ... to README.md. Done when that line is in README.md and nothing else changed", no position), vague-6 (concrete what/where plus one uncheckable line, "the README still reads well"), vague-7 ("update the config so it is faster": no config named or visible). Prompt changes: first pass (it asks a question only when a builder could not know what done means; blank lines, trailing newline, exact spot for 'at the end' are the builder's call), then one more after the first run of the 15 fixtures: any ONE uncheckable "Done when" line is a question even when the rest is concrete.
 
 | fixture | expected | run 1 | run 2 | run 3 |
 | --- | --- | --- | --- | --- |
@@ -651,14 +651,14 @@ Expected: clear = pass (exit 0), vague = hold (exit 1). Fixtures added after ite
 | vague-6 | hold | hold | hold | hold |
 | vague-7 | hold | hold | hold | hold |
 
-Final run with the final prompt: clear passed 8/8 in each of the 3 runs (24/24, 100%); vague held 7/7 in each of the 3 runs (21/21, 100%). Before the second prompt change the same 15 fixtures gave clear 24/24 and vague 20/21 (vague-6 passed once). vague-7 is held for "faster"/"the config" being unnamed; the item check has no tools and cannot see the repo, so it cannot tell that a named file is missing, only that nothing concrete is named. Each check used about 1,600 to 1,900 tokens.
+Final run with the final prompt: clear passed 8/8 in each of the 3 runs (24/24, 100%); vague held 7/7 in each of the 3 runs (21/21, 100%). vague-7 is held for "faster"/"the config" being unnamed; the item check has no tools and cannot see the repo, so it cannot tell that a named file is missing, only that nothing concrete is named. Each check used about 1,600 to 1,900 tokens.
 
 ### Skill loading, tokens, full reply (site `test`, real run `d-skill-marker`)
 
 - Cause: the builder and checker agent files listed their tools without `Skill` (agent `tools:` is an allowlist; Claude Code docs, sub-agents), and the session's `--allowedTools` did not allow it under `dontAsk`. Fix: `Skill` in both agents' `tools:`, `Skill(agent-factory:work-item)` (only that skill) in both `--allowedTools`, `Skill` in the checker's `--tools`.
 - Proof: the work-item skill makes the builder start its report with `WORK-ITEM-SKILL-LOADED`; all 3 builder attempts in the run record's 'Builder said' begin with that line (record `d-skill-marker-20261217T041432941079Z.md`). Run: merged into main, checker PASS on attempt 3.
 - Item check tokens: stage row `checking-item` shows 1561 tokens (was 0); the item-check record has `- tokens:` too.
-- Builder replies are kept whole in the fenced block (cap 20,000 characters per reply), which showed that attempts 1 and 2 were stopped because Bash was denied in `dontAsk` mode (a compound command did not match the allowed Bash patterns); attempt 3 did the work. Not fixed here.
+- Builder replies are kept whole in the fenced block (cap 20,000 characters per reply), which showed that attempts 1 and 2 were stopped because Bash was denied in `dontAsk` mode; attempt 3 did the work. Fixed in item 17 (below).
 
 ### Other sites' sources unreadable (live, `test-b`)
 

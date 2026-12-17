@@ -8,7 +8,9 @@ import importlib.util
 import re
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
+_spec = importlib.util.spec_from_file_location(
+    "ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py"
+)
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
 
@@ -21,7 +23,11 @@ def _strip(text):
 
 def kinds(recipe):
     """{kind name: its text} for each ### heading under '## Kinds of work' (comments removed)."""
-    m = re.search(r"^##\s*Kinds of work\s*$(.*?)(?=^##\s|\Z)", _strip(recipe), re.MULTILINE | re.DOTALL)
+    m = re.search(
+        r"^##\s*Kinds of work\s*$(.*?)(?=^##\s|\Z)",
+        _strip(recipe),
+        re.MULTILINE | re.DOTALL,
+    )
     out = {}
     for part in re.split(r"^###\s*", m.group(1) if m else "", flags=re.MULTILINE)[1:]:
         name, _, rest = part.partition("\n")
@@ -30,12 +36,20 @@ def kinds(recipe):
 
 
 def checks_of(text):
-    m = re.search(r"^[-*]\s*Checks:[ \t]*(.*?)(?=^[-*]\s*[A-Za-z ]+:|\Z)", text, re.MULTILINE | re.DOTALL)
+    m = re.search(
+        r"^[-*]\s*Checks:[ \t]*(.*?)(?=^[-*]\s*[A-Za-z ]+:|\Z)",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
     return m.group(1).strip() if m else ""
 
 
 def extra_rules(recipe):
-    m = re.search(r"^##\s*Extra rules\s*$(.*?)(?=^##\s|\Z)", _strip(recipe), re.MULTILINE | re.DOTALL)
+    m = re.search(
+        r"^##\s*Extra rules\s*$(.*?)(?=^##\s|\Z)",
+        _strip(recipe),
+        re.MULTILINE | re.DOTALL,
+    )
     return m.group(1).strip() if m else ""
 
 
@@ -52,7 +66,14 @@ def resolve(recipe, named, picked=""):
     if not known:
         return "", ""
     if named:
-        return (named, "") if named in known else ("", f"The item names the kind {named!r}, which this recipe does not have (kinds: {', '.join(known)}). {UNCLEAR}")
+        return (
+            (named, "")
+            if named in known
+            else (
+                "",
+                f"The item names the kind {named!r}, which this recipe does not have (kinds: {', '.join(known)}). {UNCLEAR}",
+            )
+        )
     return (picked, "") if picked in known else ("", UNCLEAR)
 
 
