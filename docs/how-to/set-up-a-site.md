@@ -14,7 +14,7 @@ The orange step needs you at a login screen. The rest are one command each.
 ## 1. Get the plugin
 
 ```sh
-export PATH="$HOME/Projects/eoin-james/agent-factory/bin:$PATH"   # your checkout's bin/
+export PATH="<your checkout>/bin:$PATH"   # your checkout's bin/
 factory-install
 ```
 

@@ -53,6 +53,7 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 ├── repo/         the trusted repo (bare)
 ├── work/         throwaway clones, one per run
 ├── runs/         run records (.md for people, .json the factory trusts)
+├── archive/      dropped items (`dropped/<item>-<time>/`), never deleted
 ├── config/       the site's own Claude config folder (login, settings)
 └── shell/, gh/, gitconfig   the site's own shell, gh and git settings
 ```
@@ -67,3 +68,4 @@ Events go to `~/.agent-factory/events/<site>.jsonl`; the installed plugin copy t
 | Checker | a fresh agent (`agents/checker.md`) | Sees the item, the diff and the kind's Checks |
 | Finisher | the `site-run` script | Merges or exports; never an agent |
 | Approver | a person | `site-approve`; no agent can |
+| Dropper | a person | `site-drop`; no agent can |

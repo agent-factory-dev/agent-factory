@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Drop an item: a person runs this, never an agent. Nothing is deleted.
+
+usage: site-drop <site> <item> [--reason "<text>"]      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+
+Moves the item file (inbox/ or inbox/taken/), its run records, item-check records, work-clone
+archives, approval marker and work clone into <site>/archive/dropped/<item>-<time>/. The item's ref
+refs/factory/<item> is saved there as a git bundle (item.bundle), then removed from the trusted repo.
+Writes dropped.json (the factory's own sidecar) there and a `dropped` event. Refuses (exit 1) while a
+run of the item is in progress (its work clone exists) or if the item is unknown. A dropped item is
+refused by site-run unless a person puts it back in inbox/. Exit status: 0 dropped, 1 refused, 2 bad use.
+"""
+
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+records, wall = load("records", "lib/records.py"), load("wall", "lib/wall.py")
+NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def refuse(msg, code=1):
+    print(f"site-drop: {msg}", file=sys.stderr)
+    return code
+
+
+def git(site_dir, *args):
+    """git in the trusted repo, safe config, bytes out. Raises RuntimeError on failure."""
+    r = subprocess.run(
+        ["git", "-C", str(site_dir / "repo"), *wall.GIT_SAFE, *args],
+        capture_output=True, check=False, env=wall.git_env(site_dir), stdin=subprocess.DEVNULL,
+    )  # fmt: skip
+    if r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {r.stderr.decode('utf-8', 'replace').strip()}")
+    return r.stdout
+
+
+def things(site_dir, item):
+    """Every file or folder of this item to archive: (path, name inside the archive)."""
+    runs, e = site_dir / "runs", re.escape(item)
+    pats = [records.pattern(item), re.compile(e + r"-\d{8}T\d{12}Z(-run\d+)?\.json"),
+            re.compile(e + r"-check-\d{8}T\d{6}Z(-\d+)?\.(md|json)"), re.compile(e + r"-work(-\d+)?\.tar\.gz"),
+            re.compile(e + r"\.approved")]  # fmt: skip
+    out = [(f, f"runs/{f.name}") for f in sorted(runs.iterdir()) if any(p.fullmatch(f.name) for p in pats)] if runs.is_dir() else []
+    for sub in ("inbox", "inbox/taken"):
+        f = site_dir / sub / f"{item}.md"
+        if os.path.lexists(f):
+            out.append((f, f"item/{sub.replace('/', '-')}-{f.name}"))
+    if os.path.lexists(site_dir / "work" / item):
+        out.append((site_dir / "work" / item, "work-clone"))
+    return out
+
+
+def main(argv):
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    reason = ""
+    if "--reason" in argv:
+        i = argv.index("--reason")
+        if i + 1 >= len(argv):
+            return refuse("--reason needs text", 2)
+        reason = argv[i + 1]
+        argv = argv[:i] + argv[i + 2 :]
+    if len(argv) != 2 or not all(NAME.fullmatch(a) and not a.startswith(".") for a in argv):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    site, item = argv
+    home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+    site_dir = home / "sites" / site
+    if not (site_dir / "site.yaml").exists():
+        return refuse(f"no site {site!r} at {site_dir}", 2)
+    ref = f"refs/factory/{item}"
+    try:
+        if os.path.lexists(site_dir / "work" / item):
+            return refuse(
+                f"a run of {item} is in progress (or stopped without cleaning up): {site_dir / 'work' / item} exists; nothing changed"
+            )
+        bad = wall.repo_problems(site_dir / "repo")
+        if bad:
+            return refuse("the trusted repo is not as the factory left it: " + "; ".join(bad[:5]))
+        tip = ""
+        probe = subprocess.run(
+            ["git", "-C", str(site_dir / "repo"), *wall.GIT_SAFE, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"],
+            capture_output=True, check=False, env=wall.git_env(site_dir), stdin=subprocess.DEVNULL,
+        )  # fmt: skip
+        if probe.returncode == 0:
+            tip = probe.stdout.decode().strip()
+        found = things(site_dir, item)
+        if not found and not tip:
+            return refuse(f"nothing known about {item!r} in site {site!r}", 1)
+        stamp = datetime.now(UTC).strftime(records.STAMP)
+        dest = site_dir / "archive" / "dropped" / f"{item}-{stamp}"
+        dest.mkdir(parents=True)  # exclusive: never into an existing archive
+        for sub in ("runs", "item"):
+            (dest / sub).mkdir()
+        if tip:
+            git(site_dir, "bundle", "create", str(dest / "item.bundle"), ref)
+            git(site_dir, "bundle", "verify", str(dest / "item.bundle"))
+        moved = []
+        for src, name in found:
+            os.rename(src, dest / name)  # same folder tree: a rename, content never read or copied
+            moved.append(name)
+        if tip:
+            git(site_dir, "update-ref", "-d", ref, tip)  # only after the bundle is verified
+        state = {"item": item, "site": site, "stage": "dropped", "dropped_at": stamp, "reason": reason,
+                 "ref": ref if tip else None, "ref_sha": tip or None, "moved": moved}  # fmt: skip
+        with (dest / "dropped.json").open("x", encoding="utf-8") as fh:
+            json.dump(state, fh, indent=1)
+        subprocess.run(
+            [sys.executable, "-I", str(ROOT / "bin" / "factory-event"), site, item, "dropped",
+             f"dropped by a person: {reason}"[:300] if reason else "dropped by a person", "actor=person",
+             *([f"reason={reason[:300]}"] if reason else [])],
+            check=True,
+        )  # fmt: skip
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
+        return refuse(f"stopped part-way ({e}); nothing was deleted: look in {site_dir / 'archive' / 'dropped'}")
+    print(f"Dropped {item}: archived in {dest}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -51,7 +51,7 @@ is red); once `site-approve` and `site-run <site> <item>` have run, the checked 
 as branch factory/<item> (never main, never a push, never its working tree), and the item is done.
 
 Governance (core/ontology.yaml, the recipe): the script's own action (merge) runs at the core's
-level or the recipe's if higher: green do, amber do and list under "Told Eoin" (record and
+level or the recipe's if higher: green do, amber do and list under "Told the owner" (record and
 summary), red hold `needs-approval` until a person runs `site-approve <site> <item>`; then
 `site-run <site> <item>` goes straight to finish (refs/factory/<id> must still be the commit the
 checker passed, and the approval names it). `budget: items_per_day` in the recipe: that many
@@ -575,7 +575,7 @@ class Run:
         L += [f"| total | | | {total_m} | {total_t} | |", "", "## Checker verdicts", ""]
         L += [fenced(self.verdicts, "(none)")]
         L += ["", "## Builder said", "", fenced(self.builder_said, "(nothing; stub or no attempt)")]
-        L += ["", "## Told Eoin", ""] + ([f"- {x}" for x in self.told] or ["- (nothing)"])
+        L += ["", "## Told the owner", ""] + ([f"- {x}" for x in self.told] or ["- (nothing)"])
         L += ["", "## Outcome", "", oneline(self.outcome), ""]
         while True:  # created exclusively: an existing record is never overwritten
             try:
@@ -759,7 +759,6 @@ def main(argv):
     if show:
         print_session(site_dir, site)
         return 0
-    stub = os.environ.get("FACTORY_STUB") == "1"
     finish = config(site, "finish")
     if finish not in ("local-merge", "export"):
         die(f"finish step {finish!r} is not built yet; only local-merge and export are")
@@ -782,6 +781,8 @@ def main(argv):
 
     arg = argv[1] if len(argv) == 2 else None
     guess = (Path(arg).stem if Path(arg).is_file() else arg) if arg else ""
+    if NAME.fullmatch(guess) and records.dropped_current(site_dir, guess, arg):
+        die(f"{guess} was dropped by a person; put it back in inbox/ to run it again")
     marker = site_dir / "runs" / f"{guess}.approved"
     resuming = bool(NAME.fullmatch(guess)) and marker.exists()
     if resuming:
@@ -1149,7 +1150,7 @@ def do_finish(run, site, repo, branch, item_id, marker):
         marker.unlink(missing_ok=True)
     if level == "amber":
         run.told.append(f"merged {branch} into main (merge is amber)")
-        print(f"Told Eoin: merged {branch} into main (merge is amber)")
+        print(f"Told the owner: merged {branch} into main (merge is amber)")
     run.outcome = f"done: {branch} merged into main"
     event(site, item_id, "done", f"{branch} merged into main", actor="finisher")
     print(f"DONE {item_id}: {branch} merged into main.")

@@ -15,7 +15,7 @@ words:
   - action
 
 # Item stages = the stage field of an event (docs/events.md). lanes run left to right;
-# side stages are the branches off them.
+# side stages are the branches off them. `dropped` is terminal: a person's site-drop ended the item.
 lanes:
   - queued
   - checking-item
@@ -25,6 +25,7 @@ lanes:
 side:
   - sent-back
   - held
+  - dropped
 
 # Why an item is held. Every held event and run record uses one of these as its reason.
 held_reasons:

@@ -119,7 +119,7 @@ def build_state(site=None, now=None):
                 "minutes": it["minutes"],
                 "tokens": it["tokens"],
                 "per_stage": it["per_stage"],
-                "outcome": {"done": "done", "held": "held"}.get(it["stage"], "in progress"),
+                "outcome": {"done": "done", "held": "held", "dropped": "dropped"}.get(it["stage"], "in progress"),
             }
         )
     out_items.sort(key=lambda i: i["item"])

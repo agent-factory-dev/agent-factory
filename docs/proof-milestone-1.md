@@ -89,7 +89,7 @@ Hello from the factory
 - started: 2026-12-17T02:17:04Z
 - ended: 2026-12-17T02:17:34Z
 - outcome: done: item-a-hello-line merged into main
-- item check record: /Users/eoinmcallister/.agent-factory/sites/test/runs/a-hello-line-check-20261217T021704Z.md
+- item check record: ~/.agent-factory/sites/test/runs/a-hello-line-check-20261217T021704Z.md
 - passed sha: 15d173e22d6c98239d3f893adb0b76d090d97c55
 
 ## Stages
@@ -110,7 +110,7 @@ Hello from the factory
 
 - attempt 1: I added `Hello from the factory` to the end of README.md and committed it as 15d173e on `item-a-hello-line`. I didn't push. **Done when: the line is in README.md and nothing else changed.** - The diff against the previous commit shows README.md as the only changed file. It adds two lines: a blank separator line and `Hello from the factory`. - The recipe's `keeps_working` check, `test -f README.md`, passes. The blank line before the new line is there so it reads as its own paragraph in Markdown. The checker should confirm that this counts as "nothing else changed".
 
-## Told Eoin
+## Told the owner
 
 - merged item-a-hello-line into main (merge is amber)
 
@@ -175,7 +175,7 @@ done: item-a-hello-line merged into main
 - ended: 2026-12-17T02:17:44Z
 - outcome: held: the item check had questions (see the item check record)
 - held reason: unclear
-- item check record: /Users/eoinmcallister/.agent-factory/sites/test/runs/b-vague-check-20261217T021736Z.md
+- item check record: ~/.agent-factory/sites/test/runs/b-vague-check-20261217T021736Z.md
 
 ## Stages
 
@@ -192,7 +192,7 @@ done: item-a-hello-line merged into main
 
 - (nothing; stub or no attempt)
 
-## Told Eoin
+## Told the owner
 
 - (nothing)
 
@@ -258,7 +258,7 @@ Saved copy (data baked in, taken after both runs, served by `bin/factory-dashboa
 Copy: `docs/proof/wall-check-test-milestone-1.txt`.
 
 ```
-Wall check for site 'test' (/Users/eoinmcallister/.agent-factory/sites/test)
+Wall check for site 'test' (~/.agent-factory/sites/test)
 Checked against Claude Code 2.1.341 (Claude Code) at /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
 
 | Source                                                             | Result | Detail |
@@ -305,7 +305,7 @@ The two failed runs' records and events stay in ~/.agent-factory/sites/test/runs
 - ended: 2026-12-17T02:12:20Z
 - outcome: held: still sent back after 2 send-back(s): SEND BACK The builder made no commits: the diff is empty.
 - held reason: sent-back-limit
-- item check record: /Users/eoinmcallister/.agent-factory/sites/test/runs/a-hello-line-check-20261217T021144Z.md
+- item check record: ~/.agent-factory/sites/test/runs/a-hello-line-check-20261217T021144Z.md
 - work clone archived: a-hello-line-work.tar.gz
 
 ## Stages
@@ -327,7 +327,7 @@ The two failed runs' records and events stay in ~/.agent-factory/sites/test/runs
 - attempt 2: SEND BACK: SEND BACK The builder made no commits: the diff is empty.
 - attempt 3: SEND BACK: SEND BACK The builder made no commits: the diff is empty.
 
-## Told Eoin
+## Told the owner
 
 - (nothing)
 
@@ -347,7 +347,7 @@ Item 13. Two real, logged-in sites (`test`, `test-b`) in one factory home, each 
 | | test | test-b |
 | --- | --- | --- |
 | Words | none (core words) | `item: story` |
-| Merge approval | core default (amber: do it and tell Eoin) | `merge: red` (held until a person approves) |
+| Merge approval | core default (amber: do it and tell the owner) | `merge: red` (held until a person approves) |
 | Kinds of work | Small text change | Small copy change |
 | keeps_working | `test -f README.md` | none |
 | Item in this proof | `h-hello-test`: **done**, merged into test's repo | `s5-hello-story`: **held needs-approval**, not merged |
@@ -388,7 +388,7 @@ approvals:
 - started: 2026-12-17T03:16:39Z
 - ended: 2026-12-17T03:17:06Z
 - outcome: done: item-h-hello-test merged into main
-- item check record: /Users/eoinmcallister/.agent-factory/sites/test/runs/h-hello-test-check-20261217T031639Z.md
+- item check record: ~/.agent-factory/sites/test/runs/h-hello-test-check-20261217T031639Z.md
 - passed sha: 25a733870239ff9c76935db7920e286cdd741ba1
 
 ## Stages
@@ -413,7 +413,7 @@ attempt 1: PASS: PASS | Done when | Verdict | Reason | |---|---|---| | The line 
 attempt 1: I added the line `Hello from site test` to the end of README.md and committed it on `item-h-hello-test` as `25a7338`. I didn't push. I couldn't load the `work-item` skill because the Skill tool isn't available in this session. I worked from the item and the site recipe instead. Proof for the one "Done when" line: - **Line is in README.md:** `grep -qx 'Hello from site test' README.md` matched the line exactly. - **Nothing else changed:** the diff is one added line (`+Hello from site test`) in README.md. `git status --short` was clean after the commit. - **Recipe check:** `test -f README.md` p
 ```
 
-## Told Eoin
+## Told the owner
 
 - merged item-h-hello-test into main (merge is amber)
 
@@ -488,7 +488,7 @@ Sidecar `h-hello-test-20261217T031639289357Z.json`:
 - ended: 2026-12-17T03:18:30Z
 - outcome: held: merge is red; waiting for `site-approve test-b s5-hello-story`
 - held reason: needs-approval
-- item check record: /Users/eoinmcallister/.agent-factory/sites/test-b/runs/s5-hello-story-check-20261217T031801Z.md
+- item check record: ~/.agent-factory/sites/test-b/runs/s5-hello-story-check-20261217T031801Z.md
 - passed sha: 87916e75d429325513e3e0f1631403c6a8d73516
 - work clone archived: s5-hello-story-work.tar.gz
 - waiting for approval: merge (red): run `site-approve test-b s5-hello-story`, then `site-run test-b s5-hello-story`
@@ -514,7 +514,7 @@ attempt 1: PASS: PASS | Done when | Verdict | Reason | |---|---|---| | The line 
 attempt 1: I added `Hello from site test-b` as the last line of `README.md` and committed it on `item-s5-hello-story`. I didn't push. **Proof for the "Done when" line:** - **Last line:** `tail -n1 README.md` prints `Hello from site test-b`. - **Nothing else changed:** the diff is one added line in `README.md` (1 file, 1 insertion). The working tree was clean before I started. The commit is `87916e7`. The checker should judge whether this meets the story. One thing to look at: the line sits directly under `Work for the site 'test-b'.` with no blank line between them, so the two will render as one parag
 ```
 
-## Told Eoin
+## Told the owner
 
 - (nothing)
 
@@ -569,7 +569,7 @@ Sidecar `s5-hello-story-20261217T031801354193Z.json`:
 ```
 ### Live wall check: test (`bin/site-check-wall test`, exit 0)
 ```
-Wall check for site 'test' (/Users/eoinmcallister/.agent-factory/sites/test)
+Wall check for site 'test' (~/.agent-factory/sites/test)
 Checked against Claude Code 2.1.341 (Claude Code) at /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
 
 | Source                                                             | Result | Detail |
@@ -594,7 +594,7 @@ Checked against Claude Code 2.1.341 (Claude Code) at /opt/homebrew/Caskroom/clau
 ```
 ### Live wall check: test-b (`bin/site-check-wall test-b`, exit 0)
 ```
-Wall check for site 'test-b' (/Users/eoinmcallister/.agent-factory/sites/test-b)
+Wall check for site 'test-b' (~/.agent-factory/sites/test-b)
 Checked against Claude Code 2.1.341 (Claude Code) at /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
 
 | Source                                                             | Result | Detail |

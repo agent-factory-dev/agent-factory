@@ -40,8 +40,8 @@ rec() { ls "$R/$1"-2*.md | tail -1; }
 # ---- 2. amber (core default): merge done, told in the record and the summary
 fresh; item amber
 bin/site-run test "$S/inbox/amber.md" >"$AGENT_FACTORY_HOME/o2" 2>&1; [ $? = 0 ]; ok "amber merge: exit 0" $?
-grep -q "^Told Eoin: merged item-amber" "$AGENT_FACTORY_HOME/o2"; ok "amber: summary tells Eoin" $?
-sed -n '/^## Told Eoin/,/^## Outcome/p' "$(rec amber)" | grep -q "merged item-amber into main"; ok "amber: record 'Told Eoin' section" $?
+grep -q "^Told the owner: merged item-amber" "$AGENT_FACTORY_HOME/o2"; ok "amber: summary tells the owner" $?
+sed -n '/^## Told the owner/,/^## Outcome/p' "$(rec amber)" | grep -q "merged item-amber into main"; ok "amber: record 'Told the owner' section" $?
 [ "$(held_reason amber)" = "done " ]; ok "amber: done" $?
 
 # ---- 3. red merge: held needs-approval -> site-approve -> site-run goes straight to finish

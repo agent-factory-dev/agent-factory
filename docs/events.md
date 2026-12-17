@@ -28,6 +28,7 @@ Lines are only ever added, never changed.
 | `done` | Finished | Lane 5 |
 | `held` | Stopped, waiting for a person | Side branch |
 | `sent-back` | Check failed, going back to build | Side branch |
+| `dropped` | A person ran `site-drop`; the item and its work are archived. Terminal | Side branch |
 
 An item sits in the stage of its newest event. The stages, their order and the held reasons are
 defined once, in `core/ontology.yaml`; `tests/test_10_ontology.sh` checks this page against it.

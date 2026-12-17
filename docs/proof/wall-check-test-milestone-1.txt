@@ -1,4 +1,4 @@
-Wall check for site 'test' (/Users/eoinmcallister/.agent-factory/sites/test)
+Wall check for site 'test' (~/.agent-factory/sites/test)
 Checked against Claude Code 2.1.341 (Claude Code) at /opt/homebrew/Caskroom/claude-code@latest/2.1.341/claude
 
 | Source                                                             | Result | Detail |

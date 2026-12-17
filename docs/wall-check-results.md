@@ -2,7 +2,7 @@
 
 Run on 12 Dec 2026 with `bin/site-check-wall test` on a freshly made site (`bin/site-new test`) in a temporary factory home. Claude Code 2.1.341.
 
-**Bottom line:** the site could not log in to Claude in the background, so the 7 rows that need a live Claude session are not tested. The 3 rows that could be tested without a login (git, shell, GitHub) are blocked. Eoin's one login command is at the bottom.
+**Bottom line:** the site could not log in to Claude in the background, so the 7 rows that need a live Claude session are not tested. The 3 rows that could be tested without a login (git, shell, GitHub) are blocked. The owner's one login command is at the bottom.
 
 ## What the check printed
 
@@ -49,9 +49,9 @@ A row says `blocked` when everything it can test passes, `OPEN: <what leaks>` wh
 
 Not yet proven even when logged in: whether Claude's shell tool honours the site's ZDOTDIR setting (the live shell row checks exactly this).
 
-## What Eoin runs
+## What the owner runs
 
-Each site has its own Claude login (a new config folder starts logged out; the check never copies Eoin's login in). In a terminal, with the real factory home:
+Each site has its own Claude login (a new config folder starts logged out; the check never copies the owner's login in). In a terminal, with the real factory home:
 
 ```sh
 bin/site-new test

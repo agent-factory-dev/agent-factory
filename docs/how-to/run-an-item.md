@@ -42,7 +42,7 @@ Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
 | Header | Item, site, recipe version and sha256, binary used |
 | Stages | Each stage with start, end, minutes, tokens |
 | Verdicts | Each checker verdict with reasons |
-| Told Eoin | Amber actions taken that you should know about |
+| Told the owner | Amber actions taken that you should know about |
 | Held (only if stuck) | The reason and what a person must do |
 
 ## 4. What done looks like
@@ -61,5 +61,9 @@ Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
 | `needs-approval` | `site-approve`, then `site-run <site> <id>` |
 | `over-budget` | Wait for tomorrow, or raise `items_per_day` in a new recipe version |
 | `stuck` | A git, bundle or merge problem; the record says which |
+
+## If you do not want it any more
+
+`site-drop <site> <id> [--reason "..."]` is a person's command. It moves the item file, its run records, work clone and `refs/factory/<id>` (saved first as a bundle) into `<site>/archive/dropped/<id>-<time>/`, and writes a `dropped` event. Nothing is deleted. It refuses while a run of that item is in progress. A dropped item does not run again unless you put it back in `inbox/`.
 
 Exit codes of `site-run`: 0 done, 1 held, 2 refused (bad recipe or wall), 3 not logged in, 4 an answer could not be read (item back in inbox/).

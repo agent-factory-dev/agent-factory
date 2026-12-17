@@ -39,9 +39,10 @@ flowchart TB
 | Throwaway clone | A fresh copy the builder works in, removed after the run |
 | Source | Your own git repo a site works on (`source:` in `site.yaml`). The factory only fetches from it and exports a branch into it |
 | Export | Handing a checked commit to the source as branch `factory/<item>`. Never main, never a push |
-| Stage | Where an item is: `queued`, `checking-item`, `building`, `checking-work`, `done`, or the side stages `sent-back`, `held` |
+| Stage | Where an item is: `queued`, `checking-item`, `building`, `checking-work`, `done`, or the side stages `sent-back`, `held`, `dropped` (terminal) |
 | Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget` or `stuck` |
 | Level | How careful an action must be: `green` (just do it), `amber` (do it and tell), `red` (a person approves first) |
+| Drop | A person's `site-drop`: the item, its records, work clone and refs are archived under `archive/dropped/`, never deleted. A dropped item runs again only if a person puts it back in `inbox/` |
 | Approval | A person's `site-approve`, naming the exact commit the checker passed |
 | Ref guard | The check that holds an item `stuck` if the builder changed any git ref but its own branch |
 | Budget | `items_per_day` in the recipe. Over it, new items are held `over-budget` |

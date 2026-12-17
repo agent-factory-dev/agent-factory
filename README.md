@@ -45,6 +45,7 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | `site-new` | Makes a site's folder in `~/.agent-factory/sites/` |
 | `site-run` | Runs one item through the site |
 | `site-approve` | A person approves an item held `needs-approval` |
+| `site-drop` | A person drops an item: everything about it is archived, nothing deleted |
 | `site-check-wall` | Tests the wall around a site |
 | `recipe-check` | Checks a recipe against the core |
 | `item-check` | Says whether an item is clear enough to build |
