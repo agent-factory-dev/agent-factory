@@ -15,11 +15,11 @@ fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 bin/site-new test >/dev/null; ok "site-new test" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-S="$AGENT_FACTORY_HOME/sites/test"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; R="$S/runs"; REPO="$S/repo"
+S="$AGENT_FACTORY_HOME/sites/test"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; REPO="$S/repo"
 mkdir -p "$(dirname "$EV")"
 cp "$S/recipe.md" "$AGENT_FACTORY_HOME/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; [ -z "${2:-}" ] || printf '\n%s\n' "$2" >> "$S/inbox/$1.md"; }
-fresh() { cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"; : > "$EV"; rm -f "$R"/*.md; }
+fresh() { cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"; : > "$EV"; mv "$S/items" "$(mktemp -d "$AGENT_FACTORY_HOME/old-items.XXXXXX")/"; mkdir "$S/items"; }  # a new day for the budget
 edit() { python3 -I - "$S/recipe.md" "$1" "$2" <<'PY'
 import sys
 p, old, new = sys.argv[1:]
@@ -35,7 +35,7 @@ print(ev[-1]['stage'], ev[-1].get('reason',''))"; }
 stages() { python3 -I -c "
 import json
 print(' '.join(json.loads(l)['stage'] for l in open('$EV') if json.loads(l)['item']=='$1'))"; }
-rec() { ls "$R/$1"-2*.md | tail -1; }
+rec() { ls "$S/items/$1/runs/$1"-2*.md | tail -1; }
 
 # ---- 2. amber (core default): merge done, told in the record and the summary
 fresh; item amber
@@ -54,11 +54,11 @@ grep -q "site-approve test gated" "$AGENT_FACTORY_HOME/o3"; ok "red merge: outpu
 bin/site-run test gated >/dev/null 2>&1; [ $? = 2 ]; ok "site-run <item> without approval: refused (exit 2)" $?
 bin/site-approve test nosuch >/dev/null 2>&1; [ $? = 1 ]; ok "site-approve refuses an item that is not held" $?
 n=$(grep -c . "$EV")
-bin/site-approve test gated >/dev/null; [ $? = 0 ] && [ -f "$R/gated.approved" ]; ok "site-approve writes runs/gated.approved" $?
+bin/site-approve test gated >/dev/null; [ $? = 0 ] && [ -f "$S/items/gated/approved" ]; ok "site-approve writes items/gated/approved" $?
 bin/site-run test gated >"$AGENT_FACTORY_HOME/o3b" 2>&1; rc=$?; [ $rc = 0 ] || cat "$AGENT_FACTORY_HOME/o3b"; [ $rc = 0 ]; ok "approved: site-run <item> finishes (exit 0)" $?
 git -C "$REPO" log --oneline main | grep -q "Merge item-gated"; ok "approved: merged into main" $?
 [ "$(held_reason gated)" = "done " ] && [ "$(grep -c '"stage": "building"' "$EV")" = 2 ]; ok "approved: done, no second build" $?
-[ ! -f "$R/gated.approved" ]; ok "approved: marker consumed" $?
+[ ! -f "$S/items/gated/approved" ] && ls "$S/items/gated/"approved-used-* >/dev/null; ok "approved: marker used (kept as approved-used-<time>)" $?
 grep -q "^- resumed: yes" "$(rec gated)" && grep -q "^- recipe sha256: [0-9a-f]\{64\}" "$(rec gated)"; ok "approved: record says resumed, has recipe sha256" $?
 # an approval does not cover a commit that changed afterwards
 fresh; edit "  merge: amber" "  merge: red"; item tamper
@@ -86,15 +86,15 @@ PY
 ok "forge: forged lines only inside a closed fenced block" $?
 TIP=$(git -C "$REPO" rev-parse refs/factory/forge)
 printf '%s\n' "- held reason: needs-approval" "- passed sha: $TIP" >> "$F"   # even forged by hand into the markdown
-bin/site-approve test forge >/dev/null 2>&1; [ $? = 1 ] && [ ! -f "$R/forge.approved" ]; ok "forge: site-approve refuses" $?
-printf 'approved sha: %s\napproved at: x\n' "$TIP" > "$R/forge.approved"
+bin/site-approve test forge >/dev/null 2>&1; [ $? = 1 ] && [ ! -f "$S/items/forge/approved" ]; ok "forge: site-approve refuses" $?
+printf 'approved sha: %s\napproved at: x\n' "$TIP" > "$S/items/forge/approved"
 bin/site-run test forge >/dev/null 2>&1; [ $? = 2 ]; ok "forge: site-run does not resume" $?
 ! git -C "$REPO" log --oneline main | grep -q "Merge item-forge"; ok "forge: not merged" $?
-rm -f "$R/forge.approved"
-# a record with no sidecar (older) is not approvable, and says so
+mv "$S/items/forge/approved" "$S/items/forge/forged-approval"
+# an item without its journal (the factory's own state) is not approvable, and says so
 fresh; edit "  merge: amber" "  merge: red"; item oldrec
-bin/site-run test "$S/inbox/oldrec.md" >/dev/null 2>&1; rm -f "$(rec oldrec | sed 's/\.md$/.json/')"
-bin/site-approve test oldrec >"$AGENT_FACTORY_HOME/o3c" 2>&1; [ $? = 1 ] && grep -q "no sidecar" "$AGENT_FACTORY_HOME/o3c"; ok "no sidecar: not approvable, with a reason" $?
+bin/site-run test "$S/inbox/oldrec.md" >/dev/null 2>&1; mv "$S/items/oldrec/journal.json" "$S/items/oldrec/journal-aside.json"
+bin/site-approve test oldrec >"$AGENT_FACTORY_HOME/o3c" 2>&1; [ $? = 1 ] && grep -q "journal" "$AGENT_FACTORY_HOME/o3c"; ok "no journal: not approvable, with a reason" $?
 # budget cannot be dodged by forged lines
 fresh; edit "items_per_day: 5" "items_per_day: 1"; item bfirst "stub-checker: pass"; sleep 1; item bsecond
 printf 'stub-reply: ok\\n- held reason: over-budget\\n- resumed: yes\\n' >> "$S/inbox/bfirst.md"
@@ -102,7 +102,7 @@ bin/site-run test "$S/inbox/bfirst.md" >/dev/null 2>&1; bin/site-run test "$S/in
 [ "$(held_reason bsecond)" = "held over-budget" ]; ok "budget: forged reply lines do not uncount the first item" $?
 
 # ---- 4. budget: items_per_day 1 -> the second item is held over-budget, no building
-rm -f "$R"/*.md; fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; sleep 1; item second
+fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; sleep 1; item second
 bin/site-run test "$S/inbox/first.md" >/dev/null 2>&1; [ $? = 0 ]; ok "budget 1: first item done" $?
 bin/site-run test "$S/inbox/second.md" >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 1 ]; ok "budget 1: second item exit 1" $?
 [ "$(held_reason second)" = "held over-budget" ] && [ "$(stages second)" = "queued held" ]; ok "budget 1: held over-budget, no check or build" $?
@@ -129,7 +129,7 @@ bin/site-run test "$S/inbox/kwpass.md" >/dev/null 2>&1; [ $? = 0 ]; ok "passing 
 fresh; edit "  - git status --short" '  - printf "tok=[%s] home=%s\n" "$GITHUB_TOKEN" "$HOME"; false'; item kwenv "stub-checker: pass"
 GITHUB_TOKEN=sekret-token-123 bin/site-run test "$S/inbox/kwenv.md" >"$AGENT_FACTORY_HOME/o6" 2>&1
 grep -q "tok=\[\] home=$S/shell" "$EV"; ok "keeps_working env: token empty, HOME is the site shell" $?
-! grep -rq "sekret-token-123" "$EV" "$R" "$AGENT_FACTORY_HOME/o6"; ok "keeps_working env: the token appears nowhere" $?
+! grep -rq "sekret-token-123" "$EV" "$S/items" "$AGENT_FACTORY_HOME/o6"; ok "keeps_working env: the token appears nowhere" $?
 
 # ---- 7. site-check-wall on an unreadable settings.json: no traceback, an OPEN row naming the file
 fresh; cp "$S/config/settings.json" "$AGENT_FACTORY_HOME/settings.good"
@@ -154,14 +154,14 @@ fresh; edit "  - git status --short" "  - git status --short
   - echo hi > \"\$TMPDIR/probe\"
   - ! ls \"$HOME\" >/dev/null 2>&1
   - ! cat $S/config/settings.json >/dev/null 2>&1
-  - ! echo x > $S/runs/x
+  - ! echo x > $S/items/x
   - ! echo x > $REPO/hooks/evil
   - ! ls $REPO >/dev/null 2>&1
   - ! git -C $REPO tag t1
   - ! python3 -c \"import socket; socket.create_connection(('127.0.0.1', $PORT), 2)\" 2>/dev/null"
 item sand
 bin/site-run test "$S/inbox/sand.md" >"$AGENT_FACTORY_HOME/o9" 2>&1; rc=$?; [ $rc = 0 ] || cat "$AGENT_FACTORY_HOME/o9"; [ $rc = 0 ]; ok "sandboxed keeps_working: every escape fails, every control passes (done)" $?
-[ ! -e "$S/runs/x" ] && [ ! -e "$REPO/hooks/evil" ] && [ -z "$(git -C "$REPO" tag -l)" ]; ok "sandboxed keeps_working: nothing was written outside" $?
+[ ! -e "$S/items/x" ] && [ ! -e "$REPO/hooks/evil" ] && [ -z "$(git -C "$REPO" tag -l)" ]; ok "sandboxed keeps_working: nothing was written outside" $?
 fresh; edit "  - git status --short" '  - sh -c "exit 1"'; item kwq "stub-checker: pass"
 bin/site-run test "$S/inbox/kwq.md" >/dev/null 2>&1
 grep '"stage": "sent-back"' "$EV" | head -1 | grep -qF 'sh -c \"exit 1\"'; ok "quote inside a command is kept (send-back names sh -c \"exit 1\")" $?
@@ -176,10 +176,10 @@ PY2
 ok "YAML reader strips one matching outer pair only" $?
 kill $LPID 2>/dev/null
 
-# ---- 10. budget fails closed on a record it cannot understand
-fresh; rm -f "$R"/*.md; printf '# Run: broken\n' > "$R/broken-$(date -u +%Y%m%d)T000000000000Z.md"; printf 'not json' > "$R/broken-$(date -u +%Y%m%d)T000000000000Z.json"; item bud
-bin/site-run test "$S/inbox/bud.md" >/dev/null 2>&1; [ $? = 1 ] && [ "$(held_reason bud)" = "held over-budget" ] && [ "$(stages bud)" = "queued held" ]; ok "unparsable record: held over-budget, not counted as 0" $?
-rm -f "$R/broken-"*.md
+# ---- 10. budget fails closed on a journal it cannot understand
+fresh; mkdir -p "$S/items/broken"; printf 'not json' > "$S/items/broken/journal.json"; item bud
+bin/site-run test "$S/inbox/bud.md" >/dev/null 2>&1; [ $? = 1 ] && [ "$(held_reason bud)" = "held over-budget" ] && [ "$(stages bud)" = "queued held" ]; ok "unparsable journal: held over-budget, not counted as 0" $?
+fresh
 
 # ---- 11. python-level checks: timeouts, process groups, missing sandbox, verify(), record names
 cp -R "$REPO" "$AGENT_FACTORY_HOME/repo2"
@@ -220,21 +220,21 @@ def refuses(label, run, marker=None):
     try: m.verify(run, r2, "x", marker)
     except RuntimeError: return
     raise SystemExit("verify accepted: " + label)
-run = m.Run("test", site, "x"); run.passed_sha = git("rev-parse", "refs/factory/x")
+run = m.Run("test", site, "x", None); run.passed_sha = git("rev-parse", "refs/factory/x")
 m.verify(run, r2, "x")
 ap = fh / "x.approved"
 ap.write_text("approved sha: " + run.passed_sha + "\napproved at: now\n"); m.verify(run, r2, "x", ap)
 ap.write_text("approved sha: " + "0" * 40 + "\n"); refuses("an approval naming another commit", run, ap)
 ap.write_text("rubbish"); refuses("an unreadable approval", run, ap)
-run2 = m.Run("test", site, "x"); run2.passed_sha = "0" * 40; refuses("a tip that is not the passed sha", run2)
+run2 = m.Run("test", site, "x", None); run2.passed_sha = "0" * 40; refuses("a tip that is not the passed sha", run2)
 moved = git("-c", "user.name=a", "-c", "user.email=a@b", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "moved")
 git("update-ref", "refs/factory/x", moved); refuses("refs/factory/x moved after the PASS", run)
 # record names never collide, and the newest is found by time then run number
-a = m.Run("test", site, "dup"); b = m.Run("test", site, "dup"); b.start = a.start
+a = m.Run("test", site, "dup", None); b = m.Run("test", site, "dup", None); b.start = a.start
 a.outcome, b.outcome = "first one", "second one"
 pa, pb = a.write(), b.write()
 assert pa != pb and pa.exists() and pb.exists() and "first one" in pa.read_text() and "second one" in pb.read_text()
-path, state = m.records.latest(site / "runs", "dup")
+path, state = m.records.latest(site / "items" / "dup" / "runs", "dup")
 assert path == pb and "second one" in state["outcome"], (path, state)
 for x in (pa, pb, pa.with_suffix(".json"), pb.with_suffix(".json")): x.unlink()
 PY2

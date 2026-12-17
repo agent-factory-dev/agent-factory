@@ -1,7 +1,7 @@
 """TEST ONLY: run bin/site-drop and SIGKILL it right after a chosen step, to test crash recovery.
 
 usage: python3 -I tests/drop_kill.py <site-drop args...>
-The test creates $AGENT_FACTORY_HOME/kill-after holding N (kill after step N finishes) or `move` (kill
+The test creates $AGENT_FACTORY_HOME/kill-after holding N (kill after step N of 6 finishes) or `move` (kill
 after the first file move). No file: a plain run. site-drop itself reads nothing of the kind; this
 wrapper loads it as a module and wraps its STEPS and move() from outside.
 """

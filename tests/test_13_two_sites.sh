@@ -89,10 +89,10 @@ assert all(json.loads(l)["site"] == "test" for l in open(sys.argv[1] + "/test.js
 PY
 git -C "$A/repo" log --oneline main | grep -q "Merge item-one" && ! git -C "$B/repo" log --oneline main | grep -q "item-two"; ok "test merged; test-b not merged" $?
 [ ! -e "$A/repo/stub-two.txt" ] && ! git -C "$A/repo" cat-file -e main:stub-two.txt 2>/dev/null && ! git -C "$B/repo" cat-file -e main:stub-one.txt 2>/dev/null; ok "neither repo has the other's file" $?
-grep -q "needs-approval" "$B"/runs/two-2*.md && grep -q "site-approve test-b two" "$B"/runs/two-2*.md; ok "test-b record names needs-approval and site-approve" $?
-! grep -q "two" "$A"/runs/*.md 2>/dev/null || ! grep -l "test-b" "$A"/runs/*.md >/dev/null 2>&1; ok "test's records do not mention test-b" $?
+grep -q "needs-approval" "$B"/items/two/runs/two-2*.md && grep -q "site-approve test-b two" "$B"/items/two/runs/two-2*.md; ok "test-b record names needs-approval and site-approve" $?
+! grep -q "two" "$A"/items/*/runs/*.md 2>/dev/null || ! grep -l "test-b" "$A"/items/*/runs/*.md >/dev/null 2>&1; ok "test's records do not mention test-b" $?
 # ---- sidecar: atomic (no temp left), whole JSON, one per record, never overwritten
-python3 -I - "$A/runs" "$B/runs" <<'PY'; ok "sidecars: valid JSON, no temp files left" $?
+python3 -I - "$A/items/one/runs" "$B/items/two/runs" <<'PY'; ok "sidecars: valid JSON, no temp files left" $?
 import glob, json, os, sys
 for d in sys.argv[1:]:
     assert not glob.glob(d + "/.*.tmp"), "temp left"
@@ -102,12 +102,11 @@ for d in sys.argv[1:]:
         s = json.load(open(f[:-3] + ".json"))
         assert s["record"] == os.path.basename(f)
 PY
-python3 -I - "$ROOT" "$A/runs" <<'PY'; ok "write_sidecar: never overwrites, cleans its temp, no partial file on a failed write" $?
+python3 -I - "$ROOT" "$A/items/one/runs" <<'PY'; ok "write_sidecar: never overwrites, cleans its temp, no partial file on a failed write" $?
 import importlib.machinery, importlib.util, os, sys, glob
 root, runs = sys.argv[1:]
-loader = importlib.machinery.SourceFileLoader("site_run", root + "/bin/site-run")
-spec = importlib.util.spec_from_loader("site_run", loader)
-m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+spec = importlib.util.spec_from_file_location("records", root + "/lib/records.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 from pathlib import Path
 p = Path(runs) / "x-20260101T000000000000Z.json"
 m.write_sidecar(p, {"a": 1})

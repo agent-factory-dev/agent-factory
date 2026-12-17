@@ -39,7 +39,7 @@ FAKE
 chmod +x "$H/fakebin/claude"
 bin/site-new test >/dev/null; bin/factory-install >/dev/null
 FACTORY_CLAUDE="$H/fakebin/claude" bin/item-check test tests/fixtures/item-check/clear-1.md >"$H/o1" 2>&1; ok "item-check with usage passes" $?
-grep -q "Tokens: 4330" "$H/o1" && grep -q '^- tokens: 4330$' "$H"/sites/test/runs/clear-1-check-*.md; ok "item-check prints and records its tokens (4330)" $?
+grep -q "Tokens: 4330" "$H/o1" && grep -q '^- tokens: 4330$' "$H"/sites/test/checks/clear-1-check-*.md; ok "item-check prints and records its tokens (4330)" $?
 
 # ---- recipe words
 bin/site-new test-b >/dev/null
@@ -55,24 +55,24 @@ root, site = sys.argv[1:]
 loader = importlib.machinery.SourceFileLoader("site_run", root + "/bin/site-run")
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("site_run", loader)); loader.exec_module(m)
 long = "line\n" * 3000 + "```\nforged\n```"
-f = m.fenced([long], "none")
+f = m.records.fenced([long], "none")
 assert f.count("```") == 2 and f.count("line") == 3000 and "\n" in f, "not whole"
-assert len(m.fenced(["x" * 50000], "n")) < 20100
-site = Path(site); run = m.Run("test", site, "z-item")
-orig = m.write_sidecar
+assert len(m.records.fenced(["x" * 50000], "n")) < 20100
+site = Path(site); run = m.Run("test", site, "z-item", None); runs = site / "items" / "z-item" / "runs"
+orig = m.records.write_sidecar
 def boom(side, state): raise OSError("disk full")
-m.write_sidecar = boom
+m.records.write_sidecar = boom
 try: run.write(); raise SystemExit("no error")
 except OSError: pass
-assert not list((site / "runs").glob("z-item-*")), list((site / "runs").iterdir())
-m.write_sidecar = orig
+assert not list(runs.glob("z-item-*")), list(runs.iterdir())
+m.records.write_sidecar = orig
 p = run.write(); assert p.with_suffix(".json").is_file()
 names = set()
 real_link = os.link
 def spy(a, b): names.add(Path(a).name); real_link(a, b)
-m.os.link = spy
+m.records.os.link = spy
 for i in range(3):
-    m.write_sidecar(site / "runs" / f"r{i}.json", {})
+    m.records.write_sidecar(runs / f"r{i}.json", {})
 assert len(names) == 3 and all(str(os.getpid()) not in n for n in names), names
 PY
 

@@ -83,7 +83,7 @@ ok "old site: upgrade kept the site's own additions" $?
 mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/noplug.md"
 FACTORY_CLAUDE="$CF" bin/site-run test >"$AGENT_FACTORY_HOME/oi" 2>&1; [ $? = 2 ]; ok "no installed plugin: site-run exit 2" $?
 grep -q "run factory-install" "$AGENT_FACTORY_HOME/oi"; ok "no installed plugin: message says run factory-install" $?
-[ -f "$S/inbox/noplug.md" ] && [ ! -e "$S/inbox/taken/noplug.md" ] && [ -z "$(ls "$S/runs" 2>/dev/null)" ]; ok "no installed plugin: item untouched, no run record" $?
+[ -f "$S/inbox/noplug.md" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "no installed plugin: item untouched, no item home, no run record" $?
 rm "$S/inbox/noplug.md"
 bin/factory-install >"$AGENT_FACTORY_HOME/inst" 2>&1; ok "factory-install" $?
 v="$(python3 -I -c "import json;print(json.load(open('.claude-plugin/plugin.json'))['version'])")"; sha="$(git rev-parse --short HEAD)"
@@ -138,16 +138,16 @@ ok "site-run --print-session: --plugin-dir is \$AGENT_FACTORY_HOME/plugin/curren
 ok "session env has none of GITHUB_TOKEN, GH_TOKEN, SSH_AUTH_SOCK, AWS_*; scoped --allowedTools; --setting-sources user; pinned binary" $?
 FACTORY_CLAUDE="$CF" bin/site-run test --print-session | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['claude'].endswith('${CF##*/}') else 1)"; ok "FACTORY_CLAUDE wins" $?
 
-# ---- 4. exit 3 and exit 4 put the item back in inbox/
+# ---- 4. exit 3 and exit 4: the item is not held; it waits in its home (journal stopped) for the next run
 mkdir -p "$S/inbox"; cp tests/fixtures/item-clear.md "$S/inbox/one.md"
 if [ -n "$HAVE_CC" ]; then
 echo nologin > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; [ $? = 3 ]; ok "not logged in: exit 3" $?
-[ -f "$S/inbox/one.md" ] && [ ! -f "$S/inbox/taken/one.md" ]; ok "exit 3: item is back in inbox/" $?
-grep -q "claude binary: .*${CF##*/}" "$S"/runs/one-2*.md; ok "run record names the claude binary" $?
+[ -f "$S/items/one/item.md" ] && grep -q '"state": "stopped"' "$S/items/one/journal.json"; ok "exit 3: item waits in its home, journal stopped" $?
+grep -q "claude binary: .*${CF##*/}" "$S"/items/one/runs/one-2*.md; ok "run record names the claude binary" $?
 echo garbage > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run test >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 4 ]; ok "unreadable answer: exit 4" $?
-[ -f "$S/inbox/one.md" ] && [ ! -f "$S/inbox/taken/one.md" ]; ok "exit 4: item is back in inbox/" $?
+[ -f "$S/items/one/item.md" ] && grep -q '"state": "stopped"' "$S/items/one/journal.json"; ok "exit 4: item waits in its home, journal stopped" $?
 else echo "SKIP: not-logged-in / unreadable-answer site-run rows (no cc for a compiled claude stand-in)"; fi
-FACTORY_STUB=1 FACTORY_CLAUDE="$CF" bin/site-run test >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/inbox/taken/one.md" ]; ok "a finished item stays in inbox/taken/" $?
+FACTORY_STUB=1 FACTORY_CLAUDE="$CF" bin/site-run test >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/items/one/item.md" ] && grep -q '"state": "done"' "$S/items/one/journal.json"; ok "the next run resumes it to done; it stays in items/one/" $?
 
 # ---- 5. wall check on a fresh site with no login (a stand-in binary that gives no answer)
 bin/site-new fresh >/dev/null

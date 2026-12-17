@@ -22,17 +22,17 @@ Copy `templates/item.md` into `~/.agent-factory/sites/<site>/inbox/<id>.md`. The
 ## 2. Start the run
 
 ```sh
-site-run <site>              # takes the oldest file in inbox/
+site-run <site>              # resumes an unfinished item, else takes the oldest file in inbox/
 site-run <site> <item-file>  # or a named one
 ```
 
-The file moves to `inbox/taken/` so it is not taken twice.
+The file moves to its item home `items/<id>/item.md` (the id is the file name; if that is in use, `<name>-2`, and an event says so). Everything about the item stays there: `journal.json` (where it is; written before each stage), `runs/` (records), `approved`. If a run is killed, the next `site-run <site>` redoes the unfinished stage; a merge or export already made is not made twice. A stage over its time limit (`stage_minutes` in site.yaml, else the core's) is stopped and held `stuck`. See docs/item-home.md.
 
 ## 3. Watch it
 
 ```sh
-ls ~/.agent-factory/sites/test/runs/
-cat ~/.agent-factory/sites/test/runs/<id>-*.md
+ls ~/.agent-factory/sites/test/items/<id>/runs/
+cat ~/.agent-factory/sites/test/items/<id>/runs/<id>-*.md
 ```
 
 Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
@@ -60,10 +60,10 @@ Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
 | `sent-back-limit` | The checker kept sending it back; read the verdicts, fix the item |
 | `needs-approval` | `site-approve`, then `site-run <site> <id>` |
 | `over-budget` | Wait for tomorrow, or raise `items_per_day` in a new recipe version |
-| `stuck` | A git, bundle or merge problem; the record says which |
+| `stuck` | A git, bundle or merge problem, a stage over its time limit, or a stage killed 3 times; the record says which |
 
 ## If you do not want it any more
 
-`site-drop <site> <id> [--reason "..."]` is a person's command. In order, each step checked before the next: it writes `<site>/drops/<id>.drop.json` (state `dropping`, with the folder `<site>/archive/dropped/<id>/<time>/`); saves `refs/factory/<id>` there as a verified git bundle; moves the item file, run records, work clone and approval marker in; deletes the ref (only if it still has the bundled sha); and sets state `dropped` with a `dropped` event. Nothing is deleted. It refuses while the item's run holds its lock. If a drop was cut short, run `site-drop` again: it repeats from the first unfinished step in the folder the sidecar names. A dropped item runs again only if a person puts its item file in `inbox/` (any way: a new file, `mv`, `cp -p`): site-run then writes a `queued` event with reason `readded`. An item whose drop is unfinished is refused with the command to finish it, and skipped so it never blocks the queue.
+`site-drop <site> <id> [--reason "..."]` is a person's command. In order, each step checked before the next: it writes `items/<id>/drop.json` (state `dropping`, naming the folder `archive/dropped/<id>/<time>/`); saves `refs/factory/<id>` in the item home as a verified git bundle; moves a leftover work clone in; deletes the ref (only if it still has the bundled sha); renames the whole `items/<id>/` to the archive folder; and sets state `dropped` with a `dropped` event. Nothing is deleted, and inbox/ is never touched. It refuses while the item's run holds its lock. If a drop was cut short, run `site-drop` again: it repeats from the first unfinished step. To run a dropped item again, put a file in `inbox/`: it becomes a new item (`<id>-2`). An item whose drop is unfinished is refused by name and skipped by the queue, so it never blocks it.
 
-Exit codes of `site-run`: 0 done, 1 held, 2 refused (bad recipe or wall), 3 not logged in, 4 an answer could not be read (item back in inbox/).
+Exit codes of `site-run`: 0 done, 1 held, 2 refused (bad recipe or wall), 3 not logged in, 4 an answer could not be read (either way the item waits in its home and the next run redoes the stage).

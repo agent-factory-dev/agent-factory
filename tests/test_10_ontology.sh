@@ -78,8 +78,8 @@ cp tests/fixtures/item-clear.md "$S/inbox/one.md"
 edit "items_per_day: 5" "items_per_day: 0"
 bin/site-run test >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
 [ $rc = 2 ]; ok "bad recipe: site-run exits 2" $?
-[ -f "$S/inbox/one.md" ] && [ ! -d "$S/inbox/taken" -o -z "$(ls "$S/inbox/taken" 2>/dev/null)" ]; ok "bad recipe: item still in inbox/" $?
-[ ! -s "$EV" ] && [ -z "$(ls "$S/runs" 2>/dev/null)" ]; ok "bad recipe: no event, no record" $?
+[ -f "$S/inbox/one.md" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "bad recipe: item still in inbox/ (no item home)" $?
+[ ! -s "$EV" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "bad recipe: no event, no record" $?
 grep -q "items_per_day" "$AGENT_FACTORY_HOME/o3"; ok "bad recipe: the problem is printed" $?
 cp "$AGENT_FACTORY_HOME/recipe.good" "$S/recipe.md"
 
@@ -127,13 +127,13 @@ mkdir -p "$(dirname "$EV")"; : > "$EV"
 rm -f "$S/inbox/"*.md; sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
 FACTORY_STUB_CHECKER=fail bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "send-back limit: exit 1" $?
 grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "sent-back-limit"'; ok "send-back limit -> reason sent-back-limit" $?
-grep -q "^- held reason: sent-back-limit" "$S"/runs/stuck-2*.md; ok "record has held reason sent-back-limit" $?
+grep -q "^- held reason: sent-back-limit" "$S"/items/stuck/runs/stuck-2*.md; ok "record has held reason sent-back-limit" $?
 want="$(shasum -a 256 "$S/recipe.md" | cut -d' ' -f1)"
-grep -q "^- recipe sha256: $want" "$S"/runs/stuck-2*.md; ok "record carries the recipe's sha256" $?
+grep -q "^- recipe sha256: $want" "$S"/items/stuck/runs/stuck-2*.md; ok "record carries the recipe's sha256" $?
 : > "$EV"; cp tests/fixtures/item-vague.md "$S/inbox/vague.md"
 bin/site-run test >/dev/null 2>&1; [ $? = 1 ]; ok "vague item: exit 1" $?
 grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "unclear"'; ok "item check -> reason unclear" $?
-grep -q "^- held reason: unclear" "$S"/runs/vague-check-*.md; ok "item-check record has held reason unclear" $?
+grep -q "^- held reason: unclear" "$S"/items/vague/runs/vague-check-*.md; ok "item-check record has held reason unclear" $?
 # a merge that cannot happen holds the item as stuck
 : > "$EV"; sed 's/^# .*/# Merge clash/' tests/fixtures/item-clear.md > "$S/inbox/clash.md"
 printf '\nstub-builder: dirty\n' >> "$S/inbox/clash.md"  # commits a README change on its branch; the stub also moves the trusted main's README meanwhile: the merge conflicts

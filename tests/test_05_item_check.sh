@@ -12,11 +12,11 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 bin/site-new test >/dev/null; ok "site-new test" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
 EV="$AGENT_FACTORY_HOME/events/test.jsonl"; mkdir -p "$(dirname "$EV")"
-R="$AGENT_FACTORY_HOME/sites/test/runs"
+R="$AGENT_FACTORY_HOME/sites/test/checks"  # a file that is not an item: its check records go here
 
 run_pair() { # $1 = label
   local label="$1"
-  : > "$EV"; rm -f "${R:?}"/*.md
+  : > "$EV"; mkdir -p "$R"; mv "$R" "$(mktemp -d "$AGENT_FACTORY_HOME/old.XXXXXX")/"
   bin/item-check test tests/fixtures/item-clear.md >"$AGENT_FACTORY_HOME/out1" 2>&1; ok "$label: clear item exits 0 (passes)" $?
   grep -q '"item": "item-clear".*"stage": "checking-item"' "$EV"; ok "$label: clear item sent checking-item" $?
   ! grep -q '"item": "item-clear".*"stage": "held"' "$EV"; ok "$label: clear item not held" $?

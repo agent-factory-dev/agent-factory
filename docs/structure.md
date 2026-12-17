@@ -49,12 +49,13 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 ~/.agent-factory/sites/<site>/
 ├── recipe.md     the site recipe
 ├── site.yaml     this site's settings
-├── inbox/        items waiting (taken ones move to inbox/taken/)
+├── inbox/        new items from people (only); a taken one moves to items/<id>/
 ├── repo/         the trusted repo (bare)
 ├── work/         throwaway clones, one per run
-├── runs/         run records (.md for people, .json the factory trusts)
+├── items/<id>/   one item: item.md, journal.json (its state, factory-written), runs/ (records: .md for people,
+│                 .json the factory trusts), approved (docs/item-home.md)
 ├── locks/        one lock file per item: site-run and site-drop never touch an item at the same time
-├── archive/      dropped items (`dropped/<item>/<time>/`; the drop's sidecar is `drops/<item>.drop.json`), never deleted
+├── archive/      dropped items (`dropped/<item>/<time>/`, with drop.json), the old layout (`layout-<time>/`); never deleted
 ├── config/       the site's own Claude config folder (login, settings)
 └── shell/, gh/, gitconfig   the site's own shell, gh and git settings
 ```

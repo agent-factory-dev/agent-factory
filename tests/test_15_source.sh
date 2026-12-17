@@ -83,7 +83,7 @@ sed 's/^# .*/# Item one/' tests/fixtures/item-clear.md > "$A/inbox/one.md"
 bin/site-run test >"$AGENT_FACTORY_HOME/o1" 2>&1; [ $? = 1 ]; ok "item one: PASS then held (exit 1)" $?
 [ "$(last_event one)" = "held needs-approval" ]; ok "held needs-approval (export is red)" $?
 tip="$(git -C "$R" rev-parse refs/factory/one)"
-python3 -I - "$A/runs" "$tip" <<'PY'; ok "sidecar: needs-approval, passed sha, finish export" $?
+python3 -I - "$A/items/one/runs" "$tip" <<'PY'; ok "sidecar: needs-approval, passed sha, finish export" $?
 import glob, json, sys
 s = json.load(open(sorted(glob.glob(sys.argv[1] + "/one-2*.json"))[-1]))
 assert s["held_reason"] == "needs-approval" and s["passed_sha"] == sys.argv[2] and s["finish"] == "export", s
@@ -97,8 +97,8 @@ bin/site-run test one >"$AGENT_FACTORY_HOME/o2" 2>&1; ok "site-run <item> resume
 [ "$(G -C "$S" rev-parse refs/heads/factory/one)" = "$tip" ] && G -C "$S" cat-file -e factory/one:stub-one.txt && [ "$(G -C "$S" rev-parse factory/one~1)" = "$main0" ]; ok "source has factory/one at the passed sha, based on its main" $?
 [ "$(G -C "$S" rev-parse main)" = "$main0" ] && [ "$(G -C "$S" symbolic-ref HEAD)" = refs/heads/main ] && [ "$(G -C "$S" status --porcelain)" = "$status0" ] && [ ! -e "$S/stub-one.txt" ]; ok "source main, checked-out branch and working tree untouched" $?
 [ ! -e "$X/HOOK-RAN" ] && [ ! -e "$X/FSMON-RAN" ] && [ ! -e "$S/.git/FETCH_HEAD" ]; ok "no source hook ran, no FETCH_HEAD written" $?
-[ ! -e "$A/runs/one.approved" ] && [ "$(last_event one)" = "done " ]; ok "approval used up; event done" $?
-python3 -I - "$A/runs" "$tip" <<'PY'; ok "sidecar of the resume: done, exported sha" $?
+[ ! -e "$A/items/one/approved" ] && ls "$A/items/one/"approved-used-* >/dev/null && [ "$(last_event one)" = "done " ]; ok "approval used up (kept as approved-used-<time>); event done" $?
+python3 -I - "$A/items/one/runs" "$tip" <<'PY'; ok "sidecar of the resume: done, exported sha" $?
 import glob, json, sys
 s = json.load(open(sorted(glob.glob(sys.argv[1] + "/one-2*.json"))[-1]))
 assert s["outcome_kind"] == "done" and s["resumed"] and s["exported"].endswith(" factory/one " + sys.argv[2]), s
@@ -129,7 +129,7 @@ bin/site-approve test three >/dev/null; bin/site-run test three >"$AGENT_FACTORY
 G -C "$S" reset -q --hard "$main0"; echo "other" >> "$S/a.txt"; G -C "$S" commit -q -am "rewritten"
 sed 's/^# .*/# Item four/' tests/fixtures/item-clear.md > "$A/inbox/four.md"
 bin/site-run test >"$AGENT_FACTORY_HOME/o7" 2>&1; [ $? = 1 ]; ok "rewritten source main: item held (exit 1)" $?
-python3 -I - "$AGENT_FACTORY_HOME/events/test.jsonl" "$A/runs" <<'PY'; ok "held stuck in events and sidecar; nothing built; message says so" $?
+python3 -I - "$AGENT_FACTORY_HOME/events/test.jsonl" "$A/items/four/runs" <<'PY'; ok "held stuck in events and sidecar; nothing built; message says so" $?
 import glob, json, sys
 ev = [json.loads(l) for l in open(sys.argv[1]) if json.loads(l)["item"] == "four"]
 assert ev[-1]["stage"] == "held" and ev[-1]["reason"] == "stuck", ev[-1]

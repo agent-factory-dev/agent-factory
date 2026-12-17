@@ -65,7 +65,7 @@ item "" > "$H/no-kind.md"; item "Kind: Small text change" > "$H/named.md"; item 
 [ "$(IC "$H/named.md")" = 0 ] && [ "$(side named)" = "Small text change" ]; ok "Kind line naming a recipe kind: recorded" $?
 [ "$(IC "$H/unknown.md")" = 1 ]; ok "unknown Kind: held" $?
 grep -q "does not have" "$H/o" && grep -q "Which kind of work" "$H/o"; ok "unknown Kind: asks which kind of work" $?
-grep -q "held reason: unclear" "$S"/runs/unknown-check-*.md && [ "$(side unknown)" = "" ]; ok "unknown Kind: held reason unclear, sidecar kind empty" $?
+grep -q "held reason: unclear" "$S"/checks/unknown-check-*.md && [ "$(side unknown)" = "" ]; ok "unknown Kind: held reason unclear, sidecar kind empty" $?
 grep -q '"reason": "unclear"' "$H/events/test.jsonl"; ok "unknown Kind: held event reason unclear" $?
 # two kinds, item matches neither by name: held unclear
 python3 -I - "$S/recipe.md" <<'PY'
@@ -76,9 +76,9 @@ PY
 [ "$(IC "$H/no-kind.md")" = 1 ] && grep -q "Which kind of work" "$H/o"; ok "several kinds, none picked: held unclear" $?
 
 # ---- two item checks in the same second never share a record
-rm -f "$S"/runs/same-check-*
+mkdir -p "$S/checks"; mv "$S/checks" "$(mktemp -d "$H/old.XXXXXX")/"
 item "" > "$H/same.md"; for i in 1 2 3; do FACTORY_STUB=1 bin/item-check test "$H/same.md" >/dev/null 2>&1 & done; wait
-[ "$(ls "$S"/runs/same-check-*.md | wc -l | tr -d ' ')" = 3 ] && [ "$(ls "$S"/runs/same-check-*.json | wc -l | tr -d ' ')" = 3 ]; ok "three item checks at once: three records, three sidecars" $?
+[ "$(ls "$S"/checks/same-check-*.md | wc -l | tr -d ' ')" = 3 ] && [ "$(ls "$S"/checks/same-check-*.json | wc -l | tr -d ' ')" = 3 ]; ok "three item checks at once: three records, three sidecars" $?
 
 # ---- the item check's answer is parsed strictly (fake claude)
 mkdir -p "$H/fakebin"
@@ -105,8 +105,8 @@ open(p, "w").write(t)
 PY
 cp "$H/named.md" "$S/inbox/named.md"
 FACTORY_STUB=1 bin/site-run test >"$H/o" 2>&1; ok "stub run of an item with a kind: exit 0" $?
-python3 -I -c "import json,glob; d=json.load(open(glob.glob('$S/runs/named-2*.json')[0])); assert d['kind']=='Small text change', d"; ok "run sidecar has the kind" $?
-grep -q "kind of work: Small text change" "$S"/runs/named-2*.md; ok "run record shows the kind" $?
+python3 -I -c "import json,glob; d=json.load(open(glob.glob('$S/items/named/runs/named-2*.json')[0])); assert d['kind']=='Small text change', d"; ok "run sidecar has the kind" $?
+grep -q "kind of work: Small text change" "$S"/items/named/runs/named-2*.md; ok "run record shows the kind" $?
 cp "$H/unknown.md" "$S/inbox/unknown2.md"
 FACTORY_STUB=1 bin/site-run test >"$H/o" 2>&1; [ $? = 1 ]; ok "stub run of an unknown Kind: held, nothing built" $?
 ! git -C "$S/repo" log --oneline main | grep -q unknown2; ok "held item not merged" $?

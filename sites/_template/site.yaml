@@ -10,3 +10,7 @@
 #   item; `site-approve <site> <item>` then `site-run <site> <item>` exports approved work
 #   as branch factory/<item> in that repo (never main, never a push). Needs `finish: export`.
 #   Never a folder inside the factory home or the plugin folder.
+#
+# stage_minutes:      # time limits per stage (core defaults in core/ontology.yaml); over it: held stuck
+#   building: 30      # also checking-item, checking-work, finish
+# wait_hours: 12      # an inbox file waiting longer is reported (notify-outbox.jsonl)

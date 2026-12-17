@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Run one item through a site: check it, build it, check the work, send back, finish.
 
-usage: site-run <site> [item-file]      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
+usage: site-run <site> [item-file | item-id]      (home: $AGENT_FACTORY_HOME, default ~/.agent-factory)
 
-Takes the oldest file in <site>/inbox/ (or the file named) and MOVES it to <site>/inbox/taken/
-so it is not taken twice (the item id is the file name without .md). Steps, each sending an
-event (docs/events.md, "Order of a run"):
+First resumes an unfinished item (its journal says a stage started and never ended, e.g. after a kill, and
+its lock is free), else takes the oldest file in <site>/inbox/ (or the file named): it gets an id (the file
+name, made plain; a name in use gets -2, -3, ...) and MOVES to its home <site>/items/<id>/item.md (a file
+from elsewhere is copied). Everything about the item lives there: journal.json (written before each stage),
+runs/, approved (docs/item-home.md). Steps, each sending an event (docs/events.md, "Order of a run"):
 
   item-check -> clone the trusted repo into <site>/work/<id>/ (inside sandbox-exec), branch
   item-<id> -> builder there -> bundle of its commits (made inside sandbox-exec) fetched into the
@@ -15,8 +17,12 @@ event (docs/events.md, "Order of a run"):
   -> PASS: finish step export (see below) or local-merge (a no-ff merge of refs/factory/<id> made in the BARE trusted repo with merge-tree,
      commit-tree and a compare-and-swap update-ref: no working tree, a conflict = held stuck) -> event done
 
-Writes <site>/runs/<item>-<time>.md: item, recipe version, every stage with start and end
-times, minutes and tokens, checker verdicts, outcome.
+Writes <site>/items/<id>/runs/<id>-<time>.md: item, recipe version, every stage with start and end
+times, minutes and tokens, checker verdicts, outcome. A resume redoes the journal's unfinished stage from a
+fresh clone; merge and export first check whether they already happened (never twice). Each stage has a time
+limit (site.yaml stage_minutes, else core/ontology.yaml): over it, its process group is stopped and the item
+is held stuck. A stage started 3 times without ending is held stuck. Inbox files older than wait_hours are
+reported (and written once to <site>/notify-outbox.jsonl).
 
 The wall's rule: the factory runs no code a builder could have written, except inside a sandbox.
 The builder and checker sessions have the work clone as their working folder and cannot see
@@ -28,7 +34,7 @@ A missing or invalid bundle, or one that does not build on the main the clone wa
 the item `stuck`. Before every run the trusted repo's config, hooks and info are checked (lib/wall.py
 repo_problems): no hooks, drivers, filters, fsmonitor, hooksPath, attributesFile, commondir,
 worktrees; anything unexpected = refuse (exit 2). The work clone is removed after the run
-(held items: archived to <site>/runs/<item>-work.tar.gz first).
+(held items: archived to <site>/items/<id>/runs/<id>-work.tar.gz first).
 
 Sessions run INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, the installer's real HOME, USER and
 LOGNAME (the login needs them; the wall does not rest on HOME), an env built
@@ -62,9 +68,8 @@ checkout and a temp dir, reads only the system folders plain tools need, the che
 site's shell; a command can signal only its own sandbox; anything it leaves running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a 5-minute timeout; any
 failure is a SEND BACK naming the command and its last 20 lines.
 
-Exit status: 0 done, 1 held, 2 bad use or a refused recipe or wall, 3 the site is not logged in (nothing held; the item goes
-back to inbox/, log in, then run site-run <site> again), 4 an answer could not be read (item back
-in inbox/ too).
+Exit status: 0 done, 1 held, 2 bad use or a refused recipe or wall, 3 the site is not logged in (nothing held; the item
+waits in its home: log in, then run site-run <site> again), 4 an answer could not be read (the next run redoes the stage).
 
 Environment:
   FACTORY_STUB=1          no Claude calls. The fake builder commits a file stub-<id>.txt in the work clone; the
@@ -516,7 +521,10 @@ def choose(site_dir, repo, arg):
             if (site_dir / "archive" / "dropped" / arg).is_dir():
                 die(f"{arg} was dropped by a person; to run it again, put its file in inbox/ (it gets a new id)")
             die(f"no item {arg!r} in {site_dir / 'items'} and no such file")
-        return arg, acquire(site_dir, arg), arg
+        flock = acquire(site_dir, arg)
+        if os.path.lexists(items.home(site_dir, arg) / "drop.json"):
+            die(f"{arg} has a drop that did not finish; finish it first: site-drop {site_dir.name} {arg}")
+        return arg, flock, arg
     if arg:
         return items.take(site_dir, Path(arg), lock, exists, journal)
     for item in items.unfinished(site_dir, journal):

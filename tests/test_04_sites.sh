@@ -20,7 +20,7 @@ S="$AGENT_FACTORY_HOME/sites/test"
 
 bin/site-new test >/dev/null; ok "site-new exits 0" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-for p in config config/settings.json site.yaml recipe.md inbox repo/HEAD runs; do
+for p in config config/settings.json site.yaml recipe.md inbox repo/HEAD items; do
   [ -e "$S/$p" ]; ok "has $p" $?
 done
 [ "$(git -C "$S/repo" rev-list --count HEAD)" = 1 ]; ok "repo has one first commit" $?

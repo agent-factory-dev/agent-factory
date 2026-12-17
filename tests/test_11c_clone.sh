@@ -68,11 +68,11 @@ export FACTORY_CLAUDE="$H/claude-stub"
 
 bin/site-new test >/dev/null; ok "site-new test" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-S="$H/sites/test"; EV="$H/events/test.jsonl"; R="$S/runs"; REPO="$S/repo"
+S="$H/sites/test"; EV="$H/events/test.jsonl"; REPO="$S/repo"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"; : > "$EV"
 cp "$S/recipe.md" "$H/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
-fresh() { cp "$H/recipe.good" "$S/recipe.md"; : > "$EV"; rm -f "${R:?}"/*.md; }
+fresh() { cp "$H/recipe.good" "$S/recipe.md"; : > "$EV"; }
 edit() { python3 -I - "$S/recipe.md" "$1" "$2" <<'PY'
 import sys
 p, old, new = sys.argv[1:]
@@ -80,7 +80,7 @@ t = open(p).read(); assert old in t, old
 open(p, "w").write(t.replace(old, new, 1))
 PY
 }
-rec() { ls "$R/$1"-2*.md | tail -1; }
+rec() { ls "$(R "$1")/$1"-2*.md | tail -1; }
 # everything the trusted repo's own git would read: config, hooks, info (contents), and its tags
 fingerprint() { (cd "$REPO" && find config hooks info -type f | sort | xargs shasum | shasum | cut -c1-40; git -C "$REPO" tag -l | shasum | cut -c1-8); }
 has_marker() { ls "$H"/m-* >/dev/null 2>&1; }
@@ -105,7 +105,7 @@ PY
 ok "trusted repo: the only refs are main and refs/factory/hostile" $?
 git -C "$REPO" cat-file -p main:blob-hostile.bin | head -c 4 | grep -q bin; ok "the binary file made it to main as data" $?
 [ ! -e "$S/work/hostile" ]; ok "work clone removed after the run" $?
-[ ! -e "$R/hostile-work.tar.gz" ]; ok "a finished item leaves no archive" $?
+[ ! -e "$(R hostile)/hostile-work.tar.gz" ]; ok "a finished item leaves no archive" $?
 python3 -I - "$H/checker-prompt" <<'PY'
 import sys
 t = open(sys.argv[1], "rb").read().decode("utf-8")   # valid UTF-8: the factory decoded with replacement
@@ -122,7 +122,7 @@ bin/site-run test "$S/inbox/second.md" >"$H/o1b" 2>&1; [ $? = 0 ]; ok "second it
 # ---- 2. a held item's clone is archived, then removed
 fresh; item archived; echo plain > "$H/builder-mode"; echo fail > "$H/checker-mode"
 bin/site-run test "$S/inbox/archived.md" >"$H/o2" 2>&1; rc=$?; [ $rc = 1 ] || { echo "rc=$rc"; cat "$H/o2"; }; [ $rc = 1 ]; ok "held item: exit 1" $?
-[ -f "$R/archived-work.tar.gz" ] && tar tzf "$R/archived-work.tar.gz" | grep -q "archived/built-archived.txt"; ok "held item: work clone archived to runs/<item>-work.tar.gz" $?
+[ -f "$(R archived)/archived-work.tar.gz" ] && tar tzf "$(R archived)/archived-work.tar.gz" | grep -q "archived/built-archived.txt"; ok "held item: work clone archived to items/<item>/runs/<item>-work.tar.gz" $?
 [ ! -e "$S/work/archived" ]; ok "held item: work clone removed" $?
 grep -q "^- work clone archived: archived-work.tar.gz" "$(rec archived)"; ok "held item: the record names the archive" $?
 rm -f "$H/checker-mode"
@@ -135,7 +135,7 @@ root, site = sys.argv[1], Path(sys.argv[2])
 loader = importlib.machinery.SourceFileLoader("sr", root + "/bin/site-run")
 spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
 repo = site / "repo"
-run = m.Run("test", site, "u"); run.tmp = Path(tempfile.mkdtemp(prefix="t11c-")).resolve()
+run = m.Run("test", site, "u", None); run.tmp = Path(tempfile.mkdtemp(prefix="t11c-")).resolve()
 run.base = m.gout(repo, "rev-parse", "main")
 run.work.mkdir(parents=True)
 real = m.sgit
@@ -267,7 +267,7 @@ root, site, h = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 loader = importlib.machinery.SourceFileLoader("sr", root + "/bin/site-run")
 spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
 repo = site / "repo"
-run = m.Run("test", site, "sw"); run.tmp = Path(tempfile.mkdtemp(prefix="t11c-")).resolve()
+run = m.Run("test", site, "sw", None); run.tmp = Path(tempfile.mkdtemp(prefix="t11c-")).resolve()
 run.base = m.gout(repo, "rev-parse", "main")
 run.work.mkdir(parents=True)
 real = m.sgit

@@ -15,7 +15,7 @@ fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 bin/site-new test >/dev/null; ok "site-new test" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
-S="$AGENT_FACTORY_HOME/sites/test"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; R="$S/runs"
+S="$AGENT_FACTORY_HOME/sites/test"; EV="$AGENT_FACTORY_HOME/events/test.jsonl"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"
 stages() { python3 -c "
 import json,sys
@@ -25,7 +25,7 @@ print(' '.join(json.loads(l)['stage'] for l in open('$EV') if json.loads(l)['ite
 sed 's/^# .*/# Add a version flag/' tests/fixtures/item-clear.md > "$S/inbox/aaa-good.md"
 sleep 1; cp tests/fixtures/item-clear.md "$S/inbox/zzz-second.md"
 FACTORY_STUB_CHECKER=fail-once bin/site-run test >"$AGENT_FACTORY_HOME/o1" 2>&1; ok "oldest inbox item runs; exit 0" $?
-[ -f "$S/inbox/taken/aaa-good.md" ] && [ ! -f "$S/inbox/aaa-good.md" ] && [ -f "$S/inbox/zzz-second.md" ]; ok "the oldest item moved to inbox/taken, the other stayed" $?
+[ -f "$S/items/aaa-good/item.md" ] && [ ! -f "$S/inbox/aaa-good.md" ] && [ -f "$S/inbox/zzz-second.md" ]; ok "the oldest item moved to its home items/aaa-good/, the other stayed" $?
 git -C "$S/repo" log --oneline main | grep -q "Merge item-aaa-good"; ok "branch item-aaa-good merged into main" $?
 git -C "$S/repo" cat-file -e main:stub-aaa-good.txt; ok "built file is on main" $?
 [ "$(stages aaa-good)" = "queued checking-item checking-item building building checking-work checking-work sent-back building building checking-work checking-work done" ]; ok "events in docs/events.md order" $?
@@ -36,7 +36,7 @@ assert all(e['stage']!='building' or 'minutes' not in e or 'tokens' in e for e i
 assert any(e['stage']=='building' and e.get('tokens')==100 for e in ev)
 assert any(e['stage']=='sent-back' and e.get('reason') for e in ev)"; ok "stage ends carry minutes/tokens; sent-back has a reason" $?
 for want in "recipe version: 1" "building (attempt 1)" "building (attempt 2)" "checking-work (attempt 1)" "checking-work (attempt 2)" "checking-item" "finish (local-merge)" "attempt 1: SEND BACK" "attempt 2: PASS" "outcome: done" "| total |"; do
-  grep -qF -- "$want" "$R"/aaa-good-2*.md; ok "record has '$want'" $?
+  grep -qF -- "$want" "$(R aaa-good)"/aaa-good-2*.md; ok "record has '$want'" $?
 done
 echo "--- run output:"; cat "$AGENT_FACTORY_HOME/o1"
 
@@ -48,8 +48,8 @@ FACTORY_STUB_CHECKER=fail bin/site-run test "$S/inbox/stuck.md" >"$AGENT_FACTORY
 grep '"item": "stuck"' "$EV" | tail -1 | grep -q '"stage": "held".*"reason": "..*"'; ok "held event has a reason" $?
 ! git -C "$S/repo" log --oneline main | grep -q "item-stuck"; ok "held item is not merged into main" $?
 [ "$(git -C "$S/repo" symbolic-ref HEAD)" = refs/heads/main ] && [ "$(git -C "$S/repo" rev-parse --is-bare-repository)" = true ]; ok "repo is bare and HEAD is main" $?
-grep -q "outcome: held" "$R"/stuck-2*.md; ok "record says held" $?
-[ "$(grep -c 'SEND BACK' "$R"/stuck-2*.md)" -ge 3 ]; ok "record lists every checker verdict" $?
+grep -q "outcome: held" "$(R stuck)"/stuck-2*.md; ok "record says held" $?
+[ "$(grep -c 'SEND BACK' "$(R stuck)"/stuck-2*.md)" -ge 3 ]; ok "record lists every checker verdict" $?
 cat "$AGENT_FACTORY_HOME/o2"
 
 # ---- 3. a vague item is held by the item check, nothing built

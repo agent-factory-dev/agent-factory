@@ -42,10 +42,13 @@ flowchart TB
 | Stage | Where an item is: `queued`, `checking-item`, `building`, `checking-work`, `done`, or the side stages `sent-back`, `held`, `dropped` (terminal) |
 | Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget` or `stuck` |
 | Level | How careful an action must be: `green` (just do it), `amber` (do it and tell), `red` (a person approves first) |
-| Drop | A person's `site-drop`: the item, its records, work clone and refs are archived under `archive/dropped/`, never deleted. A dropped item runs again only if a person puts it back in `inbox/` |
+| Item home | `items/<id>/`: everything about one taken item (item.md, journal, records, approval). inbox/ only receives new files |
+| Journal | `items/<id>/journal.json`: the factory's own state of an item, written before each stage, so a killed run is resumed by redoing its unfinished stage |
+| Time limit | Minutes a stage may run (`stage_minutes`); over it, the stage is stopped and the item held `stuck` |
+| Drop | A person's `site-drop`: the item's home (records, work clone, a bundle of its ref) is archived under `archive/dropped/`, never deleted. A file put back in `inbox/` is a new item |
 | Approval | A person's `site-approve`, naming the exact commit the checker passed |
 | Ref guard | The check that holds an item `stuck` if the builder changed any git ref but its own branch |
-| Budget | `items_per_day` in the recipe. Over it, new items are held `over-budget` |
+| Budget | `items_per_day` in the recipe, counted from journals (a killed run counts). Over it, new items are held `over-budget` |
 | Keeps-working | Commands in the recipe that must still pass after every builder turn |
 | Wall | What keeps a site apart: own config folder, throwaway clone, sandbox, allowlisted env, path-scoped tools |
 | Sandbox | macOS `sandbox-exec`: limits what a command may read, write and reach |
