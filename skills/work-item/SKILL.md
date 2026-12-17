@@ -15,6 +15,8 @@ Proof that this skill loaded: the first line of your final report must be exactl
 5. **Commit.** Plain message, no co-author line. Never push.
 6. **Report.** First line `WORK-ITEM-SKILL-LOADED`, then short: files changed, the commit id, and for each "Done when" line the command you ran and its output.
 
-If anything is blocked (a permission, a sandbox rule, a command that fails because it may not read or write something), never work around it: no environment-variable overrides, no alternative paths or tools. Stop and report exactly what was blocked, with the error text.
+Shell command forms that work here (tested): plain commands, and several joined with `&&`, `;` or `|`; `test -f FILE`, `[ -f FILE ]`; `tail -n1 FILE | grep -qx 'exact line' && echo PASS`; `printf 'text\n' >> FILE` inside the repo folder; `git diff --name-only HEAD~1 HEAD`. Forms that are always denied, so never write them: command substitution `$(...)` or backticks (for example `[ "$(tail -n1 FILE)" = "text" ]`), and `if`/`for` blocks around one. Write each check as a plain command or a pipe into `grep -qx`. A denial from one of these forms is not a wall to report: rewrite the command and run it again.
+
+If anything else is blocked (a permission, a sandbox rule, a command that fails because it may not read or write something), never work around it: no environment-variable overrides, no alternative paths or tools. Stop and report exactly what was blocked, with the error text.
 
 You do not judge the work or call it finished. The checker judges; the finisher closes. If sent back, fix only the reasons given, then repeat steps 5 and 6.

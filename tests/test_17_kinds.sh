@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Item 17: a recipe's kind and its Checks reach the item check, the builder and the checker. Stub and fake-claude
+# only; temp AGENT_FACTORY_HOME. The live parts (wasted attempts, a kind's Check sending work back) are real
+# runs, recorded in docs/proof-milestone-1.md.
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$(pwd -P)"
+export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
+[ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
+trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
+fail=0
+ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+H="$AGENT_FACTORY_HOME"
+if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit 0; fi
+export FACTORY_CLAUDE="$H/claude-stub"
+bin/site-new test >/dev/null; bin/factory-install >/dev/null
+S="$H/sites/test"
+cat > "$S/recipe.md" <<'R'
+---
+site: test
+version: 1
+words:
+  item: story
+---
+
+## Kinds of work
+### Small text change
+- For: a small edit to a text file.
+- Checks: ZEBRA-CHECK nothing else in the repo changed.
+
+## Extra rules
+- Change only files the issue names. QUOKKA-RULE
+R
+item() { printf '# T\n%s\n\n## Done when\n- [ ] The line `Hello` is the last line of README.md.\n- [ ] Nothing else changed in the repo.\n' "$1"; }
+
+# ---- both prompts carry the kind's Check (checker_prompt is what the stub and the real checker both call)
+python3 -I - "$ROOT" "$S/recipe.md" <<'PY'; ok "kind + Checks verbatim in build_prompt and checker_prompt; Extra rules and diff in the checker's; real_* use them" $?
+import importlib.machinery, importlib.util, sys
+root, rpath = sys.argv[1:]
+recipe = open(rpath).read()
+k = importlib.util.module_from_spec(s := importlib.util.spec_from_file_location("k", root + "/lib/kinds.py")); s.loader.exec_module(k)
+b = k.build_prompt("x", "item text", recipe, "/w", "item-x", "", "Small text change")
+c = k.checker_prompt("x", "item text", recipe, "Small text change", "DIFFTEXT")
+for p in (b, c):
+    assert "Small text change" in p and "ZEBRA-CHECK nothing else in the repo changed." in p, p
+assert "QUOKKA-RULE" in c and c.index("item text") < c.index("ZEBRA-CHECK") < c.index("QUOKKA-RULE") < c.index("DIFFTEXT"), c
+assert "=== KIND OF WORK" not in k.build_prompt("x", "i", recipe, "/w", "b", "", "")  # no kind: no block
+assert "=== KIND OF WORK" in b
+loader = importlib.machinery.SourceFileLoader("site_run", root + "/bin/site-run")
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("site_run", loader)); loader.exec_module(m)
+seen = []
+m.claude_session = lambda site_dir, site, role, prompt, cwd, extra: (seen.append((role, prompt)), ("ok", 1))[1]
+m.real_builder("/s", "test", "x", "item text", recipe, "/w", "item-x", "", "Small text change")
+m.real_checker("/s", "test", "x", "item text", recipe, "Small text change", "DIFFTEXT", "/w")
+assert [r for r, _ in seen] == ["builder", "checker"] and all("ZEBRA-CHECK" in p for _, p in seen), seen
+assert "QUOKKA-RULE" in seen[1][1]
+PY
+
+# ---- item check: strict kind
+IC() { FACTORY_STUB=1 bin/item-check test "$1" >"$H/o" 2>&1; echo $?; }
+side() { python3 -I -c "import json,sys,glob; f=sorted(glob.glob('$S/runs/$1-check-*.json'))[-1]; print(json.load(open(f))['kind'])"; }
+item "" > "$H/no-kind.md"; item "Kind: Small text change" > "$H/named.md"; item "Kind: Big rewrite" > "$H/unknown.md"
+[ "$(IC "$H/no-kind.md")" = 0 ] && [ "$(side no-kind)" = "Small text change" ]; ok "no Kind line: a kind is picked and recorded in the sidecar" $?
+[ "$(IC "$H/named.md")" = 0 ] && [ "$(side named)" = "Small text change" ]; ok "Kind line naming a recipe kind: recorded" $?
+[ "$(IC "$H/unknown.md")" = 1 ]; ok "unknown Kind: held" $?
+grep -q "does not have" "$H/o" && grep -q "Which kind of work" "$H/o"; ok "unknown Kind: asks which kind of work" $?
+grep -q "held reason: unclear" "$S"/runs/unknown-check-*.md && [ "$(side unknown)" = "" ]; ok "unknown Kind: held reason unclear, sidecar kind empty" $?
+grep -q '"reason": "unclear"' "$H/events/test.jsonl"; ok "unknown Kind: held event reason unclear" $?
+# two kinds, item matches neither by name: held unclear
+python3 -I - "$S/recipe.md" <<'PY'
+import sys
+p = sys.argv[1]; t = open(p).read().replace("## Extra rules", "### Big rewrite\n- For: x.\n- Checks: y.\n\n## Extra rules")
+open(p, "w").write(t)
+PY
+[ "$(IC "$H/no-kind.md")" = 1 ] && grep -q "Which kind of work" "$H/o"; ok "several kinds, none picked: held unclear" $?
+
+# ---- the item check's answer is parsed strictly (fake claude)
+mkdir -p "$H/fakebin"
+fake() { cat > "$H/fakebin/claude" <<FAKE
+#!/usr/bin/env bash
+[ "\${1:-}" = "--version" ] && { echo "2.1.341 (Claude Code)"; exit 0; }
+printf '%s\n' "\$@" > "$H/argv"
+echo '{"type":"result","is_error":false,"result":$1,"usage":{"input_tokens":1,"output_tokens":1}}'
+FAKE
+chmod +x "$H/fakebin/claude"; }
+FC() { FACTORY_CLAUDE="$H/fakebin/claude" bin/item-check test "$H/no-kind.md" >"$H/o" 2>&1; echo $?; }
+fake '"ok\n{\"questions\": [], \"kind\": \"Small text change\"}"'; [ "$(FC)" = 0 ] && [ "$(side no-kind)" = "Small text change" ]; ok "real path: picked kind recorded" $?
+grep -q "ZEBRA" "$H/argv" 2>/dev/null || grep -q "KINDS OF WORK" "$H/argv"; ok "item-check prompt lists the recipe's kinds" $?
+fake '"ok\n{\"questions\": [], \"kind\": \"Made up\"}"'; [ "$(FC)" = 1 ]; ok "real path: a kind not in the recipe is held" $?
+fake '"ok\n{\"questions\": [], \"kind\": 5}"'; [ "$(FC)" = 4 ]; ok "real path: a non-string kind is unreadable (exit 4)" $?
+fake '"ok\n{\"questions\": []}"'; [ "$(FC)" = 1 ]; ok "real path: no kind given: held unclear" $?
+grep -q "nothing else changed" bin/item-check && ! grep -q '"nothing else changed")' bin/item-check; ok "item-check prompt no longer uses 'nothing else changed' as uncheckable" $?
+
+# ---- stub run: the kind is in the run's sidecar and record
+python3 -I - "$S/recipe.md" <<'PY'
+import sys
+p = sys.argv[1]; t = open(p).read().replace("### Big rewrite\n- For: x.\n- Checks: y.\n\n", "")
+open(p, "w").write(t)
+PY
+cp "$H/named.md" "$S/inbox/named.md"
+FACTORY_STUB=1 bin/site-run test >"$H/o" 2>&1; ok "stub run of an item with a kind: exit 0" $?
+python3 -I -c "import json,glob; d=json.load(open(glob.glob('$S/runs/named-2*.json')[0])); assert d['kind']=='Small text change', d"; ok "run sidecar has the kind" $?
+grep -q "kind of work: Small text change" "$S"/runs/named-2*.md; ok "run record shows the kind" $?
+cp "$H/unknown.md" "$S/inbox/unknown2.md"
+FACTORY_STUB=1 bin/site-run test >"$H/o" 2>&1; [ $? = 1 ]; ok "stub run of an unknown Kind: held, nothing built" $?
+! git -C "$S/repo" log --oneline main | grep -q unknown2; ok "held item not merged" $?
+exit $fail

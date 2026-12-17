@@ -146,8 +146,8 @@ import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("sr", sys.argv[1] + "/bin/site-run")
 spec = importlib.util.spec_from_loader("sr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
 r = "---\nsite: t\nversion: 1\nwords:\n  item: story\n  run: attempt\n---\n"
-assert m.recipe_words(r) == {"item": "story", "run": "attempt"}
-assert m.recipe_words("---\nsite: t\nversion: 1\n---\n") == {}
+assert m.kinds.recipe_words(r) == {"item": "story", "run": "attempt"}
+assert m.kinds.recipe_words("---\nsite: t\nversion: 1\n---\n") == {}
 PY
 ok "recipe words are read for the builder prompt" $?
 ! grep -q "story" "$EV"; ok "events use core words" $?

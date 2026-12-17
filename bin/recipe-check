@@ -23,6 +23,10 @@ ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("ontology", ROOT / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
+_kspec = importlib.util.spec_from_file_location("kinds", ROOT / "lib" / "kinds.py")
+_kinds = importlib.util.module_from_spec(_kspec)
+_kspec.loader.exec_module(_kinds)
+kinds, checks_of = _kinds.kinds, _kinds.checks_of
 _fspec = importlib.util.spec_from_loader(
     "factory_config", SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config"))
 )
@@ -40,22 +44,6 @@ def split(text):
     if not m:
         return None, text
     return ontology.parse(m.group(1), "recipe front matter"), m.group(2)
-
-
-def kinds(body):
-    """{kind name: its text} for each ### heading under '## Kinds of work' (HTML comments removed)."""
-    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
-    m = re.search(r"^##\s*Kinds of work\s*$(.*?)(?=^##\s|\Z)", body, re.MULTILINE | re.DOTALL)
-    out = {}
-    for part in re.split(r"^###\s*", m.group(1) if m else "", flags=re.MULTILINE)[1:]:
-        name, _, rest = part.partition("\n")
-        out[name.strip()] = rest
-    return out
-
-
-def checks_of(text):
-    m = re.search(r"^[-*]\s*Checks:[ \t]*(.*?)(?=^[-*]\s*[A-Za-z ]+:|\Z)", text, re.MULTILINE | re.DOTALL)
-    return m.group(1).strip() if m else ""
 
 
 def reserved(o):

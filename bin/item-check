@@ -33,6 +33,9 @@ BIN = ROOT / "bin"
 _spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
 wall = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wall)
+_kspec = importlib.util.spec_from_file_location("kinds", ROOT / "lib" / "kinds.py")
+kinds = importlib.util.module_from_spec(_kspec)
+_kspec.loader.exec_module(kinds)
 NOT_LOGGED_IN = 3
 
 SYSTEM = (
@@ -49,7 +52,9 @@ INSTRUCTIONS = """Check the item below against the site recipe. Reply in this or
    - the item does not say what to change, or where (no file, place or system a builder could find);
    - ANY ONE "Done when" line cannot be checked by any command or observation ("looks good", "reads
      well", "fast enough"), even if every other line is concrete: do not decide yourself what such a line
-     "probably means" (e.g. "nothing else changed"); the item is the builder's whole spec, so ask;
+     "probably means"; the item is the builder's whole spec, so ask. A line a diff can show IS checkable:
+     "nothing else changed" (the diff lists every changed file) and "only file X changed" are fine, never
+     a question;
    - two lines contradict each other, so no result can satisfy both;
    - a word like "better", "nicer", "clean up" or "up to date" stands in for what is wanted, with no
      concrete change named.
@@ -62,8 +67,10 @@ INSTRUCTIONS = """Check the item below against the site recipe. Reply in this or
    Write "none" if there are none.
 
 Finish with ONE last line of JSON and nothing after it, exactly this shape:
-{"questions": ["question 1", "question 2"]}
-Use {"questions": []} when the item is clear enough to build; list a question only for a real gap as defined above.
+{"questions": ["question 1", "question 2"], "kind": "<kind name>"}
+Use {"questions": [], "kind": "<kind name>"} when the item is clear enough to build; list a question only
+for a real gap as defined above. "kind" is the name of the one kind of work (from the recipe's kinds) that
+fits the item best, copied exactly; if the recipe lists no kinds, or none fits, use "".
 """
 
 
@@ -87,6 +94,15 @@ def section(text, name):
     return m.group(1) if m else ""
 
 
+def stub_kind(recipe, item_text):
+    """The stub's pick: the one kind, else the first whose name words all appear in the item."""
+    known = list(kinds.kinds(recipe))
+    if len(known) == 1:
+        return known[0]
+    low = item_text.lower()
+    return next((k for k in known if all(w in low for w in k.lower().split())), "")
+
+
 def stub(item_text):
     bullet = re.compile(r"^\s*[-*]\s+(\[.\]\s*)?")
     lines = [
@@ -101,16 +117,18 @@ def stub(item_text):
 
 
 def parse_answer(text):
+    """(questions, kind) from the answer's last JSON line, or None if it cannot be read strictly."""
     for line in reversed(
         [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
     ):
         if line.startswith("{"):
             try:
-                qs = json.loads(line)["questions"]
-            except (ValueError, KeyError, TypeError):
+                data = json.loads(line)
+                qs, kind = data["questions"], data.get("kind", "")
+            except (ValueError, KeyError, TypeError, AttributeError):
                 return None
-            if isinstance(qs, list) and all(isinstance(q, str) for q in qs):
-                return [q for q in qs if q.strip()]
+            if isinstance(qs, list) and all(isinstance(q, str) for q in qs) and isinstance(kind, str):
+                return [q for q in qs if q.strip()], kind.strip()
             return None
     return None
 
@@ -196,13 +214,21 @@ def main(argv):
     now = datetime.now(UTC)
 
     event(site, item, "checking-item", "checking the item before work starts")
+    named = kinds.item_kind(item_text)
+    menu = kinds.kinds_menu(recipe)
     prompt = (
-        f"{INSTRUCTIONS}\n=== SITE RECIPE ===\n{recipe}\n=== ITEM ===\n{item_text}\n"
+        f"{INSTRUCTIONS}\n=== SITE RECIPE ===\n{recipe}\n"
+        + (f"=== KINDS OF WORK (pick \"kind\" from these names) ===\n{menu}\n" if menu else "")
+        + (f"=== THE ITEM NAMES ITS KIND: {named} ===\n" if named else "")
+        + f"=== ITEM ===\n{item_text}\n"
     )
-
-    if os.environ.get("FACTORY_STUB") == "1":
+    kind, picked = "", ""
+    if named and named not in kinds.kinds(recipe):  # an unknown kind is held at once: no agent call
+        model, tokens, answer, questions = "(not asked)", 0, "(not asked: the item names a kind the recipe lacks)", []
+    elif os.environ.get("FACTORY_STUB") == "1":
         model, tokens = "stub", 0
         answer, questions = stub(item_text)
+        picked = stub_kind(recipe, item_text)
     else:
         answer, model, tokens = ask_agent(site_dir, site, prompt)
         if answer is None:
@@ -213,9 +239,13 @@ def main(argv):
                 file=sys.stderr,
             )
             return NOT_LOGGED_IN
-        questions = parse_answer(answer)
-        if questions is None:
+        parsed = parse_answer(answer)
+        if parsed is None:
             die("the agent's last line was not the JSON verdict; item left unjudged", 4)
+        questions, picked = parsed
+    kind, why = kinds.resolve(recipe, named, picked)  # strict: exactly a recipe kind, else unclear
+    if why:
+        questions = [*questions, why]
 
     passed = not questions
     runs = site_dir / "runs"
@@ -228,6 +258,7 @@ def main(argv):
         f"- model: {model}",
         f"- tokens: {tokens}",
         f"- verdict: {'passed' if passed else 'held'}",
+        f"- kind: {kind or '(none)'}",
     ]
     if not passed:
         lines.append("- held reason: unclear")
@@ -236,6 +267,8 @@ def main(argv):
         lines += ["## Reasons", *[f"- {q}" for q in questions], ""]
     lines += ["## The agent's answer", "", answer.strip(), ""]
     record.write_text("\n".join(lines), encoding="utf-8")
+    side = record.with_suffix(".json")  # factory-written: the run driver reads the kind from here, never the text
+    side.write_text(json.dumps({"item": item, "verdict": "passed" if passed else "held", "kind": kind}), encoding="utf-8")
 
     if passed:
         event(
