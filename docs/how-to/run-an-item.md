@@ -11,8 +11,13 @@ flowchart LR
 
 Copy `templates/item.md` into `~/.agent-factory/sites/<site>/inbox/<id>.md`. The id is the file name without `.md`. Say what you want and how you'd know it's right, in "Done when" lines. Optional line: `Kind: <name>` (a kind from the recipe).
 
-> **Title:** Add a greeting to the README
-> **Done when:** the last line of README.md is `Hello from the factory` and nothing else changed.
+```markdown
+# Add a greeting to the README
+
+## Done when
+- [ ] The last line of README.md is `Hello from the factory`.
+- [ ] Nothing else changed.
+```
 
 ## 2. Start the run
 
@@ -37,14 +42,14 @@ Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
 | Header | Item, site, recipe version and sha256, binary used |
 | Stages | Each stage with start, end, minutes, tokens |
 | Verdicts | Each checker verdict with reasons |
-| Told (amber actions) | What was done that you should know about |
+| Told Eoin | Amber actions taken that you should know about |
 | Held (only if stuck) | The reason and what a person must do |
 
 ## 4. What done looks like
 
 | Site | You see |
 | --- | --- |
-| No `source:` | The item's branch merged into the site's own main; the record ends `done` |
+| No `source:` | The item's branch merged into the site's own main; the record ends `done`. The site's repo has no working files: see the change with `git --git-dir ~/.agent-factory/sites/<site>/repo show main:README.md` |
 | With `source:` | The item is held `needs-approval` first. Run `site-approve <site> <id>`, then `site-run <site> <id>`. Branch `factory/<id>` appears in your repo; you merge it |
 
 ## If it is held

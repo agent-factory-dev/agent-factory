@@ -50,7 +50,7 @@ flowchart LR
 | no `source:` | A local no-ff merge into the site's own main (compare-and-swap, in the bare repo) | `merge` amber: done, and told to the person in the record | nothing |
 | `source:` (your own repo) | Held `needs-approval`; after approval, branch `factory/<item>` appears in your repo | `export` red | run `site-approve <site> <item>`, then `site-run <site> <item>`; you merge the branch yourself (see the note below) |
 
-Merging `factory/<item>` is like merging any pull request: if your repo runs hooks from tracked files, they run builder-written code then, so read it first. Export never pushes, never touches your main or working files.
+Export only adds branch `factory/<item>` to your repo: no push, and your main and working files are untouched. Read the branch before you merge it. If your repo runs hooks from its own files (husky, for example), merging runs code the builder wrote.
 
 A recipe may raise a level (a green/amber/red action) but never lower the core's. Red holds the item until `site-approve`; the approval file names the exact commit the checker passed, and is refused if that commit moved.
 

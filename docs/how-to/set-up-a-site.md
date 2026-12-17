@@ -32,7 +32,7 @@ With `--source`, the site's `site.yaml` gets `source:` and `finish: export`: the
 ```
 ~/.agent-factory/sites/test/
 ├── recipe.md    the site recipe, from the blank one; edit it
-├── site.yaml    settings (empty to start)
+├── site.yaml    settings (empty to start; `source` and `finish: export` if made with --source)
 ├── inbox/       drop items here
 ├── repo/        trusted repo (bare)   work/  throwaway clones   runs/  records
 └── config/      the site's own Claude folder (login, wall settings)
