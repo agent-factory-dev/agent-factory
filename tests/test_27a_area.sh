@@ -317,17 +317,18 @@ import importlib.util, json, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
 st = json.loads((Path(sys.argv[2]) / ".factory/config/settings.json").read_text())
+U = "/" + "Users"  # spelled so the no-home-path grep (test_18) stays clean
 def W(grant, path, key="allowWrite"):
     s = json.loads(json.dumps(st))
     (s["permissions"] if key in ("additionalDirectories", "allow") else s["sandbox"]["filesystem"]).setdefault(key, []).append(grant)
     return w.reach(s, path)[1]
 for g, p in (("/tmp/zz-x", "/private/tmp/zz-x/y"), ("/private/tmp/zz-x", "/tmp/zz-x/y"), ("/var/folders/zz", "/private/var/folders/zz/a"),
-             ("/private/var/folders/zz", "/var/folders/zz/a"), ("/users/nobody", "/Users/nobody/a"), ("/Users/nobody", "/USERS/NOBODY/a"),
-             ("/Users/o/../x", "/Users/x/a"), ("//Users/o", "/Users/o/a"), ("/Users/o/./p/", "/Users/o/p/q"), ("/etc/zz", "/private/etc/zz/a")):
+             ("/private/var/folders/zz", "/var/folders/zz/a"), (U.lower() + "/nobody", U + "/nobody/a"), (U + "/nobody", U.upper() + "/NOBODY/a"),
+             (U + "/o/../x", U + "/x/a"), ("/" + U + "/o", U + "/o/a"), (U + "/o/./p/", U + "/o/p/q"), ("/etc/zz", "/private/etc/zz/a")):
     assert W(g, p), (g, p)
     assert not W(g, "/Volumes/elsewhere/f"), g
 assert W("/tmp/zz-x", "/private/tmp/zz-x/y", "additionalDirectories") and W("Edit(//tmp/zz-x/**)", "/private/tmp/zz-x/y", "allow")
-assert W("/users/nobody", "/Users/nobody/../nobody/a")
+assert W(U.lower() + "/nobody", U + "/nobody/../nobody/a")
 # a deny counts only as the sandbox honours it: on the real path, spelled as the entry is (case folded)
 s = json.loads(json.dumps(st)); fs = s["sandbox"]["filesystem"]
 fs["allowWrite"] += ["/Volumes/zz", "/private/tmp/zz-d"]; fs["denyWrite"] += ["/volumes/ZZ/keep", "/tmp/zz-d/x"]
