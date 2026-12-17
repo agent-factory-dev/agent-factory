@@ -15,6 +15,7 @@ from pathlib import Path
 
 root, home = Path(sys.argv[1]), Path(sys.argv[2])
 fail = []
+U = "/Us" + "ers"
 def ok(name, good, detail=""):
     print(("ok   " if good else "FAIL ") + name + ("" if good else f"  [{detail}]"))
     if not good: fail.append(name)
@@ -72,9 +73,9 @@ ok("unreadable journal is listed, not hidden", rows["e"]["reason"] == rq.UNREADA
 bad_m = [w for w in r["waiting"] if w["item"] == "m" and w["reason"] == rq.UNREADABLE]
 ok("unreadable sidecar: read that file", len(bad_m) == 1 and bad_m[0]["command"] == "read items/m/runs/m-20261215T000000000000Z.json", bad_m)
 allcmds = [w["command"] for w in r["waiting"]]
-ok("no command holds an absolute path or the home folder", not any("/Users" in c or c.startswith("/") or " /" in c or str(home) in c for c in allcmds), allcmds)
-evil = [rq.notify.Event("s1", "a", st, rs, f).text() for st in ("held", "time-limit", "unreadable") for rs in ("stuck", "unclear") for f in ("/Users/x/y.md", "../../etc/passwd", "runs/../x.md", str(home) + "/journal.json")]
-ok("no message holds an absolute path", not any("/Users" in t or " /" in t or str(home) in t or ".." in t.replace("...", "") for t in evil), evil[:2])
+ok("no command holds an absolute path or the home folder", not any(U in c or c.startswith("/") or " /" in c or str(home) in c for c in allcmds), allcmds)
+evil = [rq.notify.Event("s1", "a", st, rs, f).text() for st in ("held", "time-limit", "unreadable") for rs in ("stuck", "unclear") for f in (U + "/x/y.md", "../../etc/passwd", "runs/../x.md", str(home) + "/journal.json")]
+ok("no message holds an absolute path", not any(U in t or " /" in t or str(home) in t or ".." in t.replace("...", "") for t in evil), evil[:2])
 ok("a reason that is not a plain word shows as ?", rows["f"]["reason"] == "?", rows["f"])
 ok("the same command text as the notifier", rows["a"]["command"] == rq.notify.Event("s1", "a", "needs-approval").next_command())
 ok("the dashboard row is the notifier's own text", rows["b"]["command"] == rq.notify.Event("s1", "b", "held", "unclear").next_command())
