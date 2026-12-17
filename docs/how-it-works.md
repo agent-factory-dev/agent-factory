@@ -87,9 +87,32 @@ installed plugin, the Bash tool's scratch folder and the system folders tools re
 holding this one, and the area's own login, alert hook and trusted repo stay unreadable. A session writes only to
 `work/`, `shell/tmp` (its temp folder) and the scratch folder: `shell/` is the area's zsh folder (ZDOTDIR), and its
 `.zshrc` and `.zshenv` are read-only files written by `site-new`, so a builder cannot plant a start file that runs in
-the checker's session. The per-user temp folder is not re-opened (it is shared by every area). The Bash tool's
-scratch folder `/private/tmp/claude-<uid>` is re-opened to every area, so `site-new` and `site-run` refuse an area
-inside it (tests put their areas elsewhere), and an area outside the denied roots.
+the checker's session. The per-user temp folder (`getconf DARWIN_USER_TEMP_DIR`) is shared by every area and the
+sandbox lets every command write there by default, so `denyWrite` closes it (sessions use `shell/tmp`; `site-run`
+itself runs outside the sandbox and keeps using it); every area's sessions may still read it. The Bash tool's scratch
+folder `/private/tmp/claude-<uid>` is re-opened to every area, and the sandbox's default write folders `/tmp/claude`
+and `~/.npm/_logs` are open to every area, so `site-new` and `site-run` refuse an area inside any of them or inside the
+per-user temp folder (tests put their areas in `.test-areas/`), and an area outside the denied roots.
+
+Every write grant counts (one write model): `sandbox.filesystem.allowWrite`, `permissions.additionalDirectories`
+(also a sandbox write grant) and the paths of `Edit(...)`/`Write(...)` allow rules, in the settings or in a role's
+`--allowedTools`, minus `sandbox.filesystem.denyWrite`. `site-check-wall` judges the settings by all of them, and any
+setting it cannot read counts as open. A grant matches however it is spelled (`/tmp` or `/private/tmp`, `/var` or
+`/private/var`, `..`, upper or lower case). A deny counts only as the sandbox honours it: on the path's real path,
+spelled as the entry is (a deny on `/tmp/x` or on a link does not block `/private/tmp/x` or the link's target; only
+case is folded), so `site-new` writes each deny both as given and as its real path. A read grant
+may re-open only what the wall reads; a write grant (`allowWrite`, `additionalDirectories`, an `Edit`/`Write` allow
+rule) only what the wall writes, so a write grant on `/opt/homebrew` or the area's `gitconfig` is `OPEN`. The installed
+plugin is read by every area's sessions and written by none: it is in no grant, it is in `denyWrite` with the zsh
+start files, and `Edit`/`Write` deny rules name it. Claude Code loads it itself (`--plugin-dir`); a session's shell
+still reads it. The row "Installed plugin: write" checks this; `site-new` takes the plugin out of an older area's
+`additionalDirectories`.
+
+Known, for the live wall check (item 27e, not built yet): Claude Code re-opens the real `~/.gitconfig` and the
+session's temp folder under the read block, whatever `denyRead` says. The static rows cannot see this; the live
+check must test both (a read of `~/.gitconfig`, and of another area's files placed in the per-user temp folder).
+It must also try writes to `$(getconf DARWIN_USER_CACHE_DIR)` and to the parent of the per-user temp folder (the
+folder above `T/`), which the static rows do not judge.
 
 `site-check-wall <area>` tests it; each row says `blocked` or `OPEN`. The wall stops mistakes and was proven against a real builder that tried to get round it ([proof](proof-milestone-1.md)). A site that needs more can run as its own Mac user (not built).
 
