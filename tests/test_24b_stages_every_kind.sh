@@ -108,7 +108,7 @@ refused(FM + "Stages\n======\n" + person + "\n" + K, "setext headings are not re
 refused(FM + K + "\n## Extra rules\nStages\n------\n" + person, "setext headings are not read")
 refused(FM + "## Kinds of work\nEvery kind\n----------\n- Checks: x.\n### Good\n- Checks: g.\n", "setext headings are not read")
 refused(FM + "  Stages\n   ===\n" + person + "\n" + K, "setext headings are not read")
-for nested in ("> ## Stages", "- ## Stages", "* ### sign-off", "+ # Stages", "1. ## Stages", "2) ### Every kind", "   > ## Stages"):
+for nested in ("> ## Stages", "- ## Stages", "* ### sign-off", "+ # Stages", "1. ## Stages", "2) ### Every kind", "   > ## Stages", ">## Stages", "> > ## Stages", "- > ## Stages", "<h2>Stages</h2>"):
     refused(FM + nested + "\n" + person + "\n" + K, "inside a quote or a list item")
 assert r.load(FM + K + "\n## Extra rules\nSome prose.\n\n-----\n\n====\n- a list item\n- #1 is fine\n").stages == ()  # breaks after a blank line
 refused(base.replace("- Checks: the change log names the item.", "- For: all"), "kind 'Every kind': no Checks")

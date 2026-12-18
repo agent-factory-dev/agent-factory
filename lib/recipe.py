@@ -131,7 +131,7 @@ SECTIONS = {"denypaths": "Deny paths", "denypath": "Deny paths", "conventions": 
             "stages": "Stages", "stage": "Stages"}  # fmt: skip
 EVERY = ("everykind", "everykinds", "allkinds")
 _INDENTED_HEAD = re.compile(r"^ {1,3}#{1,6}(\s|$)")
-_NESTED_HEAD = re.compile(r"^ {0,3}(>|[-*+]|\d+[.)])[ \t]+#{1,6}(\s|$)")  # a heading in a blockquote or a list item
+_NESTED_HEAD = re.compile(r"^ {0,3}((>[ \t]?)+|([-*+]|\d+[.)])[ \t]+(>[ \t]?)*)#{1,6}(\s|$)|<[hH][1-6][\s>]")  # quote/list/HTML heading
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")  # under a text line, Markdown makes that line a heading
 
 
