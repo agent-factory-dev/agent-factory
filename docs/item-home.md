@@ -13,6 +13,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
     journal.json          the factory's state of the item (below); agent text never goes here
     runs/                 run records <id>-<time>.md + .json, item-check records, work-clone archives
     approved              approval marker written by site-approve (renamed approved-used-<time> after finish)
+    stage-approved        a person stage's approval, by site-approve --stage (kept as stage-approved-used-<time> or -stale-<time>)
     send-back.txt         the last send-back, given to the next builder (data: no decision reads it)
     review/               roles.checker: person: the diff held for review, attempt-<n>-<sha>.diff (kept)
     verdict.json          a person's verdict written by site-verdict (commit, attempt, pass or send-back, why);
@@ -31,6 +32,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
                           <id>-unusable-<time>; once the item is done (whatever roles.builder is then) archived into runs/ and removed,
                           or, if it cannot be archived, renamed <id>-done-<time>; site-drop moves it in
   notify-outbox.jsonl     notices for people (inbox file waiting too long); item 20 sends them
+  words.json, stages.json the area's words and stages from the approved factory.md, for the dashboard and board (display only)
 ```
 
 ## Taking an item (lib/items.py `take`)
@@ -73,6 +75,7 @@ Then it redoes the last unfinished stage:
 | queued, checking-item | the item check (a new check record) |
 | building (attempt n) | a fresh clone at `tip` (or `base`), the builder's attempt n with the saved reasons |
 | checking-work (attempt n) | a fresh clone at `tip`, only the checker |
+| `<core stage>/<name>` (an area's stage) | a fresh clone at `tip`, that stage and the steps after it (lib/stages.py); one after checking-work only if the journal's `checked` is `tip` (the checker passed it), else held `stuck`. A stage the site file no longer has, or an attempt started under another site file (the journal's `site_sha`): everything after building again, on the same commit. A held `needs-stage` item whose stage was removed is not waited for; an approval left unused is kept as `stage-approved-unused-<time>` at done |
 | finish-merge | if main already contains `passed_sha`: done, nothing merged again; else the merge |
 | finish-export | if the source's `factory/<id>` is already at `passed_sha`: done; else the export |
 
@@ -92,7 +95,10 @@ before then, and the first run after it redoes the stage. Any other failed turn 
 `stuck`. An answer that cannot be read as a verdict (exit 4): the item stays `stopped`, the next run redoes the stage
 (counts a try). A session hold can also be run at once by name: `site-run <area> <id>`.
 An unfinished item can also be named: `site-run <area> <id>`. A held or done one is not run again (a held
-`needs-approval` one goes to finish only after `site-approve`); to run it again, put a file in inbox/.
+`needs-approval` one goes to finish only after `site-approve`; a held `needs-stage` one goes on only once
+`site-approve <area> <id> --stage` has written `stage-approved`, naming the stage and the commit: the run notes it in the
+journal's `stages_ok` and keeps the file as `stage-approved-used-<time>`; one for another stage or commit is kept as
+`stage-approved-stale-<time>` and the item is held again); to run it again, put a file in inbox/.
 
 ## Budget
 `items_per_day` counts journals (in `items/` and `archive/dropped/`) whose `budget_day` is today. The day is
@@ -125,7 +131,7 @@ Nothing is deleted; each move is a rename, and a rerun skips what is already mov
 
 ## Dashboard: waiting on you and scores (item 23, lib/review_queue.py)
 `factory-dashboard` shows, above the lanes, every held item with its reason and the exact next command (the
-text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; needs-review `read items/<id>/review/, then site-verdict <area> <id> pass (or send-back "<why>"), then site-run <area> <id>`; needs-person `commit on branch item-<id> in person/<id>, then site-run <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; usage-limit `site-run --all after <reset>`; needs-login `CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all`). The alert is sent after the run record is written and names it (`Record: .factory/items/<id>/runs/<record>`); one left "sending" is sent again by the next `site-run --all` pass; a notify lock that cannot be opened is printed and listed on the dashboard ("Alert not sent", from `<area>/.factory/notify-problems.jsonl`). Under
+text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; needs-review `read items/<id>/review/, then site-verdict <area> <id> pass (or send-back "<why>"), then site-run <area> <id>`; needs-person `commit on branch item-<id> in person/<id>, then site-run <area> <id>`; needs-stage `site-approve <area> <id> --stage, then site-run <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; usage-limit `site-run --all after <reset>`; needs-login `CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all`). The alert is sent after the run record is written and names it (`Record: .factory/items/<id>/runs/<record>`); one left "sending" is sent again by the next `site-run --all` pass; a notify lock that cannot be opened is printed and listed on the dashboard ("Alert not sent", from `<area>/.factory/notify-problems.jsonl`). Under
 it, per site, the last 7 days (items whose journal ended `done` in that time): items done, done without help
 (no held record, no resumed record, no send-back), send-backs per done item (journal `attempt` - 1), inbox
 wait (`item.md` time to `taken`), held wait (a held record's end to the next record's start) and tokens per

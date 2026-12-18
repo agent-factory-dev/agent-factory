@@ -71,6 +71,7 @@ Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
 | `needs-approval` | `site-approve`, then `site-run <area> <id>` |
 | `needs-review` | You are the checker (`roles.checker: person`). Read the diff in `.factory/items/<id>/review/`, then `site-verdict <area> <id> pass` or `site-verdict <area> <id> send-back "<why>"`, then `site-run <area> <id>` |
 | `needs-person` | You are the builder (`roles.builder: person`). Commit on branch `item-<id>` in `.factory/person/<id>` (your own clone; no agent session can reach it), close any shell or editor in that folder, then `site-run <area> <id>` |
+| `needs-stage` | One of the area's person stages: read the change, then `site-approve <area> <id> --stage`, then `site-run <area> <id>` |
 | `over-budget` | A file named on the command line when today's budget was used up. Wait for tomorrow, or raise `items_per_day` in a new recipe version |
 | `stuck` | A git, bundle or merge problem, a stage over its time limit, or a stage killed 3 times; the record says which |
 

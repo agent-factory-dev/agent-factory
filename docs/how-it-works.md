@@ -45,6 +45,8 @@ flowchart LR
   held -- "a person clears it" --> queued
 ```
 
+An area may add its own stages after `building` or `checking-work` (`## Stages` in `factory.md`, [site recipe](site-recipe.md#stages)); they show under the core stage they refine. The core stages, their order and their gates stay: nothing can be removed, renamed, skipped or reordered.
+
 ## Finishing
 
 | The site has | PASS leads to | Level | A person must |
@@ -54,7 +56,7 @@ flowchart LR
 
 Export only adds branch `factory/<item>` to your repo: no push, and your main and working files are untouched. Read the branch before you merge it. If your repo runs hooks from its own files (husky, for example), merging runs code the builder wrote.
 
-A role may be a person instead of an agent (`settings:` `roles.builder`, `roles.checker`, `roles.merger`; item 25b): a person checker holds the item `needs-review` until `site-verdict <area> <item> pass|send-back "<why>"`; a person builder holds it `needs-person` until they commit in their own clone `.factory/person/<item>` (outside every session's reach, unlike `work/`) and run `site-run`; a person merger makes merge red. The person's commits pass the same bundle check as an agent's, and a person's send-back reaches the builder as data, like a checker's.
+A role may be a person instead of an agent (`settings:` `roles.builder`, `roles.checker`, `roles.merger`; item 25b): a person checker holds the item `needs-review` until `site-verdict <area> <item> pass|send-back "<why>"`; a person builder holds it `needs-person` until they commit in their own clone `.factory/person/<item>` (outside every session's reach, unlike `work/`) and run `site-run`; a person merger makes merge red. The person's commits pass the same bundle check as an agent's, and a person's send-back reaches the builder as data, like a checker's. With an area's own stages the order stays building, its stages, checking-work, its stages: a person builder's commit goes through the stages after building, and the stages after checking-work wait for the checker's PASS, an agent's or a person's. An agent stage is a session like the checker's (the same result reader, plugin check and proposals).
 
 A recipe may raise a level (a green/amber/red action) but never lower the core's. Red holds the item until `site-approve`; the approval file names the exact commit the checker passed, and is refused if that commit moved.
 

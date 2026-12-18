@@ -53,6 +53,21 @@ class Kind:
 
 
 @dataclass(frozen=True)
+class Stage:
+    """An area's own stage (## Stages, item 24b): it runs after the core stage it refines, never instead of one."""
+
+    name: str
+    after: str  # the core stage it refines: building or checking-work
+    role: str  # agent (a checker-like session with the stage's checks) or person (held needs-stage until approved)
+    checks: str  # what it looks at, as written (data for the agent or the person)
+
+    @property
+    def key(self):
+        """Its name in the journal and the run record: '<core stage>/<name>'."""
+        return f"{self.after}/{self.name}"
+
+
+@dataclass(frozen=True)
 class Recipe:
     text: str  # the raw text as read (what is hashed and shown to agents)
     site: str
@@ -66,6 +81,8 @@ class Recipe:
     settings: dict = field(default_factory=dict)  # setting -> value, as written (bin/factory-config checks the values)
     rules: tuple = ()  # the area's plain rules (## Conventions "- Rule:" lines), as written: data for the agents
     deny_paths: tuple = ()  # the area's own deny globs (## Deny paths); the core's floor is added by lib/denypaths.py
+    stages: tuple = ()  # the area's own stages (## Stages), in file order: Stage
+    every_kind: str = ""  # the Checks of '### Every kind': added to every kind's Checks
 
 
 def _check_chars(text):
@@ -110,19 +127,51 @@ def _lines(body):
     return out
 
 
+SECTIONS = {"denypaths": "Deny paths", "denypath": "Deny paths", "conventions": "Conventions", "convention": "Conventions",
+            "stages": "Stages", "stage": "Stages"}  # fmt: skip
+EVERY = ("everykind", "everykinds", "allkinds")
+_INDENTED_HEAD = re.compile(r"^ {1,3}#{1,6}(\s|$)")
+_NESTED_HEAD = re.compile(r"^ {0,3}((>[ \t]?)+|([-*+]|\d+[.)])[ \t]+(>[ \t]?)*)#{1,6}(\s|$)|<[hH][1-6][\s>]")  # quote/list/HTML heading
+_SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")  # under a text line, Markdown makes that line a heading
+
+
+def _heading_rules(level, text, cur):
+    """A heading that would be read as a section, a stage list or every-kind Checks only if written exactly is refused
+    when it is not exactly that (at any level): a near miss would be silently ignored, and a gate with it."""
+    near = re.sub(r"[^a-z]", "", text.lower())
+    if near in SECTIONS and (level, text) != (2, SECTIONS[near]):
+        raise RecipeError(f"'{'#' * level} {text}' is not read: write '## {SECTIONS[near]}' exactly")
+    if level == 2 and "stage" in near and text != "Stages":
+        raise RecipeError(f"'## {text}' is not read: the area's stages go under '## Stages' exactly")
+    if near in EVERY and (level, text, cur) != (3, "Every kind", "Kinds of work"):
+        raise RecipeError(f"'{'#' * level} {text}' is not read: write '### Every kind' exactly, under '## Kinds of work'")
+
+
 def _sections(lines):
-    """({level-2 title: [lines]}, {kind name: [lines]}). A heading of level 1 or 2 ends a section; ### starts a kind."""
-    sections, kinds, cur, kind = {}, {}, None, None
+    """({level-2 title: [lines]}, {kind name: [lines]}, {stage name: [lines]}). A heading of level 1 or 2 ends a
+    section; ### starts a kind (under ## Kinds of work) or a stage (under ## Stages)."""
+    sections, kinds, stages, cur, kind = {}, {}, {}, None, None
+    prev = (True, "")
     for fenced, ln in lines:
+        if not fenced and _INDENTED_HEAD.match(ln):
+            raise RecipeError(f"{ln.strip()[:80]!r}: a heading starts at the line's first character (no spaces before #)")
+        if not fenced and _NESTED_HEAD.match(ln):
+            raise RecipeError(
+                f"{ln.strip()[:80]!r}: a heading inside a quote or a list item is not read: write headings at the line's start"
+            )
+        if not fenced and _SETEXT.match(ln) and not prev[0] and prev[1].strip():
+            raise RecipeError(
+                f"{prev[1].strip()[:80]!r} underlined with {ln.strip()[:1]!r}: setext headings are not read: write headings with #"
+            )
+        prev = (fenced, ln)
         m = None if fenced else _HEAD.match(ln)
+        if m:
+            _heading_rules(len(m.group(1)), m.group(2), cur)
         if m and len(m.group(1)) <= 2:
             kind = None
             if len(m.group(1)) == 2:
                 cur = m.group(2)
-                near = re.sub(r"[^a-z]", "", cur.lower())
-                if near in ("denypaths", "denypath", "conventions", "convention") and cur not in ("Deny paths", "Conventions"):
-                    raise RecipeError(f"'## {cur}' is not read: write '## Deny paths' or '## Conventions' exactly")
-                if cur in ("Kinds of work", "Extra rules", "Conventions", "Deny paths") and cur in sections:
+                if cur in ("Kinds of work", "Extra rules", "Conventions", "Deny paths", "Stages") and cur in sections:
                     raise RecipeError(f"the recipe has more than one '## {cur}' section")
                 sections[cur] = []
             else:
@@ -134,11 +183,16 @@ def _sections(lines):
             if name.lower() in {k.lower() for k in kinds}:
                 raise RecipeError(f"kind {name!r} appears twice (names are compared without regard to case)")
             kind = kinds[name] = []
+        elif m and len(m.group(1)) == 3 and cur == "Stages":
+            name = m.group(2)
+            if name.lower() in {s.lower() for s in stages}:
+                raise RecipeError(f"## Stages: the stage {name!r} appears twice (names are compared without regard to case)")
+            kind = stages[name] = []
         elif kind is not None:
             kind.append((fenced, ln))
         elif cur is not None:
             sections[cur].append((fenced, ln))
-    return sections, kinds
+    return sections, kinds, stages
 
 
 def _kind(name, lines):
@@ -166,6 +220,56 @@ GLOB_CHARS = re.compile(r"[A-Za-z0-9._@+=*?/-]+")  # no space, comma, bracket, b
 _WORD_LINE = re.compile(r"^[-*][ \t]+Word:[ \t]*([^=]*?)[ \t]*=[ \t]*(.*?)[ \t]*$")
 _RULE_LINE = re.compile(r"^[-*][ \t]+Rule:[ \t]*(.*?)[ \t]*$")
 _DENY_LINE = re.compile(r"^[-*][ \t]+`?([^`]*?)`?[ \t]*$")
+
+
+REFINES = ("building", "checking-work")  # the core stages an added stage may follow (it refines them)
+ROLES = ("agent", "person")
+MAX_STAGES = 8
+_STAGE_LABEL = re.compile(r"^[-*][ \t]+([A-Za-z][A-Za-z ]*?)[ \t]*:[ \t]*(.*?)[ \t]*$")
+CORE_FIXED = "the core stages and their order stay as they are: an area adds stages after building or checking-work, never removes, renames, skips or reorders a core one"
+
+
+def _stage(o, name, lines):
+    """One '### <name>' under '## Stages': '- After: building|checking-work', '- Role: agent|person', '- Checks: <text>'
+    (more lines may follow Checks). Anything else is refused: there is no Before, Replaces or Skip (CORE_FIXED)."""
+    where = f"## Stages: {name!r}"
+    if not AREA_WORD.fullmatch(name):
+        raise RecipeError(f"{where}: a stage name is one word of letters, digits or hyphens")
+    if clash := reserved(o).get(name.lower()):
+        raise RecipeError(f"{where} is a core {clash}: {CORE_FIXED}")
+    got, checks, in_checks = {}, [], False
+    for fenced, ln in lines:
+        m = None if fenced else _STAGE_LABEL.match(ln)
+        if m and m.group(1) in ("After", "Role", "Checks"):
+            if m.group(1) in got:
+                raise RecipeError(f"{where}: '- {m.group(1)}:' is given twice")
+            got[m.group(1)], in_checks = m.group(2), m.group(1) == "Checks"
+            if in_checks:
+                checks.append(m.group(2))
+        elif m:
+            raise RecipeError(f"{where}: '- {m.group(1)}:' is not read (a stage has only After, Role and Checks): {CORE_FIXED}")
+        elif in_checks:
+            checks.append(ln)
+        elif ln.strip():
+            raise RecipeError(f"{where}: {ln.strip()[:80]!r} is not an '- After:', '- Role:' or '- Checks:' line")
+    after, role, text = got.get("After", ""), got.get("Role", ""), "\n".join(checks).strip()
+    if after not in REFINES:
+        why = "is not a core stage" if after not in [*o["lanes"], *o["side"]] else "is fixed (nothing is added after it)"
+        raise RecipeError(f"{where}: '- After: {after}' {why}: write '- After: building' or '- After: checking-work' ({CORE_FIXED})")
+    if role not in ROLES:
+        raise RecipeError(f"{where}: '- Role: {role}': write '- Role: agent' or '- Role: person'")
+    if role == "agent" and not re.search(r"[A-Za-z]", text):
+        raise RecipeError(f"{where}: an agent stage needs '- Checks:' with words saying what it looks at")
+    return Stage(name, after, role, text)
+
+
+def _stages(o, sections, raw):
+    """The area's stages in file order; nothing but blank lines may sit between '## Stages' and its first '###'."""
+    if any(ln.strip() for _, ln in sections.get("Stages", [])):
+        raise RecipeError(f"## Stages: write each stage under its own '### <name>' heading ({CORE_FIXED})")
+    if len(raw) > MAX_STAGES:
+        raise RecipeError(f"## Stages: at most {MAX_STAGES} stages")
+    return tuple(_stage(o, n, ls) for n, ls in raw.items())
 
 
 def core_terms(o):
@@ -323,7 +427,8 @@ def load(text):
             raise RecipeError(f"settings: {key!r} is not a setting name (like send_backs or models.builder)")
         if not value:
             raise RecipeError(f"settings: {key} has no value")
-    sections, raw_kinds = _sections(_lines(body))
+    sections, raw_kinds, raw_stages = _sections(_lines(body))
+    every_kind = _kind("Every kind", raw_kinds.pop("Every kind")).checks if "Every kind" in raw_kinds else ""  # _heading_rules
     o, used = ontology.load(), {}
     for term, word in words.items():
         check_word(o, term, word, "words", used)
@@ -345,4 +450,6 @@ def load(text):
         settings=settings,
         rules=tuple(rules),
         deny_paths=_deny(sections.get("Deny paths", [])),
+        stages=_stages(o, sections, raw_stages),
+        every_kind=every_kind,
     )
