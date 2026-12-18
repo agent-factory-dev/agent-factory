@@ -95,6 +95,28 @@ def run(cfg):
 
     api, memo, box, stop = Api(), {}, {"cfg": None}, []
 
+    async def ask_for_permissions(found):
+        """Missing a permission the bot needs (e.g. invited before it needed Manage Channels): once per process, post
+        the invite link, @mentioning the owner, in the first channel the bot can write to. Clicking it grants the rest."""
+        g = client.get_guild(found.guild)
+        if g is None or memo.get("perm_asked"):
+            return
+        need = discord.Permissions(core.PERMISSIONS)
+        if need.is_subset(g.me.guild_permissions):
+            return
+        memo["perm_asked"] = True
+        url = core.invite_url(client.application_id)
+        for ch in g.text_channels:
+            if ch.permissions_for(g.me).send_messages:
+                text = (
+                    f"<@{found.owner}> The factory bot needs more permissions (it makes each area's channel itself). "
+                    f"Open this link, pick this server, Authorize:\n{url}"
+                )
+                await ch.send(text, allowed_mentions=discord.AllowedMentions(users=[discord.Object(found.owner)]))
+                core.log.info("asked the owner for permissions in #%s", ch.name)
+                return
+        core.log.warning("missing permissions and no channel to say so in: %s", url)
+
     async def loop():
         await client.wait_until_ready()
         while not client.is_closed():
@@ -108,6 +130,7 @@ def run(cfg):
                     core.log.info("waiting to be added to your server: %s", core.invite_url(client.application_id))
                 else:
                     box["cfg"] = found
+                    await ask_for_permissions(found)
                     await core.tick(found, api, memo)
             except Exception as e:  # noqa: BLE001 - keep running; log the type only
                 core.log.warning("pass failed: %s", type(e).__name__)
