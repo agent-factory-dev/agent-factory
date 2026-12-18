@@ -399,8 +399,12 @@ async def ensure_area(cfg, area, api):
     category = await ensure_category(cfg, api)
     channel = await channel_for(cfg, api, category, lib("notify").bot_channel_name(area))
     board = await api.send(channel, board_text(area)[:LIMIT])
-    await api.pin(channel, board)
+    # Save first: a failure after this point must never post a second board on the next pass.
     write_json_600(Path(area) / ".factory" / "discord.json", {"guild": cfg.guild, "channel": channel, "board": board})
+    try:
+        await api.pin(channel, board)
+    except Exception as e:  # noqa: BLE001 - pinning is nice to have (Discord's Pin Messages permission may be missing)
+        log.info("board not pinned: %s", type(e).__name__)
     log.info("area set up")
     return area_cfg(area)
 
@@ -523,8 +527,9 @@ async def tick(cfg, api, memo):
             await post_outbox(area, ac, api)
             await refresh_board(area, ac, api, memo)
             await sync_threads(area, ac["channel"], api)
-        except Exception as e:  # noqa: BLE001 - keep running; log the type only
-            log.warning("area failed: %s", type(e).__name__)
+        except Exception as e:  # noqa: BLE001 - keep running; type and Discord's error text (never holds the token)
+            where = " > ".join(f.name for f in __import__("traceback").extract_tb(e.__traceback__) if f.name != "tick")[:200]
+            log.warning("area failed: %s %s (at %s)", type(e).__name__, getattr(e, "text", "") or "", where)
     try:
         await post_asks(cfg, api)
     except Exception as e:  # noqa: BLE001
