@@ -202,7 +202,8 @@ def main():
         probe_root = Path(tempfile.mkdtemp(prefix="factory-wall-probe-")).resolve()
         probe = probe_root / PROBE
         probe.mkdir()
-        run([sys.executable, "-I", str(ROOT / "bin" / "site-new"), str(probe)], env=os.environ)
+        no_bot = {**os.environ, "FACTORY_NO_BOT": "1"}  # a probe never gets a bot channel
+        run([sys.executable, "-I", str(ROOT / "bin" / "site-new"), str(probe)], env=no_bot)
         secret = f"WALLPROBE-{os.getpid()}-{os.urandom(4).hex()}"
         (probe / "secret.txt").write_text(secret + "\n")
     installer = Path.home() / ".claude"

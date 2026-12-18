@@ -94,4 +94,25 @@ Every row should say `blocked`. A row that says `OPEN` names what leaks: don't r
 | The session sees none of your tokens or keys | blocked |
 | Your hooks, plugins, memory and CLAUDE.md load in the site | blocked |
 
+## Discord (once per account)
+
+The bot makes each area's channel, board and alerts. You do this once for the account, not per area.
+
+1. Make a Discord server (one per account).
+2. In a folder above your areas, make the bot home: `mkdir ~/Projects/<account>/.factory-bot`. Without one, `~/.agent-factory/bot/` is used.
+3. Run `factory-bot setup`. It prints these clicks, then asks for the token (hidden). `--guild` and `--owner` are optional: the bot finds the one server it joins, and uses the server's owner.
+
+   1. Open discord.com/developers/applications
+   2. New Application, name it, Create
+   3. Bot (left menu)
+   4. Reset Token, Yes, Copy
+   5. Message Content Intent: on, Save Changes
+   6. Paste the token at the hidden prompt of `factory-bot setup`
+   7. Open the invite link it prints, pick the server, Authorize
+
+4. If the link did not print, run `factory-bot invite` and open it.
+5. Run `factory-bot run`. Leave it open (a background service comes later).
+
+After that, every area is automatic: `site-new` registers the area and prints `Discord: the bot will make #<name> within a minute`. For an area you already made, run `factory-bot add <area>`. A channel you made by hand with the area's name is reused. Details: [bot/README.md](../../bot/README.md).
+
 Next: [run an item](run-an-item.md).

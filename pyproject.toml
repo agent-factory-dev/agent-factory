@@ -1,2 +1,7 @@
 [tool.ruff]
 line-length = 140
+
+[tool.pytest.ini_options]
+# `uv run --project bot pytest -q` from the repo root runs the bot's tests (the shell suite is tests/run-all.sh)
+testpaths = ["bot/tests"]
+pythonpath = ["bot", "bot/tests"]
