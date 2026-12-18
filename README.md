@@ -192,3 +192,7 @@ tests/run-all.sh --noclaude                # the whole suite with no Claude on t
 ```
 
 Python is checked with ruff. See [CHANGELOG.md](CHANGELOG.md) for what is in this version.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
