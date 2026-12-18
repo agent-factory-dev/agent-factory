@@ -33,6 +33,7 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | --- | --- |
 | See how one item gets done | [How it works](docs/how-it-works.md), or the [animated explainer](docs/explainer/) (rebuild: `python3 -I docs/explainer/build.py`) |
 | Set up a site | [Set up a site](docs/how-to/set-up-a-site.md) |
+| Update an area's plugin | [Update the plugin](docs/how-to/update-the-plugin.md) |
 | Migrate an old site (one time) | [Migrate a site](docs/how-to/migrate-a-site.md) |
 | Hand a site an item | [Run an item](docs/how-to/run-an-item.md) |
 | Write or change a recipe or settings | [Site recipe](docs/site-recipe.md) |
@@ -56,4 +57,4 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | `factory-event` | Writes one event line |
 | `factory-notify` | `setup [<area>]` saves the area's Discord webhook (or `--ntfy`); `test [<area>]` sends one test message |
 | `factory-dashboard` | Serves the read-only dashboard on 127.0.0.1:7419 |
-| `factory-install` | Copies the committed plugin to `~/.agent-factory/plugin/` |
+| `factory-install` | Copies the committed plugin to `~/.agent-factory/plugin/` (the source); `--area <area>` pins a copy in the area, which its sessions load |

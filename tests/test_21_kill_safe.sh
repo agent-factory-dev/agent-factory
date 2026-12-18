@@ -18,7 +18,7 @@ if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler 
 export FACTORY_CLAUDE="$H/claude-stub"
 bin/factory-install >/dev/null; A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh
-bin/site-new "$A" >/dev/null; approve_new "$A"; S="$A/.factory"; R="$S/repo"
+bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install --area "$A" >/dev/null; S="$A/.factory"; R="$S/repo"
 sed_site_file "$A" 's/items_per_day: 5/items_per_day: 100/'
 item() { sed "s/^# .*/# $2/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
 jget() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1])).get(sys.argv[2]))" "$S/items/$1/journal.json" "$2"; }
@@ -57,7 +57,7 @@ run "$A"; [ "$(jget k3 state)" = held ] && [ "$(jget k3 held_reason)" = stuck ] 
 G() { git -c core.hooksPath=/dev/null -c user.name=T -c user.email=t@t -c commit.gpgsign=false "$@"; }
 SRC="$OUT/src"; mkdir -p "$SRC"; G -C "$SRC" init -q -b main; echo hi > "$SRC/a.txt"; G -C "$SRC" add a.txt; G -C "$SRC" commit -q -m one
 sed 's/^site: .*/site: ex/; s/^  finish: local-merge$/  finish: export/' templates/factory.md > "$SRC/factory.md"; G -C "$SRC" add factory.md; G -C "$SRC" commit -q -m site-file
-AE="$H/areas/ex"; mkdir -p "$AE"; bin/site-new "$AE" --source "$SRC" >/dev/null 2>&1; approve_new "$AE"; E="$AE/.factory"
+AE="$H/areas/ex"; mkdir -p "$AE"; bin/site-new "$AE" --source "$SRC" >/dev/null 2>&1; approve_new "$AE"; bin/factory-install --area "$AE" >/dev/null; E="$AE/.factory"
 sed 's/^# .*/# ex1/' tests/fixtures/item-clear.md > "$E/inbox/ex1.md"
 bin/site-run "$AE" >>"$L" 2>&1; [ $? = 1 ] && [ "$(python3 -I -c "import json;print(json.load(open('$E/items/ex1/journal.json'))['held_reason'])")" = needs-approval ]; ok "export: held needs-approval" $?
 bin/site-approve "$AE" ex1 >/dev/null; ok "export: approved" $?

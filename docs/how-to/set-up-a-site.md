@@ -18,7 +18,9 @@ export PATH="<your checkout>/bin:$PATH"   # your checkout's bin/
 factory-install
 ```
 
-`factory-install` copies the committed plugin to `~/.agent-factory/plugin/`; sessions load that copy, never your working folder. Run it again after each change you commit.
+`factory-install` copies the committed plugin to `~/.agent-factory/plugin/`. That is only the source for each area's
+own copy (step 2): no session loads it, and never your working folder. Run it again after each change you commit,
+then update each area's copy ([update the plugin](update-the-plugin.md)).
 
 ## 2. Make the area
 
@@ -42,8 +44,17 @@ command takes the area's path, or runs from inside the area. Moved the folder? R
 ├── (approved site file)  your approved factory.md (sha256, git blob, time)
 ├── inbox/       drop items here
 ├── repo/        trusted repo (bare)   work/  throwaway clones   items/  one folder per taken item
+├── plugin/, plugin.lock   the area's own pinned plugin copy and its lock (next step)
 └── config/      the site's own Claude folder (login, wall settings)
 ```
+
+Then pin the plugin in the area. Its sessions load only this copy:
+
+```sh
+factory-install --area ~/areas/test
+```
+
+`site-run` refuses until the copy is there, and again whenever it is not exactly what `plugin.lock` pins.
 
 ## 3. Edit and approve factory.md
 

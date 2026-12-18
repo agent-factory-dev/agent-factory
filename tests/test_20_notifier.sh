@@ -21,7 +21,7 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$H/areas/test"; D="$H/areas/dtest"; mkdir -p "$A" "$D"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new test" $?
-bin/factory-install >/dev/null; ok "factory-install (temp home)" $?
+bin/factory-install >/dev/null && bin/factory-install --area "$A" >/dev/null; ok "factory-install (temp home; and --area)" $?
 S="$A/.factory"; LOG="$H/notify.log"
 _sfgit "$A" cat-file blob main:factory.md > "$H/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }

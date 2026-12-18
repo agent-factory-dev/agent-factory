@@ -38,7 +38,8 @@ clone is removed after the run (held items: archived to <site>/items/<id>/runs/<
 Sessions run INSIDE the site: CLAUDE_CONFIG_DIR=<site>/config, the installer's real HOME, USER and LOGNAME (the login needs them; the
 wall does not rest on HOME), an env built from an allowlist (PATH, LANG, TERM, FACTORY_*; never a token, key or SSH agent from the
 caller), --setting-sources user, path-scoped --allowedTools (no bare Read/Write/Edit/Bash), the plugin loaded with --plugin-dir
-<home>/plugin/current (made by factory-install), model per role from factory-config, and the real claude binary (FACTORY_CLAUDE, else
+<area>/.factory/plugin (the area's pinned copy, made by factory-install --area; a missing copy or lock, or a copy that is not
+what plugin.lock pins, refuses with exit 2: lib/plugincopy.py), model per role from factory-config, and the real claude binary (FACTORY_CLAUDE, else
 the first non-wrapper `claude` on PATH), named in the run record. `site-run <site> --print-session` prints that env, binary and
 arguments as JSON and runs nothing.
 
@@ -111,6 +112,7 @@ source, kinds, recipe_lib, sandbox = (
 )
 items, journal, sitefile = _load("items", "lib/items.py"), _load("journal", "lib/journal.py"), _load("sitefile", "lib/sitefile.py")
 notify, area = _load("notify", "lib/notify.py"), _load("area", "lib/area.py")
+plugincopy = _load("plugincopy", "lib/plugincopy.py")
 stamp = records.stamp
 SITE_TEXT = ""  # factory.md from the trusted main, read once by main() (its hash checked)
 JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
@@ -259,9 +261,7 @@ def preflight(site, recipe):
 def session_plan(site_dir, model, prompt, extra):
     """(argv, env) for one session. Env comes from an allowlist (lib/wall.py), never os.environ."""
     binary = wall.claude_binary()
-    plugin = wall.installed_plugin(home())
-    if not plugin:
-        raise wall.NoPlugin(NO_PLUGIN)
+    plugin = plugincopy.copy_dir(site_dir)  # the area's pinned copy (27d): claude_session verifies it before each start
     cmd = [
         binary, "-p", prompt, "--model", model, "--output-format", "json",
         "--no-session-persistence", "--plugin-dir", str(plugin),
@@ -284,6 +284,7 @@ def checker_extra(repo):
 
 def claude_session(site_dir, site, role, prompt, cwd, extra):
     """One fresh `claude -p` inside the site. Returns (result_text, tokens)."""
+    plugincopy.verify(site_dir)  # hashed again before every session (27d): a changed copy holds the item stuck
     cmd, env = session_plan(site_dir, config(site, f"models.{role}"), prompt, extra)
     try:
         r = group_run(cmd, env, 3600, cwd=cwd, track=True)
@@ -559,12 +560,12 @@ def approval_check(j, repo, item_id, marker):
         die(f"cannot resume {item_id}: its journal does not show a PASS on this commit held for approval")
 
 
-NO_PLUGIN = "the plugin is not installed: run factory-install (sessions load the installed copy, never the dev folder)"
-
-
-def plugin_or_die():
-    if not wall.installed_plugin(home()):
-        die(NO_PLUGIN)
+def plugin_or_die(site_dir):
+    """The area's plugin copy is there and is what plugin.lock pins (27d), else exit 2 with the next command."""
+    try:
+        return plugincopy.verify(site_dir)[1]
+    except plugincopy.PluginCopyError as e:
+        die(str(e))
 
 
 def claude_or_die():
@@ -608,7 +609,8 @@ def main(argv):
     stub = os.environ.get("FACTORY_STUB") == "1"
     if not stub or show:
         claude_or_die()
-        plugin_or_die()
+    if not stub and not show:  # a real run loads the area's copy; --print-session only shows where it is (the static wall check reads it)
+        plugin_or_die(site_dir)
     if show:
         print_session(site_dir, site)
         return 0
@@ -657,7 +659,7 @@ def main(argv):
         run.recovered = "" if approving else f"{stage} (attempt {j.get('attempt')})"
     run.tmp = Path(tempfile.mkdtemp(prefix="run-")).resolve()
     if not stub:
-        run.binary, run.plugin = claude_or_die(), wall.installed_version(home())
+        run.binary, run.plugin = claude_or_die(), plugincopy.label(plugin_or_die(site_dir))
     run.recipe_sha256, run.recipe_version = site_sha, recipe.version if recipe else "unknown (the site file changed)"
     branch = f"item-{item_id}"
     code, busy = None, True  # busy: work/<id> may be in use by a process not ours (until the sweep passes): left as is
