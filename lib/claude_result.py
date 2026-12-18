@@ -39,6 +39,13 @@ class Result:
     reset: float | None = None  # epoch seconds, usage-limit only, when it could be read
     why: str = ""  # one line for a person: what was wrong (fixed fields only, plus a short tail of the output)
     raw: dict = field(default_factory=dict)
+    denials: list = field(default_factory=list)  # permission_denials ([] if missing or not a list): data for item 25
+
+
+def denials_of(d):
+    """Claude Code's permission_denials list from a result object; [] when it is missing or not a list."""
+    v = d.get("permission_denials") if isinstance(d, dict) else None
+    return v if isinstance(v, list) else []
 
 
 def last_result(stdout):
@@ -119,6 +126,12 @@ def parse(stdout, stderr, code, now=None):
     d = last_result(stdout)
     if d is None:
         return Result("unknown", why=f"no result line in the output (exit {code}): {tail}")
+    res = _classify(d, stdout, stderr, code, now, tail)
+    res.denials = denials_of(d)
+    return res
+
+
+def _classify(d, stdout, stderr, code, now, tail):
     result = d.get("result") if isinstance(d.get("result"), str) else ""
     if d.get("is_error") is not False:
         text = f"{result}\n{d.get('api_error') or ''}\n{stderr}"

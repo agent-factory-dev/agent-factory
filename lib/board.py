@@ -58,6 +58,7 @@ def render(label, state):
         *[f"  {h}" for h in held[:PER_LANE]],
         *([f"  +{len(held) - PER_LANE} more"] if len(held) > PER_LANE else []),
         f"Done: {ids(lanes['done'][:DONE_N])}",
+        f"Proposals: {state.get('proposals_open', '?')} open (site-proposals)",
     ]
     return "\n".join(lines)[:LIMIT]
 

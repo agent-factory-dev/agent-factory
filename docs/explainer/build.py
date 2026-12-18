@@ -65,6 +65,10 @@ LAYOUT = [
         "area/.factory/plugin/",
         "The area's pinned copy of the factory (plugin.lock: version, commit, tree hash). Its sessions load it and none can write it; it holds the floors. A changed copy refuses to run.",
     ),
+    (
+        "area/.factory/proposals/",
+        "Friction proposals: what blocked a run (a refused command, tool or path, or an unclear hold), with a suggested factory.md change from a session without tools. Repeats add to a count. Never applied: the owner edits factory.md, then closes the proposal (site-proposals), which archives it.",
+    ),
 ]
 # Scenarios: (id, label, [(stage, note, extra)]). extra: held reason, action, or "kill".
 SCEN = [
@@ -120,7 +124,11 @@ SCEN = [
         [
             ("queued", "An item arrives."),
             ("checking-item", "The checker has questions it cannot answer alone."),
-            ("held", "The item waits for the owner to clarify it.", {"reason": "unclear"}),
+            (
+                "held",
+                "The item waits for the owner to clarify it. A proposal for factory.md is written too: quoted, never applied.",
+                {"reason": "unclear"},
+            ),
             ("queued", "The owner edits the item and clears the hold; it starts again."),
         ],
     ),
@@ -144,7 +152,7 @@ SCEN = [
             ("queued", "An item arrives."),
             ("checking-item", "Clear."),
             ("building", "The builder also changes a file under a path the area denies (its Deny paths, or the core floor)."),
-            ("checking-work", "The script reads the real diff with git: a denied path is touched, so it is a SEND BACK naming the path."),
+            ("checking-work", "git shows a denied path touched: a SEND BACK naming it, and a proposal (never applied)."),
             ("sent-back", "The path list goes back to the builder."),
             ("building", "The builder undoes that change."),
             ("checking-work", "Nothing denied is touched; the checker says PASS."),

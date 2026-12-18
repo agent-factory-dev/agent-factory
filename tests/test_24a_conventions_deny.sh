@@ -214,6 +214,13 @@ denied "a symlink to the area's root" d9 "- docs/root (a link into factory.md)" 
 denied "the floor: factory.md" d10 "- factory.md (matches factory.md)" "write factory.md"
 denied "the floor: .factory" d11 "- .factory/x (matches .factory)" "write .factory/x"
 grep -q 'sent back to the builder' "$H/events/$(cat "$S/id").jsonl"; ok "the send-back is an event" $?
+dprop() {  # dprop ITEM PATH: an open denied-path proposal (item 25) for PATH lists ITEM, tool deny_paths
+  python3 -I -c "
+import glob, json, sys
+ps = [json.load(open(f)) for f in glob.glob(sys.argv[1] + '/proposals/*.json')]
+sys.exit(not any(p['kind'] == 'denied-path' and p['subject'] == sys.argv[3] and sys.argv[2] in p['items'] and p['tool'] == 'deny_paths' for p in ps))" "$S" "$1" "$2"
+}
+dprop d1 infra/new.txt && dprop d10 factory.md; ok "each denied path of a send-back is a denied-path proposal (item 25)" $?
 printf 'write docs/fine.txt\nln a.txt docs/alias\n' > "$H/deny-ops"; item ok1
 python3 -I tests/deny_build.py "$A" >"$H/out" 2>&1; [ $? = 0 ] && merged ok1; ok "a change outside the deny paths (and a link that stays out) is merged" $?
 denied "the floor: .gitattributes" d13 "- .gitattributes (matches .gitattributes)" "write .gitattributes"
@@ -232,6 +239,7 @@ rm -f "$H/deny-ops"; python3 -I bin/site-run "$A" ap1 >"$H/out" 2>&1; rc=$?
   && grep -qF -- '- outcome: held: not finished: The change touches paths' "$S"/items/ap1/runs/ap1-2*.md \
   && grep -qF 'docs/ap.txt (matches docs/**)' "$S"/items/ap1/runs/ap1-2*.md
 ok "the approval refuses to merge: held stuck naming docs/ap.txt; nothing merged" $?
+dprop ap1 docs/ap.txt; ok "...and docs/ap.txt is a denied-path proposal" $?
 put_site_file "$A" "$H/sf.md"
 
 # ---- 3. an area's deny paths can't loosen the floor: no '!', and the floor holds with no deny paths at all

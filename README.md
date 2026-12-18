@@ -51,6 +51,7 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | `site-run` | Runs one item through the site; `--all` runs the queue until nothing runnable is left |
 | `site-approve` | A person approves an item held `needs-approval` |
 | `site-drop` | A person drops an item: everything about it is archived, nothing deleted |
+| `site-proposals` | Lists the friction proposals (what blocked a run, and a suggested factory.md change, never applied); `<id> done` or `<id> no` archives one |
 | `site-check-wall` | Tests the wall around a site |
 | `recipe-check` | Checks a recipe against the core |
 | `item-check` | Says whether an item is clear enough to build |

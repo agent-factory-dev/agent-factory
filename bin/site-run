@@ -124,10 +124,11 @@ items, journal, sitefile = _load("items", "lib/items.py"), _load("journal", "lib
 claude_result, runqueue = _load("claude_result", "lib/claude_result.py"), _load("runqueue", "lib/runqueue.py")
 notify, area, stub_lib = _load("notify", "lib/notify.py"), _load("area", "lib/area.py"), _load("stub", "lib/stub.py")
 denypaths, plugincopy = _load("denypaths", "lib/denypaths.py"), _load("plugincopy", "lib/plugincopy.py")
+proposals = _load("proposals", "lib/proposals.py")
 stamp = records.stamp
 SITE_TEXT = ""  # factory.md from the trusted main, read once by main() (its hash checked)
 JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
-SWEEP, SWEPT = None, []  # SWEEP(): kill what this run started that outlived its session (lib/sandbox.py leftovers)
+SWEEP, SWEPT, DENIED = None, [], []  # SWEEP(): kill what outlived a session (lib/sandbox.py); DENIED: permission_denials
 TOOLS_CHECKER = "Read,Grep,Glob,Skill"  # the tools the checker has; what it may use is path-scoped below
 
 
@@ -324,6 +325,7 @@ def claude_session(site_dir, site, role, prompt, cwd, extra):
 
 def session_result(role, res):
     """(text, tokens) of an ok session; else the hold it means: never a pass (lib/claude_result.py)."""
+    DENIED.append(res.denials)  # Claude Code's permission_denials (any session): a proposal (lib/proposals.py), never a decision
     if res.kind == "usage-limit":
         raise UsageLimit(res.reset)
     if res.kind == "needs-login":
@@ -686,7 +688,9 @@ def main(argv):
             if run.told_state:  # the alert names the record; a kill mid-send leaves it "sending" (sent by the next pass)
                 tell(run, run.told_state, run.held_reason if code else "", rec)
             j.end("done" if code == 0 else "held", held_reason=run.held_reason, passed_sha=run.passed_sha)
+        proposals.after_run(site_dir, item_id, run.held_reason, DENIED)  # the friction loop (item 25): never fails a run
         notify.refresh_board(site_dir, final=True)  # the board matches the final state (waits out its window, <= 15 s)
+    proposals.suggest(site_dir, recipe, stub, partial(config, site, "models.item_check"))  # drafted without tools, never applied
     print(f"Record: {rec}")
     return code
 
@@ -727,8 +731,8 @@ def collect(run, repo, branch, item_id):
     return got
 
 
-def denied(repo, item_id, recipe):  # SEND BACK text if the real change touches a deny path, else '' (lib/denypaths.py)
-    return denypaths.check(lambda *a: git(repo, *a).stdout, f"refs/factory/{item_id}", recipe)
+def denied(run, repo, recipe):  # SEND BACK text if the real change touches a deny path, else ''; each path: a proposal (25)
+    return denypaths.check(lambda *a: git(repo, *a).stdout, f"refs/factory/{run.item}", recipe, proposals.on_denied(run.site_dir, run.item))
 
 
 def check_item(site, item_path):
@@ -855,7 +859,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
         j.begin("checking-work", attempt)
         with run.limit("checking-work"):
             failed = (
-                denied(repo, item_id, recipe)
+                denied(run, repo, recipe)
                 or keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left)
                 if tip
                 else ""
@@ -956,7 +960,7 @@ def do_finish(run, site, repo, branch, item_id, marker, recipe):
     if not re.fullmatch(r"[0-9a-f]{40}", run.passed_sha):
         raise RuntimeError("the journal has no passed commit to finish")
     verify(run, repo, item_id, marker)  # right before the action: nothing moved since the PASS
-    if why := denied(repo, item_id, recipe):  # on approval or a resumed finish too: the deny paths in force now
+    if why := denied(run, repo, recipe):  # on approval or a resumed finish too: the deny paths in force now
         raise RuntimeError("not finished: " + " ".join(why.removeprefix("SEND BACK").split()))  # held stuck (fixed text)
     run.j.begin("finish-export" if run.finish == "export" else "finish-merge")
     with run.limit("finish"):
