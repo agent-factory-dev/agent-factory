@@ -103,6 +103,14 @@ refused(FM + "## Our stages\n" + person + "\n" + K, "go under '## Stages' exactl
 refused(FM + "## Stage list\n" + person + "\n" + K, "go under '## Stages' exactly")
 refused(FM + "## Conventions\n### Deny paths\n- infra/**\n\n" + K, "write '## Deny paths' exactly")
 assert r.load(FM + "```\n ## Stages\n# Stages\n```\n\n" + K).stages == ()  # inside a code fence: text, not a heading
+# send-back 2: setext headings (text underlined with = or -) and headings in a quote or list item are refused
+refused(FM + "Stages\n======\n" + person + "\n" + K, "setext headings are not read")
+refused(FM + K + "\n## Extra rules\nStages\n------\n" + person, "setext headings are not read")
+refused(FM + "## Kinds of work\nEvery kind\n----------\n- Checks: x.\n### Good\n- Checks: g.\n", "setext headings are not read")
+refused(FM + "  Stages\n   ===\n" + person + "\n" + K, "setext headings are not read")
+for nested in ("> ## Stages", "- ## Stages", "* ### sign-off", "+ # Stages", "1. ## Stages", "2) ### Every kind", "   > ## Stages"):
+    refused(FM + nested + "\n" + person + "\n" + K, "inside a quote or a list item")
+assert r.load(FM + K + "\n## Extra rules\nSome prose.\n\n-----\n\n====\n- a list item\n- #1 is fine\n").stages == ()  # breaks after a blank line
 refused(base.replace("- Checks: the change log names the item.", "- For: all"), "kind 'Every kind': no Checks")
 refused(base.replace("### Good\n- Checks: be good.\n### Docs\n- Checks: docs only.\n", ""), "no kinds of work")
 # the every-kind Checks reach the builder and the checker for every kind; the kind's own are unchanged
@@ -223,6 +231,15 @@ SR g3; rc=$?
 SR g2; rc=$?
 [ $rc = 0 ] && merged g2 && [ ! -e "$S/items/g2/stage-approved" ] && ls "$S"/items/g2/stage-approved-unused-* >/dev/null 2>&1
 ok "an approval for the removed stage is kept as unused at done" $?
+put_site_file "$A" "$H/sf.md"
+# send-back 2: a kill on the resume, before its first step starts, must not lose the site file change
+item g4; SR; [ "$(J g4)" = "held needs-stage checking-work/sign-off" ] && bin/site-approve "$A" g4 --stage >/dev/null && put_site_file "$A" "$H/late.md"
+ok "g4 held at sign-off and approved; then a stage is added before sign-off" $?
+echo clone > "$H/kill-at"; python3 -I tests/run_kill.py "$A" g4 >/dev/null 2>&1; rc=$?; rm -f "$H/kill-at"
+[ $rc = 137 ] && [ "$(J g4)" = "held needs-stage checking-work/sign-off" ] && ! merged g4; ok "killed on the resume after its fresh clone, before any step: the journal is unchanged" $?
+SR g4; rc=$?
+printf 'stage lint-review g4\nchecking-work Good Good every=yes\nstage design-review g4\nstage late-review g4\n' > "$H/want"
+[ $rc = 0 ] && merged g4 && cmp -s "$H/stage-log" "$H/want"; ok "the next resume still runs everything after building, the added stage too; merged" $?
 put_site_file "$A" "$H/sf.md"
 
 # 2c. a failing agent stage sends back like the checker and counts toward send_backs

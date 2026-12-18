@@ -794,7 +794,7 @@ def area_stage(run, site, repo, item_text, recipe, st, tip, label, stub):
     """An area's stage (lib/stages.py): agent, a checker-like session whose SEND BACK sends back (and counts toward send_backs);
     person, held `needs-stage` until site-approve --stage names this stage and commit. Returns the answer, or 1 (held)."""
     j, item_id = run.j, run.item
-    j.begin(st.key, j.get("attempt"))
+    j.begin(st.key, j.get("attempt"), site_sha=run.recipe_sha256)  # the step and the site file it runs under: one write
     if st.after == "checking-work" and j.get("checked") != tip:  # never past a checker that did not pass this commit
         raise RuntimeError(f"stage {st.key}: the journal shows no checker PASS on {tip[:10]}")
     if st.role == "person":
@@ -840,7 +840,6 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             raise RuntimeError("the journal has no base or tip to resume from")
         ref = f"refs/factory/{item_id}"  # back to the last checked work (a kill during a fetch leaves nothing unchecked behind)
         git(repo, "update-ref", ref, tip) if tip else git(repo, "update-ref", "-d", ref, check=False)
-        j.set(site_sha=site_sha)  # the attempt goes on under the site file in force now (a changed one: resume_at)
     fresh_clone(run, repo, branch, item_id, tip)
     sb = run.home / "send-back.txt"  # the last send-back, given to the next builder (data, never a decision)
     reasons = sb.read_text(encoding="utf-8") if sb.is_file() else ""
@@ -855,7 +854,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
                     break
                 continue
             if key == "building":
-                j.begin("building", attempt)
+                j.begin("building", attempt, site_sha=site_sha)
                 event(site, item_id, "building", f"builder working on {branch} ({label})", actor="builder")
                 if stub:
                     fn = partial(stub_builder, run, item_id, run.work, attempt, reasons, item_text, recipe, branch, run.kind)
@@ -868,7 +867,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
                     tip = collect(run, repo, branch, item_id)  # the work leaves the clone only as a checked bundle
                 j.set(tip=tip)
                 continue
-            j.begin("checking-work", attempt)
+            j.begin("checking-work", attempt, site_sha=site_sha)
             with run.limit("checking-work"):
                 failed = (
                     denied(repo, item_id, recipe)

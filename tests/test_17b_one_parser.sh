@@ -141,6 +141,11 @@ r $' ## Stages\n'"$P$KIND"; run_case "stages: ' ## Stages' (indented)" "Good" re
 r "$KIND"$'\n## Extra rules\n### Stages\n'"$P"; run_case "stages: '### Stages' under Extra rules" "Good" refuse
 r $'## Extra rules\n### Every kind\n- Checks: x.\n\n'"$KIND"; run_case "every kind: outside Kinds of work" "Good" refuse
 r $'## Our stages\n'"$P$KIND"; run_case "stages: '## Our stages'" "Good" refuse
+r $'Stages\n======\n'"$P$KIND"; run_case "stages: setext 'Stages' with =" "Good" refuse
+r "$KIND"$'\n## Extra rules\nStages\n------\n'"$P"; run_case "stages: setext 'Stages' with - under Extra rules" "Good" refuse
+r $'## Kinds of work\nEvery kind\n----------\n- Checks: x.\n### Good\n- Checks: be good.\n'; run_case "every kind: setext" "Good" refuse
+r $'> ## Stages\n'"$P$KIND"; run_case "stages: a heading in a blockquote" "Good" refuse
+r $'- ## Stages\n'"$P$KIND"; run_case "stages: a heading in a list item" "Good" refuse
 r $'## Stages\n### lint\n- After: building\n- Role: agent\n- Checks: plain names.\n\n'"$KIND"; run_case "stages: an agent stage that is fine" "Good" accept
 # ---- 27d: the floors (in the plugin): the site file cannot lower one, name a plugin version or set a wall key; unknown
 # keys refuse. site-approve refuses each (recipe-check's check), and an old approval of one: site-run refuses too.

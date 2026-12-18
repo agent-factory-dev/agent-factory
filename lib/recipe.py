@@ -131,6 +131,8 @@ SECTIONS = {"denypaths": "Deny paths", "denypath": "Deny paths", "conventions": 
             "stages": "Stages", "stage": "Stages"}  # fmt: skip
 EVERY = ("everykind", "everykinds", "allkinds")
 _INDENTED_HEAD = re.compile(r"^ {1,3}#{1,6}(\s|$)")
+_NESTED_HEAD = re.compile(r"^ {0,3}(>|[-*+]|\d+[.)])[ \t]+#{1,6}(\s|$)")  # a heading in a blockquote or a list item
+_SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")  # under a text line, Markdown makes that line a heading
 
 
 def _heading_rules(level, text, cur):
@@ -149,9 +151,19 @@ def _sections(lines):
     """({level-2 title: [lines]}, {kind name: [lines]}, {stage name: [lines]}). A heading of level 1 or 2 ends a
     section; ### starts a kind (under ## Kinds of work) or a stage (under ## Stages)."""
     sections, kinds, stages, cur, kind = {}, {}, {}, None, None
+    prev = (True, "")
     for fenced, ln in lines:
         if not fenced and _INDENTED_HEAD.match(ln):
             raise RecipeError(f"{ln.strip()[:80]!r}: a heading starts at the line's first character (no spaces before #)")
+        if not fenced and _NESTED_HEAD.match(ln):
+            raise RecipeError(
+                f"{ln.strip()[:80]!r}: a heading inside a quote or a list item is not read: write headings at the line's start"
+            )
+        if not fenced and _SETEXT.match(ln) and not prev[0] and prev[1].strip():
+            raise RecipeError(
+                f"{prev[1].strip()[:80]!r} underlined with {ln.strip()[:1]!r}: setext headings are not read: write headings with #"
+            )
+        prev = (fenced, ln)
         m = None if fenced else _HEAD.match(ln)
         if m:
             _heading_rules(len(m.group(1)), m.group(2), cur)
