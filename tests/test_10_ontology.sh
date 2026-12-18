@@ -51,8 +51,6 @@ edit "site: test" "site:";                              refuse "a missing site" 
 edit "version: 1" "other: 1";                           refuse "a missing version" "missing version"
 edit "- Checks: every" "- Notes: every";                refuse "a kind with no Checks" "kind 'Task': no Checks"
 edit '- Checks: every "Done when" line of the item is met and shown by a command or a file.' "- Checks:"; refuse "a kind with empty Checks" "kind 'Task': no Checks"
-edit "items_per_day: 5" "items_per_day: 0";             refuse "a budget of 0" "items_per_day is '0'"
-edit "items_per_day: 5" "items_per_day: -3";            refuse "a negative budget" "items_per_day is '-3'"
 edit "  send_backs: 2" "  send_backs: 2
   models.checker: haiku";                               refuse "a haiku checker" "models.checker is 'haiku'"
 edit "  send_backs: 2" "  send_backs: 2
@@ -68,7 +66,6 @@ edit "version: 1" "version: 1
 models: x";                                              refuse "a models key in the recipe" "unknown front-matter key 'models'"
 edit "words:
   item: item" "words: {item: x}";                        refuse "flow-style words (no traceback)" "block style"
-edit "items_per_day: 5" "items_per_day: ٥";              refuse "a non-ASCII digit budget" "not printable ASCII"
 printf -- '---\n\tbad: [\n---\n' > "$CUR"; put_site_file "$A" "$CUR"; refuse "unparsable front matter" "recipe-check:"
 printf '\xff\xfe not utf8' > "$CUR"; commit_site_file "$A" "$CUR"; refuse "a recipe that is not text" "not UTF-8 text"
 ! bin/recipe-check "$A" 2>&1 | grep -q Traceback;        ok "recipe-check never prints a traceback" $?
@@ -80,17 +77,23 @@ edit "approvals:
   merge: red
   export: red";                                          out="$(bin/recipe-check "$A")"; [ "$out" = OK ]; ok "raising a level passes" $?
 restore
+edit "keeps_working:" "budget:
+  items_per_day: 0
+keeps_working:";                                         out="$(bin/recipe-check "$A" 2>&1)"; [ "$out" = "budget: is no longer used (no item caps); it is ignored
+OK" ]; ok "an old budget: block passes: ignored, one note, no refusal" $?
+restore
 
 # ---- 3. site-run on a bad recipe stops before any stage; the item stays in inbox/
 cp tests/fixtures/item-clear.md "$S/inbox/one.md"
-edit "items_per_day: 5" "items_per_day: 0"
+edit "version: 1" "version: 1
+models: x"
 grep -qx "sha256: $(site_sha "$A")" "$S/site-file.approved"; [ $? = 1 ]; ok "bad recipe: site-approve never approves it" $?
 approved_before "$A"  # as an older plugin may have approved it: site-run must still refuse
 bin/site-run "$A" >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
 [ $rc = 2 ]; ok "bad recipe: site-run exits 2" $?
 [ -f "$S/inbox/one.md" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "bad recipe: item still in inbox/ (no item home)" $?
 [ ! -s "$EV" ] && [ -z "$(ls "$S/items" 2>/dev/null)" ]; ok "bad recipe: no event, no record" $?
-grep -q "items_per_day" "$AGENT_FACTORY_HOME/o3"; ok "bad recipe: the problem is printed" $?
+grep -q "unknown front-matter key 'models'" "$AGENT_FACTORY_HOME/o3"; ok "bad recipe: the problem is printed" $?
 restore
 
 # ---- 4. docs/events.md and bin/ agree with core/ontology.yaml

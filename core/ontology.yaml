@@ -32,7 +32,6 @@ held_reasons:
   - unclear
   - sent-back-limit
   - needs-approval
-  - over-budget
   - stuck
   - usage-limit
   - needs-login

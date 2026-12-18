@@ -52,7 +52,6 @@ A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh  # the site file: factory.md on the trusted main, approved by its typed hash (item 27b)
 bin/site-new "$A" >/dev/null; approve_new "$A"; S="$A/.factory"
 bin/factory-install --area "$A" >/dev/null  # the area's pinned plugin copy (27d)
-sed_site_file "$A" 's/items_per_day: 5/items_per_day: 100/'
 src() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$H/$1.md"; }
 add() { src "$1"; bin/site-add "$A" "$H/$1.md" >/dev/null; }
 jget() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1])).get(sys.argv[2]))" "$S/items/$1/journal.json" "$2"; }
@@ -224,31 +223,17 @@ if bad or r1 != e or r2 != e or r3 != e or r4 is not None or not ok5 or past != 
     raise SystemExit(f"bad cases {bad}, resets {r1} {r2} {r3} {r4} {r5} {past} want {e}")
 PY
 
-# ---- 10. items_per_day is optional: a recipe with no budget runs with no cap
+# ---- 10. an old recipe with a budget: block still parses; the block is ignored (a note on stderr) and no item is capped
 git -C "$S/repo" cat-file blob main:factory.md > "$H/f10"
 python3 -I - "$H/f10" <<'PY'
-import re, sys
-p = sys.argv[1]; t = open(p).read(); t2 = re.sub(r"(?m)^budget:\n(  .*\n)+", "", t)
-assert t2 != t, "no budget block found"; open(p, "w").write(t2)
+p = __import__("sys").argv[1]; t = open(p).read(); t2 = t.replace("keeps_working:\n", "budget:\n  items_per_day: 1\nkeeps_working:\n", 1)
+assert t2 != t, "no keeps_working line found"; open(p, "w").write(t2)
 PY
 put_site_file "$A" "$H/f10"
-bin/recipe-check "$A" >/dev/null 2>&1; rc1=$?; add nb1; add nb2; all; rc=$?
-[ $rc1 = 0 ] && [ $rc = 0 ] && [ "$(jget nb1 state)" = done ] && [ "$(jget nb2 state)" = done ]; ok "no budget in the recipe: accepted, items run (no cap)" $?
+bin/recipe-check "$A" >"$H/f10.out" 2>&1; rc1=$?; add nb1; add nb2; add nb3; all; rc=$?
+[ $rc1 = 0 ] && grep -q "budget: is no longer used (no item caps); it is ignored" "$H/f10.out"; ok "an old budget: block: accepted, one short note, ignored" $?
+[ $rc = 0 ] && [ "$(jget nb1 state)" = done ] && [ "$(jget nb2 state)" = done ] && [ "$(jget nb3 state)" = done ]; ok "...and three items in one day all run (no item cap)" $?
 
-# ---- 11. over budget: the inbox waits (exit 7, nothing taken, no hold, no alert); a past reset in a real run: the back-off
-B="$H/areas/budget"; mkdir -p "$B"; printf '# budget\n' > "$B/README.md"; bin/site-new "$B" >/dev/null; approve_new "$B"; bin/factory-install --area "$B" >/dev/null; SB="$B/.factory"
-sed_site_file "$B" 's/items_per_day: 5/items_per_day: 1/'
-for i in ba bb bc; do src "$i"; bin/site-add "$B" "$H/$i.md" >/dev/null; done
-bin/site-run "$B" --all >"$H/b.out" 2>&1; rc=$?
-st=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['state'])" "$SB/items/ba/journal.json")
-[ $rc = 7 ] && [ "$st" = done ] && [ -f "$SB/inbox/bb.md" ] && [ -f "$SB/inbox/bc.md" ] && [ ! -e "$SB/items/bb" ] && [ ! -e "$SB/items/bc" ]; ok "items_per_day 1, three items: one done, two still in inbox/, --all exit 7" $?
-grep -q "over budget for today (1 items): the inbox waits; run site-run .* --all tomorrow" "$H/b.out" && ! grep -rq over-budget "$SB/items"; ok "...the message says the inbox waits; no over-budget hold" $?
-! grep -qE "b[bc] " "$SB/notify.log" 2>/dev/null; ok "...and no alert for the waiting items" $?
-bin/site-run "$B" --all >"$H/b.out" 2>&1; rc=$?
-[ $rc = 7 ] && [ -f "$SB/inbox/bb.md" ]; ok "...a second --all the same day: exit 7 again, nothing taken" $?
-sed_site_file "$B" 's/items_per_day: 1$/items_per_day: 5/'; mkdir -p "$SB/items/broken"; printf 'not json' > "$SB/items/broken/journal.json"
-bin/site-run "$B" >"$H/b.out" 2>&1; rc=$?
-[ $rc = 7 ] && [ -f "$SB/inbox/bb.md" ] && grep -q "the count cannot be read" "$H/b.out"; ok "a journal the budget cannot read: the inbox waits (exit 7), not counted as 0" $?
 add p1; echo "$(( $(date +%s) - 3600 ))" > "$H/limit-p1"; all; rc=$?
 python3 -I - "$S/items/p1/journal.json" <<'PY'; ok "a reset time in the past: held usage-limit with the 60-min back-off, not released at once" $?
 import calendar, json, sys, time

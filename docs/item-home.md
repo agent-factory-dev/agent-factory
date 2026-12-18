@@ -50,7 +50,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
 {"item": id, "state": "running|stopped|held|done|migrated", "stage": "queued|checking-item|building|
  checking-work|finish-merge|finish-export", "started": time, "attempt": builder attempt, "tries": times
  this stage was started, "pid": site-run's pid, "child": {"pid", "started"} of a running session or null,
- "budget_day": YYYYMMDD once counted, "base": main the clone was made from, "tip": last checked bundle,
+ "base": main the clone was made from, "tip": last checked bundle,
  "passed_sha", "kind", "held_reason", "taken": time, "from": "inbox/<file>", "ended": time}
 ```
 Written before each stage starts, and at the end of a run. `running` and `stopped` are unfinished.
@@ -98,12 +98,6 @@ An unfinished item can also be named: `site-run <area> <id>`. A held or done one
 `site-approve <area> <id> --stage` has written `stage-approved`, naming the stage and the commit: the run notes it in the
 journal's `stages_ok` and keeps the file as `stage-approved-used-<time>`; one for another stage or commit is kept as
 `stage-approved-stale-<time>` and the item is held again); to run it again, put a file in inbox/.
-
-## Budget
-`items_per_day` counts journals (in `items/` and `archive/dropped/`) whose `budget_day` is today. The day is
-written when an item passes the budget gate, before any Claude call, so a killed run still counts and a
-resumed one is not counted twice. Used up: `site-run` without an item resumes unfinished items but takes no inbox
-file (exit 7: the inbox waits for tomorrow); a count that cannot be read is treated as used up.
 
 ## Time limits
 Each stage has a limit in minutes: core defaults in core/ontology.yaml `stage_minutes`, a site's own in

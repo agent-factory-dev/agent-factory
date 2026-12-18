@@ -42,21 +42,20 @@ PY
 }
 
 # ---- no config yet: reported on stderr, the run's exit code is the same
-fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; item second; touch -t 202001010000 "$S/inbox/first.md"
-bin/site-run "$A" "$S/inbox/first.md" >/dev/null 2>&1; [ $? = 0 ]; ok "setup for budget: first item done" $?
+fresh; cp tests/fixtures/item-vague.md "$S/inbox/second.md"
 printf '%s\n' '{"kind": "log"}' > "$H/notify.json"; chmod 600 "$H/notify.json"  # a config in the factory home must NOT be used for the site
 bin/site-run "$A" "$S/inbox/second.md" >"$H/o0" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "notify: no notifications set up" "$H/o0" && [ "$(grep -c "notify: " "$H/o0")" = 1 ] && [ ! -e "$LOG" ] \
-  && grep -q "test: second held (over-budget). Next: factory-dashboard Record: .factory/items/second/runs/second-[0-9A-Za-z-]*\.md$" "$S/notify.log"; ok "no site notify.json (one in the factory home): nothing sent, home config unused, one warning line, alert in the site's own log, exit 1 as before" $?
+  && grep -q "test: second held (unclear). Next: in the area folder: edit .factory/items/second/item.md, then site-run second Record: .factory/items/second/runs/second-[0-9A-Za-z-]*\.md$" "$S/notify.log"; ok "no site notify.json (one in the factory home): nothing sent, home config unused, one warning line, alert in the site's own log, exit 1 as before" $?
 mv "$H/notify.json" "$H/notify.json.unused"
 
 # ---- held (any reason): one line; a second run of the same state: none
 rm -rf "$S/items/second/notified-held.json"; conf '{"kind": "log"}'
-fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; item second; touch -t 202001010000 "$S/inbox/first.md"
-bin/site-run "$A" "$S/inbox/first.md" >/dev/null 2>&1; : > "$LOG"
+fresh; cp tests/fixtures/item-vague.md "$S/inbox/second.md"
+: > "$LOG"
 bin/site-run "$A" "$S/inbox/second.md" >"$H/o1" 2>&1; rc=$?
-[ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: second held (over-budget). Next: factory-dashboard Record: .factory/items/second/runs/second-[0-9A-Za-z-]*\.md$" "$LOG"; ok "held over-budget: exit 1, exactly one line with the fixed fields, naming the run record" $?
-N 'import os; r = n.tell(sys.argv[3], sys.argv[4], "test", "second", "held", "over-budget"); assert r is None' "$S" "$S/items/second"
+[ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: second held (unclear). Next: in the area folder: edit .factory/items/second/item.md, then site-run second Record: .factory/items/second/runs/second-[0-9A-Za-z-]*\.md$" "$LOG"; ok "held unclear: exit 1, exactly one line with the fixed fields, naming the next step and the run record" $?
+N 'import os; r = n.tell(sys.argv[3], sys.argv[4], "test", "second", "held", "unclear"); assert r is None' "$S" "$S/items/second"
 [ "$(lines)" = 1 ]; ok "the same item and state again: no second line" $?
 # two runs at once: one line
 N '

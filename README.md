@@ -141,7 +141,6 @@ All in `factory.md` ([site recipe](docs/site-recipe.md)). It can add to the core
 | Deny paths | Globs no builder may change (`infra/**`), on top of the fixed ones |
 | Stages | Extra stages after building or after checking, done by an agent or a person |
 | Roles | Make the builder, checker or merger a person instead of an agent |
-| Budget | `items_per_day`: a cap on new items a day |
 | Kinds of work | Types of item, each with the checks the checker judges |
 | Levels | Raise a step's level (make every merge wait for you), never lower it |
 
