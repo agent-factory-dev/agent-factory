@@ -94,5 +94,9 @@ for n in "${WANT[@]}"; do
 done
 echo "----"
 echo "tests $tests  failed $failed  skipped $skipped  ok-lines $ok  FAIL-lines $fail  wall ${WALL}s"
-for n in ${bad[@]+"${bad[@]}"}; do echo "FAILED: $n  log: $RUN/logs/$n.log"; done
+for n in ${bad[@]+"${bad[@]}"}; do
+  echo "FAILED: $n  log: $RUN/logs/$n.log"
+  # Show each FAIL line with the output just before it, so a CI run says what broke (its temp logs are gone after).
+  grep -n -B15 '^FAIL ' "$RUN/logs/$n.log" 2>/dev/null | tail -n 120 | sed 's/^/  | /'
+done
 [ "$failed" = 0 ]
