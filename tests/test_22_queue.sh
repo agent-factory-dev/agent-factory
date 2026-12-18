@@ -52,6 +52,7 @@ bin/factory-install >/dev/null
 A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh  # the site file: factory.md on the trusted main, approved by its typed hash (item 27b)
 bin/site-new "$A" >/dev/null; approve_new "$A"; S="$A/.factory"
+bin/factory-install --area "$A" >/dev/null  # the area's pinned plugin copy (27d)
 sed_site_file "$A" 's/items_per_day: 5/items_per_day: 100/'
 src() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$H/$1.md"; }
 add() { src "$1"; bin/site-add "$A" "$H/$1.md" >/dev/null; }
@@ -236,7 +237,7 @@ bin/recipe-check "$A" >/dev/null 2>&1; rc1=$?; add nb1; add nb2; all; rc=$?
 [ $rc1 = 0 ] && [ $rc = 0 ] && [ "$(jget nb1 state)" = done ] && [ "$(jget nb2 state)" = done ]; ok "no budget in the recipe: accepted, items run (no cap)" $?
 
 # ---- 11. over budget: the inbox waits (exit 7, nothing taken, no hold, no alert); a past reset in a real run: the back-off
-B="$H/areas/budget"; mkdir -p "$B"; printf '# budget\n' > "$B/README.md"; bin/site-new "$B" >/dev/null; approve_new "$B"; SB="$B/.factory"
+B="$H/areas/budget"; mkdir -p "$B"; printf '# budget\n' > "$B/README.md"; bin/site-new "$B" >/dev/null; approve_new "$B"; bin/factory-install --area "$B" >/dev/null; SB="$B/.factory"
 sed_site_file "$B" 's/items_per_day: 5/items_per_day: 1/'
 for i in ba bb bc; do src "$i"; bin/site-add "$B" "$H/$i.md" >/dev/null; done
 bin/site-run "$B" --all >"$H/b.out" 2>&1; rc=$?
