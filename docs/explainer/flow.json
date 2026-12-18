@@ -366,7 +366,7 @@
     },
     {
      "stage": "checking-work",
-     "note": "The script reads the real diff with git: a denied path is touched, so it is a SEND BACK naming the path."
+     "note": "git shows a denied path touched: a SEND BACK naming it, and a proposal (never applied)."
     },
     {
      "stage": "sent-back",

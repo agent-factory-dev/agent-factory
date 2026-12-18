@@ -139,10 +139,12 @@ folder above `T/`), which the static rows do not judge.
 | Core | `core/ontology.yaml` | Words, stages, held reasons, levels, actions, floors (in each area's plugin copy too) | Get loosened by a recipe |
 
 ## Friction proposals (item 25, `site-proposals`, lib/proposals.py)
-When an item is held `unclear`, or a session's result (Claude Code's JSON) lists `permission_denials`, `site-run`
+When an item is held `unclear`, or a session's result (Claude Code's JSON, read only by `lib/claude_result.py`, whose
+`denials` field carries the list) lists `permission_denials`, `site-run`
 writes a proposal after the run record: `<area>/.factory/proposals/<time>-<item>.json` (the state, read by one module)
 and `.md` (for people). A refused Bash command is `blocked-command`, a refused file tool's path `denied-path`, any
-other tool `denied-tool`; item 24a's deny_paths send-back, when merged, will call `proposals.denied_path()`. Only those
+other tool `denied-tool`; item 24a's deny_paths send-back calls `proposals.denied_path()` for each denied path (after the
+decision, never raising). Only those
 structured fields decide that a proposal exists. The command or path itself is agent text: it is kept as quoted
 data, one JSON string per line inside a `~~~~` fence, so no line of it can look like a heading, a `---` line or an
 "approved" line. The same kind and subject while a proposal is open adds 1 to its count (under
@@ -151,7 +153,8 @@ suggested factory.md change from a `claude -p` session with no tools, no MCP and
 inputs only: the reason (a fixed sentence) and the current factory.md section as `lib/recipe.py` parsed it (the
 kinds for `unclear`, keeps_working and Extra rules otherwise), never the blocked text. Its answer is quoted the
 same way and never applied (stub mode: no call; a failed session is retried by the next run, 3 tries at most;
-not logged in, or no approved factory.md, is not a try; a draft is leased under the lock, so two runs in one area
+a usage limit, not logged in, an API error (as `lib/claude_result.py` reads the answer) or no approved factory.md
+is not a try, an unreadable answer is; a draft is leased under the lock, so two runs in one area
 never draft the same proposal). Caps: only the first 200 denials of a session are read, a call makes at most 20 new
 proposals and an area holds at most 100 open ones; past a cap, the rest go to one proposal per kind with the fixed
 subject "(denials over the cap: not recorded one by one)" and add to its count. The dashboard shows 20 proposal rows,

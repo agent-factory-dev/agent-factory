@@ -152,7 +152,7 @@ SCEN = [
             ("queued", "An item arrives."),
             ("checking-item", "Clear."),
             ("building", "The builder also changes a file under a path the area denies (its Deny paths, or the core floor)."),
-            ("checking-work", "The script reads the real diff with git: a denied path is touched, so it is a SEND BACK naming the path."),
+            ("checking-work", "git shows a denied path touched: a SEND BACK naming it, and a proposal (never applied)."),
             ("sent-back", "The path list goes back to the builder."),
             ("building", "The builder undoes that change."),
             ("checking-work", "Nothing denied is touched; the checker says PASS."),

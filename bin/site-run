@@ -731,8 +731,8 @@ def collect(run, repo, branch, item_id):
     return got
 
 
-def denied(repo, item_id, recipe):  # SEND BACK text if the real change touches a deny path, else '' (lib/denypaths.py)
-    return denypaths.check(lambda *a: git(repo, *a).stdout, f"refs/factory/{item_id}", recipe)
+def denied(run, repo, recipe):  # SEND BACK text if the real change touches a deny path, else ''; each path: a proposal (25)
+    return denypaths.check(lambda *a: git(repo, *a).stdout, f"refs/factory/{run.item}", recipe, proposals.on_denied(run.site_dir, run.item))
 
 
 def check_item(site, item_path):
@@ -859,7 +859,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
         j.begin("checking-work", attempt)
         with run.limit("checking-work"):
             failed = (
-                denied(repo, item_id, recipe)
+                denied(run, repo, recipe)
                 or keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left)
                 if tip
                 else ""
@@ -960,7 +960,7 @@ def do_finish(run, site, repo, branch, item_id, marker, recipe):
     if not re.fullmatch(r"[0-9a-f]{40}", run.passed_sha):
         raise RuntimeError("the journal has no passed commit to finish")
     verify(run, repo, item_id, marker)  # right before the action: nothing moved since the PASS
-    if why := denied(repo, item_id, recipe):  # on approval or a resumed finish too: the deny paths in force now
+    if why := denied(run, repo, recipe):  # on approval or a resumed finish too: the deny paths in force now
         raise RuntimeError("not finished: " + " ".join(why.removeprefix("SEND BACK").split()))  # held stuck (fixed text)
     run.j.begin("finish-export" if run.finish == "export" else "finish-merge")
     with run.limit("finish"):

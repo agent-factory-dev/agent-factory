@@ -4,7 +4,7 @@ A proposal is two factory-written files in <area>/.factory/proposals/: <time>-<i
 this module reads for a decision) and <time>-<item>.md (for a person; rendered from the JSON, never parsed). It is
 written when an item is held `unclear`, or when a session's result JSON (written by Claude Code) lists
 `permission_denials`: a Bash command (blocked-command), a file tool's path (denied-path), else the tool (denied-tool).
-Item 24a's deny_paths send-back, when merged, will call denied_path(). That a proposal exists is decided only from those
+Item 24a's deny_paths send-back calls denied_path() for each denied path. That a proposal exists is decided only from those
 structured fields; what they hold (the command, the path) is agent text: it is kept as quoted data only, one JSON
 string per line inside a fence, so no line of it can start a heading, a --- line or an "approved" line.
 
@@ -266,12 +266,17 @@ def record(site_dir, item, found):
 
 
 def denied_path(site_dir, item, path, tool="deny_paths"):
-    """The hook for the wall's deny_paths send-back: item 24a, when merged, will call it. Never raises."""
+    """The hook for the wall's deny_paths send-back: item 24a's denied() calls it for each denied path. Never raises."""
     try:
         return record(site_dir, item, [("denied-path", path, tool)])
     except Exception as e:  # noqa: BLE001  a proposal never stops a run
         log(f"not written: {type(e).__name__}: {e}")
         return []
+
+
+def on_denied(site_dir, item):
+    """denied_path() for one item, as the callable lib/denypaths.py check() tells of each denied path."""
+    return lambda path: denied_path(site_dir, item, path)
 
 
 def after_run(site_dir, item, held_reason, denials):
@@ -301,7 +306,7 @@ def section(recipe, kind):
 
 
 class NotLoggedIn(RuntimeError):
-    """Not a try: the next run asks again."""
+    """Not a try (a usage limit, no login or an API error, per lib/claude_result.py): the next run asks again."""
 
 
 def ask(site_dir, model, prompt, timeout=300):
@@ -315,17 +320,12 @@ def ask(site_dir, model, prompt, timeout=300):
     (Path(site_dir) / "work").mkdir(exist_ok=True)  # never the trusted repo
     r = subprocess.run(cmd, env=wall.session_env(site_dir, binary), cwd=str(Path(site_dir) / "work"), capture_output=True,
                        text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False, stdin=subprocess.DEVNULL)  # fmt: skip
-    try:
-        data = json.loads(r.stdout)
-    except ValueError:
-        data = {}
-    result = data.get("result") if isinstance(data, dict) else None
-    if r.returncode != 0 or not isinstance(result, str) or not result.strip() or data.get("is_error"):
-        out = r.stdout + r.stderr  # decided only on a failed turn, as item-check does
-        if (isinstance(data, dict) and data.get("api_error") == "no_credential") or "Not logged in" in out or "/login" in out:
-            raise NotLoggedIn("the area is not logged in")
-        raise RuntimeError(f"the suggestion session gave no answer (exit {r.returncode})")
-    return result
+    res = _load("claude_result").parse(r.stdout, r.stderr, r.returncode)  # the one reader of a session's result (item 22)
+    if res.kind in ("usage-limit", "needs-login", "api-error"):
+        raise NotLoggedIn(f"the suggestion session could not run: {res.kind}")  # the area or the service, not the draft
+    if res.kind != "ok":
+        raise RuntimeError(f"the suggestion session gave no answer: {res.why[:200]}")
+    return res.text
 
 
 def _pending(p, now):
@@ -335,7 +335,8 @@ def _pending(p, now):
 def suggest(site_dir, recipe, stub, model):
     """Draft the missing suggestions (at most PER_RUN sessions). model: a callable giving the model name. Never raises.
     No approved recipe: nothing drafted, nothing counted. Each draft is leased (drafting_until, under the lock) so two
-    runs in one area never draft the same proposal; a killed run's lease runs out. Not logged in is not a try."""
+    runs in one area never draft the same proposal; a killed run's lease runs out. A usage limit, no login or an API error
+    is not a try; an unreadable answer is."""
     if recipe is None:
         return
     try:

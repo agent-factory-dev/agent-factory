@@ -199,6 +199,11 @@ ok "an unreadable proposal shows as unreadable on the dashboard" $?
 printf '#!/bin/sh\necho "{\\"type\\":\\"result\\",\\"is_error\\":true,\\"result\\":\\"Not logged in. Please run /login\\"}"; exit 1\n' > "$H/nologin.sh"
 printf '#!/bin/sh\nexit 1\n' > "$H/broken.sh"; chmod +x "$H/nologin.sh" "$H/broken.sh"
 tests/make-stub-claude.sh "$H/claude-nologin" "$H/nologin.sh"; tests/make-stub-claude.sh "$H/claude-broken" "$H/broken.sh"
+printf '#!/bin/sh\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":true,\\"result\\":\\"You have hit your usage limit\\"}"\n' > "$H/limit.sh"
+printf '#!/bin/sh\necho "{\\"type\\":\\"result\\",\\"is_error\\":true,\\"api_error_status\\":529,\\"result\\":\\"Overloaded\\"}"; exit 1\n' > "$H/outage.sh"
+printf '#!/bin/sh\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"\\"}"\n' > "$H/empty.sh"
+chmod +x "$H/limit.sh" "$H/outage.sh" "$H/empty.sh"
+for k in limit outage empty; do tests/make-stub-claude.sh "$H/claude-$k" "$H/$k.sh"; done
 python3 -I - "$ROOT" "$S" "$H" <<'PY' || fail=1
 import importlib.util, json, os, subprocess, sys, time
 from pathlib import Path
@@ -246,8 +251,13 @@ pr.suggest(S, None, False, lambda: "haiku")
 ok("F6: no approved factory.md: nothing drafted, not a try", get()["tries"] == 0 and get()["suggestion"] is None)
 os.environ["FACTORY_CLAUDE"] = str(H / "claude-nologin"); pr.suggest(S, recipe, False, lambda: "haiku")
 ok("F6: not logged in (the words, as item-check reads them): not a try", get()["tries"] == 0 and get()["suggestion"] is None)
+for k in ("limit", "outage"):
+    os.environ["FACTORY_CLAUDE"] = str(H / f"claude-{k}"); pr.suggest(S, recipe, False, lambda: "haiku")
+    ok(f"F6: a {k} (lib/claude_result.py: usage-limit / api-error): not a try", get()["tries"] == 0 and get()["suggestion"] is None)
 os.environ["FACTORY_CLAUDE"] = str(H / "claude-broken"); pr.suggest(S, recipe, False, lambda: "haiku")
 ok("F6: a failed session is a try", get()["tries"] == 1 and get()["suggestion"] is None and "drafting_until" not in get())
+os.environ["FACTORY_CLAUDE"] = str(H / "claude-empty"); pr.suggest(S, recipe, False, lambda: "haiku")
+ok("F6: an empty answer (unknown) is a try", get()["tries"] == 2 and get()["suggestion"] is None)
 # F7a: a lease held by another run
 with pr.locked(S):
     p = get(); p["drafting_until"] = time.time() + 600; pr._write(S, p)
@@ -261,6 +271,23 @@ ok("F7a: a lease that ran out (a killed run) is taken over", get()["suggestion"]
 p = get(); p["status"] = "done"; (S / "proposals" / f"{pid}.json").write_text(json.dumps(p))
 pr.listing(S)
 ok("F7b: the archived markdown says what the JSON says", "- Status: done" in (S / "archive" / "proposals" / f"{pid}.md").read_text())
+# 25 merge: the one parser carries permission_denials; 24a's hook never raises
+cr = load("cr", root + "/lib/claude_result.py")
+res = lambda **k: json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "x", **k})
+dl = [{"tool_name": "Bash", "tool_input": {"command": "ls"}}]
+ok("M1: denials: the list; [] when missing or not a list",
+   cr.parse(res(permission_denials=dl), "", 0).denials == dl and cr.parse(res(), "", 0).denials == []
+   and cr.parse(res(permission_denials="x"), "", 0).denials == [] and cr.parse("garbage", "", 1).denials == [])
+ok("M1: a failed turn keeps its denials too", cr.parse(json.dumps({"type": "result", "is_error": True, "result": "usage limit",
+   "permission_denials": dl}), "", 1).denials == dl)
+sr = open(root + "/bin/site-run").read()
+ok("M1: site-run reads them from the one parser only", "DENIED.append(res.denials)" in sr and ".get(\"permission_denials\")" not in sr
+   and "json.loads(r.stdout)" not in sr)
+ok("M1: proposals.ask reads the session through lib/claude_result.py", '_load("claude_result").parse(' in open(root + "/lib/proposals.py").read())
+ok("M2: denied_path never raises (no such area)", pr.denied_path(H / "nowhere" / "x", "i", "p") == [])
+pr.on_denied(T, "dp")("secrets/a.txt")
+ok("M2: on_denied records a denied-path proposal", any(p["kind"] == "denied-path" and p["subject"] == "secrets/a.txt" and p["items"] == ["dp"]
+   for p in opened(T)))
 sys.exit(1 if bad else 0)
 PY
 exit $fail

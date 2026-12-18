@@ -165,11 +165,15 @@ def problems(git_out, base, ref, patterns):
     return out
 
 
-def send_back(git_out, base, ref, patterns):
-    """The SEND BACK text (fixed words and git's paths, escaped) if the change touches a denied path, else ''."""
+def send_back(git_out, base, ref, patterns, on_path=None):
+    """The SEND BACK text (fixed words and git's paths, escaped) if the change touches a denied path, else ''.
+    on_path(shown path): told of each denied path after the decision is made (site-run: a proposal, item 25); it must
+    never raise (lib/proposals.py denied_path) and its answer is ignored."""
     bad = problems(git_out, base, ref, patterns)
     if not bad:
         return ""
+    for p, _ in bad[:MAX_SHOWN] if on_path else ():
+        on_path(_shown(p))
     lines = [f"- {_shown(p)} ({why})" for p, why in bad[:MAX_SHOWN]]
     if len(bad) > MAX_SHOWN:
         lines.append(f"- and {len(bad) - MAX_SHOWN} more")
@@ -179,11 +183,11 @@ def send_back(git_out, base, ref, patterns):
     )
 
 
-def check(git_out, ref, recipe):
+def check(git_out, ref, recipe, on_path=None):
     """send_back() for `ref` against the merge base of main, with the floor and the recipe's globs (git in the trusted
     repo, never agent text)."""
     base = git_out("merge-base", "main", ref).decode("ascii").strip()
-    return send_back(git_out, base, ref, effective(recipe))
+    return send_back(git_out, base, ref, effective(recipe), on_path)
 
 
 def session_rules(work, patterns):
