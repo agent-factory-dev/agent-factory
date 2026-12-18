@@ -7,5 +7,5 @@ The design record (`design/`) lives only on the `design` branch, not on `main`, 
 | --- | --- |
 | Funnel | factory-funnel |
 | Worker | factory-worker |
-| Idea | factory-ontology, factory-refinement |
+| Idea | factory-ontology, factory-refinement, agent-factory-fde |
 | Watcher | factory-watcher |
