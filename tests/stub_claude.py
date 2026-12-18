@@ -98,8 +98,10 @@ def checker(prompt):
         answer(f"PASS\n\n(stub) stage {stage.group(1)}: every check is met.", 50)
     mode = mode_file("stub-checker").strip()
     if not mode:
-        m = re.search(r"stub-checker:\s*(pass|fail|fail-once)", item_text)
+        m = re.search(r"^stub-checker:\s*(fail-once|pass|fail)\s*$", item_text, re.MULTILINE)
         mode = m.group(1) if m else "pass"
+    if mode not in ("pass", "fail", "fail-once"):
+        sys.exit(f"stub claude: unknown stub-checker mode {mode!r}")
     if mode == "fail" or (mode == "fail-once" and n == 1):
         answer("SEND BACK\n\n(stub) Done-when line 1 is not met: no proof found in the diff.", 50)
     answer("PASS\n\n(stub) every Done-when line is met.", 50)

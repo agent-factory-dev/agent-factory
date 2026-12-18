@@ -144,7 +144,8 @@ folder above `T/`), which the static rows do not judge.
 
 ## Environment
 
-The installed commands read only these variables. None is a test switch: there is no fake builder, checker or item
+These are the only variables of its own the installed commands read (besides the usual `PATH`, `HOME`, `USER`,
+`TMPDIR`). None is a test switch: there is no fake builder, checker or item
 check inside them (item 22b). The tests put a stand-in `claude` in front of them instead (`tests/stub_claude.py`,
 compiled into a binary by `tests/make-stub-claude.sh` and named by `FACTORY_CLAUDE`), so a test run goes through the
 same session code a real run does.
@@ -152,9 +153,10 @@ same session code a real run does.
 | Variable | Read by | Why |
 | --- | --- | --- |
 | `AGENT_FACTORY_HOME` | every command | Where the factory home is (default `~/.agent-factory`); the only factory variable a session gets |
-| `FACTORY_CLAUDE` | `site-run`, `item-check`, `site-check-wall`, the friction drafts | The real `claude` binary, when the first `claude` on PATH is a wrapper script (a terminal's hook shim) |
+| `FACTORY_CLAUDE` | `site-run`, `item-check`, `site-check-wall`, the friction drafts | The real `claude` binary, when the first `claude` on PATH is a wrapper script (a terminal's hook shim). Trusted like `PATH` (only you set it), never passed to a session; a script is refused by the wall check's "claude binary pinned" row |
 | `FACTORY_PORT` | `factory-dashboard` | The dashboard's port (`--port` wins) |
 | `CLAUDE_CONFIG_DIR` | `site-verdict` | Refuses to run inside the area's own sessions (a verdict is a person's) |
+| `FACTORY_SITE` | the wall check's probes only | Set by `site-new` in the area's own `.zshrc` (the area's name); no command of yours reads it |
 
 ## Friction proposals (item 25, `site-proposals`, lib/proposals.py)
 When an item is held `unclear`, or a session's result (Claude Code's JSON, read only by `lib/claude_result.py`, whose
