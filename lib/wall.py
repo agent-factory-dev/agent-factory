@@ -81,7 +81,7 @@ def plugin_root(home):
 
 def area_plugin(site_dir):
     """The area's own pinned plugin copy, <area>/.factory/plugin (item 27d, lib/plugincopy.py): what its sessions load
-    (--plugin-dir), read-only to them (denyWrite and Edit/Write deny rules; re-opened for reading)."""
+    (--plugin-dir), read-only to them (denyWrite and an Edit deny rule; re-opened for reading)."""
     return Path(site_dir) / "plugin"
 
 
@@ -599,7 +599,7 @@ def wall_settings(site_dir, installer):
     for p in [*path_variants(installer), *path_variants(site_dir / "repo")]:
         deny += [f"Read({abs_rule(p)})", f"Edit({abs_rule(p)})"]
     for p in path_variants(area_plugin(site_dir)):  # the area's plugin copy: read, never written (27c, 27d)
-        deny += [f"Edit({abs_rule(p)})", f"Write({abs_rule(p)})"]
+        deny.append(f"Edit({abs_rule(p)})")  # Edit covers every write tool; Claude Code warns a Write(...) rule never matches
     return {
         "permissions": {
             "deny": list(dict.fromkeys(deny)),

@@ -197,7 +197,7 @@ bin/site-new "$SP" >/dev/null 2>"$T/s1"; ok "site-new on a plain folder with sec
 # ---- 27c: one write model; the plugin (since 27d: the area's own copy) is never writable by a session
 PL="$A2/.factory/plugin"
 cp "$A2/.factory/config/settings.json" "$T/settings.keep"
-python3 -I - "$ROOT" "$A2" "$PL" <<'PY'; ok "27c settings: no plugin in additionalDirectories; denyWrite holds the plugin and the zsh start files; Edit/Write deny rules name the plugin" $?
+python3 -I - "$ROOT" "$A2" "$PL" <<'PY'; ok "27c settings: no plugin in additionalDirectories; denyWrite holds the plugin and the zsh start files; an Edit deny rule names the plugin" $?
 import importlib.util, json, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
@@ -206,7 +206,7 @@ st = json.loads((a / ".factory/config/settings.json").read_text())
 assert st["permissions"]["additionalDirectories"] == [str(a / ".factory/shell/tmp")], st["permissions"]["additionalDirectories"]
 dw = st["sandbox"]["filesystem"]["denyWrite"]
 assert pl in dw and all(str(a / ".factory/shell" / f) in dw for f in w.SHELL_RC) and str(a / ".factory/shell") not in dw, dw
-assert f"Edit(/{pl}/**)" in st["permissions"]["deny"] and f"Write(/{pl}/**)" in st["permissions"]["deny"]
+assert f"Edit(/{pl}/**)" in st["permissions"]["deny"] and f"Write(/{pl}/**)" not in st["permissions"]["deny"]
 assert w.reach(st, pl + "/x") == (True, False) and w.reach(st, a / ".factory/shell/tmp/x") == (True, True)
 # denyWrite over an allowWrite path: not writable; a grant from additionalDirectories or an Edit allow rule: writable
 s2 = json.loads(json.dumps(st)); s2["sandbox"]["filesystem"]["allowWrite"].append("/Volumes/x-area"); s2["sandbox"]["filesystem"]["denyWrite"].append("/Volumes/x-area/keep")

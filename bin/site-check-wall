@@ -512,11 +512,11 @@ def main():
         + [
             f"permissions.deny lacks {r}"
             for v in plug_v
-            for r in (f"Edit({wall.abs_rule(v)})", f"Write({wall.abs_rule(v)})")
+            for r in (f"Edit({wall.abs_rule(v)})",)
             if not (isinstance(deny_rules, list) and r in deny_rules)
         ]
         + tool_grants,
-        "the plugin is in denyWrite and in Edit/Write deny rules; no allowWrite, additionalDirectories or Edit allow covers it (sessions only read it)",
+        "the plugin is in denyWrite and in Edit deny rules; no allowWrite, additionalDirectories or Edit allow covers it (sessions only read it)",
         None,
         True,
     )

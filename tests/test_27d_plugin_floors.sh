@@ -49,7 +49,7 @@ bad = [r for r, x in p['roles'].items() if x['argv'][x['argv'].index('--plugin-d
 sys.exit(1 if bad or not p['roles'] else 0)" "$T/plan.json" "$S/plugin"; ok "--plugin-dir is the area's copy (<area>/.factory/plugin), for every role" $?
 
 # ---- 4. the wall: the copy is readable and never writable by a session
-py <<'PY'; ok "wall settings: the copy is in denyWrite and Edit/Write deny rules, readable, not writable; the machine-wide install is not readable" $?
+py <<'PY'; ok "wall settings: the copy is in denyWrite and an Edit deny rule, readable, not writable; the machine-wide install is not readable" $?
 import importlib.util, json, os, sys
 from pathlib import Path
 s = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
@@ -62,7 +62,7 @@ for p in (cp, cp / "agents" / "builder.md", cp / "new-file"):
 fs = st["sandbox"]["filesystem"]
 assert str(cp) in fs["denyWrite"] and os.path.realpath(cp) in fs["denyWrite"]
 for v in w.path_variants(cp):
-    assert f"Edit({w.abs_rule(v)})" in st["permissions"]["deny"] and f"Write({w.abs_rule(v)})" in st["permissions"]["deny"]
+    assert f"Edit({w.abs_rule(v)})" in st["permissions"]["deny"]
 home = Path(os.environ["AGENT_FACTORY_HOME"]) / "plugin" / "current"
 assert not w.reach(st, home / "agents" / "builder.md")[0], "the machine-wide install is readable"
 PY
