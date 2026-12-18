@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Approve an item that is held `needs-approval`: a person runs this, never an agent.
+
+usage: site-approve [<area>] <item>      (no area: the one holding the current folder)
+       site-approve [<area>] <item> --stage    (the item is held `needs-stage` at one of the area's person stages)
+       site-approve [<area>] --site-file            (the area's factory.md changed: shows the change and its sha256)
+       site-approve [<area>] --site-file <sha256>   (a person typed that hash: approves the change)
+
+Writes <area>/.factory/items/<item>/approved, naming the exact commit (refs/factory/<item>) that the checker
+passed. Then `site-run <area> <item>` goes straight to finish. Refuses (exit 1, nothing written)
+unless the item's journal (items/<item>/journal.json, the factory's own state) shows a PASS held for
+approval and refs/factory/<item> is still at that commit. Exit status: 0 approved, 1 refused, 2 bad use.
+
+--stage: the item is held `needs-stage` at a person stage of the area's factory.md (## Stages, lib/stages.py). Writes
+<area>/.factory/items/<item>/stage-approved naming that stage and the commit it is held on (refs/factory/<item>, which
+must still be the journal's tip); never over an existing one. Then `site-run <area> <item>` goes on from that stage.
+
+--site-file: factory.md on the trusted main (lib/sitefile.py) is not the approved one, so every new item is held
+`site-file-changed`. Without a hash: shows the diff from the approved file to the current one (made here from the
+exact bytes, every non-printable character escaped) and the new sha256; writes nothing, exit 0. With the hash a
+person typed: reads the file again and records it in .factory/site-file.approved (the old approval kept in
+archive/) only if the hash is the sha256 of exactly those bytes, then names the held items to run again
+(site-run <area> <item>). A wrong hash, or a file the factory cannot use (empty, not UTF-8, or one that
+recipe-check --stdin <area> refuses: its lines are shown), is refused: exit 1, nothing written. The first approval is never made
+here: site-new <area> --approve-site-file <sha256>.
+"""
+
+import importlib.util
+import re
+import shlex
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("records", ROOT / "lib" / "records.py")
+records = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(records)
+_wspec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
+wall = importlib.util.module_from_spec(_wspec)
+_wspec.loader.exec_module(wall)
+_jspec = importlib.util.spec_from_file_location("journal", ROOT / "lib" / "journal.py")
+journal = importlib.util.module_from_spec(_jspec)
+_jspec.loader.exec_module(journal)
+_aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
+area = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(area)
+_sfspec = importlib.util.spec_from_file_location("sitefile", ROOT / "lib" / "sitefile.py")
+sitefile = importlib.util.module_from_spec(_sfspec)
+_sfspec.loader.exec_module(sitefile)
+_stspec = importlib.util.spec_from_file_location("stages", ROOT / "lib" / "stages.py")
+stages = importlib.util.module_from_spec(_stspec)
+_stspec.loader.exec_module(stages)
+NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def refuse(msg, code=1):
+    print(f"site-approve: {msg}", file=sys.stderr)
+    return code
+
+
+def site_file(where, typed):
+    """Show the changed site file (typed None) or approve it (typed: the hash a person typed). Approval is under the
+    area's setup lock: one approval at a time."""
+    site_dir, q = area.state(where), shlex.quote(str(where))
+    if typed is not None and not re.fullmatch(r"[0-9a-f]{64}", typed):
+        return refuse(f"{typed!r} is not a sha256 (64 hex digits): nothing approved")
+    try:
+        held = area.lock(where) if typed is not None else None
+    except area.Busy as e:
+        return refuse(str(e))
+    try:
+        old = sitefile.approved(site_dir)
+        if old is None:
+            return refuse(f"the site file was never approved: the first approval is typed:  site-new {q} --approve-site-file <sha256>")
+        data, blob = sitefile.read(wall, site_dir)  # read once: what is shown or hashed is what is recorded
+        sha = sitefile.digest(data)
+        if sha == old["sha256"]:
+            print(f"The site file is already the approved one ({sha[:12]}); nothing to do.")
+            return 0
+        sitefile.usable(data, site_dir)  # an unusable file is never shown as approvable, never recorded
+        if typed is None:
+            shown = sitefile.diff(wall, site_dir, old, data)
+            print(f"factory.md changed since it was approved ({old['sha256'][:12]} -> {sha[:12]}):")
+            print(shown if shown is not None else "(the approved version cannot be read from the trusted repo; the whole new file:)\n"
+                  + sitefile.shown(data.decode("utf-8", "backslashreplace")))  # fmt: skip
+            print(f"sha256: {sha}\nRead the change, then type its hash to approve it:  site-approve {q} --site-file <sha256>")
+            return 0
+        if typed != sha:
+            return refuse(f"{typed!r} is not the sha256 of the site file on the trusted main now: nothing approved")
+        sitefile.record(site_dir, data, blob)
+    except (OSError, ValueError, sitefile.SiteFileError) as e:
+        return refuse(f"cannot approve the site file: {e}")
+    finally:
+        if held is not None:
+            held.close()
+    print(f"Approved the site file at {sha[:12]}.")
+    for h in sorted((site_dir / "items").glob("*/journal.json")):
+        try:
+            j = journal.read(h.parent) or {}
+        except ValueError:
+            continue
+        if j.get("state") == "held" and j.get("held_reason") == "site-file-changed":
+            print(f"  held until now, run it again:  site-run {q} {h.parent.name}")
+    return 0
+
+
+def approve_stage(where, item, item_home, state, tip):
+    """--stage: the person approves the stage the journal says the item is held at, on the commit it is held on."""
+    key = str(state.get("stage") or "")
+    if (state.get("state"), state.get("held_reason")) != ("held", "needs-stage") or "/" not in key:
+        return refuse(f"{item} is not held needs-stage (it is {state.get('state')} {state.get('held_reason') or ''}): nothing approved")
+    if state.get("tip") != tip:
+        return refuse(f"{item}: refs/factory/{item} ({tip[:10]}) is not the commit it is held on: nothing approved")
+    try:
+        stages.write_marker(item_home, key, tip)
+    except FileExistsError:
+        return refuse(f"{item} already has a stage approval waiting: run  site-run {where} {item}")
+    print(f"Approved stage {key.split('/', 1)[1]} of {item} at {tip[:10]}. Now run:  site-run {where} {item}")
+    return 0
+
+
+def not_held(item, item_home):
+    """One plain line for an item with no checked commit (refs/factory/<item>): what it is, and what to do about it."""
+    try:
+        state = journal.read(item_home) if item_home.is_dir() else None
+    except (OSError, ValueError):
+        state = None
+    if not state:
+        return f"{item} is not held for approval (no such item)"
+    now = " ".join(w for w in (state.get("state"), state.get("held_reason")) if w) or "unknown"
+    hint = f"; edit {item_home / 'item.md'}, then site-run the item again" if state.get("held_reason") == "unclear" else ""
+    return f"{item} is not held for approval ({now}{hint})"
+
+
+def main(argv):
+    if "--site-file" in argv[-2:]:
+        k = len(argv) - 1 - argv[::-1].index("--site-file")
+        rest, typed = argv[:k], argv[k + 1 :]
+        if len(rest) > 1 or len(typed) > 1:
+            print(__doc__.strip())
+            return 2
+        try:
+            where, _ = area.split(rest, (0,))
+        except area.NotArea as e:
+            return refuse(str(e), 2)
+        return site_file(where, typed[0].strip().lower() if typed else None)
+    stage = "--stage" in argv
+    argv = [a for a in argv if a != "--stage"]
+    if len(argv) not in (1, 2) or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    try:
+        where, (item,) = area.split(argv, (1,))
+    except area.NotArea as e:
+        return refuse(str(e), 2)
+    if not (NAME.fullmatch(item) and not item.startswith(".")):
+        return refuse("bad item name: use letters, digits, - _ . only", 2)
+    site_dir = area.state(where)
+    item_home, repo = site_dir / "items" / item, site_dir / "repo"
+    try:
+        found = subprocess.run(
+            ["git", "-C", str(repo), *wall.GIT_SAFE, "rev-parse", "--verify", f"refs/factory/{item}^{{commit}}"],
+            capture_output=True, text=True, check=False, env=wall.git_env(site_dir),
+        )  # fmt: skip
+        if found.returncode != 0:  # no checked commit for this item: it never passed the checker, so nothing to approve
+            return refuse(not_held(item, item_home))
+        tip = found.stdout.strip()
+        state = journal.read(item_home) if item_home.is_dir() else None
+        if not re.fullmatch(r"[0-9a-f]{40}", tip):
+            raise ValueError(f"odd commit name {tip!r}")
+        if state is None:
+            return refuse(f"{item} has no item home with a journal ({item_home}): not approvable")
+        if stage:
+            return approve_stage(where, item, item_home, state, tip)
+        if not records.held_for_approval(state, tip) or state.get("state") != "held":
+            return refuse(f"{item} is not held for approval on its current commit (see its records in {item_home / 'runs'})")
+        (item_home / "approved").write_text(
+            f"approved sha: {tip}\napproved at: {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n", encoding="utf-8"
+        )
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        return refuse(f"cannot approve {item}: {e}")
+    print(f"Approved {item} at {tip[:10]}. Now run:  site-run {where} {item}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

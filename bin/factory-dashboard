@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""Read-only factory dashboard on http://127.0.0.1:7419 (--port or FACTORY_PORT to change).
+
+Reads every $AGENT_FACTORY_HOME/events/*.jsonl (default ~/.agent-factory). Never writes.
+"""
+
+import importlib.util
+import json
+import os
+import sys
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+_spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
+ontology = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ontology)
+_spec = importlib.util.spec_from_file_location("review_queue", Path(__file__).resolve().parent.parent / "lib" / "review_queue.py")
+review_queue = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(review_queue)
+LANES = ontology.load()["lanes"]
+SIDE = ontology.load()["side"]
+STAGES = LANES + SIDE
+LABELS = {s: s.replace("-", " ").capitalize() for s in STAGES}
+LABELS["held"] = "Held for a person"
+
+
+def outcome_of(stage):
+    """The last lane (done) and the side stages after sent-back (held, dropped) are ends; the rest are in progress."""
+    return stage if stage in LANES[-1:] + SIDE[1:] else "in progress"
+
+
+def home():
+    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+
+
+def parse_time(text):
+    try:
+        t = datetime.fromisoformat(str(text))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def load_events():
+    """All valid events from every events file, oldest first. Bad lines are skipped."""
+    events = []
+    for path in sorted((home() / "events").glob("*.jsonl")):
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(e, dict) or e.get("stage") not in STAGES:
+                continue
+            t = parse_time(e.get("time"))
+            if t is None or e.get("item") in (None, ""):
+                continue
+            e["site"] = str(e.get("site") or path.stem)
+            if isinstance(e.get("area"), str):  # keyed by the area's id; the label is for display (two can share it)
+                e["site"] += f" ({e['area'][:6]})"
+            e["item"] = str(e["item"])
+            e["_t"] = t
+            events.append(e)
+    events.sort(key=lambda e: e["_t"])
+    return events
+
+
+def num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+
+def build_state(site=None, now=None):
+    now = now or datetime.now(UTC)
+    events = load_events()
+    sites = sorted({e["site"] for e in events})
+    if site not in sites:
+        site = "pseudo" if "pseudo" in sites else (sites[0] if sites else None)
+    events = [e for e in events if e["site"] == site]
+
+    items = {}
+    for e in events:
+        it = items.setdefault(
+            e["item"],
+            {
+                "item": e["item"],
+                "title": "",
+                "per_stage": {},
+                "send_backs": 0,
+                "minutes": 0,
+                "tokens": 0,
+            },
+        )
+        if e.get("title"):
+            it["title"] = str(e["title"])
+        if it.get("stage") != e["stage"]:
+            it["since"] = e["_t"]
+        it["stage"] = e["stage"]
+        it["doing"] = str(e.get("doing", ""))
+        it["actor"] = str(e.get("actor", ""))
+        if e.get("reason"):
+            it["reason"] = str(e["reason"])
+        if e["stage"] == "sent-back":
+            it["send_backs"] += 1
+        m, k = num(e.get("minutes")), num(e.get("tokens"))
+        ps = it["per_stage"].setdefault(e["stage"], {"minutes": 0, "tokens": 0})
+        ps["minutes"] += m
+        ps["tokens"] += k
+        it["minutes"] += m
+        it["tokens"] += k
+
+    out_items = []
+    for it in items.values():
+        out_items.append(
+            {
+                "item": it["item"],
+                "title": it["title"] or it["item"],
+                "stage": it["stage"],
+                "doing": it["doing"],
+                "actor": it["actor"],
+                "reason": it.get("reason", ""),
+                "seconds_here": max(0, int((now - it["since"]).total_seconds())),
+                "send_backs": it["send_backs"],
+                "minutes": it["minutes"],
+                "tokens": it["tokens"],
+                "per_stage": it["per_stage"],
+                "outcome": outcome_of(it["stage"]),
+            }
+        )
+    out_items.sort(key=lambda i: i["item"])
+
+    counts = {s: 0 for s in STAGES}
+    doing_now = {}
+    for it in out_items:
+        counts[it["stage"]] += 1
+    for s in STAGES:
+        here = [i for i in out_items if i["stage"] == s]
+        if here:
+            latest = min(here, key=lambda i: i["seconds_here"])
+            doing_now[s] = {
+                "item": latest["item"],
+                "title": latest["title"],
+                "doing": latest["doing"],
+                "seconds_here": latest["seconds_here"],
+            }
+
+    titles = {i["item"]: i["title"] for i in out_items}
+    feed = [
+        {
+            "time": e["_t"].isoformat().replace("+00:00", "Z"),
+            "item": e["item"],
+            "title": titles.get(e["item"], e["item"]),
+            "stage": e["stage"],
+            "actor": str(e.get("actor", "")),
+            "doing": str(e.get("doing", "")),
+            "reason": str(e.get("reason", "")),
+        }
+        for e in reversed(events[-30:])
+    ]
+    finished = [i for i in out_items if i["stage"] == "done"]
+    totals = {
+        "items": len(out_items),
+        "finished": len(finished),
+        "minutes": sum(i["minutes"] for i in out_items),
+        "tokens": sum(i["tokens"] for i in out_items),
+        "send_backs": sum(i["send_backs"] for i in out_items),
+    }
+    queue = review_queue.read_all(now)
+    shown = next((e["area"] for e in events if isinstance(e.get("area"), str)), None)  # the shown area's id (its events')
+    item_word = queue["words"].get(shown, {}).get("item") or "item"  # that area's own word, never another's (display only, 24a)
+    label = lambda s: LABELS[s].replace("item", item_word)
+    added = queue.get("stages", {}).get(shown, {})  # that area's own stages, under the core stage they refine (24b)
+    return {
+        "item_word": item_word,
+        "waiting": queue["waiting"],
+        "scores": queue["scores"],
+        "unreadable": queue["unreadable"],
+        "notify_problems": queue["notify_problems"],
+        "site": site,
+        "sites": sites,
+        "lanes": [{"stage": s, "label": label(s), "area_stages": added.get(s, [])} for s in LANES],
+        "side": [{"stage": s, "label": label(s)} for s in SIDE],
+        "counts": counts,
+        "items": out_items,
+        "doing_now": doing_now,
+        "feed": feed,
+        "totals": totals,
+    }
+
+
+PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Factory</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--mute:#667085;--line:#d9dee6;--accent:#2a6fdb;
+--done:#1f8a4c;--warn:#c27a00;--bad:#c0392b}
+@media (prefers-color-scheme:dark){:root{--bg:#14181f;--card:#1d232c;--ink:#e8ecf2;--mute:#9aa5b5;
+--line:#323b48;--accent:#6aa3ff;--done:#4cc27f;--warn:#e0a030;--bad:#ef6a5b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:16px}
+header{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;margin-bottom:12px}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:22px 0 8px}
+select{font:inherit;padding:2px 6px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+.mute{color:var(--mute)}
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:0}
+.lane{background:var(--card);border:1px solid var(--line);padding:10px;min-height:150px;position:relative}
+.lane:not(:last-child)::after{content:"\\25B6";position:absolute;right:-9px;top:50%;color:var(--accent);
+background:var(--bg);font-size:13px;z-index:2;line-height:1}
+.lane h3{margin:0 0 8px;font-size:13px;display:flex;justify-content:space-between}
+.count{background:var(--accent);color:#fff;border-radius:10px;padding:0 8px;font-size:12px}
+.lane.done .count{background:var(--done)}
+.chip{display:block;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;
+padding:4px 8px;margin:0 0 6px;font-size:13px;background:var(--bg)}
+.lane.done .chip{border-left-color:var(--done)}
+.side{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:10px}
+.branch{border:1px dashed var(--line);border-radius:6px;padding:8px;background:var(--card);min-height:60px}
+.branch h3{margin:0 0 6px;font-size:13px;display:flex;justify-content:space-between}
+.branch.sent-back .chip{border-left-color:var(--bad)}.branch.held .chip{border-left-color:var(--warn)}
+.branch .count{background:var(--bad)}.branch.held .count{background:var(--warn)}
+table{width:100%;border-collapse:collapse;background:var(--card);font-size:13px}
+th,td{border:1px solid var(--line);padding:5px 8px;text-align:left}th{background:var(--bg)}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line)}
+li{padding:5px 8px;border-bottom:1px solid var(--line);font-size:13px}li:last-child{border:0}
+.wrap{overflow-x:auto}
+@media (max-width:720px){.flow{grid-template-columns:1fr}.lane:not(:last-child)::after{display:none}
+.lane{min-height:0;border-top:0}.side{grid-template-columns:1fr}}
+</style></head><body><main>
+<header><h1>Agent Factory</h1><span id="picker"></span>
+<span class="mute" id="stamp">loading...</span></header>
+<h2 id="waith">Waiting on you</h2><div class="wrap"><table id="wait"></table></div>
+<div class="wrap"><table id="nprob"></table></div>
+<h2>Scores, last 7 days</h2><div class="wrap"><table id="scores"></table></div>
+<div class="flow" id="flow"></div>
+<div class="side" id="side"></div>
+<h2>Doing now</h2><div class="wrap"><table id="now"></table></div>
+<h2>Numbers</h2><div class="wrap"><table id="nums"></table></div>
+<h2>What just happened</h2><ul id="feed"></ul>
+</main>
+<script>
+var site = null;
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){
+return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function ago(s){if(s<60)return s+" s";if(s<3600)return Math.floor(s/60)+" min";
+return Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min";}
+function sentence(e){var who=e.actor?e.actor+": ":"";
+return who+esc(e.title)+" ("+esc(e.item)+") is now "+esc(e.stage.replace("-"," "))+" - "+esc(e.doing)+
+(e.reason?" (why: "+esc(e.reason)+")":"");}
+function chips(items){return items.map(function(i){
+return '<span class="chip" title="'+esc(i.doing)+'"><b>'+esc(i.item)+'</b> '+esc(i.title)+'</span>';}).join("");}
+function cap(s){s=String(s||"");return s.charAt(0).toUpperCase()+s.slice(1);}
+function render(d){
+  site=d.site;
+  document.getElementById("picker").innerHTML=d.sites.length>1?
+    'Area: <select id="sel">'+d.sites.map(function(s){return '<option'+(s===d.site?' selected':'')+'>'+esc(s)+'</option>';}).join("")+'</select>':
+    (d.site?'Area: <b>'+esc(d.site)+'</b>':'');
+  var sel=document.getElementById("sel");if(sel)sel.onchange=function(){site=sel.value;tick();};
+  var wr=(d.waiting||[]).map(function(w){
+    return '<tr><td>'+esc(w.site)+'</td><td>'+esc(w.item)+'</td><td>'+esc(w.reason)+'</td><td><code>'+esc(w.command)+'</code></td></tr>';}).join("");
+  document.getElementById("wait").innerHTML=wr?
+    '<tr><th>Area</th><th>'+esc(cap(d.item_word))+'</th><th>Why</th><th>Next command</th></tr>'+wr:
+    '<tr><td class="mute">Nothing is waiting on you.</td></tr>';
+  var np=(d.notify_problems||[]).map(function(p){
+    return '<tr><td>'+esc(p.site)+'</td><td>'+esc(p.item)+'</td><td>'+esc(p.time)+'</td><td>'+esc(p.problem)+'</td></tr>';}).join("");
+  document.getElementById("nprob").innerHTML=np?'<tr><th>Area</th><th>Item</th><th>When</th><th>Alert not sent</th></tr>'+np:'';
+  var sc=d.scores||{},num=function(v,u){return v==null?'-':esc(v)+(u||'');};
+  var sr=Object.keys(sc).sort().map(function(k){var c=sc[k];
+    return '<tr><td>'+esc(k)+'</td><td class="n">'+num(c.done)+'</td><td class="n">'+num(c.done_without_help_pct,' %')+
+      '</td><td class="n">'+num(c.send_backs_per_done)+'</td><td class="n">'+num(c.inbox_wait_min,' min')+
+      '</td><td class="n">'+num(c.held_wait_min,' min')+'</td><td class="n">'+num(c.tokens_per_done)+'</td></tr>';}).join("");
+  document.getElementById("scores").innerHTML=sr?
+    '<tr><th>Area</th><th>Done</th><th>Done without help</th><th>Send-backs per done</th><th>Inbox wait</th>'+
+    '<th>Held wait</th><th>Tokens per done</th></tr>'+sr:'<tr><td class="mute">No areas yet.</td></tr>';
+  var by=function(s){return d.items.filter(function(i){return i.stage===s;});};
+  document.getElementById("flow").innerHTML=d.lanes.map(function(l){
+    return '<div class="lane '+esc(l.stage)+'" data-stage="'+esc(l.stage)+'"><h3>'+esc(l.label)+
+      '<span class="count">'+d.counts[l.stage]+'</span></h3>'+((l.area_stages||[]).length?
+      '<div class="mute">then: '+(l.area_stages||[]).map(esc).join(", ")+'</div>':'')+chips(by(l.stage))+'</div>';}).join("");
+  document.getElementById("side").innerHTML=d.side.map(function(l){
+    return '<div class="branch '+esc(l.stage)+'" data-stage="'+esc(l.stage)+'"><h3>'+esc(l.label)+
+      '<span class="count">'+d.counts[l.stage]+'</span></h3>'+chips(by(l.stage))+'</div>';}).join("");
+  var order=d.lanes.concat(d.side),rows=order.filter(function(l){return d.doing_now[l.stage];}).map(function(l){
+    var n=d.doing_now[l.stage];
+    return '<tr><td>'+esc(l.label)+'</td><td>'+esc(n.item)+' '+esc(n.title)+'</td><td>'+esc(n.doing)+
+      '</td><td class="n">'+ago(n.seconds_here)+'</td></tr>';}).join("");
+  document.getElementById("now").innerHTML=rows?
+    '<tr><th>Stage</th><th>'+esc(cap(d.item_word))+'</th><th>Doing</th><th>Time here</th></tr>'+rows:
+    '<tr><td class="mute">Nothing is in the factory yet.</td></tr>';
+  var st=d.lanes.map(function(l){return l.stage;}).filter(function(s){return s!=="done";});
+  var fin=d.items.filter(function(i){return i.stage==="done"||i.stage==="held";});
+  var nr=fin.map(function(i){
+    return '<tr><td>'+esc(i.item)+' '+esc(i.title)+'</td>'+st.map(function(s){var p=i.per_stage[s];
+      return '<td class="n">'+(p?p.minutes+' min / '+p.tokens+' tok':'-')+'</td>';}).join("")+
+      '<td class="n">'+i.send_backs+'</td><td>'+esc(i.outcome)+'</td></tr>';}).join("");
+  document.getElementById("nums").innerHTML=
+    '<tr><th>Finished '+esc(d.item_word)+'</th><th>Queued</th><th>Checking '+esc(d.item_word)+'</th><th>Building</th><th>Checking work</th>'+
+    '<th>Send-backs</th><th>Outcome</th></tr>'+
+    (nr||'<tr><td colspan="7" class="mute">No finished items yet.</td></tr>')+
+    '<tr><th>Totals</th><td colspan="3">'+d.totals.items+' items, '+d.totals.finished+' finished</td>'+
+    '<td class="n">'+d.totals.minutes+' min / '+d.totals.tokens+' tok</td>'+
+    '<td class="n">'+d.totals.send_backs+'</td><td></td></tr>';
+  document.getElementById("feed").innerHTML=d.feed.length?d.feed.map(function(e){
+    return '<li><span class="mute">'+esc(e.time.slice(11,19))+'</span> '+sentence(e)+'</li>';}).join(""):
+    '<li class="mute">No events yet.</li>';
+  document.getElementById("stamp").textContent="updated "+new Date().toLocaleTimeString()+", refreshes every 5 s";
+}
+function tick(){
+  fetch("/api/state"+(site?"?site="+encodeURIComponent(site):""),{cache:"no-store"})
+    .then(function(r){return r.json();}).then(render)
+    .catch(function(){document.getElementById("stamp").textContent="cannot reach the dashboard";});
+}
+tick();setInterval(tick,5000);
+</script></body></html>
+"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, code, ctype, body):
+        data = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path in ("/", "/index.html"):
+            self._send(200, "text/html; charset=utf-8", PAGE)
+        elif url.path == "/api/state":
+            site = (parse_qs(url.query).get("site") or [None])[0]
+            self._send(200, "application/json", json.dumps(build_state(site)).replace("<", "\\u003c"))
+        else:
+            self._send(404, "text/plain", "not found")
+
+    def log_message(self, *args):
+        pass
+
+
+USAGE = """usage: factory-dashboard [--port N]
+
+Serves the read-only dashboard on http://127.0.0.1:N (default 7419; FACTORY_PORT also sets it,
+--port wins). Reads $AGENT_FACTORY_HOME/events (default ~/.agent-factory/events) and, run from inside an
+area, that area's waiting items and scores (<area>/.factory). Never writes.
+"""
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args in (["-h"], ["--help"]):
+        print(USAGE, end="")
+        return 0
+    text = os.environ.get("FACTORY_PORT") or "7419"
+    if args[:1] == ["--port"] and len(args) == 2:
+        text = args[1]
+    elif args:
+        print(USAGE, end="", file=sys.stderr)
+        return 2
+    if not (text.isascii() and text.isdigit() and 1 <= int(text) <= 65535):
+        print(f"factory-dashboard: bad port {text!r} (a whole number from 1 to 65535)", file=sys.stderr)
+        return 2
+    port = int(text)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError as e:
+        print(f"factory-dashboard: cannot listen on 127.0.0.1:{port}: {e.strerror or e}. Pick another with --port.", file=sys.stderr)
+        return 1
+    print(f"factory dashboard: http://127.0.0.1:{port} (reading {home() / 'events'})", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

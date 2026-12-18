@@ -1,1 +1,5 @@
+.factory-home/
+__pycache__/
+.test-areas/
+.ruff_cache/
 .claude/

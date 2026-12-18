@@ -1,0 +1,206 @@
+# How it works
+
+An animated version of this page is in [explainer/](explainer/) (open `index.html` through `python3 -m http.server`). It is built from `core/ontology.yaml`; after changing the ontology rebuild it with `python3 -I docs/explainer/build.py`.
+One item (a markdown file) goes in. A merge into the site's main, or a branch in your own repo, plus a run record come out. The builder never decides it's done: a separate checker does, and only the `site-run` script finishes.
+
+## One run
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant Run as site-run script
+  participant Builder as Builder agent
+  participant Checker as Checker agent
+  participant Repo as Trusted repo
+
+  You->>Run: item file in inbox/, then site-run test
+  Run->>Run: recipe-check and static wall rows
+  Run->>Builder: item check, then the item + recipe (in a throwaway clone)
+  Builder-->>Run: its commits, as a bundle file
+  Run->>Repo: fetch them as refs/factory/item
+  Run->>Run: deny paths on the real diff (a touched one is a SEND BACK)
+  Run->>Checker: item + diff + the kind's Checks + the area's conventions (fresh session)
+  Checker-->>Run: PASS or SEND BACK, with reasons
+  alt PASS
+    Run->>Run: keeps-working commands, approval level, budget
+    Run->>Repo: local merge, or export as branch factory/item
+  else SEND BACK
+    Run->>Builder: reasons, try again (at most send_backs times)
+  end
+  Run-->>You: run record (.md for you, .json for the factory)
+```
+
+Terms: a **throwaway clone** is a fresh copy of the repo the builder works in, deleted after. The **trusted repo** is the site's own bare copy (no working files) that only the factory writes to. A **bundle** is one file holding a set of git commits.
+
+## Stages
+
+An item's stage is the stage of its newest event. The full list, with held reasons, is in [events](events.md) (checked against `core/ontology.yaml` by a test).
+
+```mermaid
+flowchart LR
+  queued --> checking-item --> building --> checking-work --> done
+  checking-work -- "SEND BACK" --> sent-back --> building
+  checking-item -- "questions" --> held
+  checking-work -- "limit, approval, budget, stuck, usage limit, login" --> held
+  held -- "a person clears it" --> queued
+```
+
+An area may add its own stages after `building` or `checking-work` (`## Stages` in `factory.md`, [site recipe](site-recipe.md#stages)); they show under the core stage they refine. The core stages, their order and their gates stay: nothing can be removed, renamed, skipped or reordered.
+
+## Finishing
+
+| The site has | PASS leads to | Level | A person must |
+| --- | --- | --- | --- |
+| no `source:` | A local no-ff merge into the site's own main (compare-and-swap, in the bare repo) | `merge` amber: done, and told to the person in the record | nothing |
+| `source:` (your own repo) | Held `needs-approval`; after approval, branch `factory/<item>` appears in your repo | `export` red | run `site-approve <area> <item>`, then `site-run <area> <item>`; you merge the branch yourself (see the note below) |
+
+Export only adds branch `factory/<item>` to your repo: no push, and your main and working files are untouched. Read the branch before you merge it. If your repo runs hooks from its own files (husky, for example), merging runs code the builder wrote.
+
+A role may be a person instead of an agent (`settings:` `roles.builder`, `roles.checker`, `roles.merger`): a person checker holds the item `needs-review` until `site-verdict <area> <item> pass|send-back "<why>"`; a person builder holds it `needs-person` until they commit in their own clone `.factory/person/<item>` (outside every session's reach, unlike `work/`) and run `site-run`; a person merger makes merge red. The person's commits pass the same bundle check as an agent's, and a person's send-back reaches the builder as data, like a checker's. With an area's own stages the order stays building, its stages, checking-work, its stages: a person builder's commit goes through the stages after building, and the stages after checking-work wait for the checker's PASS, an agent's or a person's. An agent stage is a session like the checker's (the same result reader, plugin check and proposals).
+
+A recipe may raise a level (a green/amber/red action) but never lower the core's. Red holds the item until `site-approve`; the approval file names the exact commit the checker passed, and is refused if that commit moved.
+
+## The guards
+
+| Guard | What it does |
+| --- | --- |
+| Ref guard | `site-run` records every git ref before the builder runs and holds the item `stuck` if anything but its own branch changed |
+| Budget | `budget: items_per_day` in the recipe (optional; absent = no cap). Used up: the inbox waits (exit 7, nothing taken); a file named on the command line is held `over-budget` before any Claude call |
+| Session result | One reader (lib/claude_result.py), fail closed: a usage limit holds `usage-limit` until the reset, no login holds `needs-login`, any other failed turn (an API error, an outage) stops the run (exit 4; the next run redoes the stage, a third start holds `stuck`), an empty result holds `stuck`. Never a pass |
+| Deny paths | After every builder turn, `site-run` reads the change itself (`git diff --raw --no-renames` in the trusted repo, from the merge base of main to `refs/factory/<item>`) and checks every path against the core floor (`factory.md`, `.factory`, `.gitmodules`, `.gitattributes`, `**/.gitattributes`) plus the area's `## Deny paths` (`lib/denypaths.py`). A touched path, a rename into or out of one, a submodule change (never hidden), or a changed symlink that points into one (or whose target can't be told, or is not an exact entry on the branch) is a SEND BACK listing the paths as fixed text. A change it can't read holds the item `stuck`, never passes. It runs again right before the finish (also after an approval): a change the deny paths now deny is held `stuck`, never merged. A second layer: the builder's session gets `Edit`/`Write` deny rules for the same globs in its clone |
+| Keeps-working | `keeps_working:` commands run after every builder turn, in a fresh checkout, inside a sandbox, no network. Any failure is a SEND BACK |
+| Send-backs | At most `send_backs` (1 to 4, default 2). Then held `sent-back-limit` |
+| Agent text is data | Anything an agent writes is never state. The factory keeps state in a JSON file beside each run record; every decision reads that |
+| One parser per file | `factory.md`, items and the JSON files each have one reader in `lib/`; no script reads the raw text for a decision |
+
+## The wall around a site
+
+```mermaid
+flowchart LR
+  subgraph test["Area: test, state in test/.factory"]
+    cfg["Own Claude config folder<br/>login, settings, history"]
+    clone["Work in a throwaway clone<br/>trusted repo never writable"]
+    sb["Sandbox on every git command<br/>and keeps-working run"]
+    env["Allowlisted env<br/>no tokens or keys"]
+    deny["Path-scoped tools<br/>reads outside the work folder blocked"]
+  end
+  test -. "can't see" .-x other["Any other site, or your ~/.claude"]
+```
+
+The wall needs no list of areas: a session's sandbox denies every root an area can be under (`/Users`,
+`/Volumes`, `/private`, `/opt`, `/home`, `/srv`, `/mnt`) and re-opens only its own area's `work/` and `shell/`, the
+area's plugin copy, the Bash tool's scratch folder and the system folders tools read. A sibling area, an outer area
+holding this one, and the area's own login, alert hook and trusted repo stay unreadable. A session writes only to
+`work/`, `shell/tmp` (its temp folder) and the scratch folder: `shell/` is the area's zsh folder (ZDOTDIR), and its
+`.zshrc` and `.zshenv` are read-only files written by `site-new`, so a builder cannot plant a start file that runs in
+the checker's session. The per-user temp folder (`getconf DARWIN_USER_TEMP_DIR`) is shared by every area and the
+sandbox lets every command write there by default, so `denyWrite` closes it (sessions use `shell/tmp`; `site-run`
+itself runs outside the sandbox and keeps using it); every area's sessions may still read it. The Bash tool's scratch
+folder `/private/tmp/claude-<uid>` is re-opened to every area, and the sandbox's default write folders `/tmp/claude`
+and `~/.npm/_logs` are open to every area, so `site-new` and `site-run` refuse an area inside any of them or inside the
+per-user temp folder or the folder above it (`T/`'s parent, which also holds the per-user cache), an area inside
+another area's `.factory/`, and an area outside the denied roots.
+
+Every write grant counts (one write model): `sandbox.filesystem.allowWrite`, `permissions.additionalDirectories`
+(also a sandbox write grant) and the paths of `Edit(...)`/`Write(...)` allow rules, in the settings or in a role's
+`--allowedTools`, minus `sandbox.filesystem.denyWrite`. `site-check-wall` judges the settings by all of them, and any
+setting it cannot read counts as open. A grant matches however it is spelled (`/tmp` or `/private/tmp`, `/var` or
+`/private/var`, `..`, upper or lower case). A deny counts only as the sandbox honours it: on the path's real path,
+spelled as the entry is (a deny on `/tmp/x` or on a link does not block `/private/tmp/x` or the link's target; case is
+folded only on a volume proven case-insensitive, else the path counts as open), so `site-new` writes each deny both
+as given and as its real path. A role's `--allowedTools` is split only outside parentheses (a path may hold a comma
+or a space), and an `Edit`/`Write`/`NotebookEdit` rule that does not parse whole is `OPEN`. A read grant
+may re-open only what the wall reads; a write grant (`allowWrite`, `additionalDirectories`, an `Edit`/`Write` allow
+rule) only what the wall writes, so a write grant on `/opt/homebrew` or the area's `gitconfig` is `OPEN`.
+
+Each area has its own pinned plugin copy, `<area>/.factory/plugin/`: `factory-install --area <area>` copies
+the machine-wide install there and writes `plugin.lock` (version, commit, tree hash). The area's sessions load that
+copy (`--plugin-dir`) and read it; none can write it: it is in no grant, it is in `denyWrite` with the zsh start files,
+and `Edit`/`Write` deny rules name it. The row "Installed plugin: write" checks this. Before every real run and every
+session, `site-run` hashes the copy again: a missing copy, a missing lock or another tree (changed by hand, or an
+update that did not finish) refuses with exit 2 and the command to fix it. Updating the copy is red: the command shows
+the version change and changes nothing until the owner types the new tree hash
+([how-to](how-to/update-the-plugin.md)). The floors live in the plugin (`core/ontology.yaml`), so in the copy: the
+stricter of the running code's and the copy's applies, and `recipe-check`, `site-approve` and `site-run` all use them.
+`site-new` takes the machine-wide install out of an older area's `allowRead` and `additionalDirectories`.
+
+Known gaps, for a later live wall check (not built yet): Claude Code re-opens the real `~/.gitconfig` and the
+session's temp folder under the read block, whatever `denyRead` says. The static rows cannot see this; the live
+check must test both (a read of `~/.gitconfig`, and of another area's files placed in the per-user temp folder).
+It must also try writes to `$(getconf DARWIN_USER_CACHE_DIR)` and to the parent of the per-user temp folder (the
+folder above `T/`), which the static rows do not judge.
+
+`site-check-wall <area>` tests it; each row says `blocked` or `OPEN`. The wall stops mistakes and was proven against a real builder that tried to get round it ([proof](proof-milestone-1.md)). Running each area as its own Mac user would be stronger; that is not built.
+
+## The parts
+
+| Part | Where | Does | Never does |
+| --- | --- | --- | --- |
+| `site-run` | `bin/` | Moves a run along, finishes it, writes the record | Change code |
+| Builder agent | `agents/builder.md` | Builds and commits in the clone | Merge, push, or judge its own work |
+| Checker agent | `agents/checker.md` | Reads the item and the diff, says PASS or SEND BACK | Edit anything |
+| Work-item skill | `skills/work-item/SKILL.md` | The steps every builder follows | Change per site |
+| Core | `core/ontology.yaml` | Words, stages, held reasons, levels, actions, floors (in each area's plugin copy too) | Get loosened by a recipe |
+
+## Environment
+
+These are the only variables of its own the installed commands read (besides the usual `PATH`, `HOME`, `USER`,
+`TMPDIR`). None is a test switch: there is no fake builder, checker or item
+check inside them. The tests put a stand-in `claude` in front of them instead (`tests/stub_claude.py`,
+compiled into a binary by `tests/make-stub-claude.sh` and named by `FACTORY_CLAUDE`), so a test run goes through the
+same session code a real run does.
+
+| Variable | Read by | Why |
+| --- | --- | --- |
+| `AGENT_FACTORY_HOME` | every command | Where the factory home is (default `~/.agent-factory`); the only factory variable a session gets |
+| `FACTORY_CLAUDE` | `site-run`, `item-check`, `site-check-wall`, the friction drafts | The real `claude` binary, when the first `claude` on PATH is a wrapper script (a terminal's hook shim). Trusted like `PATH` (only you set it), never passed to a session; a script is refused by the wall check's "claude binary pinned" row |
+| `FACTORY_PORT` | `factory-dashboard` | The dashboard's port (`--port` wins) |
+| `CLAUDE_CONFIG_DIR` | `site-verdict` | Refuses to run inside the area's own sessions (a verdict is a person's) |
+| `FACTORY_SITE` | the wall check's probes only | Set by `site-new` in the area's own `.zshrc` (the area's name); no command of yours reads it |
+
+## Friction proposals (`site-proposals`, lib/proposals.py)
+When an item is held `unclear`, or a session's result (Claude Code's JSON, read only by `lib/claude_result.py`, whose
+`denials` field carries the list) lists `permission_denials`, `site-run`
+writes a proposal after the run record: `<area>/.factory/proposals/<time>-<item>.json` (the state, read by one module)
+and `.md` (for people). A refused Bash command is `blocked-command`, a refused file tool's path `denied-path`, any
+other tool `denied-tool`; the deny paths send-back calls `proposals.denied_path()` for each denied path (after the
+decision, never raising). Only those
+structured fields decide that a proposal exists. The command or path itself is agent text: it is kept as quoted
+data, one JSON string per line inside a `~~~~` fence, so no line of it can look like a heading, a `---` line or an
+"approved" line. The same kind and subject while a proposal is open adds 1 to its count (under
+`locks/proposals.lock`, one atomic replace), so 3 repeats are one proposal with count 3. Each new proposal gets a
+suggested factory.md change from a `claude -p` session with no tools, no MCP and no slash commands, given fixed
+inputs only: the reason (a fixed sentence) and the current factory.md section as `lib/recipe.py` parsed it (the
+kinds for `unclear`, keeps_working and Extra rules otherwise), never the blocked text. Its answer is quoted the
+same way and never applied (a failed session is retried by the next run, 3 tries at most;
+a usage limit, not logged in, an API error (as `lib/claude_result.py` reads the answer) or no approved factory.md
+is not a try, an unreadable answer is; a draft is leased under the lock, so two runs in one area
+never draft the same proposal). Caps: only the first 200 denials of a session are read, a call makes at most 20 new
+proposals and an area holds at most 100 open ones; past a cap, the rest go to one proposal per kind with the fixed
+subject "(denials over the cap: not recorded one by one)" and add to its count. The dashboard shows 20 proposal rows,
+then "+N more".
+The factory never edits factory.md: to accept a proposal the owner edits factory.md, commits it and approves it
+(`site-approve --site-file`, red), then runs `site-proposals [<area>] <id> done` (or `no` to decline); both
+archive it to `.factory/archive/proposals/`, never deleted. `site-proposals [<area>]` lists the open ones,
+`site-proposals [<area>] <id>` shows one. The dashboard's "Waiting on you" has a row per open proposal (id, kind,
+count; no agent text) and the Discord board counts them. A proposal never blocks or passes an item: any error is
+printed on stderr (`site-run: proposal: ...`) and the run ends as it would have.
+
+## Alerts (`factory-notify`, lib/notify.py)
+Each area owns its alerts: `<area>/.factory/notify.json` (mode 600), and there is no shared or fallback config. One Discord server per area, a channel for alerts. Set up: create a server, make a channel, Channel settings, Integrations, Webhooks, New webhook, copy the address; then `factory-notify setup [<area>]` and paste it when asked (it is read without echo, never taken as an argument, never printed); `factory-notify test [<area>]` sends one generic message. `setup --ntfy [<area>]` still makes an ntfy topic config instead. Setup never overwrites or follows a symlink. An area with no `notify.json` writes its alerts to `<area>/.factory/notify.log` and prints a one-line warning; it never looks in the factory home. `site-run` sends one message, once per item and state, when an item is held, held `needs-approval`, merged at amber, or stopped by a time limit: `<area>: <item> <state> (<reason>). Next: in the area folder: <command>` (the no-area form of `site-approve`, `site-verdict`, `site-run`, `site-drop`; files as `.factory/items/<item>/...`; never a path). Fixed fields only, never a title or agent text; Discord messages carry empty `allowed_mentions`, so nothing pings. A push that fails never fails or delays a run (errors are logged by type, never the address); a wrong `notify.json` is reported on stderr. Sessions cannot read `notify.json` (the factory home is in denyRead) or reach discord.com or ntfy.sh; `site-check-wall` has a row for each.
+
+## Discord board (lib/board.py)
+An area whose hook is Discord also gets one board message, view only: Queued, Building, Checking, Held (reason and next command), Done (last 5). The area's own webhook posts it once into its channel (`?wait=true`) and every later refresh edits that message in place (`PATCH .../messages/<id>`); the id is kept in `<area>/.factory/board.json` (mode 600, no address in it). A deleted message (404) is posted again. It is refreshed after each stage event (`site-run`'s `event()`) and each alert (`area.tell`), from the dashboard's own reader (`lib/review_queue.py` `site_state`, one parser): item ids and fixed words only, never a title or agent text, `allowed_mentions` empty. At most one edit per 15 s per area, with or without a stored id (a skipped change leaves `<area>/.factory/board.dirty`; the end of every `site-run` refreshes once more, waiting out the rest of the window, at most 15 s, so the board matches the final state; the start of a run picks up a mark an earlier run left). Refreshes are serialised by `<area>/.factory/board.lock` (`flock`; a busy one is skipped and marked, so simultaneous refreshes post once). After 2 failed refreshes in a row a run stops trying. A POST that timed out may still have reached Discord, so a duplicate board message is possible after one; delete the extra by hand. An unchanged board is not sent, a failure is logged by error type only (never the address) and never fails a run; each call is bounded to about 6 s. Nothing is read back from Discord except the id of the message it just posted. A thread per item is not built: a webhook can start a thread only in a forum channel (or from an existing message), not in a plain text channel.
+
+What it looks like, from the throwaway demo area in the README's screenshot:
+
+```
+Board: demo
+Queued: -
+Building: -
+Checking: -
+Held:
+  tidy-page (unclear): in the area folder: edit .factory/items/tidy-page/item.md, then site-run tidy-page
+Done: fix-typo, add-greeting
+Proposals: 1 open (site-proposals)
+```

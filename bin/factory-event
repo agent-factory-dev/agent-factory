@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Append one event to $AGENT_FACTORY_HOME/events/<site>.jsonl (see docs/events.md).
+
+<site> is a plain name, or an area's path: then the file is events/<the area's id>.jsonl (two areas with the same
+folder name never share one) and the event's "site" is the area's label (display only) and "area" its id. The
+events stay in the factory home until item 27e moves them into each area."""
+
+import importlib.util
+import json
+import os
+import re
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
+ontology = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ontology)
+_aspec = importlib.util.spec_from_file_location("area", Path(__file__).resolve().parent.parent / "lib" / "area.py")
+area = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(area)
+ONTOLOGY = ontology.load()
+STAGES = ONTOLOGY["stages"]
+OPTIONAL = {"actor", "title", "minutes", "tokens", "reason"}
+USAGE = 'usage: factory-event <site or area path> <item> <stage> "<doing>" [key=value ...]'
+
+
+def fail(msg):
+    print(f"factory-event: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def main(argv):
+    if len(argv) < 4:
+        fail(USAGE)
+    site, item, stage, doing, *pairs = argv
+    area_id = None
+    if site.startswith("/"):
+        try:
+            area_id, site = area.key(site), area.label(site)
+        except (OSError, ValueError) as e:
+            fail(f"cannot read the area's id: {e}")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", site) or site.startswith("."):
+        fail(f"bad site name {site!r}: use letters, digits, - _ . only")
+    if stage not in STAGES:
+        fail(f"unknown stage {stage!r}: use one of {', '.join(STAGES)}")
+    if not item.strip() or not doing.strip():
+        fail("item and doing must not be empty")
+    event = {
+        "time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "site": site,
+        "item": item,
+        "stage": stage,
+        "actor": "builder",
+        "doing": doing,
+        **({"area": area_id} if area_id else {}),
+    }
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or key not in OPTIONAL:
+            fail(f"bad extra {pair!r}: use key=value with key in {', '.join(sorted(OPTIONAL))}")
+        if key in ("minutes", "tokens"):
+            try:
+                number = float(value)
+            except ValueError:
+                fail(f"{key} must be a number, got {value!r}")
+            value = int(number) if number == int(number) else number
+        event[key] = value
+    if stage == "held" and event.get("reason") not in ONTOLOGY["held_reasons"]:
+        fail(f"a held event needs reason= one of {', '.join(ONTOLOGY['held_reasons'])}, got {event.get('reason')!r}")
+    home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+    path = home / "events" / f"{area_id or site}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

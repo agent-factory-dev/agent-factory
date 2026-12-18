@@ -1,0 +1,453 @@
+"""Tell the owner when an item needs them (item 20). Loaded by path; stdlib only.
+
+One interface: Notifier.send(event) -> None (raises on failure). Three kinds: DiscordNotifier (an HTTPS POST of
+JSON to a Discord webhook, 5 s; the default for new setups), NtfyNotifier (an HTTPS POST to ntfy.sh, 5 s) and LogNotifier (appends to <factory home>/notify.log; what the tests use, chosen by
+notify.json {"kind": "log"}, never by a flag or an environment variable).
+
+The message is fixed fields only: "<site>: <item-id> <state> (<reason>). Next: <command>[ Record: <file>]" (site-run
+tells after the run record is written, so the message names it; a usage limit's reset is a fixed UTC time). The site and item
+names are checked, the state comes from a short list, the reason is a held-reason word; an item's title,
+a record, anything an agent wrote never reaches a message (a field that does not look right becomes "?").
+
+The config (notify.json: kind, topic) is read in ONE place, load(), found in ONE place, config_path().
+Once per item, state and reason: tell() keeps <item home>/notified.json ("sending" before the send, "sent"
+after it, under a lock), so a crash mid-send is sent again, never lost; clear() archives it when the item moves on.
+A push that fails never fails or delays a run (5 s at most); a config that is wrong is reported to the caller; a lock
+that cannot be opened is a problem() (stderr and <site>/notify-problems.jsonl, shown on the dashboard). retry_pending()
+sends again what was left "sending" (site-run --all, each pass).
+"""
+
+import contextlib
+import fcntl
+import importlib.util
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+STATES = ("held", "needs-approval", "amber-done", "time-limit", "unreadable", "test")
+KINDS = ("discord", "ntfy", "log")
+NTFY_URL = "https://ntfy.sh/"
+TIMEOUT = 5
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+WORD = re.compile(r"[a-z][a-z-]{0,39}")
+AREA_WORD = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,39}")  # an area's own word for a core term (lib/recipe.py AREA_WORD)
+WORDS = "words.json"  # <area>/.factory/words.json: {core term: area word}, display only (item 24a)
+TOPIC = re.compile(r"[A-Za-z0-9_-]{16,64}")
+WEBHOOK = re.compile(r"https://(?:discord|discordapp)\.com/api/webhooks/[0-9]{1,25}/[A-Za-z0-9_-]{1,200}")
+
+
+class ConfigError(Exception):
+    """notify.json is wrong (or missing). The message never holds the topic or the URL."""
+
+
+class ConfigMissing(ConfigError):
+    """There is no notify.json for this site: the alert goes to the site's own log, nowhere else."""
+
+
+RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(?:md|json)")
+UNTIL = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")  # a usage limit's reset (lib/claude_result.py stamp)
+LOGIN = 'CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all'  # the area's own login
+
+
+def latest_record(item_home):
+    """Name of the newest run record in <item home>/runs (time, then run number), or "". Factory-written
+    names only; the content is never read."""
+    try:
+        found = [(m.group(1), int(m.group(2) or 1), f) for f in os.listdir(Path(item_home) / "runs")
+                 if (m := re.fullmatch(r".+-(\d{8}T\d{12}Z)(?:-run(\d+))?\.md", f))]  # fmt: skip
+    except OSError:
+        return ""
+    return max(found)[2] if found else ""
+
+
+@dataclass(frozen=True)
+class Event:
+    """`file` is a name relative to the item's own folder ("journal.json", "runs/<record>.md"): the one file to
+    read. Commands are for the area folder (no area argument), never absolute (a phone message shows no local paths)."""
+
+    site: str
+    item: str
+    state: str
+    reason: str = ""
+    file: str = ""
+    until: str = ""  # held usage-limit: when the limit resets (UTC), else ""
+    item_word: str = ""  # the area's word for "item" (display only), shown before the id
+
+    def _file(self):
+        parts = self.file.split("/")
+        ok = 1 <= len(parts) <= 2 and all(RECORD.fullmatch(x) or (i == 0 and x == "runs" and len(parts) == 2) for i, x in enumerate(parts))
+        return self.file if ok else ""
+
+    def next_command(self):
+        """What to type, from inside the area folder (27a's no-area form of each command): never a path."""
+        item, f = self.item, self._file()
+        here = "in the area folder: "
+        if self.state == "needs-approval":
+            return f"{here}site-approve {item}"
+        if self.state == "amber-done":
+            return "none"
+        look = f".factory/items/{item}/{f or 'runs/'}"
+        if self.state == "unreadable":
+            return f"{here}read {look}"
+        if self.state == "time-limit":
+            return f"{here}read {look}, then site-run {item}"
+        if self.state == "held" and self.reason == "usage-limit":
+            return f"{here}site-run --all after {self.until if UNTIL.fullmatch(self.until) else 'the limit resets'}"
+        if self.state == "held" and self.reason == "needs-login":
+            return f"{here}{LOGIN}"
+        if self.state == "held" and self.reason == "unclear":
+            return f"{here}edit .factory/items/{item}/item.md, then site-run {item}"
+        if self.state == "held" and self.reason == "needs-stage":  # an area's person stage (item 24b, lib/stages.py)
+            return f"{here}site-approve {item} --stage, then site-run {item}"
+        if self.state == "held" and self.reason == "needs-review":  # roles.checker: person (lib/roles.py)
+            return f'{here}read .factory/items/{item}/review/, then site-verdict {item} pass (or send-back "<why>"), then site-run {item}'
+        if self.state == "held" and self.reason == "needs-person":  # roles.builder: person
+            return f"{here}commit on branch item-{item} in .factory/person/{item}, then site-run {item}"
+        if self.state == "held" and self.reason == "stuck":
+            return f"{here}read {look}, then site-run {item} or site-drop {item}"
+        return "factory-dashboard"
+
+    def text(self):
+        """The one message. Fixed fields; anything that does not look like a name or a word is shown as ?."""
+        if self.state == "test":
+            return "agent-factory: test message. Nothing to do."
+        site, item = (v if NAME.fullmatch(v) else "?" for v in (self.site, self.item))
+        state = self.state if self.state in STATES else "?"
+        reason = self.reason if WORD.fullmatch(self.reason) else "none"
+        nxt = Event(site, item, state, reason, self.file, self.until).next_command()
+        f = self._file() if item != "?" else ""
+        rec = f" Record: .factory/items/{item}/{f}" if f.startswith("runs/") and f not in nxt else ""
+        word = f"{self.item_word} " if AREA_WORD.fullmatch(self.item_word) else ""
+        return f"{site}: {word}{item} {state} ({reason}). Next: {nxt}{rec}"
+
+
+def home():
+    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+
+
+def config_path(site_dir):
+    """The one place that says where an area's notify config is: <area>/.factory/notify.json (site_dir is the area's
+    state folder, lib/area.py state()). No fallback to the factory home or the plugin: an area with none logs locally."""
+    return Path(site_dir) / "notify.json"
+
+
+def log_path():
+    return home() / "notify.log"
+
+
+def load(path):
+    """The one parser of notify.json: {"kind", "topic" or "url"}, mode 600. ConfigError otherwise (no topic in the text)."""
+    try:
+        st = os.stat(path)
+        if st.st_mode & 0o077:
+            raise ConfigError(f"{path} must be mode 600 (chmod 600 it)")
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ConfigMissing(f"no notifications set up ({path} is missing): run factory-notify setup <site>") from None
+    except (OSError, ValueError):
+        raise ConfigError(f"{path} cannot be read as JSON") from None
+    if not isinstance(data, dict) or data.get("kind") not in KINDS:
+        raise ConfigError(f"{path}: kind must be one of {', '.join(KINDS)}")
+    if data["kind"] == "ntfy" and not (isinstance(data.get("topic"), str) and TOPIC.fullmatch(data["topic"])):
+        raise ConfigError(f"{path}: topic is missing or not a plain topic name")
+    if data["kind"] == "discord" and not (isinstance(data.get("url"), str) and discord_url_ok(data["url"])):
+        raise ConfigError(f"{path}: url is missing or not a https://discord.com/api/webhooks/<id>/<token> address")
+    return data
+
+
+def discord_url_ok(url):
+    """The one check of a webhook address: https, discord.com or discordapp.com, /api/webhooks/<digits>/<token>,
+    nothing else (no port, user, query or fragment: the whole string must match)."""
+    return isinstance(url, str) and WEBHOOK.fullmatch(url) is not None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a redirect is a failure, never a second host
+
+
+def discord_call(method, url, payload, timeout=TIMEOUT):
+    """The one HTTP call to a webhook: method (POST or PATCH) with a JSON body, no redirects. Returns the response
+    body (bytes). Raises OSError("discord push failed: <HTTP code or error class>") on anything but 2xx; the URL is
+    never in the error. It does not check the URL (discord_url_ok does, when the config is loaded)."""
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body, method=method,
+        headers={"Content-Type": "application/json", "User-Agent": "agent-factory"})  # fmt: skip
+    data = b""
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
+            why = None if 200 <= r.status < 300 else f"HTTP {r.status}"
+            data = r.read(100000) if not why else b""
+    except urllib.error.HTTPError as e:
+        why = f"HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001  the text of a URL error could hold the URL: keep only the class
+        why = type(e).__name__
+    if why:
+        raise OSError(f"discord push failed: {why}") from None
+    return data
+
+
+def post_discord(url, text, timeout=TIMEOUT):
+    """POST {"content": text, "allowed_mentions": {"parse": []}} (no pings)."""
+    discord_call("POST", url, {"content": text, "allowed_mentions": {"parse": []}}, timeout)
+
+
+class LogNotifier:
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def send(self, event):
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(f"{datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')} {event.text()}\n")
+
+
+class NtfyNotifier:
+    def __init__(self, topic):
+        self.topic = topic
+
+    def _post(self, event, box):
+        try:
+            req = urllib.request.Request(
+                NTFY_URL + self.topic, data=event.text().encode("utf-8"),
+                headers={"Title": "Agent Factory", "User-Agent": "agent-factory"}, method="POST")  # fmt: skip
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                box.append(None if 200 <= r.status < 300 else f"HTTP {r.status}")
+        except urllib.error.HTTPError as e:
+            box.append(f"HTTP {e.code}")
+        except Exception as e:  # noqa: BLE001  the text of a URL error could hold the topic: keep only the class
+            box.append(type(e).__name__)
+
+    def send(self, event):
+        """Bounded: a slow lookup that urllib's timeout does not cover is abandoned after TIMEOUT + 1 s."""
+        box = []
+        t = threading.Thread(target=self._post, args=(event, box), daemon=True)
+        t.start()
+        t.join(TIMEOUT + 1)
+        if not box:
+            raise TimeoutError("ntfy did not answer in time")
+        if box[0]:
+            raise OSError(f"ntfy push failed: {box[0]}")
+
+
+class DiscordNotifier:
+    def __init__(self, url):
+        self.url = url
+
+    def send(self, event):
+        """Bounded like ntfy: abandoned after TIMEOUT + 1 s even if a lookup ignores the socket timeout."""
+        box = []
+
+        def run():
+            try:
+                post_discord(self.url, event.text())
+                box.append(None)
+            except Exception as e:  # noqa: BLE001
+                box.append(e)
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(TIMEOUT + 1)
+        if not box:
+            raise TimeoutError("discord did not answer in time")
+        if box[0]:
+            raise box[0]
+
+
+def notifier(cfg):
+    if cfg["kind"] == "discord":
+        return DiscordNotifier(cfg["url"])
+    return NtfyNotifier(cfg["topic"]) if cfg["kind"] == "ntfy" else LogNotifier(log_path())
+
+
+def _read_marker(path):
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_marker(path, data):
+    tmp = Path(path).with_name(f".notified.{secrets.token_hex(4)}.tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def clear(item_home):
+    """The item moves on (run again, resumed): keep the old marker aside (archive, never delete) so its next
+    state, even the same one, is told again."""
+    p = Path(item_home) / "notified.json"
+    try:
+        if os.path.lexists(p):
+            os.rename(p, p.with_name(f"notified-cleared-{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}.json"))
+    except OSError:
+        pass
+
+
+def problem(site_dir, item, what):
+    """A notify problem a person must see: printed to stderr and kept in <site>/notify-problems.jsonl (the dashboard
+    shows the last ones, lib/review_queue.py). Never raises."""
+    print(f"site-run: notify: {item}: {what}", file=sys.stderr)
+    with contextlib.suppress(OSError), open(Path(site_dir) / "notify-problems.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "item": item, "problem": what}) + "\n")
+
+
+def problems(site_dir, n=5):
+    """The last n notify problems of an area (time, item, problem), oldest first; unreadable lines are skipped."""
+    try:
+        lines = (Path(site_dir) / "notify-problems.jsonl").read_text(encoding="utf-8").splitlines()[-n:]
+    except (OSError, UnicodeDecodeError):
+        return []
+    out = []
+    for ln in lines:
+        with contextlib.suppress(ValueError):
+            d = json.loads(ln)
+            if isinstance(d, dict):
+                out.append({k: str(d.get(k, ""))[:200] for k in ("time", "item", "problem")})
+    return out
+
+
+def tell(site_dir, item_home, site, item, state, reason="", file="", until=""):
+    """Send the event once per item, state and reason. A config problem is printed to stderr (the run goes on);
+    a push or log failure is kept in the marker and never raised. file: the run record ("runs/<name>.md"), named
+    in the message; until: a usage limit's reset. A lock that cannot be opened is a problem() (never silent).
+    <item home>/notified.json {"key", "status"} is written "sending" BEFORE the send and "sent" AFTER it, under
+    a lock (one teller at a time, a crash frees it): a kill mid-send leaves "sending", which the next call
+    sends again. A duplicate after a crash is fine; a lost message is not."""
+    if state == "held" and reason == "needs-approval":
+        state = reason  # a held item waiting for a person has its own state (and its own approve command)
+    reason = reason if WORD.fullmatch(reason) else "none"
+    try:
+        cfg = load(config_path(site_dir))
+    except ConfigMissing as e:  # no hook for this area: log the alert in the area, say so, look nowhere else
+        print(f"site-run: notify: {e}; the alert is written to {Path(site_dir) / 'notify.log'}", file=sys.stderr)
+        cfg = {"kind": "local"}
+    except ConfigError as e:
+        print(f"site-run: notify: {e}", file=sys.stderr)
+        return
+    key, marker = f"{state}:{reason}", Path(item_home) / "notified.json"
+    try:
+        lock = os.open(Path(item_home) / "notified.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError as e:
+        lock = None
+        problem(site_dir, item, f"cannot open notified.lock ({type(e).__name__}): the {key} alert was NOT sent")
+    try:
+        if lock is None:
+            return
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return  # another process is telling this item right now
+        old = _read_marker(marker)
+        if old.get("key") == key and old.get("status") == "sent" and old.get("kind") == cfg["kind"]:
+            return
+        stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            keep = {"key": key, "time": stamp, "kind": cfg["kind"], "file": file, "until": until}
+            _write_marker(marker, {**keep, "status": "sending"})
+            ev = Event(site, item, state, reason, file, until, item_word=area_words(site_dir).get("item", ""))
+            (LogNotifier(Path(site_dir) / "notify.log") if cfg["kind"] == "local" else notifier(cfg)).send(ev)
+            _write_marker(marker, {**keep, "status": "sent"})
+        except Exception as e:  # noqa: BLE001  never fail a run; "sending" stays, so a later call tries again
+            with contextlib.suppress(OSError):
+                _write_marker(marker, {**keep, "status": "sending", "failed": type(e).__name__})
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def retry_pending(site_dir, site):
+    """Send again every alert of the area left "sending" (killed mid-send, or the push failed): site-run --all
+    calls it each pass. The marker's own key, record and reset are used; nothing else is read."""
+    for m in sorted(Path(site_dir).glob("items/*/notified.json")):
+        d = _read_marker(m)
+        state, _, reason = str(d.get("key", "")).partition(":")
+        if d.get("status") == "sending" and state in STATES:
+            tell(site_dir, m.parent, site, m.parent.name, state, reason, str(d.get("file") or ""), str(d.get("until") or ""))
+
+
+def save_words(site_dir, words):
+    """Write the area's words (from the approved site file, lib/kinds.py recipe_words) for display: atomic (a temp
+    file, then a rename), so a kill leaves the old file or the new one. Display only: a failure never fails a run."""
+    tmp = Path(site_dir) / f".{WORDS}.{secrets.token_hex(4)}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(words, fh, sort_keys=True)
+        os.replace(tmp, Path(site_dir) / WORDS)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        print(f"site-run: words: {type(e).__name__}", file=sys.stderr)
+
+
+def area_words(site_dir):
+    """The one reader of words.json: {core term: area word}, only entries that look right; {} if it is missing or
+    cannot be read (then the core words show). Never raises."""
+    try:
+        d = json.loads((Path(site_dir) / WORDS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(d, dict):
+        return {}
+    return {k: v for k, v in d.items() if isinstance(k, str) and WORD.fullmatch(k) and isinstance(v, str) and AREA_WORD.fullmatch(v)}
+
+
+def word(words, term):
+    """The area's word for a core term, else the core term."""
+    return words.get(term) or term
+
+
+_board_fails = 0  # consecutive failed board refreshes in this process: after 2, none for the rest of the run
+
+
+def refresh_board(site_dir, final=False):
+    """Refresh the area's Discord board (lib/board.py), if its hook is a Discord one. Never raises or fails a run.
+    final: the end of a run (waits out the rate window, at most 15 s, so the board shows the final state)."""
+    global _board_fails
+    if _board_fails >= 2:
+        return
+    try:
+        spec = importlib.util.spec_from_file_location("_board", Path(__file__).resolve().parent / "board.py")
+        board = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(board)
+        result = board.refresh(site_dir, final=final)
+        _board_fails = _board_fails + 1 if result == "failed" else 0
+    except Exception as e:  # noqa: BLE001
+        _board_fails += 1
+        print(f"site-run: board: {type(e).__name__}", file=sys.stderr)
+
+
+def setup(path):
+    """Make the config with a random 128-bit topic, mode 600. Never overwrites: FileExistsError if it is there."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    topic = secrets.token_urlsafe(16)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"kind": "ntfy", "topic": topic}, fh)
+        fh.write("\n")
+    return topic
+
+
+def setup_discord(url, path):
+    """Make the config for a Discord webhook, mode 600. ValueError (no URL in the text) if the address is not a
+    discord webhook; FileExistsError if the file is there; a symlink in its place is refused (O_NOFOLLOW)."""
+    if not discord_url_ok(url):
+        raise ValueError("not a https://discord.com/api/webhooks/<id>/<token> address")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"kind": "discord", "url": url}, fh)
+        fh.write("\n")

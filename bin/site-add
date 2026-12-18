@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Put an item file in an area's inbox: a person runs this (the intake command).
+
+usage: site-add [<area>] <file.md>      (no area: the one holding the current folder)
+
+Copies the file to <area>/.factory/inbox/<its name>, where `site-run <area>` (or `--all`) takes it, oldest first.
+The file stays where it is. Refuses (exit 1, nothing written): a name already in the inbox (never overwritten:
+rename the file, or wait until the inbox one is taken), a symbolic link, anything but a plain file, a name not
+ending in .md or starting with a dot, a file over 1 MB or not UTF-8 text. Exit status: 0 added, 1 refused, 2 bad use.
+"""
+
+import contextlib
+import importlib.util
+import os
+import secrets
+import stat
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+_aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
+area = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(area)
+MAX = 1024 * 1024
+
+
+def refuse(msg, code=1):
+    print(f"site-add: {msg}", file=sys.stderr)
+    return code
+
+
+def read_plain(src):
+    """The bytes of a plain file (never through a link), else ValueError saying why."""
+    try:
+        fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        why = "a symbolic link" if os.path.islink(src) else e.strerror
+        raise ValueError(f"{src} is {why}: give the item file itself") from None
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"{src} is not a plain file: give an item file (.md)")
+        if st.st_size > MAX:
+            raise ValueError(f"{src} is over 1 MB: an item is a short markdown file")
+        data = fh.read(MAX + 1)
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{src} is not UTF-8 text: save it as UTF-8 and add it again") from None
+    return data
+
+
+def main(argv):
+    if len(argv) not in (1, 2) or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    try:
+        where, (src,) = area.split(argv, (1,))
+    except area.NotArea as e:
+        return refuse(str(e), 2)
+    name = Path(src).name
+    if not name.endswith(".md") or name.startswith(".") or name == ".md":
+        return refuse(f"{name!r} is not an item file name: name it <something>.md (not starting with a dot)")
+    inbox = area.state(where) / "inbox"
+    if os.path.islink(area.state(where)) or os.path.islink(inbox) or not inbox.is_dir():
+        return refuse(f"{inbox} is missing or a link: run  site-new {where}")
+    try:
+        data = read_plain(src)
+    except ValueError as e:
+        return refuse(str(e))
+    dest = inbox / name
+    if os.path.lexists(dest):
+        return refuse(f"inbox/{name} is already there (never overwritten): rename your file and add it again")
+    tmp = inbox / f".{name}.{secrets.token_hex(4)}.adding"  # not an item until it is whole (dot files are skipped)
+    try:
+        with open(tmp, "xb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(tmp, dest)  # fails if the name appeared meanwhile: never overwrites
+    except FileExistsError:
+        return refuse(f"inbox/{name} is already there (never overwritten): rename your file and add it again")
+    except OSError as e:
+        return refuse(f"cannot write inbox/{name}: {e.strerror}")
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+    print(f"added inbox/{name} to {where}: run  site-run {where} --all")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

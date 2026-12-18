@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""factory-install: install the plugin for this machine, or pin a copy of it in one area.
+
+Usage: factory-install [--dirty]
+       factory-install --area <area> [--approve <tree sha256>]
+
+factory-install copies the plugin to $AGENT_FACTORY_HOME/plugin/<version>-<short git sha>/, writes
+<version>-<short sha>.lock beside it (version, commit, tree hash) and points $AGENT_FACTORY_HOME/plugin/current at
+it. This machine-wide install is only the SOURCE of each area's copy: no session loads or reads it. The copy is made
+from the COMMITTED tree (`git archive HEAD` of .claude-plugin/, agents/, skills/ and core/, which holds the floors),
+never the working tree, so an untracked or edited file is never installed. It refuses if those folders have
+uncommitted changes (edited, staged or untracked files) unless --dirty is given (the install is still the commit,
+named <version>-<sha>-dirty). A symlink in the commit is refused: none is followed. Old versions are kept. Run again
+after changing and committing the plugin.
+
+factory-install --area <area> pins that install in the area (item 27d, lib/plugincopy.py): <area>/.factory/plugin/
+(what the area's sessions load: --plugin-dir) and <area>/.factory/plugin.lock (version, commit, tree hash). site-run
+refuses (exit 2) while the copy is missing, has no lock, or is not what the lock pins, and names this command. The
+first copy needs nothing more. Changing a pinned copy is red: the command shows the version change and the new tree
+hash and changes nothing until the owner types it:  factory-install --area <area> --approve <tree sha256>. The old
+copy is moved to <area>/.factory/archive/ (never deleted). Safe to run again after a kill.
+"""
+
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PARTS = (".claude-plugin", "agents", "skills", "core")
+
+
+def _lib(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "lib" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def area_install(argv, home):
+    """factory-install --area <area> [--approve <tree>]: the area's pinned copy (lib/plugincopy.py)."""
+    approve = None
+    if "--approve" in argv:
+        i = argv.index("--approve")
+        if i + 1 >= len(argv):
+            print("factory-install: --approve needs the new tree sha256", file=sys.stderr)
+            return 2
+        approve = argv.pop(i + 1)
+        argv.pop(i)
+    if len(argv) != 1:
+        print(__doc__.strip())
+        return 2
+    area, wall, plugincopy = _lib("area"), _lib("wall"), _lib("plugincopy")
+    try:
+        where = area.find(argv[0])
+    except area.NotArea as e:
+        print(f"factory-install: {e}", file=sys.stderr)
+        return 2
+    why = area.refusals(wall, where)
+    if why:
+        print("factory-install: " + "\n".join(why), file=sys.stderr)
+        return 2
+    try:
+        _, lines = plugincopy.install(area.state(where), home, approve)
+    except plugincopy.PluginCopyError as e:
+        print(f"factory-install: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(
+            f"factory-install: the area's plugin copy could not be made ({e}); nothing is in use until it is: run it again", file=sys.stderr
+        )
+        return 1
+    print("\n".join(lines))
+    return 0
+
+
+def main(argv):
+    home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+    if argv[:1] == ["--area"]:
+        return area_install(argv[1:], home)
+    dirty_ok = "--dirty" in argv
+    if [a for a in argv if a != "--dirty"]:
+        print(__doc__.strip())
+        return 0 if argv[0] in ("-h", "--help") else 2
+    git = ["git", "-C", str(ROOT)]
+    head = subprocess.run([*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
+    if head.returncode != 0:
+        print("factory-install: not a git checkout with a commit; nothing to install", file=sys.stderr)
+        return 1
+    sha = head.stdout.strip()
+    full = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
+    changed = subprocess.run(
+        [*git, "status", "--porcelain", "--untracked-files=all", "--", *PARTS],
+        capture_output=True, text=True, check=False,
+    ).stdout.strip()  # fmt: skip
+    if changed and not dirty_ok:
+        print(
+            "factory-install: uncommitted changes under " + ", ".join(PARTS) + " (commit them, or use --dirty "
+            "to install the last commit anyway):\n" + changed,
+            file=sys.stderr,
+        )
+        return 1
+    if changed:
+        sha += "-dirty"
+        full += "-dirty"
+    arch = subprocess.run([*git, "archive", "--format=tar", "HEAD", "--", *PARTS], capture_output=True, check=False)
+    if arch.returncode != 0:
+        print("factory-install: git archive failed: " + arch.stderr.decode().strip(), file=sys.stderr)
+        return 1
+    version = json.loads(subprocess.run(
+        [*git, "show", "HEAD:.claude-plugin/plugin.json"], capture_output=True, text=True, check=True
+    ).stdout)["version"]  # fmt: skip
+    name = f"{version}-{sha}"
+    root = home / "plugin"
+    root.mkdir(parents=True, exist_ok=True)
+    dest, tmp = root / name, root / f".{name}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(arch.stdout)) as tar:
+        for m in tar.getmembers():
+            if m.issym() or m.islnk() or m.isdev() or m.name.startswith(("/", "..")) or ".." in m.name.split("/"):
+                shutil.rmtree(tmp, ignore_errors=True)
+                print(f"factory-install: refusing {m.name!r}: a link or odd path in the commit", file=sys.stderr)
+                return 1
+        tar.extractall(tmp, filter="data")
+    plugincopy = _lib("plugincopy")
+    try:
+        tree = plugincopy.tree_hash(tmp)
+    except plugincopy.PluginCopyError as e:
+        print(f"factory-install: {e}", file=sys.stderr)
+        return 1
+    shutil.rmtree(dest, ignore_errors=True)
+    tmp.rename(dest)
+    plugincopy.write_lock(root / f"{name}.lock", version, full, tree)  # the source of every area's copy (27d)
+    link, newlink = root / "current", root / ".current.new"
+    if newlink.is_symlink() or newlink.exists():
+        newlink.unlink()
+    newlink.symlink_to(name)  # relative: the folder can move with the home
+    os.replace(newlink, link)
+    print(f"installed {name} at {dest} (tree {tree})\ncurrent -> {name}\nPin it in an area with  factory-install --area <area>")
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

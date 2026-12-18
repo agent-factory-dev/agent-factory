@@ -1,0 +1,31 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    # macOS only: the wall runs sessions under sandbox-exec, which Linux does not have.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12" # the lock file says >=3.12; the code uses datetime.UTC (3.11+)
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Ruff (lint and format), including the extensionless python scripts in bin/
+        run: |
+          PYS=(); for f in bin/*; do [ -f "$f" ] && head -1 "$f" | grep -q '^#!.*python' && PYS+=("$f"); done
+          uvx ruff@0.17.8 check . "${PYS[@]}"
+          uvx ruff@0.17.8 format --check . "${PYS[@]}"
+
+      - name: Tests (no claude on PATH; the live test is skipped)
+        run: tests/run-all.sh --noclaude -j 3

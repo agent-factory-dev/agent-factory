@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""The friction loop's proposals (item 25): what blocked a run, and a suggested factory.md change. A person runs this.
+
+usage: site-proposals [<area>]                    list the open proposals (no area: the one holding the current folder)
+       site-proposals [<area>] <id>               show one (its markdown: the blocked text and the suggestion, quoted)
+       site-proposals [<area>] <id> done|no       close it: archived to .factory/archive/proposals/, never deleted
+
+A proposal is written by site-run when an item is held `unclear` or a session was refused a command, a tool or a path
+(lib/proposals.py). Its suggestion is data, never applied: the factory never edits factory.md. To accept one, edit
+factory.md yourself, commit it, then approve it (red):  site-approve --site-file. Then mark it `done`; `no` to decline.
+Exit status: 0 fine, 1 no such open proposal (or the proposals are busy), 2 bad use.
+"""
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "lib" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+proposals, area = load("proposals"), load("area")
+
+
+def main(argv):
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    try:
+        where, rest = area.split(argv, (0, 1, 2))
+    except area.NotArea as e:
+        print(f"site-proposals: {e}", file=sys.stderr)
+        return 2
+    if len(rest) > 2:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    site_dir = area.state(where)
+    try:
+        if not rest:
+            open_ = proposals.listing(site_dir)
+            if not open_:
+                print("No open proposals.")
+            for p in open_:
+                first = str(p.get("subject") or "").split("\n")[0]
+                quoted = json.dumps(first[:80], ensure_ascii=True) if p["kind"] != "unclear" else "-"
+                print(f"{p['id']}  {p['kind']}  seen {int(p.get('count') or 0)}  items {','.join(p.get('items') or [])}  {quoted}")
+            if open_:
+                print("Show one: site-proposals <id>   Close one: site-proposals <id> done|no   (the factory never edits factory.md)")
+            return 0
+        pid = rest[0]
+        if len(rest) == 1:
+            if not proposals.PID.fullmatch(pid):
+                print(f"site-proposals: {pid!r} is not a proposal id", file=sys.stderr)
+                return 2
+            for d in (proposals.folder(site_dir), proposals.archive_dir(site_dir)):
+                f = d / f"{pid}.md"
+                if f.is_file():
+                    sys.stdout.write(f.read_text(encoding="utf-8"))
+                    return 0
+            print(f"site-proposals: no proposal {pid!r}", file=sys.stderr)
+            return 1
+        if rest[1] not in ("done", "no"):
+            print(f"site-proposals: {rest[1]!r}: mark a proposal done or no", file=sys.stderr)
+            return 2
+        why = proposals.close(site_dir, pid, rest[1])
+    except (OSError, TimeoutError, ValueError) as e:
+        print(f"site-proposals: {e}", file=sys.stderr)
+        return 1
+    if why:
+        print(f"site-proposals: {why}", file=sys.stderr)
+        return 1
+    print(f"{pid}: {rest[1]}; archived in {proposals.archive_dir(site_dir) / pid}.md")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

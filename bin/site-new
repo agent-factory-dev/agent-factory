@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+"""Make a folder of yours an AREA: its factory state goes in <area>/.factory/ (item 27a; lib/area.py).
+
+usage: site-new <area> [--source <absolute path of your own git repo>] [--approve-site-file <sha256>]
+       site-new --rebind <area>      (after the area was moved or copied: site-run refuses until then)
+
+<area> is an existing folder, usually a git repo. Makes <area>/.factory/: id (random), path (the area's real
+path), config/ (the area's login: CLAUDE_CONFIG_DIR, walled settings), repo/ (the BARE trusted copy of the area's
+main; for a folder that is not a git repo, a bare repo seeded from its files), items/, inbox/, locks/, work/,
+shell/ (and shell/tmp), archive/. Adds /.factory/ to <area>/.git/info/exclude (never .gitignore: nothing is
+committed). Nothing lists areas and no area knows another. Holds the area's setup lock while it works.
+
+The SITE FILE is <area>/factory.md (recipe + settings, docs/site-recipe.md), read only as committed on the trusted
+repo's main, never from the working tree (lib/sitefile.py). A new area with no factory.md gets the template in its
+folder (a plain folder: in the first commit; a git area: commit it, then run site-new again: until a site file is
+approved, site-new fast-forwards the trusted main from the area's main, or the source's). site-new then shows the
+file and its sha256; nothing runs until the owner types it:  site-new <area> --approve-site-file <sha256>  (a wrong
+hash is refused, nothing written; so is a file the factory cannot use: empty, not UTF-8, or one that
+recipe-check --stdin <area> refuses, with its lines). The file is shown with every non-printable character escaped. The approval
+is .factory/site-file.approved. A later change: site-approve <area> --site-file (the diff and the hash), then
+site-approve <area> --site-file <sha256>.
+
+Safe to run twice (or after a kill): existing files (factory.md, the source, repo history) are never rewritten; only
+what is missing is filled in. A settings.json is upgraded in place: wall settings that are missing are added (an
+area's own additions stay). --rebind archives the old path, settings.json and shell/.zshrc in archive/rebind-<time>/ and writes
+them for the area's new place (the id stays; log in again if the login was tied to the old path).
+Sessions work in throwaway clones under .factory/work/; .factory/repo (no working tree, so no builder file is
+ever on disk outside a sandbox) is outside every allow list. An older working-tree repo/ is upgraded: a bare copy
+with the same history becomes repo/ and the old one is kept as repo-old-<date>/ (never deleted).
+An older inbox/taken/, runs/ and drops/ are moved into items/<id>/ and what is left of them is archived in
+archive/layout-<time>/ (docs/item-home.md).
+
+An area may name another SOURCE (--source, once: written to .factory/source; the site file, committed in the
+source, must then say `finish: export` in its settings): the trusted repo is then a bare clone of the source's main (no hooks, safe git options;
+the source's own config is treated as untrusted). `site-run` fast-forwards it from the source before each item;
+an approved item is exported by `site-run` as branch factory/<item> in the source (finish/export/README.md).
+"""
+
+import fnmatch
+import importlib.machinery
+import importlib.util
+import json
+import os
+import secrets
+import shlex
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("wall", ROOT / "lib" / "wall.py")
+wall = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(wall)
+_sspec = importlib.util.spec_from_file_location("source", ROOT / "lib" / "source.py")
+source = importlib.util.module_from_spec(_sspec)
+_sspec.loader.exec_module(source)
+_aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
+area = importlib.util.module_from_spec(_aspec)
+_aspec.loader.exec_module(area)
+_load = {}
+for _n in ("items", "journal", "records", "lock"):
+    _ls = importlib.util.spec_from_file_location(_n, ROOT / "lib" / f"{_n}.py")
+    _load[_n] = importlib.util.module_from_spec(_ls)
+    _ls.loader.exec_module(_load[_n])
+_ffspec = importlib.util.spec_from_file_location("sitefile", ROOT / "lib" / "sitefile.py")
+sitefile = importlib.util.module_from_spec(_ffspec)
+_ffspec.loader.exec_module(sitefile)
+_fspec = importlib.machinery.SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config"))
+_fmod = importlib.util.spec_from_loader("factory_config", _fspec)
+fc = importlib.util.module_from_spec(_fmod)
+_fspec.exec_module(fc)
+GIT_ENV = {
+    **os.environ,
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_AUTHOR_NAME": "Agent Factory",
+    "GIT_AUTHOR_EMAIL": "factory@localhost",
+    "GIT_COMMITTER_NAME": "Agent Factory",
+    "GIT_COMMITTER_EMAIL": "factory@localhost",
+}
+
+
+def factory_home():
+    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+
+
+def merge_missing(have, want):
+    """Add what is missing from want into have (lists: append absent items). Returns True if changed."""
+    changed = False
+    for k, v in want.items():
+        if k not in have:
+            have[k] = v
+            changed = True
+        elif isinstance(v, dict) and isinstance(have[k], dict):
+            changed |= merge_missing(have[k], v)
+        elif isinstance(v, list) and isinstance(have[k], list):
+            for item in v:
+                if item not in have[k]:
+                    have[k].append(item)
+                    changed = True
+    return changed
+
+
+def write_if_missing(path, text, made):
+    if not path.exists():
+        path.write_text(text)
+        made.append(path.name)
+
+
+def git_bytes(repo, *args, input=None, env=None):
+    return subprocess.run(
+        ["git", "-C", str(repo), *wall.GIT_SAFE, *args], check=False, env=env or GIT_ENV, capture_output=True, input=input,
+    )  # fmt: skip
+
+
+def upgrade_old_repo(site, repo, made):
+    """An older site's repo/ is a working-tree repo (repo/.git). Make a bare copy with the same history
+    (every branch, tag and refs/factory/*), put it at repo/, and keep the old one as repo-old-<date>
+    (never deleted). Returns 0 or an exit code."""
+    new = site / "repo.new"
+    if os.path.lexists(new):
+        print(f"site-new: {new} is in the way (left from an earlier upgrade); look at it, then move it aside", file=sys.stderr)
+        return 1
+    steps = [
+        ["git", *wall.GIT_SAFE, "clone", "-q", "--bare", "--no-local", "--no-hardlinks", "--template=", str(repo), str(new)],
+        ["git", "-C", str(new), *wall.GIT_SAFE, "fetch", "-q", "--no-tags", str(repo), "+refs/factory/*:refs/factory/*"],
+        ["git", "-C", str(new), *wall.GIT_SAFE, "remote", "remove", "origin"],
+        ["git", "-C", str(new), *wall.GIT_SAFE, "symbolic-ref", "HEAD", "refs/heads/main"],
+        ["git", "-C", str(new), *wall.GIT_SAFE, "rev-parse", "--verify", "refs/heads/main^{commit}"],
+    ]  # fmt: skip
+    for cmd in steps:
+        r = subprocess.run(cmd, check=False, env=GIT_ENV, capture_output=True, text=True)
+        if r.returncode != 0:
+            print(
+                "site-new: cannot make a bare copy of the old repo (it is left as it was, "
+                + str(new)
+                + " may be partly made): "
+                + r.stderr.strip()[:300],
+                file=sys.stderr,
+            )
+            return 1
+    stamp = datetime.now().strftime("%Y%m%d")
+    old, n = site / f"repo-old-{stamp}", 1
+    while os.path.lexists(old):
+        n += 1
+        old = site / f"repo-old-{stamp}-{n}"
+    os.rename(repo, old)
+    os.rename(new, repo)
+    made.append(f"repo/ made bare (old one kept as {old.name}/)")
+    return 0
+
+
+SECRETS = (
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "id_rsa*",
+    "id_ed25519*",
+    ".npmrc",
+    ".netrc",
+    ".pypirc",
+    "credentials*",
+    "*.p12",
+    "*.keystore",
+    ".envrc",
+    "*.tfvars",
+    "secrets.*",
+    "*service-account*.json",
+    ".git-credentials",
+)
+
+
+def secret_files(folder):
+    """Paths (relative) of secret-looking files in a plain folder (names in SECRETS), never under .factory or .git."""
+    out = []
+    for d, dirs, files in os.walk(folder):
+        dirs[:] = [x for x in dirs if not (Path(d) == Path(folder) and x == area.STATE) and x != ".git"]
+        out += [os.path.relpath(Path(d) / f, folder) for f in files if any(fnmatch.fnmatchcase(f, pat) for pat in SECRETS)]
+    return sorted(out)
+
+
+def seed_tree(repo, folder):
+    """The tree of `folder`'s files (not .factory/, not secret-looking files: their names are printed once), written
+    into the bare repo with a throwaway index. '' if git fails."""
+    skip = secret_files(folder)
+    if skip:
+        print("site-new: not copied into repo/ (they look like secrets): " + ", ".join(skip), file=sys.stderr)
+    with tempfile.TemporaryDirectory() as t:
+        env = {**GIT_ENV, "GIT_INDEX_FILE": str(Path(t) / "index")}
+        base = ["git", f"--git-dir={repo}", f"--work-tree={folder}", "-C", str(folder), *wall.GIT_SAFE]
+        ex = [f":(exclude){area.STATE}", *(f":(exclude,literal){x}" for x in skip)]
+        add = subprocess.run([*base, "add", "-A", "--", ".", *ex], check=False, env=env, capture_output=True)
+        tree = subprocess.run([*base, "write-tree"], check=False, env=env, capture_output=True, text=True)
+    return tree.stdout.strip() if add.returncode == 0 and tree.returncode == 0 else ""
+
+
+def ensure_bare_repo(site, repo, name, made, src=""):
+    """<site>/repo is the trusted repo, BARE: no working tree, so no file a builder wrote is ever on disk
+    outside a sandbox. Make it (first commit built with plumbing), or upgrade an older one."""
+    if (repo / ".git").exists():
+        rc = upgrade_old_repo(site, repo, made)
+        if rc:
+            return rc
+    elif os.path.lexists(repo) and not (repo / "HEAD").exists() and not any(repo.iterdir()):
+        repo.rmdir()  # an empty folder from an older site-new
+    if src and not (repo / "HEAD").exists():
+        why = source.clone_bare(wall, site, src, repo)
+        if why:
+            print(f"site-new: {why}", file=sys.stderr)
+            return 1
+        made.append(f"repo (bare clone of {src})")
+    if not (repo / "HEAD").exists():
+        r = subprocess.run(["git", *wall.GIT_SAFE, "init", "-q", "--bare", "-b", "main", str(repo)],
+                           check=False, env=GIT_ENV, capture_output=True, text=True)  # fmt: skip
+        if r.returncode != 0:
+            print("site-new: git init failed: " + r.stderr, file=sys.stderr)
+            return 1
+        made.append("repo (bare)")
+    if git_bytes(repo, "rev-parse", "--verify", "-q", "refs/heads/main").returncode != 0:
+        tree = seed_tree(repo, site.parent)  # a folder that is not a git repo: its files (never .factory/)
+        commit = git_bytes(repo, "commit-tree", tree, "-m", f"Seeded from the area {name}").stdout.decode().strip() if tree else ""
+        r = git_bytes(repo, "update-ref", "refs/heads/main", commit)
+        if not commit or r.returncode != 0:
+            print("site-new: first commit failed: " + r.stderr.decode("utf-8", "replace"), file=sys.stderr)
+            return 1
+        made.append("repo first commit")
+    return 0
+
+
+def usage(msg=""):
+    print(f"site-new: {msg}" if msg else __doc__.strip(), file=sys.stderr)
+    return 2
+
+
+def write_new(path, text):
+    """Write a file that must not exist yet (never overwrites)."""
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644), "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def rebind(site, now, made):
+    """Archive the old path and settings (never deleted); the caller writes them anew for the area's new place."""
+    dest = site / "archive" / f"rebind-{datetime.now().strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}"
+    dest.mkdir(parents=True)
+    for f in (site / "path", site / "config" / "settings.json", site / "shell" / ".zshrc"):  # .zshrc names the label
+        if f.exists():
+            os.rename(f, dest / f.name)
+    made.append(f"rebound to {now} (old path and settings kept in archive/{dest.name}/)")
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    flag_src, rebinding, typed = None, "--rebind" in args, None
+    args = [a for a in args if a != "--rebind"]
+    if len(args) >= 3 and args[-2] == "--approve-site-file" and not rebinding:
+        typed, args = args[-1].strip().lower(), args[:-2]
+    if len(args) == 3 and args[1] == "--source" and not rebinding:
+        flag_src, args = args[2], args[:1]
+    if len(args) != 1:
+        return usage()
+    if not Path(args[0]).is_dir():
+        return usage(f"{args[0]} is not a folder: give an existing folder (the area), e.g.  mkdir -p {args[0]}  first")
+    now = Path(args[0]).resolve()
+    if now == Path("/") or now == Path.home().resolve() or area.STATE in now.parts:
+        return usage(f"{now} cannot be an area (/, your home folder and a {area.STATE} folder never are)")
+    site, name = area.state(now), area.label(now)
+    had = area.recorded_path(now)
+    if rebinding and not area.is_area(now):
+        return usage(f"{now} is not an area yet: make it with  site-new {now}")
+    if had and had != str(now) and not rebinding:
+        return usage(f"this area was made at {had} and is now at {now}: if this is the right folder, run  site-new --rebind {now}")
+    try:
+        area.git_dir(now)
+    except ValueError as e:
+        return usage(str(e))
+    if wall.uncovered(now):  # the wall would not cover it (lib/wall.py DENY_ROOTS)
+        return usage(wall.uncovered(now))
+    if area.path_problem(now):
+        return usage(area.path_problem(now))
+    if area.symlinks(now):
+        return usage(
+            f"{', '.join(area.symlinks(now))} is a symbolic link (the area's state must be real folders): move it aside, then run  site-new {now}"
+        )
+    if flag_src is not None:
+        try:
+            fc.check_source(flag_src)
+        except fc.ConfigError as e:
+            return usage(str(e))
+        if not flag_src:
+            return usage("--source needs a folder")
+        if (site / "source").exists():
+            return usage(f"{site}/source already exists: the source is set once (move it into {site}/archive/ to set another)")
+    site.mkdir(exist_ok=True)
+    try:
+        held = area.lock(now)  # the setup lock, before any other change; kept until the end
+    except area.Busy as e:
+        print(f"site-new: {e}", file=sys.stderr)
+        return 1
+    try:
+        return setup(now, site, name, flag_src, rebinding and had != str(now), typed)
+    finally:
+        held.close()
+
+
+def setup(now, site, name, flag_src, rebinding, typed):
+    made = []
+    if not (site / "id").exists():
+        write_new(site / "id", secrets.token_hex(16) + "\n")
+        made.append("id")
+    if rebinding:
+        rebind(site, now, made)
+    if not (site / "path").exists():
+        write_new(site / "path", str(now) + "\n")
+        made.append("path")
+    for d in area.DIRS:
+        if not (site / d).is_dir():
+            (site / d).mkdir(parents=True)
+            made.append(d + "/")
+    if area.add_exclude(now):
+        made.append(f"{area.EXCLUDE_LINE} in .git/info/exclude")
+    if flag_src:  # before the settings: their denyRead holds the source
+        write_if_missing(site / "source", flag_src + "\n", made)
+    installer = Path.home() / ".claude"
+
+    # settings.json: write if absent; otherwise only add missing wall rules.
+    sj = site / "config" / "settings.json"
+    try:
+        want = wall.wall_settings(site, installer)
+    except wall.SourceError as e:
+        print(f"site-new: {e}", file=sys.stderr)
+        return 2
+    if not sj.exists():
+        sj.write_text(json.dumps(want, indent=2) + "\n")
+        made.append("config/settings.json")
+    else:
+        have = json.loads(sj.read_text())
+        fs = have.get("sandbox", {}).get("filesystem", {})
+        # entries an older site had: the whole site folder, and the trusted repo (sessions never see it now)
+        old = [x for x in fs.get("allowRead", []) if x in (str(site), str(site / "repo"))]
+        if old:
+            fs["allowRead"] = [x for x in fs["allowRead"] if x not in old]
+        # and the whole shell/ as writable (its zsh start files run in every later session): now only shell/tmp
+        perms = have.get("permissions", {})
+        for d, k in ((fs, "allowWrite"), (perms, "additionalDirectories")):
+            if isinstance(d.get(k), list) and str(site / "shell") in d[k]:
+                d[k] = [x for x in d[k] if x != str(site / "shell")]
+                old.append(k)
+        # and the installed plugin as an additional directory, which is also a sandbox write grant (item 27c)
+        plug = wall.path_variants(wall.plugin_root(wall.home_of(site)))  # the machine-wide install
+        mine = [*plug, *wall.path_variants(wall.area_plugin(site))]  # and the area's own copy (27d)
+        add = perms.get("additionalDirectories")
+        if isinstance(add, list) and any(x in mine for x in add):
+            perms["additionalDirectories"] = [x for x in add if x not in mine]
+            old.append("additionalDirectories")
+        # and the machine-wide install as readable: sessions now load only the area's own copy (item 27d)
+        if isinstance(fs.get("allowRead"), list) and any(x in plug for x in fs["allowRead"]):
+            fs["allowRead"] = [x for x in fs["allowRead"] if x not in plug]
+            old.append("allowRead")
+        if merge_missing(have, want) or old:
+            sj.write_text(json.dumps(have, indent=2) + "\n")
+            made.append("config/settings.json (added missing rules)")
+    if not flag_src and not (site / "source").exists() and not os.path.lexists(now / sitefile.NAME):  # in the area, not .factory/
+        write_new(now / sitefile.NAME, sitefile.TEMPLATE.read_text(encoding="utf-8").replace("{{site}}", name))
+        made.append(f"{sitefile.NAME} (template, in the area{': commit it' if area.git_dir(now) is not None else ''})")
+    write_if_missing(
+        site / "gitconfig",
+        "[user]\n\tname = Agent Factory\n\temail = factory@localhost\n[commit]\n\tgpgsign = false\n",
+        made,
+    )
+    write_if_missing(
+        site / "shell" / ".zshrc",
+        "# This area's own shell settings; the installer's ~/.zshrc is not read.\nexport FACTORY_SITE=" + name + "\n",
+        made,
+    )
+    write_if_missing(site / "shell" / ".zshenv", "", made)
+    for f in (site / "shell" / ".zshrc", site / "shell" / ".zshenv"):  # factory-owned: read-only (the wall denies writes too)
+        if f.is_file() and not f.is_symlink() and f.stat().st_mode & 0o222:
+            f.chmod(0o444)
+
+    try:
+        src = fc.source(site)
+    except fc.ConfigError as e:
+        print(f"site-new: {e}", file=sys.stderr)
+        return 2
+    if src:
+        bad = source.problems(wall, site, src, factory_home())
+        if bad:
+            print("site-new: " + bad[0], file=sys.stderr)
+            return 1
+    if not src and area.git_dir(now) is not None:  # a git area: the trusted copy is a bare clone of its own main
+        bad = source.problems(wall, site, str(now), factory_home())
+        if bad and not (site / "repo" / "HEAD").exists():
+            print("site-new: " + bad[0].replace("source", "the area", 1), file=sys.stderr)
+            return 1
+    repo = site / "repo"
+    rc = ensure_bare_repo(site, repo, name, made, src or (str(now) if area.git_dir(now) is not None else ""))
+    if rc:
+        return rc
+    try:  # the layout before item 21 (inbox/taken/, runs/, drops/) moves into items/<id>/ (docs/item-home.md)
+        made += _load["items"].migrate(site, _load["lock"].valid, _load["records"], _load["journal"])
+    except (OSError, ValueError) as e:
+        print(
+            f"site-new: could not finish moving the old layout into items/ ({e}); nothing was deleted: run site-new {now} again",
+            file=sys.stderr,
+        )
+        return 1
+
+    rc = site_file(now, site, src, typed, made)
+    print(f"area {name}: {now}" + (f" (source: {src})" if src else ""))
+    print("made: " + (", ".join(made) if made else "nothing (already complete)"))
+    if not os.path.lexists(site / "plugin"):  # the area's pinned plugin copy (item 27d): the owner makes it
+        print(f"plugin: none yet in this area: run  factory-install --area {shlex.quote(str(now))}")
+    return rc
+
+
+def site_file(now, site, src, typed, made):
+    """Bootstrap of the site file: show factory.md from the trusted main and its sha256; approve it only when the
+    owner typed that hash. A changed file is approved with site-approve --site-file, never here. Returns an exit code."""
+    q = shlex.quote(str(now))  # in the commands the owner types (a path may hold spaces)
+    try:
+        ok = sitefile.approved(site)
+    except ValueError as e:
+        print(f"site-new: {e}: move it into {site / 'archive'}/ and approve the site file again", file=sys.stderr)
+        return 1
+    if ok is None and (src or area.git_dir(now) is not None):  # not approved yet: the trusted main follows its origin
+        why = source.refresh(wall, site, site / "repo", src or str(now))
+        if why:
+            print(f"site-new: could not bring the trusted main up to date: {why}", file=sys.stderr)
+    try:
+        data, blob = sitefile.read(wall, site)
+    except sitefile.SiteFileError as e:
+        print(f"site file: {e}")
+        return 1 if typed else 0
+    sha = sitefile.digest(data)
+    if ok is not None:
+        if typed and typed != ok["sha256"]:
+            print(f"site-new: the site file is already approved; see a change with  site-approve {q} --site-file", file=sys.stderr)
+            return 1
+        print("site file: approved" if ok["sha256"] == sha else f"site file: changed since approved: run  site-approve {q} --site-file")
+        return 0
+    try:
+        sitefile.usable(data, site)  # never shown as approvable, never recorded: fix it, commit it, run site-new again
+    except sitefile.SiteFileError as e:
+        print(f"site file: {e}: fix it, commit it, then run  site-new {q}", file=sys.stderr if typed else sys.stdout)
+        return 1 if typed else 0
+    if typed is None:
+        print(f"site file ({sitefile.NAME} on the trusted main), not approved yet:\n{sitefile.shown(data.decode('utf-8'))}")
+        print(f"sha256: {sha}\nRead it, then type its hash to approve it:  site-new {q} --approve-site-file <sha256>")
+        return 0
+    if typed != sha:
+        print(f"site-new: {typed!r} is not the sha256 of the site file on the trusted main: nothing approved", file=sys.stderr)
+        return 1
+    sitefile.record(site, data, blob)
+    made.append(f"site file approved ({sha[:12]})")
+    return 0
+
+
+sys.exit(main())
