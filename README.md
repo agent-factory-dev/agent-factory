@@ -70,7 +70,7 @@ CLAUDE_CONFIG_DIR=~/code/my-project/.factory/config claude    # type /login, fin
 site-check-wall ~/code/my-project                             # after login no row should say OPEN; before login, rows that need a live session say "not tested (not logged in)"
 ```
 
-**4. Add an item.** The file name without `.md` is the item id (`greeting.md` is `greeting`). An item needs a title line, what to change and where, and "Done when" lines that a command or a look can check; the checker agent asks questions about anything it cannot tell (`Kind: <name>` is an optional line). Copy [templates/item.md](templates/item.md) (its Why and "Not in this item" sections are optional), or write:
+**4. Add an item.** The file name without `.md` is the item id (`greeting.md` is `greeting`). An item needs a title line, what to change and where, and "Done when" lines that a command or a look can check; a short item check (a Claude session) asks questions about anything it cannot tell (`Kind: <name>` is an optional line). Copy [templates/item.md](templates/item.md) (its Why and "Not in this item" sections are optional), or write:
 
 ```markdown
 # Add a greeting to the README
