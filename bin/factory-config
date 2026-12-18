@@ -28,6 +28,7 @@ def _lib(name, rel):
 
 ontology, area, recipe_lib = _lib("ontology", "core/ontology.py"), _lib("area", "lib/area.py"), _lib("recipe", "lib/recipe.py")
 sitefile, plugincopy = _lib("sitefile", "lib/sitefile.py"), _lib("plugincopy", "lib/plugincopy.py")
+roles = _lib("roles", "lib/roles.py")  # roles.<role>: agent or person (item 25b)
 FLOORS = ontology.load()["floors"]
 STAGE_MINUTES, WAIT_HOURS = ontology.load()["stage_minutes"], ontology.load()["wait_hours"]  # core defaults
 ROLES = {"builder", "checker", "item_check"}
@@ -89,6 +90,8 @@ def check(cfg, floors=None):
         v = cfg.get(key, "")
         if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", v) or not 0 < float(v) <= 10000:
             raise ConfigError(f"{key} is {v!r}: must be a number above 0 (minutes, or hours for wait_hours)")
+    for why in roles.problems(cfg):
+        raise ConfigError(why)
     check_source(cfg.get("source", ""))
     if cfg.get("source") and cfg.get("finish") != "export":
         raise ConfigError(
@@ -97,7 +100,9 @@ def check(cfg, floors=None):
     if cfg.get("finish") == "export" and not cfg.get("source"):
         raise ConfigError("`finish: export` needs a source (site-new <area> --source <path>)")
     known = (
-        {"send_backs", "finish", "source", "wait_hours"} | {f"models.{r}" for r in ROLES} | {f"stage_minutes.{s}" for s in STAGE_MINUTES}
+        {"send_backs", "finish", "source", "wait_hours", *roles.VALUES}
+        | {f"models.{r}" for r in ROLES}
+        | {f"stage_minutes.{s}" for s in STAGE_MINUTES}
     )
     for key in cfg:
         if key not in known:

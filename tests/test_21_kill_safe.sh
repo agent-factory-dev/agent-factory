@@ -46,7 +46,9 @@ mkdir -p "$H/old" && mv "$S/items" "$H/old/items-1" && mkdir "$S/items"  # (a te
 item bud1 bud1; killrun build "$A"; ok "budget: bud1 killed while building" $?
 item bud2 bud2; touch -t 200001010000 "$S/inbox/bud2.md"
 run "$A"; [ "$(jget bud1 state)" = done ]; ok "budget: bud1 resumed to done (not counted again)" $?
-run "$A"; [ "$(jget bud2 held_reason)" = over-budget ]; ok "budget: bud2 held over-budget (the killed run counted)" $?
+bin/site-run "$A" >>"$L" 2>&1; rc=$?
+[ $rc = 7 ] && [ -f "$S/inbox/bud2.md" ] && [ ! -e "$S/items/bud2" ]; ok "budget: bud2 waits in the inbox, exit 7 (the killed run counted)" $?
+mv "$S/inbox/bud2.md" "$H/old/"  # (out of the way of the next sections)
 sed_site_file "$A" 's/items_per_day: 1$/items_per_day: 100/'; mv "$S/items" "$H/old/items-2"; mv "$H/old/items-1" "$S/items"
 
 # ---- 3. a stage killed 3 times is held stuck with a record
@@ -86,12 +88,12 @@ kill $HOLD; wait $HOLD 2>/dev/null
 run "$A"; [ "$(jget busy state)" = done ]; ok "...and the first one resumes once its lock is free" $?
 cat > "$H/nologin.sh" <<'SH'
 #!/bin/sh
-echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in"}'; exit 1
+echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}'; exit 1
 SH
 chmod +x "$H/nologin.sh"
 tests/make-stub-claude.sh "$H/claude-nologin" "$H/nologin.sh"
 item lg lg; (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-nologin" bin/site-run "$A" >"$H/lg.out" 2>&1); rc=$?
-[ $rc = 3 ] && [ "$(jget lg state)" = stopped ] && [ ! -e "$S/inbox/lg.md" ] && ! grep -q '"item": "lg".*"held"' "$H/events/$(cat "$A/.factory/id").jsonl"; ok "not logged in: exit 3, not held, the item waits in its home" $?
+[ $rc = 3 ] && [ "$(jget lg state)" = held ] && [ "$(jget lg held_reason)" = needs-login ] && [ ! -e "$S/inbox/lg.md" ] && [ -f "$S/items/lg/item.md" ]; ok "not logged in: exit 3, held needs-login, the item in its home" $?
 run "$A"; [ "$(jget lg state)" = done ]; ok "not logged in: the next run (logged in) resumes it" $?
 printf '# Odd name\n\n## Done when\n- [ ] The file odd.txt exists in the repo root.\n' > "$S/inbox/odd name!.md"; run "$A"
 [ "$(jget odd-name- state)" = done ]; ok "a file name with spaces runs under a plain id (odd-name-)" $?
@@ -106,7 +108,7 @@ n_items="$(ls "$S/items" | wc -l | tr -d ' ')"; held_or_done="$(cat "$S"/items/*
 cat > "$H/slow.sh" <<'SH'
 #!/bin/sh
 case "$*" in *agent-factory:builder*) echo $$ > "SLOWPID"; exec sleep 47.SLEEPTAG;; esac
-printf '%s\n' '{"type":"result","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok\n{\"questions\": [], \"kind\": \"Task\"}","usage":{"input_tokens":1}}'
 SH
 T47="$$$RANDOM"; sed -i "" -e "s/SLEEPTAG/$T47/" -e "s|SLOWPID|$H/slow.pid|" "$H/slow.sh"; chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
 sed_site_file "$A" 's/^  finish: local-merge$/&\

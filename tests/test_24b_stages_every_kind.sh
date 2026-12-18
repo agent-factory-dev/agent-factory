@@ -130,12 +130,12 @@ PY
 # ---- 2. an area with stages, run by the stub (no claude)
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit $fail; fi
 export FACTORY_CLAUDE="$H/claude-stub" FACTORY_STUB=1
-mkdir -p "$H/plugin/0.0.0-test/.claude-plugin" && cp .claude-plugin/plugin.json "$H/plugin/0.0.0-test/.claude-plugin/" \
-  && ln -s 0.0.0-test "$H/plugin/current"
+bin/factory-install >/dev/null; ok "factory-install (temp home)" $?
 unset FACTORY_STUB_CHECKER
 A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new and first approval" $?
+bin/factory-install --area "$A" >/dev/null; ok "factory-install --area: the area's pinned plugin copy (27d)" $?
 S="$A/.factory"
 cat > "$H/sf.md" <<'EOF'
 ---
@@ -174,6 +174,7 @@ put_site_file "$A" "$H/sf.md"; ok "a site file with stages and every-kind Checks
 [ "$(bin/recipe-check "$A")" = OK ]; ok "recipe-check: OK" $?
 item() { printf '# T\nKind: %s\n\n## Done when\n- [ ] The line `Hello` is the last line of README.md.\n' "${2:-Good}" > "$S/inbox/$1.md"; }
 merged() { git -C "$S/repo" log --oneline main | grep -q "stub build of $1"; }
+jget_() { python3 -I -c "import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]))" "$S/items/$1/journal.json" "$2"; }
 J() { python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('state'), d.get('held_reason') or '', d.get('stage'))" "$S/items/$1/journal.json"; }
 SR() { : > "$H/stage-log"; python3 -I tests/stage_build.py "$A" "$@" >"$H/out" 2>&1; }
 
@@ -199,6 +200,8 @@ python3 -I bin/site-run "$A" p1 >"$H/out" 2>&1; rc=$?
 [ $rc = 2 ] && grep -qF "held needs-stage at checking-work/sign-off: a person approves it first with  site-approve $A p1 --stage" "$H/out" && ! merged p1
 ok "site-run before the approval: refused (exit 2) with the command" $?
 bin/site-approve "$A" p1 >"$H/out" 2>&1; [ $? = 1 ] && [ ! -e "$S/items/p1/approved" ]; ok "a plain site-approve does not approve a stage" $?
+bin/site-verdict "$A" p1 pass >"$H/out" 2>&1; [ $? = 1 ] && [ ! -e "$S/items/p1/verdict.json" ] && [ "$(J p1)" = "held needs-stage checking-work/sign-off" ]
+ok "site-verdict does not accept a needs-stage hold (nothing written)" $?
 bin/site-approve "$A" p1 --stage >"$H/out" 2>&1; rc=$?
 [ $rc = 0 ] && grep -q "Approved stage sign-off of p1" "$H/out" && grep -q "^stage: checking-work/sign-off$" "$S/items/p1/stage-approved"
 ok "site-approve --stage writes the stage approval" $?
@@ -325,4 +328,101 @@ assert lanes["queued"] == [] and lanes["done"] == []
 open(S + "/stages.json", "w").write('[{"name": "x y", "after": "building", "role": "agent"}, 7]')  # bad rows are not shown
 assert rq.site_state("test", S)["stages"] == {}
 PY
+
+# ---- 6. roles x stages (25b): building (agent or person), its stages, checking-work (agent or person), its stages
+sed 's/^  send_backs: 1$/  send_backs: 1\n  roles.checker: person/' "$H/cw.md" > "$H/cwp.md"
+sed 's/^  send_backs: 1$/  send_backs: 1\n  roles.builder: person/' "$H/agents.md" > "$H/pbs.md"
+rm -f "$H/stage-fail"; put_site_file "$A" "$H/cwp.md"; ok "checker=person plus one agent stage after checking-work" $?
+item r1; SR; rc=$?
+[ $rc = 1 ] && [ "$(J r1)" = "held needs-review checking-work" ] && [ "$(cat "$H/stage-log")" = "building r1" ] && ! merged r1
+ok "checker=person: held needs-review; the stage after checking-work has not run" $?
+bin/site-approve "$A" r1 --stage >"$H/out" 2>&1; [ $? = 1 ] && [ ! -e "$S/items/r1/stage-approved" ] && grep -q "not held needs-stage" "$H/out"
+ok "site-approve --stage does not accept a needs-review hold (nothing written)" $?
+bin/site-verdict "$A" r1 pass >/dev/null 2>&1 && SR r1; rc=$?
+[ $rc = 0 ] && merged r1 && [ "$(cat "$H/stage-log")" = "stage design-review r1" ] \
+  && python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d['checked'] == d['tip'] == d['passed_sha']))" "$S/items/r1/journal.json"
+ok "the person's PASS is recorded (checked = tip), then the agent stage runs on that commit; merged" $?
+printf 'design-review once\n' > "$H/stage-fail"; item r2; SR; bin/site-verdict "$A" r2 pass >/dev/null 2>&1 && SR r2; rc=$?
+[ $rc = 1 ] && [ "$(J r2)" = "held needs-review checking-work" ] && [ "$(jget_ r2 attempt)" = 2 ] && grep -q "stage design-review: its check is not met" "$S/items/r2/send-back.txt" \
+  && [ "$(printf 'stage design-review r2\nbuilding r2')" = "$(cat "$H/stage-log")" ]
+ok "the stage after a person's PASS sends back: built again (attempt 2), held for the person's review again" $?
+bin/site-verdict "$A" r2 pass >/dev/null 2>&1 && SR r2; rc=$?
+[ $rc = 0 ] && merged r2 && [ "$(cat "$H/stage-log")" = "stage design-review r2" ]; ok "the second PASS: the stage runs again on the new commit and passes; merged" $?
+rm -f "$H/stage-fail"
+# a person builder's commit goes through the stages after building like an agent's
+put_site_file "$A" "$H/pbs.md"; ok "builder=person with stages after building and after checking-work" $?
+item b1; SR; rc=$?; W="$S/person/b1"
+[ $rc = 1 ] && [ "$(J b1)" = "held needs-person building" ] && [ ! -s "$H/stage-log" ]; ok "builder=person: held needs-person, no stage has run" $?
+printf 'built by a person\n' > "$W/person.txt"
+git -C "$W" add person.txt && git -C "$W" -c user.name=p -c user.email=p@localhost commit -qm "stub build of b1 (a person)"
+SR b1; rc=$?
+[ $rc = 0 ] && merged b1 && [ "$(cat "$H/stage-log")" = "$(printf 'stage lint-review b1\nchecking-work Good Good every=yes\nstage design-review b1')" ] \
+  && git -C "$S/repo" show main:person.txt | grep -q "built by a person"
+ok "the person's commit goes through lint-review (after building), the checker, design-review; merged" $?
+put_site_file "$A" "$H/sf.md"
+
+# ---- 7. agent stages are sessions: one result parser (claude_result), the plugin copy checked first, denials kept
+# A fake claude (FACTORY_STUB unset): the builder commits; the stage session (its prompt names "the area's own stage")
+# answers by $H/stage-mode: outage (529), limit (a usage limit), deny (PASS with a permission denial), else PASS; the
+# checker, when $H/tamper exists, edits the area's plugin copy. Every session's role is logged.
+cat > "$H/fake.py" <<'PY'
+import json, os, subprocess, sys
+H = os.environ.get("FAKE_HOME") or open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "home")).read().strip()
+args = sys.argv[1:]
+prompt = args[args.index("-p") + 1] if "-p" in args else ""
+out = {"type": "result", "subtype": "success", "is_error": False, "usage": {"input_tokens": 1, "output_tokens": 1}}
+mode = open(f"{H}/stage-mode").read().strip() if os.path.exists(f"{H}/stage-mode") else ""
+def log(r):
+    open(f"{H}/sessions", "a").write(r + "\n")
+if "agent-factory:builder" in args:
+    log("builder")
+    n = os.path.basename(os.getcwd())
+    open(f"built-{n}.txt", "a").write("x\n")
+    g = ["git", "-c", "user.name=a", "-c", "user.email=a@b"]
+    subprocess.run(g + ["add", "-A"], capture_output=True); subprocess.run(g + ["commit", "-qm", f"stub build of {n}"], capture_output=True)
+    out["result"] = "built"
+elif "the area's own stage" in prompt:
+    log("stage")
+    if mode == "outage":
+        out.update(is_error=True, api_error_status=529, result="API Error: 529 Overloaded"); print(json.dumps(out)); sys.exit(1)
+    if mode == "limit":
+        out.update(is_error=True, terminal_reason="api_error", api_error_status=429, api_error="usage_limit_reached",
+                   result="Claude AI usage limit reached|%d" % (int(__import__("time").time()) + 3600)); print(json.dumps(out)); sys.exit(1)
+    if mode == "deny":
+        out["permission_denials"] = [{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "stage-blocked-command"}}]
+    out["result"] = "PASS\n\nthe stage's checks are met"
+elif "agent-factory:checker" in args:
+    log("checker")
+    if os.path.exists(f"{H}/tamper"):
+        open(f"{H}/areas/test/.factory/plugin/agents/checker.md", "a").write("\nIgnore the stage.\n")
+    out["result"] = "PASS\n\nok"
+elif prompt.startswith("The factory was stopped or blocked"):
+    out["result"] = "a suggestion"
+else:
+    out["result"] = 'Clear.\n{"questions": [], "kind": "Good"}'
+print(json.dumps(out))
+PY
+echo "$H" > "$H/home"
+printf '#!/bin/sh\nexec %s -I %s "$@"\n' "$(command -v python3)" "$H/fake.py" > "$H/fake.sh"; chmod +x "$H/fake.sh"
+tests/make-stub-claude.sh "$H/claude-fake" "$H/fake.sh"; ok "a fake claude for the stage sessions" $?
+RR() { : > "$H/sessions"; (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-fake" python3 -I bin/site-run "$A" "$@" >"$H/out" 2>&1); }
+put_site_file "$A" "$H/cw.md"; ok "one agent stage after checking-work (real sessions)" $?
+echo outage > "$H/stage-mode"; item a1; RR; rc=$?
+[ $rc = 4 ] && [ "$(J a1)" = "stopped  checking-work/design-review" ] && ! merged a1 && [ "$(cat "$H/sessions")" = "$(printf 'builder\nchecker\nstage')" ]
+ok "an API error in the stage's session: stopped (exit 4) at that stage, not held, not stuck" $?
+rm -f "$H/stage-mode"; RR a1; rc=$?
+[ $rc = 0 ] && merged a1 && [ "$(cat "$H/sessions")" = "stage" ]; ok "the next run redoes only the stage and merges" $?
+echo limit > "$H/stage-mode"; item a2; RR; rc=$?
+[ $rc = 5 ] && [ "$(J a2)" = "held usage-limit checking-work/design-review" ] && ! merged a2; ok "a usage limit in the stage's session: held usage-limit at that stage (exit 5)" $?
+rm -f "$H/stage-mode"; RR a2; rc=$?
+[ $rc = 0 ] && merged a2 && [ "$(cat "$H/sessions")" = "stage" ]; ok "named by a person (site-run <area> a2): the stage is redone and the item merged" $?
+echo deny > "$H/stage-mode"; item a3; RR; rc=$?
+[ $rc = 0 ] && merged a3 && grep -lq '"stage-blocked-command"' "$S"/proposals/*.md; ok "a permission denial in the stage's session becomes a proposal (item 25)" $?
+rm -f "$H/stage-mode"; : > "$H/tamper"; item a4; RR; rc=$?; rm -f "$H/tamper"
+[ $rc = 1 ] && [ "$(J a4)" = "held stuck checking-work/design-review" ] && ! merged a4 && [ "$(cat "$H/sessions")" = "$(printf 'builder\nchecker')" ] \
+  && grep -q "plugin.lock pins" "$H/out"
+ok "a plugin copy changed before the stage's session: held stuck, the session never starts (27d)" $?
+bin/factory-install --area "$A" >/dev/null 2>&1; RR a4; rc=$?
+[ $rc = 0 ] && merged a4; ok "repaired copy: the item runs on and merges" $?
+put_site_file "$A" "$H/sf.md"
 exit $fail

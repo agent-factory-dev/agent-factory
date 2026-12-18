@@ -18,8 +18,10 @@ then takes away what matters:
                           temp folder, /Volumes, /Users and the installer's HOME are unreadable (a
                           path can still be stat-ed: git needs that on the way to a repo).
   signal                  only to processes of the same sandbox (a command cannot kill anything else)
-After every command, anything still running that was seen below it, or has its cwd, executable or an
-open file (its output file included) under the run's folders, is killed and listed (sweep) if it started after the command did; older ones are listed as "not ours".
+After every command, anything still running that was seen below it, or holds the run's marker file (MARK, kept open
+in every child through INHERIT), is killed and listed (sweep). One found only by its cwd, executable or an open file
+under the run's folders is never killed: started during the command, it is a problem (RuntimeError: the item is held
+stuck); older, it is listed as "not ours".
 """
 
 import contextlib
@@ -264,21 +266,26 @@ def leftovers(marker, dirs):
     for _ in range(5):
         rows, held = _ps_table(), _lsof_under([marker, *dirs])
         if rows is None or held is None:
-            return killed, "could not read the process table (ps or lsof)"
+            return killed, "could not read the process table (ps or lsof): check that /bin/ps and lsof run, then run the same command again"
         held.pop(os.getpid(), None)
         pids = {pid for pid, names in held.items() if mark in names}
         cwd_only = [f"{pid} {rows[pid][2][:80] if pid in rows else '?'}" for pid in sorted(set(held) - pids)]
         if not pids:
-            why = "processes not started by this item's runs use its work folder (not killed): " + "; ".join(cwd_only[:5])
+            why = (
+                "processes not started by this item's runs use its work folder (not killed): "
+                + "; ".join(cwd_only[:5])
+                + ". Close them (or kill those pids yourself), then run the same command again"
+            )
             return killed, why if cwd_only else ""
         for pid in sorted(pids):
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGKILL)
                 killed.append(f"{pid} {rows[pid][2][:80] if pid in rows else '?'}")
         time.sleep(0.2)
-    return killed, "processes left by an earlier run would not die"
+    return killed, "processes left by an earlier run would not die: stop them by pid (ps -ef), then run the same command again"
 
 
+MARK = None  # the run's marker file (site-run: locks/<item>.mark); INHERIT keeps it open in every child
 INHERIT = ()  # fds every child keeps (site-run: the run's marker file, so leftovers() can find what a run started)
 STOPPED = ["/bin/sh", "-c", 'kill -STOP $$; exec "$@"', "sh"]  # a fixed factory script, never builder code
 
@@ -321,25 +328,30 @@ def _command_of(pid):
 
 def sweep(seen, dirs, since=0.0, left=None):
     """Kill what a command left running: a process the watch saw below it that is still the same
-    process, or one with a cwd or open file under dirs that STARTED after the command did (since,
-    epoch seconds; ps has whole seconds, so one started in the same second counts as ours). A process
-    with files under dirs that was already running (a person's shell or editor) is not ours: it is
-    left alone and listed in left. Returns (what was killed, as text; whether the process table could be
-    read). If it could not, only what the watch saw is killed (by pid) and the caller must hold the item."""
-    killed, floor, readable = [], int(since), True
+    process, or one holding the run's marker file MARK (marker only: never by cwd). A process with files under
+    dirs and no marker that STARTED after the command did (since, epoch seconds; ps has whole seconds) is not
+    killed but returned as unmarked (the caller holds the item); one that was already running (a person's shell
+    or editor) is not ours: left alone and listed in left. Returns (what was killed, as text; whether the process
+    table could be read; unmarked, as text). If it could not be read, only what the watch saw is killed (by pid)
+    and the caller must hold the item."""
+    killed, floor, readable, unmarked = [], int(since), True, []
+    mark = str(Path(MARK).resolve()).encode() if MARK else None
     for n in range(3):
         rows = _ps_table()
         if rows is None:
             readable, rows = False, {}
         mine = {p for p, started in seen.items() if p in rows and rows[p][1] == started}
         pids = set(mine)
-        under = _lsof_under(dirs)
+        under = _lsof_under([*dirs, *([MARK] if MARK else [])])
         if under is None:
             readable, under = False, {}
+        unmarked = []
         for pid in set(under) - {os.getpid()} - mine:
             t = _started(rows[pid][1]) if pid in rows else None
-            if t is not None and t >= floor:
+            if mark is not None and mark in under[pid]:
                 pids.add(pid)
+            elif t is not None and t >= floor:
+                unmarked.append(f"{pid} {rows[pid][2][:80]}")
             elif left is not None and pid in rows and not any(x.startswith(f"{pid} ") for x in left):
                 left.append(f"{pid} {rows[pid][2][:80]} (not ours, left alone)")
         pids -= {os.getpid()}
@@ -357,7 +369,7 @@ def sweep(seen, dirs, since=0.0, left=None):
             except OSError:
                 pass
         time.sleep(0.2)
-    return killed, readable
+    return killed, readable, unmarked
 
 
 def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None, on_start=None):
@@ -401,15 +413,23 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
                     pass
                 p.wait()
                 watch.stop.set()
-                found, readable = sweep(watch.seen, [*write, cwd, work], began, left)
+                found, readable, unmarked = sweep(watch.seen, [*write, cwd, work], began, left)
                 if found and swept is not None:
                     swept.extend(found)
+                if unmarked and swept is not None:
+                    swept.extend(f"{x} (not marked: NOT killed)" for x in unmarked)
                 if not readable:
                     if swept is not None:
                         swept.append("could not read process table")
                     unreadable = True
             if unreadable:
                 raise RuntimeError("could not read process table (ps): leftover processes cannot be checked")
+            if unmarked:
+                raise RuntimeError(
+                    "processes started during the command use its folders without the run's marker (not killed): "
+                    + "; ".join(unmarked[:5])
+                    + ". Stop them by pid, then run the same command again"
+                )
             size = out.seek(0, os.SEEK_END)
             out.seek(max(0, size - 65536))
             return code, out.read()

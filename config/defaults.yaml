@@ -17,3 +17,12 @@ models:
 
 # What "done" does with finished work. Name of a folder under finish/.
 finish: local-merge
+
+# Who does each job: agent (an AI session) or person (item 25b). requester is always a person (items come from people).
+# checker: person -> the item is held needs-review; a person runs site-verdict. builder: person -> held needs-person;
+# a person commits in the work clone, then runs site-run. merger: person -> merge and export are red (site-approve).
+roles:
+  requester: person
+  builder: agent
+  checker: agent
+  merger: agent

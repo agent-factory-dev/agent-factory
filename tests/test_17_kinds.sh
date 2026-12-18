@@ -92,7 +92,7 @@ fake() { cat > "$H/fakebin/claude" <<FAKE
 #!/usr/bin/env bash
 [ "\${1:-}" = "--version" ] && { echo "2.1.341 (Claude Code)"; exit 0; }
 printf '%s\n' "\$@" > "$H/argv"
-echo '{"type":"result","is_error":false,"result":$1,"usage":{"input_tokens":1,"output_tokens":1}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":$1,"usage":{"input_tokens":1,"output_tokens":1}}'
 FAKE
 chmod +x "$H/fakebin/claude"; }
 FC() { FACTORY_CLAUDE="$H/fakebin/claude" bin/item-check "$A" "$H/no-kind.md" >"$H/o" 2>&1; echo $?; }

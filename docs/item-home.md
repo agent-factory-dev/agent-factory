@@ -15,6 +15,9 @@ Now a taken item has one home folder, and the factory writes where it is before 
     approved              approval marker written by site-approve (renamed approved-used-<time> after finish)
     stage-approved        a person stage's approval, by site-approve --stage (kept as stage-approved-used-<time> or -stale-<time>)
     send-back.txt         the last send-back, given to the next builder (data: no decision reads it)
+    review/               roles.checker: person: the diff held for review, attempt-<n>-<sha>.diff (kept)
+    verdict.json          a person's verdict written by site-verdict (commit, attempt, pass or send-back, why);
+                          used once, kept as verdict-used-<time>.json (a stale one: verdict-stale-<time>.json)
     drop.json             only while a drop is under way (site-drop)
     notified.json         the last phone message (state:reason, sending/sent); archived as notified-cleared-<time>.json when the item runs again
   checks/                 item-check records for a file that is not an item (item-check run by hand)
@@ -23,6 +26,11 @@ Now a taken item has one home folder, and the factory writes where it is before 
   locks/<id>.lock         lib/lock.py: one run or drop of an item at a time (the OS frees it on a kill)
   locks/<id>.mark         an empty file each run holds open; every child it starts inherits it (the sweep below)
   work/<id>/              the throwaway clone of a running item (removed at the end; a leftover is redone)
+  person/<id>/            roles.builder: person: the person's own clone (branch item-<id>), made with sandboxed git;
+                          outside every session's reach (work/ is not: sessions write there). Kept while the item
+                          waits; an unusable one (a link, no .git) is archived into runs/ and renamed
+                          <id>-unusable-<time>; once the item is done (whatever roles.builder is then) archived into runs/ and removed,
+                          or, if it cannot be archived, renamed <id>-done-<time>; site-drop moves it in
   notify-outbox.jsonl     notices for people (inbox file waiting too long); item 20 sends them
   words.json, stages.json the area's words and stages from the approved factory.md, for the dashboard and board (display only)
 ```
@@ -56,7 +64,10 @@ a setsid grandchild). A process found only by its cwd or a file in `work/<id>/` 
 it is never killed; the item is held `stuck` with its pid and command in the record. So is one that will not die,
 or a `ps`/`lsof` that fails, exits non-zero or prints what cannot be parsed: `work/<id>` is never made again while
 an old process uses it. The same
-sweep runs after every session of a run. A child is started stopped, recorded in the journal, then continued.
+sweep runs after every session of a run, and after every sandboxed command (lib/sandbox.py sweep, marker only
+since item 22: what the watch saw below the command, or what holds the marker, is killed; one started during the
+command with only its cwd or a file in the run's folders is never killed, and the item is held `stuck` naming it).
+A child is started stopped, recorded in the journal, then continued.
 Then it redoes the last unfinished stage:
 
 | Stage in journal | Redo |
@@ -75,8 +86,14 @@ holding for this or a time limit, the runner checks whether the checked commit i
 nothing unchecked behind). A missing journal holds the item `stuck`, unless the home has no state at all (only `item.md`, and no
 `refs/factory/<id>`: killed right after the take, a queued item). An unreadable journal or a missing item file
 also holds it `stuck`.
-Not logged in (exit 3): the item stays in its home, journal `stopped` (this try not counted), nothing held;
-the next run redoes the stage. An unreadable answer (exit 4) is the same, but counts a try.
+A session's result is read by lib/claude_result.py and fails closed. Not logged in (exit 3): held `needs-login`
+(this try not counted); the next run (after a login) redoes the stage. The plan's usage limit (exit 5): held
+`usage-limit` with `resume_after` (the reset in the result, else 60 minutes on); no other item of the area runs
+before then, and the first run after it redoes the stage. Any other failed turn (an API error, e.g. an outage
+`529 Overloaded`): the run stops (exit 4, the item not held, `--all` takes nothing more), the next run redoes the stage
+(counts a try, so a third start holds it `stuck`). An empty result, an error subtype or no result line: held
+`stuck`. An answer that cannot be read as a verdict (exit 4): the item stays `stopped`, the next run redoes the stage
+(counts a try). A session hold can also be run at once by name: `site-run <area> <id>`.
 An unfinished item can also be named: `site-run <area> <id>`. A held or done one is not run again (a held
 `needs-approval` one goes to finish only after `site-approve`; a held `needs-stage` one goes on only once
 `site-approve <area> <id> --stage` has written `stage-approved`, naming the stage and the commit: the run notes it in the
@@ -86,7 +103,8 @@ journal's `stages_ok` and keeps the file as `stage-approved-used-<time>`; one fo
 ## Budget
 `items_per_day` counts journals (in `items/` and `archive/dropped/`) whose `budget_day` is today. The day is
 written when an item passes the budget gate, before any Claude call, so a killed run still counts and a
-resumed one is not counted twice.
+resumed one is not counted twice. Used up: `site-run` without an item resumes unfinished items but takes no inbox
+file (exit 7: the inbox waits for tomorrow); a count that cannot be read is treated as used up.
 
 ## Time limits
 Each stage has a limit in minutes: core defaults in core/ontology.yaml `stage_minutes`, a site's own in
@@ -113,11 +131,15 @@ Nothing is deleted; each move is a rename, and a rerun skips what is already mov
 
 ## Dashboard: waiting on you and scores (item 23, lib/review_queue.py)
 `factory-dashboard` shows, above the lanes, every held item with its reason and the exact next command (the
-text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; the phone message names the folder `runs/` when the record is not written yet). Under
+text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; needs-review `read items/<id>/review/, then site-verdict <area> <id> pass (or send-back "<why>"), then site-run <area> <id>`; needs-person `commit on branch item-<id> in person/<id>, then site-run <area> <id>`; needs-stage `site-approve <area> <id> --stage, then site-run <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; usage-limit `site-run --all after <reset>`; needs-login `CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all`). The alert is sent after the run record is written and names it (`Record: .factory/items/<id>/runs/<record>`); one left "sending" is sent again by the next `site-run --all` pass; a notify lock that cannot be opened is printed and listed on the dashboard ("Alert not sent", from `<area>/.factory/notify-problems.jsonl`). Under
 it, per site, the last 7 days (items whose journal ended `done` in that time): items done, done without help
 (no held record, no resumed record, no send-back), send-backs per done item (journal `attempt` - 1), inbox
 wait (`item.md` time to `taken`), held wait (a held record's end to the next record's start) and tokens per
 done item (sum of the run sidecars). It reads only journals and run sidecars, through one reader
 (`sites_dir()` and `site_dirs()` say where; item 27a changes only those). A file that cannot be read is listed
 as "unreadable — check". Only ids, fixed words and numbers are shown, never a title or a record's text, and
-everything is escaped. Needs-review and usage-limit rows come with their items.
+everything is escaped. Needs-review and usage-limit rows come with their items. Each open friction proposal (item 25,
+`lib/proposals.py` `peek()`, read only) is a row too: its id, `proposal: <kind>, seen <count>` and
+`site-proposals <id>` (20 rows at most, then one "+N more" row); the blocked text and the suggestion stay in the
+proposal file. The Discord board adds one line,
+`Proposals: <n> open (site-proposals)`.
