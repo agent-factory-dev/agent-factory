@@ -109,8 +109,8 @@ bin/site-run "$A" u4 >/dev/null 2>&1; rc=$?
 add n1; add n2; : > "$H/nologin"
 all; rc=$?
 [ $rc = 3 ] && [ "$(jget n1 state)" = held ] && [ "$(jget n1 held_reason)" = needs-login ] && [ -f "$S/inbox/n2.md" ]; ok "not logged in: held needs-login, --all exits 3, the next item untouched" $?
-grep -qF "CLAUDE_CONFIG_DIR=$S/config claude" "$H/all.out"; ok "stderr has the area's login command (its own CLAUDE_CONFIG_DIR)" $?
-grep -qF 'n1 held (needs-login). Next: in the area folder: CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all' "$S/notify.log"; ok "the alert has the area's login command" $?
+grep -qF "factory-login $A" "$H/all.out"; ok "stderr has the area's login command (factory-login <area>)" $?
+grep -qF 'n1 held (needs-login). Next: in the area folder: factory-login, then site-run --all' "$S/notify.log"; ok "the alert has the area's login command" $?
 all; rc=$?
 [ $rc = 3 ] && [ "$(jget n1 held_reason)" = needs-login ] && [ "$(grep -c 'n1 held (needs-login)' "$S/notify.log")" = 1 ]; ok "still logged out: a second --all holds n1 again, but the alert is sent once (one per hold episode)" $?
 rm -f "$H/nologin"; all; rc=$?

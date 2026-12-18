@@ -284,8 +284,8 @@ def make_area(old_home, site, target):
         f"NOT approved. Read factory.md above, then type its hash yourself:\n"
         f"  site-new {q} --approve-site-file {sha}\n"
         f"Then, as in docs/how-to/set-up-a-site.md:\n"
-        f"  1. CLAUDE_CONFIG_DIR={shlex.quote(str(now / area.STATE / 'config'))} claude   (/login, /exit)   2. site-check-wall {q}\n"
-        f"  3. site-migrate {shlex.quote(str(old_home))} {site} {q} --copy-state [--notify]   (copies the old state in)"
+        f"  1. factory-login {q}   (logs in, then runs the wall check)\n"
+        f"  2. site-migrate {shlex.quote(str(old_home))} {site} {q} --copy-state [--notify]   (copies the old state in)"
     )
     return 0
 

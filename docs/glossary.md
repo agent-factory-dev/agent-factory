@@ -50,7 +50,7 @@ flowchart TB
 | Needs person | Held `needs-person`: the builder is a person. They commit on branch `item-<id>` in their own clone `<area>/.factory/person/<id>` (made by the factory, outside every session's reach: never `work/`, which sessions can write), leave the folder, then run `site-run <area> <id>`; the commits come out through the same bundle check as an agent's |
 | Verdict (person) | `site-verdict`: a person's command, never an agent's; writes `items/<id>/verdict.json` naming the commit and attempt it judges |
 | Usage limit | The Claude plan's limit was hit: the item is held `usage-limit` until the reset (else 60 minutes) and `site-run --all` stops; the next `--all` after the reset resumes it |
-| Needs login | The area's own Claude login (its `CLAUDE_CONFIG_DIR`, `.factory/config`) is missing: held `needs-login` with the login command; the next run resumes it |
+| Needs login | The area's own Claude login (its `CLAUDE_CONFIG_DIR`, `.factory/config`) is missing: held `needs-login` with the login command (`factory-login <area>`); the next run resumes it |
 | Queue runner | `site-run <area> --all`: runs the inbox one item at a time, oldest first, and exits 0 when nothing runnable is left. One at a time per area (an area lock) |
 | Intake | `site-add <area> <file>`: copies an item file into the inbox; never overwrites |
 | Level | How careful an action must be: `green` (just do it), `amber` (do it and tell), `red` (a person approves first) |

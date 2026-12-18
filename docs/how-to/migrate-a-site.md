@@ -37,7 +37,7 @@ factory-install --area ~/factory-test-areas/test
 ## 3. Log in, check the wall
 
 ```sh
-CLAUDE_CONFIG_DIR=~/factory-test-areas/test/.factory/config claude   # /login, /exit
+factory-login ~/factory-test-areas/test   # logs in, confirms, runs the wall check
 site-check-wall ~/factory-test-areas/test
 ```
 

@@ -66,8 +66,8 @@ A plain folder (not a git repo) gets `factory.md` in its first commit, so skip t
 **3. Log in once for the area** (needed for real runs). The agents' Claude login is kept apart from yours, in the area:
 
 ```sh
-CLAUDE_CONFIG_DIR=~/code/my-project/.factory/config claude    # type /login, finish in the browser, then /exit
-site-check-wall ~/code/my-project                             # after login no row should say OPEN; before login, rows that need a live session say "not tested (not logged in)"
+factory-login ~/code/my-project    # finish in the browser; then it checks the wall (about 40 s): no row should say OPEN
+site-check-wall ~/code/my-project  # the full table, any time; before login, rows that need a live session say "not tested (not logged in)"
 ```
 
 **4. Add an item.** The file name without `.md` is the item id (`greeting.md` is `greeting`). An item needs a title line, what to change and where, and "Done when" lines that a command or a look can check; a short item check (a Claude session) asks questions about anything it cannot tell (`Kind: <name>` is an optional line). Copy [templates/item.md](templates/item.md) (its Why and "Not in this item" sections are optional), or write:
@@ -174,6 +174,7 @@ Every command takes the area's path, or runs from inside the area.
 | `site-verdict` | A person checker's verdict on an item held `needs-review` |
 | `site-drop` | Drops an item: everything about it is archived, nothing deleted |
 | `site-proposals` | Lists the friction proposals; `<id> done` or `<id> no` archives one |
+| `factory-login` | Logs the area into its own Claude account (`claude auth login`), confirms it, then runs the wall check |
 | `site-check-wall` | Tests the wall around an area, row by row |
 | `recipe-check` | Checks a site file against the core rules |
 | `item-check` | `item-check [--stdin] [<area>] <item-file>`: says whether an item is clear enough to build (exit 0 passes, 1 held with questions) |

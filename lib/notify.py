@@ -55,7 +55,7 @@ class ConfigMissing(ConfigError):
 
 RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(?:md|json)")
 UNTIL = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")  # a usage limit's reset (lib/claude_result.py stamp)
-LOGIN = 'CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all'  # the area's own login
+LOGIN = "factory-login, then site-run --all"  # the area's own login
 
 
 def latest_record(item_home):

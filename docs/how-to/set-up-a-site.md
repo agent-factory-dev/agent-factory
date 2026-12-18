@@ -73,10 +73,10 @@ A wrong hash is refused, and `site-run` refuses until you approve. If you change
 Each site has its own Claude login, so it starts logged out.
 
 ```sh
-CLAUDE_CONFIG_DIR=~/areas/test/.factory/config claude
+factory-login ~/areas/test
 ```
 
-Type `/login`, finish in the browser, then `/exit`.
+Finish in the browser. It then confirms the login (`claude auth status`) and runs the wall check (about 40 s), one line per step. Exit 0: logged in, no row `OPEN`.
 
 ## 5. Check the wall
 

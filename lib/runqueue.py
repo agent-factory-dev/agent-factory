@@ -166,7 +166,7 @@ def session_hold(run, site, site_dir, e, claude_result):
         return USAGE
     run.hold("needs-login", "the area is not logged in")
     print(f"site-run: the area {site} is not logged in. Log in, then run the queue again:\n"
-          f"  CLAUDE_CONFIG_DIR={site_dir / 'config'} claude    # then type /login\n  site-run {site} --all", file=sys.stderr)  # fmt: skip
+          f"  factory-login {site}\n  site-run {site} --all", file=sys.stderr)  # fmt: skip
     return LOGIN
 
 

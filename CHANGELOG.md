@@ -10,6 +10,7 @@ First version. Everything runs on one Mac (macOS only). No GitHub board, issues,
 - Each item goes through the same steps: an item check (is it clear enough?), a builder, a checker, then a finish step.
 - The builder works in a throwaway clone of your repo. Your own repo is only changed by a normal merge of work the checker passed, or, for an area with a source, by a branch you approve.
 - A read-only dashboard (`factory-dashboard`) shows where every item is. Every step writes one line to an append-only event log.
+- One command logs an area into its own Claude account and checks the wall (`factory-login <area>`).
 - One plugin install (`factory-install`); an area can pin its own copy of the plugin so its sessions load a fixed version.
 
 ### Safety
