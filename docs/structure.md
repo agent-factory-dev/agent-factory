@@ -40,6 +40,7 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 | source | `.factory/source` | none | an absolute local folder path (set once by `site-new --source`); needs `finish: export` |
 | `words`, `approvals`, `budget`, `keeps_working` | `factory.md` front matter | see [site recipe](site-recipe.md) | |
 | Conventions, deny paths | `factory.md` sections `## Conventions`, `## Deny paths` | none (deny paths: the core floor always) | see [site recipe](site-recipe.md) |
+| Area stages, every-kind Checks | `factory.md` `## Stages`, `### Every kind` | none (the core stages always run, in order) | see [site recipe](site-recipe.md) |
 
 `factory-config [<area>] <key>` prints the value in force (from the approved, committed `factory.md`). A value out of range, or a setting nobody reads, is refused with a message.
 

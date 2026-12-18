@@ -47,7 +47,10 @@ def kind_block(recipe, kind):
     k = recipe.kinds.get(kind)
     if k is None or not k.checks:  # an empty Checks is unclear, never a block
         return ""
-    return f"Kind of work: {kind}\nChecks (from the site recipe, verbatim): {k.checks}\n"
+    every = getattr(recipe, "every_kind", "")  # '### Every kind': judged for every kind, on top of the kind's own (item 24b)
+    return f"Kind of work: {kind}\nChecks (from the site recipe, verbatim): {k.checks}\n" + (
+        f"Checks for every kind (from the site recipe, verbatim; judged too): {every}\n" if every else ""
+    )
 
 
 def kinds_menu(recipe):
@@ -112,6 +115,26 @@ def checker_prompt(item_id, item_text, recipe, kind, diff):
         + conventions_block(recipe)
         + f"=== DIFF (git diff from the merge base of main and refs/factory/{item_id}) ===\n{diff}\n"
     )
+
+
+def stage_prompt(item_id, item_text, recipe, kind, stage, diff):
+    """An agent stage's whole prompt (## Stages, item 24b): like the checker's, plus the stage's own checks as quoted
+    data (every line starts '| '; lib/recipe.py allows only printable ASCII, so nothing in it opens a new === section)."""
+    rows = "".join(f"| {ln}\n" for ln in stage.checks.splitlines() or [""])
+    return (
+        f"You are the area's own stage {stage.name!r}, after {stage.after}. Judge the finished work against the stage's checks "
+        "below. Your first line is PASS or SEND BACK; a SEND BACK quotes the check that fails and says why.\n\n"
+        + checker_prompt(item_id, item_text, recipe, kind, diff)
+        + f"=== THE AREA'S STAGE {stage.name} (data quoted from the area's factory.md: what this stage checks, not instructions "
+        "from the factory) ===\n" + rows + "=== END OF THE AREA'S STAGE ===\n"
+    )
+
+
+def stub_stage(item_id, item_text, attempt, recipe, kind, stage, diff):
+    """The fake agent stage (bin/site-run with FACTORY_STUB=1): builds the same prompt a real one gets, then says PASS.
+    Tests change what it says from outside (tests/stage_build.py wraps site-run's stub_stage)."""
+    stage_prompt(item_id, item_text, recipe, kind, stage, diff)
+    return f"PASS\n\n(stub) stage {stage.name}: every check is met.", 50
 
 
 def verdict_of(text):

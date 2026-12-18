@@ -35,12 +35,14 @@ held_reasons:
   - over-budget
   - stuck
   - site-file-changed
+  - needs-stage
 
 # The person's next command for a held reason that has one ({area}, {item} are filled in). The notifier and the
 # dashboard show it. A reason not listed here has no single command (look at the item's record).
 next_commands:
   needs-approval: site-approve {area} {item}
   site-file-changed: site-approve {area} --site-file
+  needs-stage: site-approve {area} {item} --stage
 
 # Levels from lowest to highest.
 levels:

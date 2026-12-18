@@ -26,7 +26,7 @@ def _load(name):
     return mod
 
 
-journal, records, notify, area = _load("journal"), _load("records"), _load("notify"), _load("area")
+journal, records, notify, area, stages = _load("journal"), _load("records"), _load("notify"), _load("area"), _load("stages")
 
 
 def site_dirs():
@@ -120,7 +120,7 @@ def site_state(site, site_dir, now=None):
             unreadable.append(item)
             waiting.append(_row(site, item, UNREADABLE, "unreadable", bad[0]))
         if j.get("state") in ("running", "stopped"):
-            stage = j.get("stage")
+            stage = str(j.get("stage") or "").split("/")[0]  # an area's stage shows under the core stage it refines (24b)
             lanes["checking" if stage in ("checking-item", "checking-work") else "queued" if stage == "queued" else "building"].append(item)
         elif j.get("state") == "done":
             finished.append((str(j.get("ended") or ""), item))
@@ -132,7 +132,8 @@ def site_state(site, site_dir, now=None):
                 done.append((h, j, side))
     lanes["done"] = [i for _, i in sorted(finished, reverse=True)]  # newest first
     words = notify.area_words(site_dir)  # display only (item 24a)
-    return {"waiting": waiting, "unreadable": unreadable, "scores": _scores(done), "lanes": lanes, "words": words}
+    added = stages.shown(site_dir)  # the area's own stages under their core stage, display only (item 24b)
+    return {"waiting": waiting, "unreadable": unreadable, "scores": _scores(done), "lanes": lanes, "words": words, "stages": added}
 
 
 def _avg(xs):
@@ -172,17 +173,19 @@ def _scores(done):
 
 
 def read_all(now=None):
-    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...], 'words': {area id: {core term: area word}}} for
+    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...], 'words': {area id: {core term: area word}},
+    'stages': {area id: {core stage: [its added stages]}}} for
     the area (site_dirs). Words are kept per area, by its id (the key its events carry; two areas may share a label),
     so one area's words are never shown for another; an area whose id cannot be read shows the core words."""
-    waiting, scores, unreadable, words = [], {}, [], {}
+    waiting, scores, unreadable, words, added = [], {}, [], {}, {}
     for name, d in site_dirs():
         s = site_state(name, d, now)
         try:
             words[area.key(d.parent)] = s["words"]
+            added[area.key(d.parent)] = s["stages"]
         except (OSError, ValueError):
             pass
         waiting += s["waiting"]
         scores[name] = s["scores"]
         unreadable += [f"{name}/{i}" for i in s["unreadable"]]
-    return {"waiting": waiting, "scores": scores, "unreadable": unreadable, "words": words}
+    return {"waiting": waiting, "scores": scores, "unreadable": unreadable, "words": words, "stages": added}

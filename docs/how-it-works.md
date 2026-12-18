@@ -45,6 +45,8 @@ flowchart LR
   held -- "a person clears it" --> queued
 ```
 
+An area may add its own stages after `building` or `checking-work` (`## Stages` in `factory.md`, [site recipe](site-recipe.md#stages)); they show under the core stage they refine. The core stages, their order and their gates stay: nothing can be removed, renamed, skipped or reordered.
+
 ## Finishing
 
 | The site has | PASS leads to | Level | A person must |

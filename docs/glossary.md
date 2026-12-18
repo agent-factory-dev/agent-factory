@@ -44,7 +44,7 @@ flowchart TB
 | Site-file approval | The owner types the file's sha256 (`site-new <area> --approve-site-file <sha256>` the first time). A later change holds every item `site-file-changed` until the owner sees it with `site-approve <area> --site-file` and types its hash: `site-approve <area> --site-file <sha256>`. A file `recipe-check --stdin <area>` refuses (any character that is not printable ASCII or a tab: so no invisible or lookalike characters, whatever the language; a BOM, a recipe that does not load, a value out of range) is never approved |
 | Export | Handing a checked commit to the source as branch `factory/<item>`. Never main, never a push |
 | Stage | Where an item is: `queued`, `checking-item`, `building`, `checking-work`, `done`, or the side stages `sent-back`, `held`, `dropped` (terminal) |
-| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget`, `stuck` or `site-file-changed` |
+| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget`, `stuck`, `site-file-changed` or `needs-stage` |
 | Level | How careful an action must be: `green` (just do it), `amber` (do it and tell), `red` (a person approves first) |
 | Item home | `items/<id>/`: everything about one taken item (item.md, journal, records, approval). inbox/ only receives new files |
 | Journal | `items/<id>/journal.json`: the factory's own state of an item, written before each stage, so a killed run is resumed by redoing its unfinished stage |
@@ -54,6 +54,8 @@ flowchart TB
 | Ref guard | The check that holds an item `stuck` if the builder changed any git ref but its own branch |
 | Budget | `items_per_day` in the recipe, counted from journals (a killed run counts). Over it, new items are held `over-budget` |
 | Conventions | `## Conventions` in `factory.md`: the area's own words for core terms (`- Word: item = ticket`, `- Word: merge = ship`) and its plain rules (`- Rule: ...`). A core term the core does not have is refused. Builders and checkers get them as quoted data marked as the area's rules; the dashboard, the Discord board and messages show the area's words (from `.factory/words.json`, display only); events and records keep the core words |
+| Area stage | `## Stages` in `factory.md`: a named stage the area adds after `building` or `checking-work` (the core stage it refines), with a role. `agent`: a checker-like session with the stage's `- Checks:` as quoted data; its SEND BACK sends back and counts toward `send_backs`. `person`: the item is held `needs-stage` until `site-approve <area> <item> --stage`, then `site-run <area> <item>` goes on from there. The core stages and their order can't be removed, renamed or reordered |
+| Every kind | `### Every kind` under `## Kinds of work`: Checks judged for every item, on top of its kind's own. Not a kind itself |
 | Deny paths | Paths in the area no builder may change: the core floor (`factory.md`, `.factory`, `.gitmodules`, `.gitattributes`, `**/.gitattributes`) plus the globs in `## Deny paths` (an area adds, never removes). Checked on the real diff after every builder turn; a touched one is a SEND BACK naming it |
 | Keeps-working | Commands in the recipe that must still pass after every builder turn |
 | Wall | What keeps a site apart: own config folder, throwaway clone, sandbox, allowlisted env, path-scoped tools |

@@ -13,6 +13,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
     journal.json          the factory's state of the item (below); agent text never goes here
     runs/                 run records <id>-<time>.md + .json, item-check records, work-clone archives
     approved              approval marker written by site-approve (renamed approved-used-<time> after finish)
+    stage-approved        a person stage's approval, by site-approve --stage (kept as stage-approved-used-<time> or -stale-<time>)
     send-back.txt         the last send-back, given to the next builder (data: no decision reads it)
     drop.json             only while a drop is under way (site-drop)
     notified.json         the last phone message (state:reason, sending/sent); archived as notified-cleared-<time>.json when the item runs again
@@ -23,6 +24,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
   locks/<id>.mark         an empty file each run holds open; every child it starts inherits it (the sweep below)
   work/<id>/              the throwaway clone of a running item (removed at the end; a leftover is redone)
   notify-outbox.jsonl     notices for people (inbox file waiting too long); item 20 sends them
+  words.json, stages.json the area's words and stages from the approved factory.md, for the dashboard and board (display only)
 ```
 
 ## Taking an item (lib/items.py `take`)
@@ -62,6 +64,7 @@ Then it redoes the last unfinished stage:
 | queued, checking-item | the item check (a new check record) |
 | building (attempt n) | a fresh clone at `tip` (or `base`), the builder's attempt n with the saved reasons |
 | checking-work (attempt n) | a fresh clone at `tip`, only the checker |
+| `<core stage>/<name>` (an area's stage) | a fresh clone at `tip`, that stage and the steps after it (lib/stages.py); one after checking-work only if the journal's `checked` is `tip` (the checker passed it), else held `stuck`. A stage the site file no longer has: everything after building again |
 | finish-merge | if main already contains `passed_sha`: done, nothing merged again; else the merge |
 | finish-export | if the source's `factory/<id>` is already at `passed_sha`: done; else the export |
 
@@ -75,7 +78,10 @@ also holds it `stuck`.
 Not logged in (exit 3): the item stays in its home, journal `stopped` (this try not counted), nothing held;
 the next run redoes the stage. An unreadable answer (exit 4) is the same, but counts a try.
 An unfinished item can also be named: `site-run <area> <id>`. A held or done one is not run again (a held
-`needs-approval` one goes to finish only after `site-approve`); to run it again, put a file in inbox/.
+`needs-approval` one goes to finish only after `site-approve`; a held `needs-stage` one goes on only once
+`site-approve <area> <id> --stage` has written `stage-approved`, naming the stage and the commit: the run notes it in the
+journal's `stages_ok` and keeps the file as `stage-approved-used-<time>`; one for another stage or commit is kept as
+`stage-approved-stale-<time>` and the item is held again); to run it again, put a file in inbox/.
 
 ## Budget
 `items_per_day` counts journals (in `items/` and `archive/dropped/`) whose `budget_day` is today. The day is

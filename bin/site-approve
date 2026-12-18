@@ -2,6 +2,7 @@
 """Approve an item that is held `needs-approval`: a person runs this, never an agent.
 
 usage: site-approve [<area>] <item>      (no area: the one holding the current folder)
+       site-approve [<area>] <item> --stage    (the item is held `needs-stage` at one of the area's person stages)
        site-approve [<area>] --site-file            (the area's factory.md changed: shows the change and its sha256)
        site-approve [<area>] --site-file <sha256>   (a person typed that hash: approves the change)
 
@@ -9,6 +10,10 @@ Writes <area>/.factory/items/<item>/approved, naming the exact commit (refs/fact
 passed. Then `site-run <area> <item>` goes straight to finish. Refuses (exit 1, nothing written)
 unless the item's journal (items/<item>/journal.json, the factory's own state) shows a PASS held for
 approval and refs/factory/<item> is still at that commit. Exit status: 0 approved, 1 refused, 2 bad use.
+
+--stage: the item is held `needs-stage` at a person stage of the area's factory.md (## Stages, lib/stages.py). Writes
+<area>/.factory/items/<item>/stage-approved naming that stage and the commit it is held on (refs/factory/<item>, which
+must still be the journal's tip); never over an existing one. Then `site-run <area> <item>` goes on from that stage.
 
 --site-file: factory.md on the trusted main (lib/sitefile.py) is not the approved one, so every new item is held
 `site-file-changed`. Without a hash: shows the diff from the approved file to the current one (made here from the
@@ -44,6 +49,9 @@ _aspec.loader.exec_module(area)
 _sfspec = importlib.util.spec_from_file_location("sitefile", ROOT / "lib" / "sitefile.py")
 sitefile = importlib.util.module_from_spec(_sfspec)
 _sfspec.loader.exec_module(sitefile)
+_stspec = importlib.util.spec_from_file_location("stages", ROOT / "lib" / "stages.py")
+stages = importlib.util.module_from_spec(_stspec)
+_stspec.loader.exec_module(stages)
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -98,6 +106,21 @@ def site_file(where, typed):
     return 0
 
 
+def approve_stage(where, item, item_home, state, tip):
+    """--stage: the person approves the stage the journal says the item is held at, on the commit it is held on."""
+    key = str(state.get("stage") or "")
+    if (state.get("state"), state.get("held_reason")) != ("held", "needs-stage") or "/" not in key:
+        return refuse(f"{item} is not held needs-stage (it is {state.get('state')} {state.get('held_reason') or ''}): nothing approved")
+    if state.get("tip") != tip:
+        return refuse(f"{item}: refs/factory/{item} ({tip[:10]}) is not the commit it is held on: nothing approved")
+    try:
+        stages.write_marker(item_home, key, tip)
+    except FileExistsError:
+        return refuse(f"{item} already has a stage approval waiting: run  site-run {where} {item}")
+    print(f"Approved stage {key.split('/', 1)[1]} of {item} at {tip[:10]}. Now run:  site-run {where} {item}")
+    return 0
+
+
 def main(argv):
     if "--site-file" in argv[-2:]:
         k = len(argv) - 1 - argv[::-1].index("--site-file")
@@ -110,6 +133,8 @@ def main(argv):
         except area.NotArea as e:
             return refuse(str(e), 2)
         return site_file(where, typed[0].strip().lower() if typed else None)
+    stage = "--stage" in argv
+    argv = [a for a in argv if a != "--stage"]
     if len(argv) not in (1, 2) or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv and argv[0] in ("-h", "--help") else 2
@@ -131,6 +156,8 @@ def main(argv):
             raise ValueError(f"odd commit name {tip!r}")
         if state is None:
             return refuse(f"{item} has no item home with a journal ({item_home}): not approvable")
+        if stage:
+            return approve_stage(where, item, item_home, state, tip)
         if not records.held_for_approval(state, tip) or state.get("state") != "held":
             return refuse(f"{item} is not held for approval on its current commit (see its records in {item_home / 'runs'})")
         (item_home / "approved").write_text(

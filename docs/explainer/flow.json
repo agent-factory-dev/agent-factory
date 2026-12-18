@@ -73,6 +73,10 @@
   {
    "name": "site-file-changed",
    "meaning": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it."
+  },
+  {
+   "name": "needs-stage",
+   "meaning": "The item reached one of the area's own person stages; the owner reads the change and approves that stage."
   }
  ],
  "levels": [
@@ -335,6 +339,42 @@
     {
      "stage": "done",
      "note": "Merged.",
+     "action": "merge"
+    }
+   ]
+  },
+  {
+   "id": "area-stages",
+   "label": "The area's own stages",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives. The area's factory.md adds two stages after checking-work: an agent design review, then a person's sign-off."
+    },
+    {
+     "stage": "checking-item",
+     "note": "Clear."
+    },
+    {
+     "stage": "building",
+     "note": "Built."
+    },
+    {
+     "stage": "checking-work",
+     "note": "The checker says PASS. The area's own design-review stage (an agent) reads the diff with its own checks: PASS."
+    },
+    {
+     "stage": "held",
+     "note": "The area's sign-off stage is a person's: the run stops and waits.",
+     "reason": "needs-stage"
+    },
+    {
+     "stage": "checking-work",
+     "note": "The owner approves the stage on that commit; the run goes on from there, nothing redone."
+    },
+    {
+     "stage": "done",
+     "note": "Merged. Had the design review said SEND BACK, the item would go back to the builder like a checker's.",
      "action": "merge"
     }
    ]

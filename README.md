@@ -48,7 +48,7 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | `site-new` | Makes a folder an area: its `<area>/.factory/` (`--rebind` after the area moved) |
 | `site-migrate` | One time: moves an old site (before areas) into a new area; `--copy-state` copies its items and refs ([how-to](docs/how-to/migrate-a-site.md)) |
 | `site-run` | Runs one item through the site |
-| `site-approve` | A person approves an item held `needs-approval` |
+| `site-approve` | A person approves an item held `needs-approval`, or (`--stage`) one held `needs-stage` at an area's person stage |
 | `site-drop` | A person drops an item: everything about it is archived, nothing deleted |
 | `site-check-wall` | Tests the wall around a site |
 | `recipe-check` | Checks a recipe against the core |

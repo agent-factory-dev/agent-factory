@@ -32,6 +32,7 @@ REASONS = {
     "over-budget": "The area's items-per-day budget is used up.",
     "stuck": "A stage ran over its time limit, or a guard tripped.",
     "site-file-changed": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it.",
+    "needs-stage": "The item reached one of the area's own person stages; the owner reads the change and approves that stage.",
 }
 LEVELS = {
     "green": "Just do it; it is written in the record.",
@@ -134,6 +135,29 @@ SCEN = [
             ("building", "The builder undoes that change."),
             ("checking-work", "Nothing denied is touched; the checker says PASS."),
             ("done", "Merged.", {"action": "merge"}),
+        ],
+    ),
+    (
+        "area-stages",
+        "The area's own stages",
+        [
+            (
+                "queued",
+                "An item arrives. The area's factory.md adds two stages after checking-work: an agent design review, then a person's sign-off.",
+            ),
+            ("checking-item", "Clear."),
+            ("building", "Built."),
+            (
+                "checking-work",
+                "The checker says PASS. The area's own design-review stage (an agent) reads the diff with its own checks: PASS.",
+            ),
+            ("held", "The area's sign-off stage is a person's: the run stops and waits.", {"reason": "needs-stage"}),
+            ("checking-work", "The owner approves the stage on that commit; the run goes on from there, nothing redone."),
+            (
+                "done",
+                "Merged. Had the design review said SEND BACK, the item would go back to the builder like a checker's.",
+                {"action": "merge"},
+            ),
         ],
     ),
     (

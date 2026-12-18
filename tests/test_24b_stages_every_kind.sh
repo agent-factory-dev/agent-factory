@@ -1,0 +1,280 @@
+#!/usr/bin/env bash
+# Item 24b: an area's own stages (## Stages: agent or person, after building or checking-work) and every-kind Checks
+# (### Every kind). Stub only (no claude); temp home; the site file is factory.md on the trusted main (tests/site-file.sh).
+# The stub steps' order and answers come from tests/stage_build.py, kills from tests/run_kill.py (test-only wrappers).
+set -u
+cd "$(dirname "$0")/.."
+. tests/tmpdir.sh  # temp areas outside the tool scratch folder
+ROOT="$(pwd -P)"
+export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
+[ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
+trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
+fail=0
+ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+H="$AGENT_FACTORY_HOME"
+
+# ---- 1. the one parser: stages, refusals that keep the core order, every kind; prompts
+python3 -I - "$ROOT" <<'PY'; ok "parser: stages in order, core order kept (refusals), every kind is no kind, prompts carry both" $?
+import importlib.machinery, importlib.util, sys
+root = sys.argv[1]
+def load(n, p):
+    loader = importlib.machinery.SourceFileLoader(n, root + p)
+    s = importlib.util.spec_from_loader(n, loader); m = importlib.util.module_from_spec(s); loader.exec_module(m); return m
+r, k, st = load("recipe", "/lib/recipe.py"), load("kinds", "/lib/kinds.py"), load("stages", "/lib/stages.py")
+base = """---
+site: t
+version: 1
+---
+
+## Stages
+### design-review
+- After: checking-work
+- Role: agent
+- Checks: the design note in docs/ matches the change.
+  A second line of the same check.
+### lint-review
+- After: building
+- Role: agent
+- Checks: names are plain.
+### sign-off
+- After: checking-work
+- Role: person
+
+## Kinds of work
+### Every kind
+- Checks: the change log names the item.
+### Good
+- Checks: be good.
+### Docs
+- Checks: docs only.
+"""
+rec = r.load(base)
+assert [(s.name, s.after, s.role) for s in rec.stages] == [("design-review", "checking-work", "agent"), ("lint-review", "building", "agent"),
+                                                           ("sign-off", "checking-work", "person")], rec.stages
+assert rec.stages[0].checks == "the design note in docs/ matches the change.\n  A second line of the same check." and rec.stages[2].checks == ""
+assert list(rec.kinds) == ["Good", "Docs"] and rec.every_kind == "the change log names the item.", (rec.kinds, rec.every_kind)
+assert [key for key, _ in st.steps(rec)] == ["building", "building/lint-review", "checking-work", "checking-work/design-review", "checking-work/sign-off"]
+assert [key for key, _ in st.steps(r.load(base.split("## Stages")[0] + "## Kinds of work\n### Good\n- Checks: g.\n"))] == ["building", "checking-work"]
+order = st.steps(rec)
+assert st.resume_at(order, "checking-work/sign-off", "a" * 40) == 4 and st.resume_at(order, "checking-work/gone", "a" * 40) == 1
+assert st.resume_at(order, "checking-work/sign-off", "") == 2 and st.resume_at(order, "building", "") == 0
+def refused(text, want):
+    try:
+        r.load(text)
+    except r.RecipeError as e:
+        assert want in str(e), (want, str(e))
+        return
+    raise AssertionError(f"accepted: {want}")
+CORE = "the core stages and their order stay as they are"
+refused(base.replace("### design-review", "### checking-work"), CORE)  # a core stage can't be redefined (moved, removed)
+refused(base.replace("### design-review", "### Building"), CORE)
+refused(base.replace("### design-review", "### held"), "is a core stage")
+refused(base.replace("### design-review", "### needs-stage"), "is a core held reason")
+refused(base.replace("- After: building", "- After: done"), "is fixed")
+refused(base.replace("- After: building", "- After: queued"), "is fixed")
+refused(base.replace("- After: building", "- After: checking-item"), "is fixed")
+refused(base.replace("- After: building", "- After: design-review"), "is not a core stage")
+refused(base.replace("- After: building", "- After: building\n- Before: checking-work"), "'- Before:' is not read")
+refused(base.replace("- After: building", "- After: building\n- Replaces: checking-work"), "'- Replaces:' is not read")
+refused(base.replace("- After: building", "- After: building\n- Skip: checking-work"), CORE)
+refused(base.replace("- After: building\n", ""), "'- After: '")
+refused(base.replace("- After: building", "- After: building\n- After: checking-work"), "given twice")
+refused(base.replace("- Role: person", "- Role: robot"), "'- Role: robot'")
+refused(base.replace("- Role: person", ""), "'- Role: '")
+refused(base.replace("- Checks: names are plain.", ""), "an agent stage needs '- Checks:'")
+refused(base.replace("## Stages\n", "## Stages\n- order: building, checking-item\n"), "under its own '### <name>' heading")
+refused(base.replace("## Stages\n", "## stages\n"), "write '## Stages' exactly")
+refused(base.replace("### sign-off", "### Design-Review"), "appears twice")
+refused(base.replace("### sign-off", "### sign off"), "one word")
+refused(base.replace("- Role: person", "- Role: person\nfree text"), "is not an '- After:'")
+refused(base + "\n## Stages\n", "more than one '## Stages'")
+refused(base.replace("### Every kind", "### every kind"), "write '### Every kind' exactly")
+refused(base.replace("- Checks: the change log names the item.", "- For: all"), "kind 'Every kind': no Checks")
+refused(base.replace("### Good\n- Checks: be good.\n### Docs\n- Checks: docs only.\n", ""), "no kinds of work")
+# the every-kind Checks reach the builder and the checker for every kind; the kind's own are unchanged
+for kind in ("Good", "Docs"):
+    for p in (k.build_prompt("i", "# T", rec, "/w", "b", "", kind), k.checker_prompt("i", "# T", rec, kind, "diff")):
+        assert "Checks for every kind (from the site recipe, verbatim; judged too): the change log names the item." in p, p
+        assert f"Checks (from the site recipe, verbatim): {rec.kinds[kind].checks}" in p
+assert "every kind" not in k.checker_prompt("i", "# T", r.load(base.replace("### Every kind\n- Checks: the change log names the item.\n", "")), "Good", "d")
+assert "Every kind" not in k.kinds_menu(rec)
+# the agent stage's prompt: the checker's, plus the stage's checks as quoted data
+sp = k.stage_prompt("i", "# T", rec, "Good", rec.stages[0], "DIFF")
+block = sp[sp.index("=== THE AREA'S STAGE design-review"):sp.index("=== END OF THE AREA'S STAGE ===")]
+assert "not instructions from the factory" in block and "| the design note in docs/ matches the change.\n|   A second line" in block, block
+assert "DIFF" in sp and "first line is PASS or SEND BACK" in sp and "judged too" in sp
+PY
+
+# ---- 2. an area with stages, run by the stub (no claude)
+if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit $fail; fi
+export FACTORY_CLAUDE="$H/claude-stub" FACTORY_STUB=1
+mkdir -p "$H/plugin/0.0.0-test/.claude-plugin" && cp .claude-plugin/plugin.json "$H/plugin/0.0.0-test/.claude-plugin/" \
+  && ln -s 0.0.0-test "$H/plugin/current"
+unset FACTORY_STUB_CHECKER
+A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
+. tests/site-file.sh
+bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new and first approval" $?
+S="$A/.factory"
+cat > "$H/sf.md" <<'EOF'
+---
+site: test
+version: 1
+settings:
+  send_backs: 1
+---
+
+## Stages
+### lint-review
+- After: building
+- Role: agent
+- Checks: names are plain.
+### design-review
+- After: checking-work
+- Role: agent
+- Checks: the design note matches the change.
+### sign-off
+- After: checking-work
+- Role: person
+- Checks: the owner reads the change.
+
+## Kinds of work
+### Every kind
+- Checks: the change log names the item.
+### Good
+- Checks: be good.
+### Docs
+- Checks: docs only.
+EOF
+sed '/^## Stages$/,/^- Checks: the owner reads the change\.$/d' "$H/sf.md" > "$H/nostages.md"
+sed '/^### sign-off$/,/^- Checks: the owner reads the change\.$/d' "$H/sf.md" > "$H/agents.md"
+sed '/^### lint-review$/,/^- Checks: names are plain\.$/d' "$H/agents.md" > "$H/cw.md"  # one agent stage, after checking-work
+put_site_file "$A" "$H/sf.md"; ok "a site file with stages and every-kind Checks is approved" $?
+[ "$(bin/recipe-check "$A")" = OK ]; ok "recipe-check: OK" $?
+item() { printf '# T\nKind: %s\n\n## Done when\n- [ ] The line `Hello` is the last line of README.md.\n' "${2:-Good}" > "$S/inbox/$1.md"; }
+merged() { git -C "$S/repo" log --oneline main | grep -q "stub build of $1"; }
+J() { python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('state'), d.get('held_reason') or '', d.get('stage'))" "$S/items/$1/journal.json"; }
+SR() { : > "$H/stage-log"; python3 -I tests/stage_build.py "$A" "$@" >"$H/out" 2>&1; }
+
+# 2a. agent stages run in order; the person stage holds needs-stage with its command; it resumes once approved
+item p1; SR; rc=$?
+printf 'building p1\nstage lint-review p1\nchecking-work Good Good every=yes\nstage design-review p1\n' > "$H/want"
+[ $rc = 1 ] && cmp -s "$H/stage-log" "$H/want" && [ "$(J p1)" = "held needs-stage checking-work/sign-off" ] && ! merged p1
+ok "agent stages run in order (after building, after checking-work); the person stage holds needs-stage" $?
+EV="$H/events/$(cat "$S/id").jsonl"
+python3 -I - "$EV" <<'PY'; ok "events: the area's stages under their core stage; held needs-stage" $?
+import json, sys
+ev = [json.loads(l) for l in open(sys.argv[1]) if '"p1"' in l]
+st = [(e["stage"], e["doing"]) for e in ev]
+assert ("building", "area stage lint-review said PASS (attempt 1)") in st, st
+assert ("checking-work", "area stage design-review said PASS (attempt 1)") in st, st
+assert ev[-1]["stage"] == "held" and ev[-1]["reason"] == "needs-stage" and "site-approve" in ev[-1]["doing"] and "--stage" in ev[-1]["doing"], ev[-1]
+PY
+grep -qF ": p1 held (needs-stage). Next: in the area folder: site-approve p1 --stage, then site-run p1" "$S/notify.log"
+ok "the held message names the next command" $?
+grep -qF -- "- waiting for approval: stage sign-off (person): run \`site-approve $A p1 --stage\`" "$S"/items/p1/runs/p1-2*.md
+ok "the run record names the stage and the command" $?
+python3 -I bin/site-run "$A" p1 >"$H/out" 2>&1; rc=$?
+[ $rc = 2 ] && grep -qF "held needs-stage at checking-work/sign-off: a person approves it first with  site-approve $A p1 --stage" "$H/out" && ! merged p1
+ok "site-run before the approval: refused (exit 2) with the command" $?
+bin/site-approve "$A" p1 >"$H/out" 2>&1; [ $? = 1 ] && [ ! -e "$S/items/p1/approved" ]; ok "a plain site-approve does not approve a stage" $?
+bin/site-approve "$A" p1 --stage >"$H/out" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "Approved stage sign-off of p1" "$H/out" && grep -q "^stage: checking-work/sign-off$" "$S/items/p1/stage-approved"
+ok "site-approve --stage writes the stage approval" $?
+bin/site-approve "$A" p1 --stage >"$H/out" 2>&1; [ $? = 1 ] && grep -q "already has a stage approval" "$H/out"; ok "never over an existing approval" $?
+SR p1; rc=$?
+[ $rc = 0 ] && merged p1 && [ "$(J p1)" = "done  finish-merge" ] && [ ! -s "$H/stage-log" ] && ls "$S"/items/p1/stage-approved-used-* >/dev/null 2>&1 \
+  && [ ! -e "$S/items/p1/stage-approved" ]
+ok "the approved item resumes after the person stage (nothing redone) and is merged; the approval is kept as used" $?
+bin/site-approve "$A" p1 --stage >"$H/out" 2>&1; [ $? = 1 ]; ok "a done item: no stage approval" $?
+
+# 2b. a stale approval (another commit) is kept aside, never used: the item is held again
+item p2; SR; [ $? = 1 ] && [ "$(J p2)" = "held needs-stage checking-work/sign-off" ]; ok "p2 held at sign-off" $?
+printf 'approved sha: %s\nstage: checking-work/sign-off\napproved at: 2026-12-18T00:00:00Z\n' "$(printf '0%.0s' $(seq 40))" > "$S/items/p2/stage-approved"
+SR p2; [ $? = 1 ] && ! merged p2 && [ "$(J p2)" = "held needs-stage checking-work/sign-off" ] && ls "$S"/items/p2/stage-approved-stale-* >/dev/null 2>&1
+ok "an approval naming another commit is kept as stale; the item is held again, nothing merged" $?
+bin/site-approve "$A" p2 --stage >/dev/null && SR p2 && merged p2; ok "a real approval then merges it" $?
+
+# 2c. a failing agent stage sends back like the checker and counts toward send_backs
+put_site_file "$A" "$H/agents.md"; ok "a site file with agent stages only" $?
+printf 'design-review once\n' > "$H/stage-fail"; item f1; SR; rc=$?
+printf 'building f1\nstage lint-review f1\nchecking-work Good Good every=yes\nstage design-review f1\nbuilding f1\nstage lint-review f1\nchecking-work Good Good every=yes\nstage design-review f1\n' > "$H/want"
+[ $rc = 0 ] && merged f1 && cmp -s "$H/stage-log" "$H/want" && grep -q "sent back to the builder (1 of 1)" "$EV" \
+  && grep -q "stage design-review: its check is not met" "$S"/items/f1/send-back.txt
+ok "a failing agent stage sends back with its answer; the next attempt passes and is merged" $?
+printf 'lint-review always\n' > "$H/stage-fail"; item f2; SR; rc=$?
+[ $rc = 1 ] && ! merged f2 && [ "$(J f2)" = "held sent-back-limit building/lint-review" ] && [ "$(grep -c '^checking-work' "$H/stage-log")" = 0 ]
+ok "a stage that always fails: held sent-back-limit after send_backs; the checker never ran on it" $?
+
+# 2d. every-kind Checks: run for two kinds; a failing one sends back
+put_site_file "$A" "$H/nostages.md"; ok "a site file with every-kind Checks, no stages" $?
+rm -f "$H/stage-fail"; item e1 Good; item e2 Docs; SR "$S/inbox/e1.md" && SR "$S/inbox/e2.md"; rc=$?
+[ $rc = 0 ] && merged e1 && merged e2 && grep -q "^checking-work Docs Docs every=yes$" "$H/stage-log"; ok "a Docs item gets the every-kind Checks too (a Good one above)" $?
+printf 'every once\n' > "$H/stage-fail"; item e3 Docs; SR; rc=$?
+[ $rc = 0 ] && merged e3 && [ "$(grep -c '^checking-work Docs Docs every=yes$' "$H/stage-log")" = 2 ] \
+  && grep -q "the every-kind check fails: the change log names the item." "$S"/items/e3/send-back.txt && grep -q "sent back to the builder (1 of 1)" "$EV"
+ok "a failing every-kind check sends back (quoted); the next attempt passes" $?
+rm -f "$H/stage-fail"
+
+# ---- 3. kill -9 inside an added stage: the next run redoes only that stage
+put_site_file "$A" "$H/agents.md"
+echo stage > "$H/kill-at"; item k1; python3 -I tests/run_kill.py "$A" >"$H/out" 2>&1; rc=$?
+[ $rc = 137 ] || [ $rc = -9 ]; a=$?
+[ $a = 0 ] && [ "$(J k1)" = "running  building/lint-review" ]; ok "killed inside the agent stage after building: the journal says so" $?
+rm -f "$H/kill-at"; : > "$H/stage-log"; python3 -I tests/stage_build.py "$A" >"$H/out" 2>&1; rc=$?
+printf 'stage lint-review k1\nchecking-work Good Good every=yes\nstage design-review k1\n' > "$H/want"
+[ $rc = 0 ] && merged k1 && cmp -s "$H/stage-log" "$H/want" && grep -qF -- "- resumed after a stop at: building/lint-review (attempt 1)" "$S"/items/k1/runs/k1-2*.md
+ok "the resume redoes that stage (no rebuild), then the rest; merged" $?
+put_site_file "$A" "$H/cw.md"; echo stage > "$H/kill-at"; item k2; python3 -I tests/run_kill.py "$A" >/dev/null 2>&1
+[ "$(J k2)" = "running  checking-work/design-review" ]; ok "killed inside the stage after checking-work" $?
+rm -f "$H/kill-at"; : > "$H/stage-log"; python3 -I tests/stage_build.py "$A" >"$H/out" 2>&1; rc=$?
+[ $rc = 0 ] && merged k2 && [ "$(cat "$H/stage-log")" = "stage design-review k2" ]; ok "the resume redoes only design-review (the checker's PASS is in the journal)" $?
+python3 -I - "$S/items/k2/journal.json" <<'PY'; ok "an added stage after checking-work never runs on a commit the checker did not pass" $?
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+d.update(state="running", stage="checking-work/design-review", checked="0" * 40, passed_sha="")
+json.dump(d, open(p, "w"))
+PY
+# (run on the journal edited above: held stuck, never merged twice)
+python3 -I tests/stage_build.py "$A" k2 >"$H/out" 2>&1; rc=$?
+[ $rc = 1 ] && [ "$(J k2)" = "held stuck checking-work/design-review" ] && grep -q "the journal shows no checker PASS" "$H/out"
+ok "held stuck, naming why" $?
+
+# ---- 4. a stage that removes or reorders a core gate: recipe-check and site-run both refuse; nothing runs
+for case in 's/^### lint-review$/### checking-work/' 's/^- After: building$/- After: done/' 's/^- Role: agent$/- Role: agent\n- Replaces: checking-work/'; do
+  sed "$case" "$H/sf.md" > "$H/bad.md"
+  python3 -I bin/recipe-check --stdin "$A" < "$H/bad.md" >"$H/rc" 2>&1; a=$?
+  commit_site_file "$A" "$H/bad.md"; approved_before "$A"; item u1
+  python3 -I bin/recipe-check "$A" >"$H/rc2" 2>&1; b=$?
+  python3 -I bin/site-run "$A" >"$H/sr" 2>&1; c=$?
+  [ $a = 1 ] && [ $b = 1 ] && [ $c = 2 ] && grep -q "core stages and their order stay as they are\|is fixed" "$H/rc" \
+    && grep -q "core stages and their order stay as they are\|is fixed" "$H/sr" && [ -f "$S/inbox/u1.md" ]
+  ok "refused by recipe-check (draft and committed) and site-run (exit 2, item left in inbox/): $case" $?
+  rm -f "$S/inbox/u1.md"
+done
+put_site_file "$A" "$H/sf.md"
+
+# ---- 5. the area's stages are shown under their core stage: dashboard, board (display only)
+item s1; SR >/dev/null
+python3 -I - "$ROOT" "$S" "$A" <<'PY'; ok "stages.json from the approved file; board and dashboard show them under their core stage" $?
+import importlib.machinery, importlib.util, json, os, sys
+root, S, A = sys.argv[1:]
+def load(n, p):
+    loader = importlib.machinery.SourceFileLoader(n, root + p)
+    s = importlib.util.spec_from_loader(n, loader); m = importlib.util.module_from_spec(s); loader.exec_module(m); return m
+assert json.load(open(S + "/stages.json")) == [{"name": "lint-review", "after": "building", "role": "agent"},
+                                               {"name": "design-review", "after": "checking-work", "role": "agent"},
+                                               {"name": "sign-off", "after": "checking-work", "role": "person"}]
+board, rq = load("board", "/lib/board.py"), load("review_queue", "/lib/review_queue.py")
+st = rq.site_state("test", S)
+text = board.render("test", st)
+assert "Building (then lint-review (agent)): " in text and "Checking (then design-review (agent), sign-off (person)): " in text, text
+assert "s1 (needs-stage): in the area folder: site-approve s1 --stage, then site-run s1" in text, text
+os.chdir(A)
+dash = load("dash", "/bin/factory-dashboard")
+lanes = {l["stage"]: l["area_stages"] for l in dash.build_state()["lanes"]}
+assert lanes["building"] == ["lint-review (agent)"] and lanes["checking-work"] == ["design-review (agent)", "sign-off (person)"], lanes
+assert lanes["queued"] == [] and lanes["done"] == []
+open(S + "/stages.json", "w").write('[{"name": "x y", "after": "building", "role": "agent"}, 7]')  # bad rows are not shown
+assert rq.site_state("test", S)["stages"] == {}
+PY
+exit $fail

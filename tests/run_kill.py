@@ -2,7 +2,7 @@
 
 usage: python3 -I tests/run_kill.py <site-run args...>
 The test creates $AGENT_FACTORY_HOME/kill-at holding one of: item-check (after the item check ran), build
-(after the stub builder committed), check (after the stub checker answered), finish-merge (after main
+(after the stub builder committed), check (after the stub checker answered), stage (after an area's stub agent stage answered, item 24b), finish-merge (after main
 moved), finish-export (after the source got the branch). No file: a plain run. site-run itself reads
 nothing of the kind; this wrapper loads it as a module and wraps its functions from outside.
 """
@@ -35,7 +35,7 @@ def after(owner, name):
     setattr(owner, name, wrapped)
 
 
-targets = {"item-check": (run, "check_item"), "build": (run, "stub_builder"), "check": (run, "stub_checker"),
+targets = {"item-check": (run, "check_item"), "build": (run, "stub_builder"), "check": (run, "stub_checker"), "stage": (run, "stub_stage"),
            "finish-merge": (run, "merge_main"), "finish-export": (run.source, "export")}  # fmt: skip
 if when:
     after(*targets[when])
