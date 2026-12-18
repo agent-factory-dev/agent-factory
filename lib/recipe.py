@@ -18,6 +18,28 @@ FRONT_KEYS = ("site", "version", "words", "approvals", "budget", "keeps_working"
 SETTING = re.compile(r"[a-z_]+(\.[a-z_-]+)?")  # send_backs, models.builder, stage_minutes.checking-item
 
 
+# Item 27d: keys the site file may never hold, whatever their value. Checked before "unknown key", so the refusal says
+# why. The wall is built by code only; the plugin is pinned per area (factory-install --area); floors live in the plugin.
+CODE_ONLY = {
+    "wall": "the wall is built by code only (lib/wall.py)",
+    "sandbox": "the wall is built by code only (lib/wall.py)",
+    "permissions": "the wall is built by code only (lib/wall.py)",
+    "deny": "the wall is built by code only (lib/wall.py)",
+    "allow": "the wall is built by code only (lib/wall.py)",
+    "plugin": "the plugin version is pinned per area by its owner (factory-install --area), never by the site file",
+    "floor": "the floors live in the plugin (core/ontology.yaml); the site file cannot set or lower one",
+    "floors": "the floors live in the plugin (core/ontology.yaml); the site file cannot set or lower one",
+}
+
+
+def code_only(key):
+    """Why `key` (a front-matter key or a setting name) may never be in the site file, or ''. Its first part (before
+    any '.', '_' or '-', any case) decides: wall, sandbox.enabled, plugin_version, Floors.send_backs_max ..."""
+    head = re.split(r"[._\- ]", str(key).strip().lower(), maxsplit=1)[0]
+    why = CODE_ONLY.get(head, "")
+    return f"{key!r} may not be in factory.md: {why}" if why else ""
+
+
 class RecipeError(ValueError):
     """The recipe is not well formed; the message is one plain line."""
 
@@ -266,6 +288,8 @@ def load(text):
         if not fm.get(key) or not isinstance(fm[key], str):
             raise RecipeError(f"missing {key}")
     for key in fm:
+        if code_only(key):
+            raise RecipeError(code_only(key))
         if key not in FRONT_KEYS:
             raise RecipeError(f"unknown front-matter key {key!r} (allowed: {', '.join(FRONT_KEYS)})")
     words = fm.get("words") or {}
@@ -293,6 +317,8 @@ def load(text):
     if not isinstance(settings, dict):
         raise RecipeError("settings: must be 'name: value' lines (e.g. '  send_backs: 2', '  models.builder: sonnet')")
     for key, value in settings.items():
+        if code_only(key):
+            raise RecipeError(f"settings: {code_only(key)}")
         if not SETTING.fullmatch(key):
             raise RecipeError(f"settings: {key!r} is not a setting name (like send_backs or models.builder)")
         if not value:

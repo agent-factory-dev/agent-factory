@@ -70,7 +70,7 @@ export FACTORY_CLAUDE="$H/claude-stub"
 A="$H/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new test" $?
-bin/factory-install >/dev/null; ok "factory-install" $?
+bin/factory-install >/dev/null && bin/factory-install --area "$A" >/dev/null; ok "factory-install (and --area)" $?
 S="$A/.factory"; EV="$H/events/$(cat "$A/.factory/id").jsonl"; REPO="$S/repo"; R() { echo "$S/items/$1/runs"; }
 mkdir -p "$(dirname "$EV")"; : > "$EV"
 _sfgit "$A" cat-file blob main:factory.md > "$H/recipe.good"
@@ -208,9 +208,9 @@ s = importlib.util.spec_from_file_location("wall", root + "/lib/wall.py"); wall 
 settings = json.load(open(site / "config" / "settings.json"))
 assert wall.repo_exposed(settings, site) == [], wall.repo_exposed(settings, site)
 fs = settings["sandbox"]["filesystem"]
-assert fs["allowRead"][:4] == [str(site / "work"), str(site / "shell"), str(site / "gitconfig"), str(h / "plugin")], fs["allowRead"]
+assert fs["allowRead"][:4] == [str(site / "work"), str(site / "shell"), str(site / "gitconfig"), str(site / "plugin")], fs["allowRead"]
 assert fs["allowWrite"] == [str(site / "work"), str(site / "shell" / "tmp"), f"/private/tmp/claude-{os.getuid()}"], fs["allowWrite"]
-assert settings["permissions"]["additionalDirectories"] == [str(site / "shell" / "tmp"), str(h / "plugin")]
+assert settings["permissions"]["additionalDirectories"] == [str(site / "shell" / "tmp")]
 assert not any("/repo" in x for x in fs["allowRead"])
 assert str(site / "repo") in fs["denyRead"], "the trusted repo is not in denyRead"
 deny = settings["permissions"]["deny"]

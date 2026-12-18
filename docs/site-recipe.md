@@ -153,8 +153,10 @@ Core actions and the lowest level a recipe may give them:
 | --- | --- | --- |
 | `merge` | `amber` | Merge a checked branch into the site's own main |
 | `export` | `red` | Hand a checked branch to the site's source repo |
+| `site-file-change` | `red` | A new `factory.md` (the owner types its hash: `site-approve --site-file`) |
+| `plugin-change` | `red` | A new plugin copy in the area (the owner types its tree hash: `factory-install --area --approve`) |
 
-Floors (a site may be stricter, never below): checker model not haiku; `send_backs` from 1 to 4; finish step must be a folder under `finish/`; the deny paths `factory.md`, `.factory`, `.gitmodules`, `.gitattributes`, `**/.gitattributes` (an area adds deny paths, never removes one).
+Floors (a site may be stricter, never below): checker model not haiku, and at least sonnet (`model_ranks` in `core/ontology.yaml`: haiku, sonnet, opus, fable; the checker's model must name one); `send_backs` from 1 to 4; finish step must be a folder under `finish/`; red for `export`, `site-file-change` and `plugin-change`; the deny paths `factory.md`, `.factory`, `.gitmodules`, `.gitattributes`, `**/.gitattributes` (an area adds deny paths, never removes one). The floors live in the plugin, so in each area's pinned copy too: the stricter of the running code's and the copy's applies. The wall is built by code only: a front-matter key or setting named `wall`, `sandbox`, `permissions`, `deny`, `allow`, `plugin` or `floors` (or starting with one, like `plugin_version` or `sandbox.enabled`) is refused, so the site file can never name a plugin version, set a wall key or lower a floor. Any other unknown key is refused too.
 
 ## May and may never
 

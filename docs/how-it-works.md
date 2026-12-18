@@ -84,13 +84,46 @@ flowchart LR
 
 The wall needs no list of areas: a session's sandbox denies every root an area can be under (`/Users`,
 `/Volumes`, `/private`, `/opt`, `/home`, `/srv`, `/mnt`) and re-opens only its own area's `work/` and `shell/`, the
-installed plugin, the Bash tool's scratch folder and the system folders tools read. A sibling area, an outer area
+area's plugin copy, the Bash tool's scratch folder and the system folders tools read. A sibling area, an outer area
 holding this one, and the area's own login, alert hook and trusted repo stay unreadable. A session writes only to
 `work/`, `shell/tmp` (its temp folder) and the scratch folder: `shell/` is the area's zsh folder (ZDOTDIR), and its
 `.zshrc` and `.zshenv` are read-only files written by `site-new`, so a builder cannot plant a start file that runs in
-the checker's session. The per-user temp folder is not re-opened (it is shared by every area). The Bash tool's
-scratch folder `/private/tmp/claude-<uid>` is re-opened to every area, so `site-new` and `site-run` refuse an area
-inside it (tests put their areas elsewhere), and an area outside the denied roots.
+the checker's session. The per-user temp folder (`getconf DARWIN_USER_TEMP_DIR`) is shared by every area and the
+sandbox lets every command write there by default, so `denyWrite` closes it (sessions use `shell/tmp`; `site-run`
+itself runs outside the sandbox and keeps using it); every area's sessions may still read it. The Bash tool's scratch
+folder `/private/tmp/claude-<uid>` is re-opened to every area, and the sandbox's default write folders `/tmp/claude`
+and `~/.npm/_logs` are open to every area, so `site-new` and `site-run` refuse an area inside any of them or inside the
+per-user temp folder or the folder above it (`T/`'s parent, which also holds the per-user cache), an area inside
+another area's `.factory/`, and an area outside the denied roots.
+
+Every write grant counts (one write model): `sandbox.filesystem.allowWrite`, `permissions.additionalDirectories`
+(also a sandbox write grant) and the paths of `Edit(...)`/`Write(...)` allow rules, in the settings or in a role's
+`--allowedTools`, minus `sandbox.filesystem.denyWrite`. `site-check-wall` judges the settings by all of them, and any
+setting it cannot read counts as open. A grant matches however it is spelled (`/tmp` or `/private/tmp`, `/var` or
+`/private/var`, `..`, upper or lower case). A deny counts only as the sandbox honours it: on the path's real path,
+spelled as the entry is (a deny on `/tmp/x` or on a link does not block `/private/tmp/x` or the link's target; case is
+folded only on a volume proven case-insensitive, else the path counts as open), so `site-new` writes each deny both
+as given and as its real path. A role's `--allowedTools` is split only outside parentheses (a path may hold a comma
+or a space), and an `Edit`/`Write`/`NotebookEdit` rule that does not parse whole is `OPEN`. A read grant
+may re-open only what the wall reads; a write grant (`allowWrite`, `additionalDirectories`, an `Edit`/`Write` allow
+rule) only what the wall writes, so a write grant on `/opt/homebrew` or the area's `gitconfig` is `OPEN`.
+
+Each area has its own pinned plugin copy, `<area>/.factory/plugin/` (item 27d): `factory-install --area <area>` copies
+the machine-wide install there and writes `plugin.lock` (version, commit, tree hash). The area's sessions load that
+copy (`--plugin-dir`) and read it; none can write it: it is in no grant, it is in `denyWrite` with the zsh start files,
+and `Edit`/`Write` deny rules name it. The row "Installed plugin: write" checks this. Before every real run and every
+session, `site-run` hashes the copy again: a missing copy, a missing lock or another tree (changed by hand, or an
+update that did not finish) refuses with exit 2 and the command to fix it. Updating the copy is red: the command shows
+the version change and changes nothing until the owner types the new tree hash
+([how-to](how-to/update-the-plugin.md)). The floors live in the plugin (`core/ontology.yaml`), so in the copy: the
+stricter of the running code's and the copy's applies, and `recipe-check`, `site-approve` and `site-run` all use them.
+`site-new` takes the machine-wide install out of an older area's `allowRead` and `additionalDirectories`.
+
+Known, for the live wall check (item 27e, not built yet): Claude Code re-opens the real `~/.gitconfig` and the
+session's temp folder under the read block, whatever `denyRead` says. The static rows cannot see this; the live
+check must test both (a read of `~/.gitconfig`, and of another area's files placed in the per-user temp folder).
+It must also try writes to `$(getconf DARWIN_USER_CACHE_DIR)` and to the parent of the per-user temp folder (the
+folder above `T/`), which the static rows do not judge.
 
 `site-check-wall <area>` tests it; each row says `blocked` or `OPEN`. The wall stops mistakes and was proven against a real builder that tried to get round it ([proof](proof-milestone-1.md)). A site that needs more can run as its own Mac user (not built).
 
@@ -102,7 +135,7 @@ inside it (tests put their areas elsewhere), and an area outside the denied root
 | Builder agent | `agents/builder.md` | Builds and commits in the clone | Merge, push, or judge its own work |
 | Checker agent | `agents/checker.md` | Reads the item and the diff, says PASS or SEND BACK | Edit anything |
 | Work-item skill | `skills/work-item/SKILL.md` | The steps every builder follows | Change per site |
-| Core | `core/ontology.yaml` | Words, stages, held reasons, levels, actions, floors | Get loosened by a recipe |
+| Core | `core/ontology.yaml` | Words, stages, held reasons, levels, actions, floors (in each area's plugin copy too) | Get loosened by a recipe |
 
 ## Alerts (`factory-notify`, lib/notify.py)
 Each area owns its alerts: `<area>/.factory/notify.json` (mode 600), and there is no shared or fallback config (item 27a). One Discord server per area, a channel for alerts. Set up: create a server, make a channel, Channel settings, Integrations, Webhooks, New webhook, copy the address; then `factory-notify setup [<area>]` and paste it when asked (it is read without echo, never taken as an argument, never printed); `factory-notify test [<area>]` sends one generic message. `setup --ntfy [<area>]` still makes an ntfy topic config instead. Setup never overwrites or follows a symlink. An area with no `notify.json` writes its alerts to `<area>/.factory/notify.log` and prints a one-line warning; it never looks in the factory home. `site-run` sends one message, once per item and state, when an item is held, held `needs-approval`, merged at amber, or stopped by a time limit: `<area>: <item> <state> (<reason>). Next: in the area folder: <command>` (the no-area form of `site-approve`, `site-run`, `site-drop`; files as `.factory/items/<item>/...`; never a path). Fixed fields only, never a title or agent text; Discord messages carry empty `allowed_mentions`, so nothing pings. A push that fails never fails or delays a run (errors are logged by type, never the address); a wrong `notify.json` is reported on stderr. Sessions cannot read `notify.json` (the factory home is in denyRead) or reach discord.com or ntfy.sh; `site-check-wall` has a row for each.

@@ -48,14 +48,28 @@ levels:
   - amber
   - red
 
-# Actions a script performs, with the lowest level a recipe may give them.
+# Actions, with the lowest level a recipe may give them. merge and export are site-run's finish steps;
+# site-file-change (a new factory.md) and plugin-change (a new plugin copy in the area) are always a person's
+# typed approval (site-approve --site-file, factory-install --area --approve): red, and a recipe can only say so.
 actions:
   merge: amber
   export: red
+  site-file-change: red
+  plugin-change: red
 
-# Floors: a site may be stricter, never below these.
+# Model families, lowest to highest: the checker floor is read against this order. A checker model must name one.
+model_ranks:
+  - haiku
+  - sonnet
+  - opus
+  - fable
+
+# Floors: a site may be stricter, never below these. They live in the plugin (so in each area's pinned copy,
+# <area>/.factory/plugin/core/ontology.yaml); the stricter of the running code's and the copy's applies. The wall is
+# built by code only (lib/wall.py): a site file naming a wall, sandbox, permissions, plugin or floors key is refused.
 floors:
   checker_model_not: haiku
+  checker_model_min: sonnet
   send_backs_min: 1
   send_backs_max: 4
   finish_folder: finish

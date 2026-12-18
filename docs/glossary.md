@@ -23,14 +23,15 @@ flowchart TB
 | run | One try at an item, from start to done or held |
 | verdict | The checker's answer: PASS or SEND BACK, with reasons |
 | record | The written account of one run (a `.md` for people, a `.json` the factory trusts). It names the recipe version and its sha256 |
-| action | Something a script does that has a level, such as `merge` or `export` |
+| action | Something that has a level: `merge` and `export` (site-run's finish steps), `site-file-change` and `plugin-change` (always red: a person types the hash) |
 
 ## Other words
 
 | Word | Means |
 | --- | --- |
 | Claude Code | Anthropic's program that runs Claude agents |
-| Plugin | An add-on for Claude Code. The factory is one plugin, installed once with `factory-install` |
+| Plugin | An add-on for Claude Code. The factory is one plugin, installed once with `factory-install`, then pinned in each area with `factory-install --area` |
+| Plugin copy | An area's own pinned copy of the plugin, `<area>/.factory/plugin/`, with `plugin.lock` (version, commit, tree hash). Its sessions load it; none can write it; it holds the floors |
 | Core | The part every site shares: `core/ontology.yaml` plus the scripts |
 | Area | A folder of yours (usually a git repo) a site lives in; commands take its path or run inside it. Nothing lists areas |
 | Site home | `<area>/.factory/`: everything a site owns (excluded from git in `.git/info/exclude`) |

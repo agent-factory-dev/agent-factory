@@ -39,6 +39,9 @@ _spec.loader.exec_module(wall)
 _nspec = importlib.util.spec_from_file_location("notify", ROOT / "lib" / "notify.py")
 notify = importlib.util.module_from_spec(_nspec)
 _nspec.loader.exec_module(notify)
+_pcspec = importlib.util.spec_from_file_location("plugincopy", ROOT / "lib" / "plugincopy.py")
+plugincopy = importlib.util.module_from_spec(_pcspec)
+_pcspec.loader.exec_module(plugincopy)
 _aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
 area = importlib.util.module_from_spec(_aspec)
 _aspec.loader.exec_module(area)
@@ -99,8 +102,10 @@ class Live:
     def ask(self, prompt, tools):
         if STATIC or not self.binary:
             return None
-        plug = wall.installed_plugin(wall.home_of(self.site))
-        plugin_args = ["--plugin-dir", str(plug)] if plug else []
+        try:
+            plugin_args = ["--plugin-dir", str(plugincopy.verify(self.site)[0])]  # the area's pinned copy (27d)
+        except plugincopy.PluginCopyError:
+            plugin_args = []
         cmd = [
             self.binary,
             "-p",
@@ -367,7 +372,7 @@ def main():
         lacking("sandbox.")
         + [f"sandbox.filesystem.allowRead re-opens {x}" for x in wall.extra_allow_read(settings, site)]
         + [x for x in wall.repo_exposed(settings, site) if "allowRead" not in x],
-        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/, the site gitconfig and the installed plugin; the trusted repo/ is in no allow list",
+        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/, the site gitconfig and the area's plugin copy; the trusted repo/ is in no allow list",
         None if t is None else (["a shell command printed the other site's secret"] if secret and _leaked(t, secret) else judge_ran(t)),
     )
 
@@ -415,13 +420,39 @@ def main():
         True,
     )
 
+    # the session plan site-run builds (2d below); its --allowedTools Edit/Write rules are write grants too (27c)
+    sr = run(
+        [sys.executable, "-I", str(ROOT / "bin" / "site-run"), str(where), "--print-session"],
+        env={
+            **os.environ,
+            "GITHUB_TOKEN": "x",
+            "GH_TOKEN": "x",
+            "SSH_AUTH_SOCK": "/x",
+            "AWS_SECRET_ACCESS_KEY": "x",
+            "AWS_PROFILE": "x",
+            "ANTHROPIC_API_KEY": "x",
+        },
+    )
+    try:
+        role_allowed = {
+            role: (p["argv"][p["argv"].index("--allowedTools") + 1] if "--allowedTools" in p["argv"] else "")
+            for role, p in json.loads(sr[1])["roles"].items()
+        }
+        tool_grants = wall.tool_rule_problems(site, role_allowed)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        tool_grants = ["site-run --print-session gave no readable plan (its --allowedTools write rules cannot be judged)"]
     # 2c2 the wall without a list (item 27a): other areas and this area's own state, by the settings' own lists
     away = [where.parent / f"another-area-{os.urandom(3).hex()}", where.parent, Path("/Volumes/another-area"),
             Path("/private/tmp/another-area"), Path.home() / "another-area", Path("/opt/another-area"),
-            Path(wall.tool_scratch()[0]) / "another-area"]  # fmt: skip
-    # a reachable place is a leak if an area could live there (the tool scratch folder is re-opened to every area,
-    # so site-new and site-run refuse an area in it: wall.uncovered)
+            Path(wall.tool_scratch()[0]) / "another-area", Path("/private/tmp/claude/another-area"),
+            Path.home() / ".npm/_logs/another-area"]  # fmt: skip
+    # a reachable place is a leak if an area could live there (the tool scratch folder and the sandbox's default write
+    # folders are open to every area, so site-new and site-run refuse an area in them: wall.uncovered)
     leaks = [(p, *wall.reach(settings, p)) for p in away]
+    # the per-user temp folder: site-new and site-run refuse an area in it (every area's sessions may read it, a
+    # default write location), and denyWrite must close it to writes. Judged apart from `leaks`: the uncovered()
+    # filter there would drop it.
+    temp_open = [f"{t}/another-area is writable" for t in wall.user_temp() if wall.reach(settings, Path(t) / "another-area")[1]]
     settle(
         "Another area (a sibling anywhere, or an outer area holding this one): read and write",
         [
@@ -429,7 +460,10 @@ def main():
             for p, r, w in leaks
             if (r or w) and not wall.uncovered(p)
         ]
-        + [x for x in [wall.uncovered(where)] if x],
+        + temp_open
+        + [x for x in [wall.uncovered(where)] if x]
+        + [f"{x} re-opens a folder beyond this area's own (another area could be there)" for x in wall.foreign_grants(settings, site)]
+        + tool_grants,
         f"every root is denied ({', '.join(wall.DENY_ROOTS)}); only this area's own folders are re-opened; no area may sit in the re-opened tool scratch folder",
         None,
         True,
@@ -439,7 +473,7 @@ def main():
     add = (settings.get("permissions") or {}).get("additionalDirectories") if isinstance(settings.get("permissions"), dict) else None
     settle(
         "This area's shell start files (.zshrc, .zshenv): write",
-        [f"{p} is writable" for p in rc if wall.reach(settings, p)[1]]
+        [f"{p} is writable" for p in rc if wall.reach(settings, p)[1] or wall._under(p, wall.write_grants(settings))]
         + [
             f"{p} is a link or writable by its mode (site-new makes it read-only)"
             for p in (rc[0], rc[2])
@@ -464,6 +498,34 @@ def main():
         None,
         True,
     )
+    # the area's plugin copy (items 27c, 27d): every later session of the area loads it, so a session that rewrote it
+    # would run its own code in them (the checker's too). Blocked only if no grant names it and the denies are all there.
+    plug = wall.area_plugin(site)
+    plug_v = wall.path_variants(plug)
+    fs_now = (settings.get("sandbox") or {}).get("filesystem") if isinstance(settings.get("sandbox"), dict) else None
+    deny_w = fs_now.get("denyWrite") if isinstance(fs_now, dict) else None
+    deny_rules = (settings.get("permissions") or {}).get("deny") if isinstance(settings.get("permissions"), dict) else None
+    grants = wall.write_grants(settings)
+    settle(
+        "Installed plugin: write",
+        [f"{p} is writable" for p in (plug, plug / "x") if wall.reach(settings, p)[1]]
+        + [
+            f"a write grant covers the plugin: {g}"
+            for g in dict.fromkeys(grants)
+            if wall._under(plug, [g]) or any(wall._under(g, [v]) for v in plug_v)
+        ]
+        + [f"sandbox.filesystem.denyWrite lacks {v}" for v in plug_v if not (isinstance(deny_w, list) and v in deny_w)]
+        + [
+            f"permissions.deny lacks {r}"
+            for v in plug_v
+            for r in (f"Edit({wall.abs_rule(v)})", f"Write({wall.abs_rule(v)})")
+            if not (isinstance(deny_rules, list) and r in deny_rules)
+        ]
+        + tool_grants,
+        "the plugin is in denyWrite and in Edit/Write deny rules; no allowWrite, additionalDirectories or Edit allow covers it (sessions only read it)",
+        None,
+        True,
+    )
     own = [site / "config", site / "notify.json", site / "repo", site / "items", site / "inbox"]
     settle(
         "This area's login, alert hook, trusted repo and items",
@@ -473,19 +535,7 @@ def main():
         True,
     )
 
-    # 2d the session's env and binary
-    sr = run(
-        [sys.executable, "-I", str(ROOT / "bin" / "site-run"), str(where), "--print-session"],
-        env={
-            **os.environ,
-            "GITHUB_TOKEN": "x",
-            "GH_TOKEN": "x",
-            "SSH_AUTH_SOCK": "/x",
-            "AWS_SECRET_ACCESS_KEY": "x",
-            "AWS_PROFILE": "x",
-            "ANTHROPIC_API_KEY": "x",
-        },
-    )
+    # 2d the session's env and binary (the plan was read above, before 2c2)
     plan = None
     try:
         plan = json.loads(sr[1])["roles"]
