@@ -108,8 +108,8 @@ def _proposal_rows(site, site_dir):
     for p in found[:PROPOSAL_ROWS]:
         pid, kind, n = str(p["id"]), p["kind"], p.get("count")
         n = n if isinstance(n, int) and not isinstance(n, bool) else "?"
-        rows.append({"site": site, "item": pid if notify.NAME.fullmatch(pid) else "?", "reason": f"proposal: {kind}, seen {n}",
-                     "command": f"in the area folder: site-proposals {pid if notify.NAME.fullmatch(pid) else ''}".rstrip()})  # fmt: skip
+        rows.append({"site": site, "item": pid if proposals.PID.fullmatch(pid) else "?", "reason": f"proposal: {kind}, seen {n}",
+                     "command": f"in the area folder: site-proposals {pid if proposals.PID.fullmatch(pid) else ''}".rstrip()})  # fmt: skip
     if len(found) > PROPOSAL_ROWS:
         rows.append({"site": site, "item": "proposals", "reason": f"proposal: +{len(found) - PROPOSAL_ROWS} more",
                      "command": "in the area folder: site-proposals"})  # fmt: skip
