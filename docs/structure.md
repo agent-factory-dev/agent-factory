@@ -39,6 +39,7 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 | `finish` | `factory.md` settings | `local-merge` | a folder under `finish/` |
 | source | `.factory/source` | none | an absolute local folder path (set once by `site-new --source`); needs `finish: export` |
 | `words`, `approvals`, `budget`, `keeps_working` | `factory.md` front matter | see [site recipe](site-recipe.md) | |
+| Conventions, deny paths | `factory.md` sections `## Conventions`, `## Deny paths` | none (deny paths: the core floor always) | see [site recipe](site-recipe.md) |
 
 `factory-config [<area>] <key>` prints the value in force (from the approved, committed `factory.md`). A value out of range, or a setting nobody reads, is refused with a message.
 
@@ -65,7 +66,9 @@ each command takes the area's path, or finds the area from the folder it runs in
 ├── items/<id>/   one item: item.md, journal.json (its state, written by the factory), runs/ (records: .md for people,
 │                 .json the factory trusts), approved (docs/item-home.md)
 ├── locks/        one lock file per item: site-run and site-drop never touch an item at the same time
-├── archive/      dropped items (`dropped/<item>/<time>/`, with drop.json), the old layout (`layout-<time>/`); never deleted
+├── proposals/    friction proposals (item 25): <time>-<item>.json (the state) and .md (quoted, for people); site-proposals
+├── archive/      dropped items (`dropped/<item>/<time>/`, with drop.json), the old layout (`layout-<time>/`), closed
+│                 proposals (`proposals/`); never deleted
 ├── config/       the site's own Claude config folder (login, settings)
 ├── plugin/, plugin.lock   the area's pinned plugin copy (what its sessions load) and its lock: version, commit, tree
 │                 hash (factory-install --area; an update needs the owner's typed tree hash; old copies go to archive/)
@@ -95,3 +98,4 @@ machine-wide install `~/.agent-factory/plugin/current` (with `<version>-<sha>.lo
 | Finisher | the `site-run` script | Merges or exports; never an agent |
 | Approver | a person | `site-approve`; no agent can. `roles.merger: person` makes merge red, so every merge waits for it |
 | Dropper | a person | `site-drop`; no agent can |
+| Recipe owner | a person | edits, commits and approves factory.md (`site-approve --site-file`); closes proposals with `site-proposals`; the factory never edits factory.md |

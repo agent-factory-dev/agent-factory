@@ -45,7 +45,7 @@ open(p, "w").write(t.replace(old, new, 1))
 PY
   put_site_file "$A" "$CUR"
 }
-edit "  item: item" "  ticket: story";                 refuse "a word not in the core" "'ticket' is not a core word"
+edit "  item: item" "  ticket: story";                 refuse "a word not in the core" "'ticket' is not a core term"
 edit "  merge: amber" "  merge: green";                refuse "an approval below the core level" "merge is green, below the core level amber"
 edit "  merge: amber" "  push: red";                   refuse "an approval for an unknown action" "'push' is not a core action"
 edit "  merge: amber" "  merge: purple";               refuse "an approval with an unknown level" "not a level"

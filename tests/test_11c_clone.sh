@@ -29,9 +29,8 @@ case "$*" in
   echo built > "built-$n.txt"
   printf 'bin\000\377\376data\n' > "blob-$n.bin"
   printf 'caf\351 latin1\n' > "latin1-$n.txt"
-  case "$mode" in
-  hostile) echo '* filter=evil merge=evil diff=evil' > .gitattributes ;;
-  esac
+  # (no .gitattributes in the tree: the 24a deny floor holds that item; test_24a covers it. The planted
+  # .git/info/attributes below is the in-clone attack; section 1's second item tests one already on main.)
   git add -A >/dev/null 2>&1; $G commit -qm built >/dev/null 2>&1
   case "$mode" in
   hostile)
@@ -55,12 +54,12 @@ case "$*" in
     echo "$PWD/fakecommon" > .git/commondir
     ;;
   esac
-  printf '%s\n' '{"result":"built","usage":{}}' ;;
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"built","usage":{}}' ;;
 *agent-factory:checker*)
   printf '%s' "$2" > "$H/checker-prompt"
-  if [ "$(cat "$H/checker-mode" 2>/dev/null)" = fail ]; then printf '%s\n' '{"result":"SEND BACK\n\nnot yet","usage":{}}'
-  else printf '%s\n' '{"result":"PASS\n\nok","usage":{}}'; fi ;;
-*) printf '%s\n' '{"result":"{\"questions\": [], \"kind\": \"Task\"}","usage":{}}' ;;
+  if [ "$(cat "$H/checker-mode" 2>/dev/null)" = fail ]; then printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"SEND BACK\n\nnot yet","usage":{}}'
+  else printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"PASS\n\nok","usage":{}}'; fi ;;
+*) printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"{\"questions\": [], \"kind\": \"Task\"}","usage":{}}' ;;
 esac
 SH
 chmod +x "$H/builder.sh"
@@ -117,7 +116,11 @@ PY
 ok "binary and non-UTF-8 diff reached the checker as text (Binary files ..., replacement character)" $?
 [ "$(cat "$H/builder-cwd")" = "$(cd "$S/work" && pwd -P)/hostile" ]; ok "stub probe: the builder session's working folder was the work clone, never repo/" $?
 ! grep -q "$S/repo" "$H/builder-args"; ok "stub probe: nothing in the builder's argv names the trusted repo" $?
-# a second item on the merged main (which now carries the builder's .gitattributes: * filter=evil) runs nothing either
+# a second item on a main that carries a .gitattributes (* filter=evil; put there as the owner, since the deny floor
+# holds a builder's) runs nothing either
+blob="$(printf '* filter=evil merge=evil diff=evil\n' | git -C "$REPO" hash-object -w --stdin)"
+tree="$( (git -C "$REPO" ls-tree main; printf '100644 blob %s\t.gitattributes\n' "$blob") | git -C "$REPO" mktree)"
+git -C "$REPO" update-ref refs/heads/main "$(git -C "$REPO" commit-tree "$tree" -p main -m "owner: a .gitattributes on main")"
 echo plain > "$H/builder-mode"; item second
 bin/site-run "$A" "$S/inbox/second.md" >"$H/o1b" 2>&1; [ $? = 0 ]; ok "second item after the hostile one: done" $?
 ! has_marker; ok "second item: still no marker (an attributes file in the tree runs nothing without config)" $?
@@ -326,6 +329,7 @@ root, h = sys.argv[1], Path(sys.argv[2])
 s = importlib.util.spec_from_file_location("sandbox", root + "/lib/sandbox.py"); sb = importlib.util.module_from_spec(s); s.loader.exec_module(sb)
 scratch = Path(tempfile.mkdtemp(prefix="sbx-t-")).resolve(); kw, tmp, shell = scratch / "checkout", scratch / "tmp", scratch / "shell"
 for d in (kw, tmp, shell): d.mkdir()
+mk = scratch / "run.mark"; sb.MARK = mk; sb.INHERIT = (os.open(mk, os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC, 0o600),)  # as site-run does
 other = Path(tempfile.mkdtemp(prefix="other-t-")).resolve(); (other / "secret.txt").write_text("hunter2\n")
 (shell / "mine.txt").write_text("ok\n")
 env = {"PATH": sb.path_value(), "HOME": str(shell), "TMPDIR": str(tmp)}
@@ -371,10 +375,28 @@ assert old.poll() is None, "the sweep killed a sleep it did not start"
 assert any("sleep 7" + U + "5" in x and "not ours, left alone" in x for x in lf), lf
 assert not any("sleep 7" + U + "5" in x for x in sw), sw
 assert not pids("sleep 7" + U + "6") and any("sleep 7" + U + "6" in x for x in sw), "a setsid child of the command was not swept: " + repr(sw)
+# item 22, marker only: a process started during the command that dropped the marker (and was never seen below it)
+# is never killed for its cwd alone: the command is refused (site-run holds the item stuck) and the process named
+(kw / "esc.py").write_text(f"""import os, time
+if os.fork() == 0:
+    os.setsid(); time.sleep(0.3)
+    if os.fork() == 0:
+        os.closerange(3, 1024); open("unmarked.pid", "w").write(str(os.getpid()))
+        os.execv("/bin/sleep", ["sleep", "7{U}7"])
+    os._exit(0)
+""")
+sw = []
+try: go("python3 esc.py; sleep 1.5; echo x", sw)
+except RuntimeError as e: assert "without the run's marker" in str(e) and "sleep 7" + U + "7" in str(e), e
+else: raise SystemExit("an unmarked process under the checkout did not stop the command")
+esc = int((kw / "unmarked.pid").read_text())
+assert any("not marked: NOT killed" in x for x in sw), sw
+assert pids("sleep 7" + U + "7") == [str(esc)], "the unmarked process was killed (cwd alone must never kill)"
+os.kill(esc, 9)  # only the pid it recorded
 old.kill(); old.wait()
 import shutil; shutil.rmtree(scratch); shutil.rmtree(other)
 PY
-ok "sandbox: tools work; another temp folder, /Volumes, /Users, HOME and the factory home are unreadable; a command cannot signal outside; setsid survivors are killed and recorded" $?
+ok "sandbox: tools work; another temp folder, /Volumes, /Users, HOME and the factory home are unreadable; a command cannot signal outside; setsid survivors holding the marker are killed and recorded; an unmarked one is named, not killed (marker only)" $?
 
 # ---- 8b. 11d: python3 under the installer's HOME is not read-widened; keeps_working is held stuck
 python3 -I - "$ROOT" <<'PY'
@@ -405,6 +427,7 @@ root = sys.argv[1]
 s = importlib.util.spec_from_file_location("sandbox", root + "/lib/sandbox.py"); sb = importlib.util.module_from_spec(s); s.loader.exec_module(sb)
 scratch = Path(tempfile.mkdtemp(prefix="sbx-l-")).resolve(); kw, tmp, shell = scratch / "checkout", scratch / "tmp", scratch / "shell"
 for d in (kw, tmp, shell): d.mkdir()
+mk = scratch / "run.mark"; sb.MARK = mk; sb.INHERIT = (os.open(mk, os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC, 0o600),)  # as site-run does
 env = {"PATH": sb.path_value(), "HOME": str(shell), "TMPDIR": str(tmp)}
 U = str(os.getpid())
 def go(cmd, **kw_):

@@ -214,10 +214,26 @@ def lock(area):
     return fh
 
 
-def tell(notify, site_dir, item_home, item, state, reason=""):
+def run_lock(area):
+    """The area's queue lock (site-run --all): an OS lock on .factory/locks/.run-all.lock, taken before --all changes
+    anything. Keep the returned file open; Busy if another --all is running in this area (the OS frees it on exit)."""
+    d = state(area) / "locks"
+    d.mkdir(parents=True, exist_ok=True)
+    fh = os.fdopen(os.open(d / ".run-all.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600), "r+")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        raise Busy(
+            f"another site-run --all is running in {area} right now; wait for it to finish (it stops when the queue is empty)"
+        ) from None
+    return fh
+
+
+def tell(notify, site_dir, item_home, item, state, reason="", file="", until=""):
     """Tell the owner through the area's own hook (lib/notify.py; .factory/notify.json, no fallback anywhere). With
     no hook set up, the alert is a line in the area's own .factory/notify.log, and notify prints the warning.
     Never fails or delays a run."""
     name = label(Path(site_dir).parent)
-    notify.tell(site_dir, item_home, name, item, state, reason)
+    notify.tell(site_dir, item_home, name, item, state, reason, file, until)
     notify.refresh_board(site_dir)

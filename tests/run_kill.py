@@ -35,7 +35,7 @@ def after(owner, name):
     setattr(owner, name, wrapped)
 
 
-targets = {"item-check": (run, "check_item"), "build": (run, "stub_builder"), "check": (run, "stub_checker"),
+targets = {"item-check": (run, "check_item"), "build": (run.stub_lib, "builder"), "check": (run.stub_lib, "checker"),
            "finish-merge": (run, "merge_main"), "finish-export": (run.source, "export")}  # fmt: skip
 if when:
     after(*targets[when])
