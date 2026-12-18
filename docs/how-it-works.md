@@ -18,7 +18,8 @@ sequenceDiagram
   Run->>Builder: item check, then the item + recipe (in a throwaway clone)
   Builder-->>Run: its commits, as a bundle file
   Run->>Repo: fetch them as refs/factory/item
-  Run->>Checker: item + diff + the kind's Checks (fresh session)
+  Run->>Run: deny paths on the real diff (a touched one is a SEND BACK)
+  Run->>Checker: item + diff + the kind's Checks + the area's conventions (fresh session)
   Checker-->>Run: PASS or SEND BACK, with reasons
   alt PASS
     Run->>Run: keeps-working commands, approval level, budget
@@ -61,6 +62,7 @@ A recipe may raise a level (a green/amber/red action) but never lower the core's
 | --- | --- |
 | Ref guard | `site-run` records every git ref before the builder runs and holds the item `stuck` if anything but its own branch changed |
 | Budget | `budget: items_per_day` in the recipe. Used up: a new item is held `over-budget` before any Claude call |
+| Deny paths | After every builder turn, `site-run` reads the change itself (`git diff --raw --no-renames` in the trusted repo, from the merge base of main to `refs/factory/<item>`) and checks every path against the core floor (`factory.md`, `.factory`, `.gitmodules`, `.gitattributes`, `**/.gitattributes`) plus the area's `## Deny paths` (`lib/denypaths.py`). A touched path, a rename into or out of one, a submodule change (never hidden), or a changed symlink that points into one (or whose target can't be told, or is not an exact entry on the branch) is a SEND BACK listing the paths as fixed text. A change it can't read holds the item `stuck`, never passes. It runs again right before the finish (also after an approval): a change the deny paths now deny is held `stuck`, never merged. A second layer: the builder's session gets `Edit`/`Write` deny rules for the same globs in its clone |
 | Keeps-working | `keeps_working:` commands run after every builder turn, in a fresh checkout, inside a sandbox, no network. Any failure is a SEND BACK |
 | Send-backs | At most `send_backs` (1 to 4, default 2). Then held `sent-back-limit` |
 | Agent text is data | Anything an agent writes is never state. The factory keeps state in a JSON file beside each run record; every decision reads that |

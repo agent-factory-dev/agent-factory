@@ -111,7 +111,7 @@ source, kinds, recipe_lib, sandbox = (
     _load("sandbox", "lib/sandbox.py"),
 )
 items, journal, sitefile = _load("items", "lib/items.py"), _load("journal", "lib/journal.py"), _load("sitefile", "lib/sitefile.py")
-notify, area = _load("notify", "lib/notify.py"), _load("area", "lib/area.py")
+notify, area, denypaths = _load("notify", "lib/notify.py"), _load("area", "lib/area.py"), _load("denypaths", "lib/denypaths.py")
 plugincopy = _load("plugincopy", "lib/plugincopy.py")
 stamp = records.stamp
 SITE_TEXT = ""  # factory.md from the trusted main, read once by main() (its hash checked)
@@ -273,8 +273,9 @@ def session_plan(site_dir, model, prompt, extra):
     return cmd, env
 
 
-def builder_extra(repo):
-    return ["--agent", "agent-factory:builder", "--allowedTools", wall.builder_allowed(repo)]
+def builder_extra(repo, deny=()):  # deny: the deny paths' Edit/Write rules (lib/denypaths.py), a second layer
+    extra = ["--disallowedTools", ",".join(deny)] if deny else []
+    return ["--agent", "agent-factory:builder", "--allowedTools", wall.builder_allowed(repo), *extra]
 
 
 def checker_extra(repo):
@@ -318,7 +319,7 @@ def real_builder(site_dir, site, item_id, item_text, recipe, repo, branch, reaso
     prompt = kinds.build_prompt(item_id, item_text, recipe, repo, branch, reasons, kind)
     return claude_session(
         site_dir, site, "builder", prompt, str(repo),
-        builder_extra(repo),
+        builder_extra(repo, denypaths.session_rules(repo, denypaths.effective(recipe))),
     )  # fmt: skip
 
 
@@ -352,23 +353,7 @@ def stub_builder(run, item_id, work, attempt, reasons, item_text="", recipe="", 
     return f"(stub) built {item_id}, attempt {attempt}", 100
 
 
-def stub_checker_mode(item_text):
-    mode = os.environ.get("FACTORY_STUB_CHECKER")
-    if not mode:
-        m = re.search(r"stub-checker:\s*(pass|fail|fail-once)", item_text)
-        mode = m.group(1) if m else "pass"
-    return mode
-
-
-def stub_checker(item_text, attempt, recipe="", kind="", diff=""):
-    kinds.checker_prompt("stub", item_text, recipe, kind, diff)  # the same prompt a real checker gets
-    mode = stub_checker_mode(item_text)
-    if mode == "fail" or (mode == "fail-once" and attempt == 1):
-        return (
-            "SEND BACK\n\n(stub) Done-when line 1 is not met: no proof found in the diff.",
-            50,
-        )
-    return "PASS\n\n(stub) every Done-when line is met.", 50
+stub_checker = kinds.stub_checker  # the fake checker (lib/kinds.py); a module name here, so tests/run_kill.py can wrap it
 
 
 # ---------------------------------------------------------------- governance
@@ -623,6 +608,7 @@ def main(argv):
             recipe = recipe_lib.load(SITE_TEXT)
         except recipe_lib.RecipeError as e:
             die(f"the site file is refused; no run, item left in inbox/: {e}")
+        notify.save_words(site_dir, kinds.recipe_words(recipe))  # display only: board, messages, dashboard (item 24a)
         finish, run_source, send_backs = config(site, "finish"), config(site, "source"), int(config(site, "send_backs"))
         if finish not in ("local-merge", "export"):
             die(f"finish step {finish!r} is not built yet; only local-merge and export are")
@@ -677,7 +663,7 @@ def main(argv):
             code = run.hold("site-file-changed", changed)
         elif approving or stage in ("finish-merge", "finish-export"):
             run.passed_sha = j.get("passed_sha") or ""
-            code = do_finish(run, site, repo, branch, item_id, marker if approving else None)
+            code = do_finish(run, site, repo, branch, item_id, marker if approving else None, recipe)
         else:
             code = drive(run, site, site_dir, repo, h / "item.md", item_id, item_text, recipe, branch, stub, send_backs, title)
     except NotLoggedIn:
@@ -746,6 +732,10 @@ def collect(run, repo, branch, item_id):
         git(repo, "update-ref", "-d", f"refs/factory/{item_id}", check=False)  # nothing of it stays
         raise RuntimeError(why)
     return got
+
+
+def denied(repo, item_id, recipe):  # SEND BACK text if the real change touches a deny path, else '' (lib/denypaths.py)
+    return denypaths.check(lambda *a: git(repo, *a).stdout, f"refs/factory/{item_id}", recipe)
 
 
 def check_item(site, item_path):
@@ -867,16 +857,13 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
         j.begin("checking-work", attempt)
         with run.limit("checking-work"):
             failed = (
-                keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left)
+                denied(repo, item_id, recipe)
+                or keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left)
                 if tip
                 else ""
             )
-            diff = ""
-            if tip:
-                base = gout(repo, "merge-base", "main", f"refs/factory/{item_id}")
-                diff = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", f"{base}..refs/factory/{item_id}").stdout.decode(
-                    "utf-8", "replace"
-                )
+            ref = f"refs/factory/{item_id}"  # the checker's diff shows a submodule change (lib/denypaths.py diff_text)
+            diff = denypaths.diff_text(lambda *a: git(repo, *a).stdout, gout(repo, "merge-base", "main", ref), ref) if tip else ""
             event(site, item_id, "checking-work", f"checker judging the diff ({label})", actor="checker")
             if not diff.strip():
                 fn = partial(tuple, ("SEND BACK\n\nThe builder made no commits: the diff is empty.", 0))
@@ -908,7 +895,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
         j.set(attempt=attempt)
 
     # 3. finish: local-merge, or export for a site with a source
-    return do_finish(run, site, repo, branch, item_id, None)
+    return do_finish(run, site, repo, branch, item_id, None, recipe)
 
 
 def merge_main(repo, branch, item_id):
@@ -963,7 +950,7 @@ def finish_row(run, stage, t0, s, result):
                        "tokens": 0, "result": result})  # fmt: skip
 
 
-def do_finish(run, site, repo, branch, item_id, marker):
+def do_finish(run, site, repo, branch, item_id, marker, recipe):
     """The script's own action: merge into main, at the core's level or the recipe's if higher.
     marker: the approval file when resuming (kept as approved-used-<time> after the merge), else None.
     Idempotent: a main that already holds the checked commit is done, never merged twice.
@@ -971,6 +958,8 @@ def do_finish(run, site, repo, branch, item_id, marker):
     if not re.fullmatch(r"[0-9a-f]{40}", run.passed_sha):
         raise RuntimeError("the journal has no passed commit to finish")
     verify(run, repo, item_id, marker)  # right before the action: nothing moved since the PASS
+    if why := denied(repo, item_id, recipe):  # on approval or a resumed finish too: the deny paths in force now
+        raise RuntimeError("not finished: " + " ".join(why.removeprefix("SEND BACK").split()))  # held stuck (fixed text)
     run.j.begin("finish-export" if run.finish == "export" else "finish-merge")
     with run.limit("finish"):
         if run.finish == "export":

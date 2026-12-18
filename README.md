@@ -11,7 +11,7 @@ flowchart LR
     verify -- "PASS" --> fin{"finish step"}
     fin -- "no source" --> merge["merged into the site's own main"]
     fin -- "source" --> appr["wait for site-approve"] --> exp["branch factory/item<br/>in your repo"]
-    recipe["factory.md<br/>words, kinds, levels, budget, settings"] --> run
+    recipe["factory.md<br/>words, conventions, deny paths, kinds, levels, budget, settings"] --> run
   end
 
   siteA ~~~ siteB["Area B (can't see A)"]

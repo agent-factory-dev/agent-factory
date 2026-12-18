@@ -29,9 +29,8 @@ case "$*" in
   echo built > "built-$n.txt"
   printf 'bin\000\377\376data\n' > "blob-$n.bin"
   printf 'caf\351 latin1\n' > "latin1-$n.txt"
-  case "$mode" in
-  hostile) echo '* filter=evil merge=evil diff=evil' > .gitattributes ;;
-  esac
+  # (no .gitattributes in the tree: the 24a deny floor holds that item; test_24a covers it. The planted
+  # .git/info/attributes below is the in-clone attack; section 1's second item tests one already on main.)
   git add -A >/dev/null 2>&1; $G commit -qm built >/dev/null 2>&1
   case "$mode" in
   hostile)
@@ -117,7 +116,11 @@ PY
 ok "binary and non-UTF-8 diff reached the checker as text (Binary files ..., replacement character)" $?
 [ "$(cat "$H/builder-cwd")" = "$(cd "$S/work" && pwd -P)/hostile" ]; ok "stub probe: the builder session's working folder was the work clone, never repo/" $?
 ! grep -q "$S/repo" "$H/builder-args"; ok "stub probe: nothing in the builder's argv names the trusted repo" $?
-# a second item on the merged main (which now carries the builder's .gitattributes: * filter=evil) runs nothing either
+# a second item on a main that carries a .gitattributes (* filter=evil; put there as the owner, since the deny floor
+# holds a builder's) runs nothing either
+blob="$(printf '* filter=evil merge=evil diff=evil\n' | git -C "$REPO" hash-object -w --stdin)"
+tree="$( (git -C "$REPO" ls-tree main; printf '100644 blob %s\t.gitattributes\n' "$blob") | git -C "$REPO" mktree)"
+git -C "$REPO" update-ref refs/heads/main "$(git -C "$REPO" commit-tree "$tree" -p main -m "owner: a .gitattributes on main")"
 echo plain > "$H/builder-mode"; item second
 bin/site-run "$A" "$S/inbox/second.md" >"$H/o1b" 2>&1; [ $? = 0 ]; ok "second item after the hostile one: done" $?
 ! has_marker; ok "second item: still no marker (an attributes file in the tree runs nothing without config)" $?
