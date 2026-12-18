@@ -11,7 +11,7 @@ flowchart LR
     verify -- "PASS" --> fin{"finish step"}
     fin -- "no source" --> merge["merged into the site's own main"]
     fin -- "source" --> appr["wait for site-approve"] --> exp["branch factory/item<br/>in your repo"]
-    recipe["factory.md<br/>words, kinds, levels, budget, settings"] --> run
+    recipe["factory.md<br/>words, conventions, deny paths, kinds, levels, budget, settings"] --> run
   end
 
   siteA ~~~ siteB["Area B (can't see A)"]
@@ -46,8 +46,9 @@ Every word is in the [glossary](docs/glossary.md). Later, not built: a GitHub bo
 | Command | Does |
 | --- | --- |
 | `site-new` | Makes a folder an area: its `<area>/.factory/` (`--rebind` after the area moved) |
+| `site-add` | Puts an item file in the area's inbox (never overwrites) |
 | `site-migrate` | One time: moves an old site (before areas) into a new area; `--copy-state` copies its items and refs ([how-to](docs/how-to/migrate-a-site.md)) |
-| `site-run` | Runs one item through the site |
+| `site-run` | Runs one item through the site; `--all` runs the queue until nothing runnable is left |
 | `site-approve` | A person approves an item held `needs-approval` |
 | `site-drop` | A person drops an item: everything about it is archived, nothing deleted |
 | `site-proposals` | Lists the friction proposals (what blocked a run, and a suggested factory.md change, never applied); `<id> done` or `<id> no` archives one |

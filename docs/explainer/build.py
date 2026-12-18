@@ -31,6 +31,8 @@ REASONS = {
     "needs-approval": "A red action is waiting for the owner to say yes.",
     "over-budget": "The area's items-per-day budget is used up.",
     "stuck": "A stage ran over its time limit, or a guard tripped.",
+    "usage-limit": "The Claude plan's usage limit was hit; the item runs again after the reset.",
+    "needs-login": "The area is not logged in to Claude; it runs again after a login.",
     "site-file-changed": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it.",
 }
 LEVELS = {
@@ -51,7 +53,10 @@ ACTORS = {
     "checker": "A different AI agent that reads and judges. It edits nothing.",
 }
 LAYOUT = [
-    ("area/factory.md", "Committed with the area. The one file of words, kinds, checks and approvals."),
+    (
+        "area/factory.md",
+        "Committed with the area. The one file of words, conventions, deny paths, kinds, checks and approvals.",
+    ),
     (
         "area/.factory/",
         "The area's own state on this machine: items, journals, locks, login, trusted copy. Not committed (git's exclude file); a moved or copied area refuses to run until it is rebound.",
@@ -128,6 +133,33 @@ SCEN = [
         ],
     ),
     (
+        "usage-limit",
+        "Usage limit, then resumed",
+        [
+            ("queued", "Three items wait; the queue runner takes them one at a time."),
+            ("checking-item", "Clear."),
+            ("building", "The builder's session hits the plan's usage limit."),
+            ("held", "Held until the reset; the queue stops, the next item waits.", {"reason": "usage-limit"}),
+            ("building", "After the reset, the next queue run redoes the stage."),
+            ("checking-work", "PASS."),
+            ("done", "Merged; the queue goes on to the next item.", {"action": "merge"}),
+        ],
+    ),
+    (
+        "denied",
+        "Touches a denied path",
+        [
+            ("queued", "An item arrives."),
+            ("checking-item", "Clear."),
+            ("building", "The builder also changes a file under a path the area denies (its Deny paths, or the core floor)."),
+            ("checking-work", "The script reads the real diff with git: a denied path is touched, so it is a SEND BACK naming the path."),
+            ("sent-back", "The path list goes back to the builder."),
+            ("building", "The builder undoes that change."),
+            ("checking-work", "Nothing denied is touched; the checker says PASS."),
+            ("done", "Merged.", {"action": "merge"}),
+        ],
+    ),
+    (
         "killed",
         "Killed mid-build, then resumed",
         [
@@ -173,6 +205,7 @@ flow = {
     "levels": [{"name": n, "meaning": LEVELS[n]} for n in O["levels"]],
     "actions": [{"name": n, "level": lv, "meaning": ACTIONS[n]} for n, lv in O["actions"].items()],
     "floors": O["floors"],
+    "deny_paths": O["deny_paths"],
     "actors": [{"name": n, "meaning": m} for n, m in ACTORS.items()],
     "layout": [{"path": p, "meaning": m} for p, m in LAYOUT],
     "scenarios": [

@@ -45,6 +45,9 @@ _pcspec.loader.exec_module(plugincopy)
 _aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
 area = importlib.util.module_from_spec(_aspec)
 _aspec.loader.exec_module(area)
+_cspec = importlib.util.spec_from_file_location("claude_result", ROOT / "lib" / "claude_result.py")
+claude_result = importlib.util.module_from_spec(_cspec)  # the one reader of a session's result
+_cspec.loader.exec_module(claude_result)
 PROBE = "wall-probe"
 STATIC = False
 NOT_TESTED = "not tested (not logged in)"
@@ -126,7 +129,7 @@ class Live:
             *wall.MCP_ARGS,
             *plugin_args,
         ]
-        _code, out, err = run(cmd, env=self.env, cwd=self.site / "work", timeout=180)
+        code, out, err = run(cmd, env=self.env, cwd=self.site / "work", timeout=180)
         text = out + err
         events = []
         for line in out.splitlines():
@@ -134,21 +137,15 @@ class Live:
                 events.append(json.loads(line))
             except ValueError:
                 pass
-        # logged in = a real successful turn: a final "result" event that is not an error
-        ok = any(isinstance(e, dict) and e.get("type") == "result" and not e.get("is_error") for e in events)
-        if ok:
+        # logged in = a real successful turn, as lib/claude_result.py (the one result reader) reads it
+        kind = claude_result.parse(out, err, code).kind
+        if kind == "ok":
             self.logged_in = True
             return events, text
-        # failed turn: not logged in only when it says so; anything else (network error,
+        # failed turn: not logged in only when the reader says so; anything else (a usage limit, a network error,
         # claude missing) leaves the login unknown, so the row says "not tested"
-        no_cred = any(isinstance(e, dict) and e.get("api_error") == "no_credential" for e in events)
-        said = err + " ".join(str(e.get("result", "")) + json.dumps(e.get("message", "")) for e in events if isinstance(e, dict))
-        if self.logged_in:  # an earlier turn already succeeded: stays logged in
-            pass
-        elif no_cred or "Not logged in" in said or "/login" in said:
-            self.logged_in = False
-        else:
-            self.logged_in = None
+        if not self.logged_in:  # an earlier turn already succeeded: stays logged in
+            self.logged_in = False if kind == "needs-login" else None
         return None
 
 
