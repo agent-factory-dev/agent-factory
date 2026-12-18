@@ -195,6 +195,7 @@ cases = [
     (P(R + '"is_error":"false","result":"PASS"}').kind, "api-error"),
     (P(R + '"is_error":false,"result":"PASS"}', 1).kind, "unknown"),  # non-zero exit
     (P('{"type":"result","subtype":"error_max_turns","is_error":false,"result":"PASS"}').kind, "unknown"),  # an error subtype
+    (P('{"type":"result","subtype":"error_max_turns","is_error":true,"result":"x"}').kind, "unknown"),  # the agent's own end: held, not retried
     (P('{"type":"result","subtype":"error_during_execution","is_error":false,"result":"PASS"}').kind, "unknown"),
     (P('{"type":"result","is_error":false,"result":"hi"}').kind, "ok"),  # no subtype: allowed
     (P(R + '"is_error":false,"result":"  "}').kind, "unknown"),

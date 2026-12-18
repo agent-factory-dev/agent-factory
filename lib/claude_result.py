@@ -127,6 +127,9 @@ def parse(stdout, stderr, code, now=None):
             return Result("usage-limit", result, tokens_of(d), reset_of(d, text, now), f"usage limit (exit {code})", d)
         if err in LOGIN_ERRORS or status in (401, 403) or LOGIN_TEXT.search(text):
             return Result("needs-login", result, tokens_of(d), None, f"not logged in (exit {code})", d)
+        if str(d.get("subtype") or "success") != "success":  # error_max_turns etc.: the agent's own run, held, not retried
+            why = f"the session ended with subtype {str(d.get('subtype'))[:40]!r} (exit {code}): {tail}"
+            return Result("unknown", result, tokens_of(d), None, why, d)
         why = f"the session ended with an API error (exit {code}, is_error {str(d.get('is_error'))[:20]!r}, status {str(status)[:10]}): {tail}"
         return Result("api-error", result, tokens_of(d), None, why, d)
     if d.get("subtype") not in (None, "success"):  # e.g. error_max_turns with is_error false: never a pass
