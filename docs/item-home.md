@@ -1,6 +1,6 @@
-# Item home, journal, kill-safe runs (item 21)
+# Item home, journal, kill-safe runs
 
-Why: until item 21 an item's identity was a file name moving between `inbox/` and `inbox/taken/`, and a run
+Why: before the item home, an item's identity was a file name moving between `inbox/` and `inbox/taken/`, and a run
 kept its progress only in memory. A kill lost items, a re-added name clashed, and drop had to guess.
 Now a taken item has one home folder, and the factory writes where it is before every stage.
 
@@ -31,7 +31,7 @@ Now a taken item has one home folder, and the factory writes where it is before 
                           waits; an unusable one (a link, no .git) is archived into runs/ and renamed
                           <id>-unusable-<time>; once the item is done (whatever roles.builder is then) archived into runs/ and removed,
                           or, if it cannot be archived, renamed <id>-done-<time>; site-drop moves it in
-  notify-outbox.jsonl     notices for people (inbox file waiting too long); item 20 sends them
+  notify-outbox.jsonl     notices for people (inbox file waiting too long); the notifier sends them
   words.json, stages.json the area's words and stages from the approved factory.md, for the dashboard and board (display only)
 ```
 
@@ -64,8 +64,7 @@ a setsid grandchild). A process found only by its cwd or a file in `work/<id>/` 
 it is never killed; the item is held `stuck` with its pid and command in the record. So is one that will not die,
 or a `ps`/`lsof` that fails, exits non-zero or prints what cannot be parsed: `work/<id>` is never made again while
 an old process uses it. The same
-sweep runs after every session of a run, and after every sandboxed command (lib/sandbox.py sweep, marker only
-since item 22: what the watch saw below the command, or what holds the marker, is killed; one started during the
+sweep runs after every session of a run, and after every sandboxed command (lib/sandbox.py sweep, marker only: what the watch saw below the command, or what holds the marker, is killed; one started during the
 command with only its cwd or a file in the run's folders is never killed, and the item is held `stuck` naming it).
 A child is started stopped, recorded in the journal, then continued.
 Then it redoes the last unfinished stage:
@@ -129,17 +128,17 @@ held (with its reason and passed sha) or done; with none, `migrated` (never resu
 Then what is left of `inbox/taken/`, `runs/` and `drops/` moves to `archive/layout-<time>/`.
 Nothing is deleted; each move is a rename, and a rerun skips what is already moved.
 
-## Dashboard: waiting on you and scores (item 23, lib/review_queue.py)
+## Dashboard: waiting on you and scores (lib/review_queue.py)
 `factory-dashboard` shows, above the lanes, every held item with its reason and the exact next command (the
 text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; needs-review `read items/<id>/review/, then site-verdict <area> <id> pass (or send-back "<why>"), then site-run <area> <id>`; needs-person `commit on branch item-<id> in person/<id>, then site-run <area> <id>`; needs-stage `site-approve <area> <id> --stage, then site-run <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; usage-limit `site-run --all after <reset>`; needs-login `CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all`). The alert is sent after the run record is written and names it (`Record: .factory/items/<id>/runs/<record>`); one left "sending" is sent again by the next `site-run --all` pass; a notify lock that cannot be opened is printed and listed on the dashboard ("Alert not sent", from `<area>/.factory/notify-problems.jsonl`). Under
 it, per site, the last 7 days (items whose journal ended `done` in that time): items done, done without help
 (no held record, no resumed record, no send-back), send-backs per done item (journal `attempt` - 1), inbox
 wait (`item.md` time to `taken`), held wait (a held record's end to the next record's start) and tokens per
 done item (sum of the run sidecars). It reads only journals and run sidecars, through one reader
-(`sites_dir()` and `site_dirs()` say where; item 27a changes only those). A file that cannot be read is listed
+(`site_dirs()` says where). A file that cannot be read is listed
 as "unreadable — check". Only ids, fixed words and numbers are shown, never a title or a record's text, and
-everything is escaped. Needs-review and usage-limit rows come with their items. Each open friction proposal (item 25,
-`lib/proposals.py` `peek()`, read only) is a row too: its id, `proposal: <kind>, seen <count>` and
+everything is escaped. Needs-review and usage-limit rows come with their items. Each open friction proposal
+(`lib/proposals.py` `peek()`, read only) is a row too: its id, `proposal: <kind>, seen <count>` and
 `site-proposals <id>` (20 rows at most, then one "+N more" row); the blocked text and the suggestion stay in the
 proposal file. The Discord board adds one line,
 `Proposals: <n> open (site-proposals)`.

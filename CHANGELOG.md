@@ -19,13 +19,19 @@ First version. Everything runs on one Mac (macOS only). No GitHub board, issues,
 - **Deny paths.** Each area can list paths its sessions must never read or write. A path that cannot be judged is refused, never allowed.
 - **Kill-safe runs.** A run that is killed, crashes or loses power leaves nothing half-done: the next run picks the item up again, sweeps only the processes it started, and holds an item as stuck after repeated tries. Locks are released by the system if a run dies.
 - **Approval levels.** Merging needs approval according to its level; a person approves with `site-approve`. Each area can set a daily item budget and "keeps working" checks that must pass before a merge.
+- **Known gap.** Claude Code itself re-opens the real `~/.gitconfig` and the session's temp folder for reading; the static wall rows can't see this, and a live check for it is not built yet.
 - **Nothing is deleted.** `site-drop` archives an item and everything about it.
 
 ### Running many items (the queue)
 
 - `site-run --all` works through the inbox until nothing runnable is left, one item at a time.
 - `site-add` puts an item file in the inbox without overwriting anything.
-- A usage limit holds the item until the limit resets, and a missing login holds it as needs-login. Both are one alert each. An API outage stops the run instead of burning retries. An used-up daily budget leaves the inbox waiting (exit code 7).
+- A usage limit holds the item until the limit resets, and a missing login holds it as needs-login. Both are one alert each. An API outage stops the run instead of burning retries. A used-up daily budget leaves the inbox waiting (exit code 7).
+
+### Friction proposals
+
+- When a run is blocked (a refused command, tool or path, or an item too unclear to build), the factory writes a proposal: what blocked it, and a suggested change to `factory.md` drafted by a session with no tools. It is never applied.
+- `site-proposals` lists them; you change `factory.md` yourself (and approve it), then mark the proposal `done`, or `no` to decline. Both archive it. Repeats add to one proposal's count.
 
 ### Alerts
 
@@ -40,19 +46,14 @@ First version. Everything runs on one Mac (macOS only). No GitHub board, issues,
 - Words: each area can use its own words for things.
 - Conventions: a `## Conventions` section in the area's `factory.md` tells the builder how that area does things.
 - Deny paths: a `## Deny paths` section (see Safety).
+- Stages: a `## Stages` section adds the area's own stages after building or after checking-work, each done by an agent (a checker-like session) or a person (held `needs-stage` until `site-approve --stage`). The core stages, their order and their checks can't be removed, renamed, skipped or reordered.
+- Roles: `roles.builder`, `roles.checker` and `roles.merger` may each be a person instead of an agent. A person checker gives the verdict with `site-verdict`; a person builder commits in their own clone; a person merger makes every merge need `site-approve`.
+- Checks for every kind: a `### Every kind` block whose checks are judged for every item.
 - Kinds of work, approval levels, budget and settings all live in the same site file.
 - `site-new` makes a folder an area (state in `<area>/.factory/`, kept out of git); `site-migrate` moves an old site into an area once.
 
 ### Tools (all in `bin/`)
 
-`site-new`, `site-add`, `site-run`, `site-approve`, `site-drop`, `site-migrate`, `site-check-wall`, `recipe-check`, `item-check`, `factory-config`, `factory-event`, `factory-notify`, `factory-dashboard`, `factory-install`.
+`site-new`, `site-add`, `site-run`, `site-approve`, `site-verdict`, `site-drop`, `site-proposals`, `site-migrate`, `site-check-wall`, `recipe-check`, `item-check`, `factory-config`, `factory-event`, `factory-notify`, `factory-dashboard`, `factory-install`.
 
 Tests: `tests/run-all.sh --noclaude` runs the whole suite with no Claude on the machine (a stand-in Claude is built for the tests that need one). Python is formatted and linted with ruff.
-
-### Coming in this release (merging)
-
-These are on other branches and not yet in the code above:
-
-- Stages: an area's own stages for an item.
-- Roles: an area's own people-roles for who does what.
-- Proposals: the factory suggests items and you accept or refuse them.
