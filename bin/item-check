@@ -24,6 +24,7 @@ lib/claude_result.py, the one reader of a claude result.
 
 import importlib.util
 import json
+import shlex
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -232,7 +233,7 @@ def main(argv):
             print(
                 f"item-check: the area {site} is not logged in. The item was NOT held.\n"
                 "Log in, then run item-check again:\n"
-                f"  CLAUDE_CONFIG_DIR={site_dir / 'config'} claude    # then type /login\n",
+                f"  factory-login {shlex.quote(str(site))}\n",
                 file=sys.stderr,
             )
             return NOT_LOGGED_IN

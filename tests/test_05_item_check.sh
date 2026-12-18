@@ -49,7 +49,7 @@ chmod +x "$AGENT_FACTORY_HOME/fakebin/claude"
 env FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check "$A" tests/fixtures/item-vague.md >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
 if [ "$rc" = 3 ]; then
   ok "site not logged in: exit 3" 0
-  grep -q "/login" "$AGENT_FACTORY_HOME/o3"; ok "login command printed" $?
+  grep -qF "factory-login $A" "$AGENT_FACTORY_HOME/o3"; ok "login command printed" $?
   ! grep -q '"stage": "held"' "$EV"; ok "not-logged-in item was not held" $?
 elif [ "$rc" = 0 ] || [ "$rc" = 1 ]; then
   echo "skip not-logged-in check (the site is logged in)"
@@ -60,6 +60,6 @@ fi
 if [ "$rc" = 0 ] || [ "$rc" = 1 ]; then
   run_pair "real"
 else
-  echo "SKIP: real run (needs a logged-in real Claude Code; the tests never use the owner's). After login: CLAUDE_CONFIG_DIR=<site>/config claude (then /login)"
+  echo "SKIP: real run (needs a logged-in real Claude Code; the tests never use the owner's). After login: factory-login <area>"
 fi
 exit $fail

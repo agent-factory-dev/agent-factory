@@ -84,7 +84,7 @@ out="$(bin/site-check-wall "$A")"; code=$?
 for want in "OPEN: permissions.blockReadsOutsideWorkingDirectories is not True" "OPEN: sandbox.enabled is not True" "OPEN: the site's settings define hooks" "OPEN: the site's settings do not point GIT_CONFIG_GLOBAL" "OPEN: the site's settings do not point ZDOTDIR"; do
   printf '%s\n' "$out" | grep -qF "$want"; ok "OPEN row: $want" $?
 done
-printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "login command printed" $?
+printf '%s\n' "$out" | grep -qF "factory-login $A"; ok "login command printed" $?
 
 # an older site (a working-tree repo/) is upgraded: bare, same history, old one kept (never deleted)
 OA="$AGENT_FACTORY_HOME/areas/oldsite"; mkdir -p "$OA"; printf '# old\n' > "$OA/README.md"; bin/site-new "$OA" >/dev/null; approve_new "$OA"

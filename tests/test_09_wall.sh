@@ -358,7 +358,7 @@ import json,sys; a=json.load(open('$S/config/settings.json'))['sandbox']['filesy
 echo nologin > "$FB/mode"
 out="$(FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall "$A")"
 printf '%s\n' "$out" | grep -F "claude binary pinned" | grep -q "OPEN"; ok "a wrapper script as the claude binary: row OPEN" $?
-printf '%s\n' "$out" | grep -qF "CLAUDE_CONFIG_DIR=$S/config claude"; ok "not-logged-in claude: login command printed" $?
+printf '%s\n' "$out" | grep -qF "factory-login $A"; ok "not-logged-in claude: login command printed" $?
 # a command that times out (or answers in a way the row does not recognise) is OPEN, never blocked
 mkdir -p "$FB/slow"; GITREAL="$(command -v git)"
 printf '#!/bin/sh\ncase "$*" in *--show-origin*) sleep 8;; *) exec %s "$@";; esac\n' "$GITREAL" > "$FB/slow/git"
