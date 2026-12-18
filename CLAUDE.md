@@ -1,9 +1,25 @@
 # Agent Factory
 
-Sessions here work on the Agent Factory. First read where we are: `design/STATE.md` on the `design` branch.
+A Claude Code plugin that runs work items in walled areas, each with its own login, board and alerts. Released: v0.1.0. Goal now: prove it on a real repo.
 
-- A design session is design only. If something else comes up, say so in one line and come back. Big new ideas go to `design/parked.md` in the user's words, not discussed.
-- One topic at a time. Move on only when the user does.
-- Don't jump ahead: nothing is built, filed or changed until the user agrees; what is agreed goes in `design/decisions/`.
-- `main` holds only what we've agreed. `design/` on the `design` branch is the working record.
-- Short answers. Simple diagrams.
+## Roles
+- High seat: a separate session that proposes design ideas. Eoin agrees or not.
+- Worker: builds, tests and releases what is agreed, and keeps `design/STATE.md`. Makes process and technical calls itself and says so in one line.
+- Ask Eoin only for: PR merges, approving merges in areas, real product choices. Batch them in one message.
+
+## Read first
+- `design/STATE.md` on the `design` branch (worktree `.claude/worktrees/design`): now only, under 50 lines.
+- `design/README.md` there: what the design record holds, and how status reaches Eoin (Discord).
+- `docs/how-it-works.md`, `docs/structure.md`, `docs/glossary.md`: the factory itself.
+
+## Run
+- Test: `tests/run-all.sh --noclaude -j 3` (macOS only; runs outside Claude's sandbox).
+- Lint: `uvx ruff@0.17.8 check .` and `format --check`, plus the Python scripts in `bin/`.
+
+## Rules
+- The repo is public: push only `main` and tags, after `design/tools/release-scan.py` shows 0 findings. The design branch is backed up to a private repo, never pushed here.
+- A process change updates its doc in the same commit.
+- Never print or read secrets (webhooks, bot tokens).
+
+## Done means
+- CI green on the PR; touched tests rerun by the worker; Eoin merges.
