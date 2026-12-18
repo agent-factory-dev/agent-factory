@@ -1,3 +1,5 @@
+Historical run, from an earlier version (before areas).
+
 # Proof, milestone 1: a real item through a real site
 
 Date: 2026-12-17. Site: `test` (~/.agent-factory/sites/test), logged in to Claude, Claude Code 2.1.341. Everything below is copied in from ~/.agent-factory (records, events, wall check) because the checker cannot see that folder.

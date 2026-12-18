@@ -259,25 +259,25 @@ function cap(s){s=String(s||"");return s.charAt(0).toUpperCase()+s.slice(1);}
 function render(d){
   site=d.site;
   document.getElementById("picker").innerHTML=d.sites.length>1?
-    'Site: <select id="sel">'+d.sites.map(function(s){return '<option'+(s===d.site?' selected':'')+'>'+esc(s)+'</option>';}).join("")+'</select>':
-    (d.site?'Site: <b>'+esc(d.site)+'</b>':'');
+    'Area: <select id="sel">'+d.sites.map(function(s){return '<option'+(s===d.site?' selected':'')+'>'+esc(s)+'</option>';}).join("")+'</select>':
+    (d.site?'Area: <b>'+esc(d.site)+'</b>':'');
   var sel=document.getElementById("sel");if(sel)sel.onchange=function(){site=sel.value;tick();};
   var wr=(d.waiting||[]).map(function(w){
     return '<tr><td>'+esc(w.site)+'</td><td>'+esc(w.item)+'</td><td>'+esc(w.reason)+'</td><td><code>'+esc(w.command)+'</code></td></tr>';}).join("");
   document.getElementById("wait").innerHTML=wr?
-    '<tr><th>Site</th><th>'+esc(cap(d.item_word))+'</th><th>Why</th><th>Next command</th></tr>'+wr:
+    '<tr><th>Area</th><th>'+esc(cap(d.item_word))+'</th><th>Why</th><th>Next command</th></tr>'+wr:
     '<tr><td class="mute">Nothing is waiting on you.</td></tr>';
   var np=(d.notify_problems||[]).map(function(p){
     return '<tr><td>'+esc(p.site)+'</td><td>'+esc(p.item)+'</td><td>'+esc(p.time)+'</td><td>'+esc(p.problem)+'</td></tr>';}).join("");
-  document.getElementById("nprob").innerHTML=np?'<tr><th>Site</th><th>Item</th><th>When</th><th>Alert not sent</th></tr>'+np:'';
+  document.getElementById("nprob").innerHTML=np?'<tr><th>Area</th><th>Item</th><th>When</th><th>Alert not sent</th></tr>'+np:'';
   var sc=d.scores||{},num=function(v,u){return v==null?'-':esc(v)+(u||'');};
   var sr=Object.keys(sc).sort().map(function(k){var c=sc[k];
     return '<tr><td>'+esc(k)+'</td><td class="n">'+num(c.done)+'</td><td class="n">'+num(c.done_without_help_pct,' %')+
       '</td><td class="n">'+num(c.send_backs_per_done)+'</td><td class="n">'+num(c.inbox_wait_min,' min')+
       '</td><td class="n">'+num(c.held_wait_min,' min')+'</td><td class="n">'+num(c.tokens_per_done)+'</td></tr>';}).join("");
   document.getElementById("scores").innerHTML=sr?
-    '<tr><th>Site</th><th>Done</th><th>Done without help</th><th>Send-backs per done</th><th>Inbox wait</th>'+
-    '<th>Held wait</th><th>Tokens per done</th></tr>'+sr:'<tr><td class="mute">No sites yet.</td></tr>';
+    '<tr><th>Area</th><th>Done</th><th>Done without help</th><th>Send-backs per done</th><th>Inbox wait</th>'+
+    '<th>Held wait</th><th>Tokens per done</th></tr>'+sr:'<tr><td class="mute">No areas yet.</td></tr>';
   var by=function(s){return d.items.filter(function(i){return i.stage===s;});};
   document.getElementById("flow").innerHTML=d.lanes.map(function(l){
     return '<div class="lane '+esc(l.stage)+'" data-stage="'+esc(l.stage)+'"><h3>'+esc(l.label)+

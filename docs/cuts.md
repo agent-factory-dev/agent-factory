@@ -9,11 +9,11 @@ Things removed because nothing used them. Git history keeps them: `git show <com
 | `roles/` (README only) | The briefs are `agents/*.md` | `b34fe52` |
 | Config key `held_after_minutes` | Only validated, never acted on | `b34fe52` |
 | Config key `item_source` | Only validated, never acted on | `b34fe52` |
-| Config keys `roles.requester`, `.builder`, `.checker`, `.finisher` | Only validated; no run asked a person to fill a role (item 25b brought back `roles.requester`, `.builder`, `.checker` and `.merger`, now acted on: docs/site-recipe.md) | `b34fe52` |
+| Config keys `roles.requester`, `.builder`, `.checker`, `.finisher` | Only validated; no run asked a person to fill a role (a later change brought back `roles.requester`, `.builder`, `.checker` and `.merger`, now acted on: docs/site-recipe.md) | `b34fe52` |
 
 A `factory.md` that still sets one of these keys is refused (`unknown setting`). No existing site did.
 
-## Moved in item 27b
+## Moved
 
 | Moved | Why |
 | --- | --- |
@@ -23,7 +23,7 @@ A `factory.md` that still sets one of these keys is refused (`unknown setting`).
 
 | Limit | Detail |
 | --- | --- |
-| Old areas | An area with `.factory/recipe.md` or `.factory/site.yaml` is refused until it is migrated (item 27e, not built) |
+| Old areas | An area with `.factory/recipe.md` or `.factory/site.yaml` (from an early version of areas) is refused. No tool moves it: `site-migrate` moves only the older sites from before areas |
 | Later commits | After the first approval the factory does not pull the owner's later commits of a git area into the trusted main. Only a source is refreshed before each item |
 
 ## Kept because grep found them in use

@@ -130,7 +130,7 @@ check must test both (a read of `~/.gitconfig`, and of another area's files plac
 It must also try writes to `$(getconf DARWIN_USER_CACHE_DIR)` and to the parent of the per-user temp folder (the
 folder above `T/`), which the static rows do not judge.
 
-`site-check-wall <area>` tests it; each row says `blocked` or `OPEN`. The wall stops mistakes and was proven against a real builder that tried to get round it ([proof](proof-milestone-1.md)). A site that needs more can run as its own Mac user (not built).
+`site-check-wall <area>` tests it; each row says `blocked` or `OPEN`. The wall stops mistakes and was proven against a real builder that tried to get round it ([proof](proof-milestone-1.md)). Running each area as its own Mac user would be stronger; that is not built.
 
 ## The parts
 
@@ -175,3 +175,16 @@ Each area owns its alerts: `<area>/.factory/notify.json` (mode 600), and there i
 
 ## Discord board (lib/board.py)
 An area whose hook is Discord also gets one board message, view only: Queued, Building, Checking, Held (reason and next command), Done (last 5). The area's own webhook posts it once into its channel (`?wait=true`) and every later refresh edits that message in place (`PATCH .../messages/<id>`); the id is kept in `<area>/.factory/board.json` (mode 600, no address in it). A deleted message (404) is posted again. It is refreshed after each stage event (`site-run`'s `event()`) and each alert (`area.tell`), from the dashboard's own reader (`lib/review_queue.py` `site_state`, one parser): item ids and fixed words only, never a title or agent text, `allowed_mentions` empty. At most one edit per 15 s per area, with or without a stored id (a skipped change leaves `<area>/.factory/board.dirty`; the end of every `site-run` refreshes once more, waiting out the rest of the window, at most 15 s, so the board matches the final state; the start of a run picks up a mark an earlier run left). Refreshes are serialised by `<area>/.factory/board.lock` (`flock`; a busy one is skipped and marked, so simultaneous refreshes post once). After 2 failed refreshes in a row a run stops trying. A POST that timed out may still have reached Discord, so a duplicate board message is possible after one; delete the extra by hand. An unchanged board is not sent, a failure is logged by error type only (never the address) and never fails a run; each call is bounded to about 6 s. Nothing is read back from Discord except the id of the message it just posted. A thread per item is not built: a webhook can start a thread only in a forum channel (or from an existing message), not in a plain text channel.
+
+What it looks like, from the throwaway demo area in the README's screenshot:
+
+```
+Board: demo
+Queued: -
+Building: -
+Checking: -
+Held:
+  tidy-page (unclear): in the area folder: edit .factory/items/tidy-page/item.md, then site-run tidy-page
+Done: fix-typo, add-greeting
+Proposals: 1 open (site-proposals)
+```
