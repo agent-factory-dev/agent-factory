@@ -126,8 +126,9 @@ def remove_tree(path):
 
     def fix(func, p, _exc):
         try:  # open up the folder and the entry; retry only the calls that take just a path (not os.open, os.scandir)
-            os.chmod(os.path.dirname(p), 0o700)
-            os.chmod(p, 0o700)
+            for q in (os.path.dirname(p), p):  # never through a link: an agent's link must not change a file outside
+                if not os.path.islink(q):
+                    os.chmod(q, 0o700, follow_symlinks=False)
             if func in (os.rmdir, os.unlink, os.remove):
                 func(p)
         except Exception:  # noqa: BLE001, S110  never raises: the second pass below, else the folder stays
@@ -139,7 +140,7 @@ def remove_tree(path):
         else:
             for _ in range(2):  # the first pass may only have opened up unreadable folders
                 if os.path.lexists(path):
-                    shutil.rmtree(path, onexc=fix)
+                    shutil.rmtree(path, **({"onexc": fix} if sys.version_info >= (3, 12) else {"onerror": fix}))
     except Exception:  # noqa: BLE001, S110
         pass
 
