@@ -30,6 +30,7 @@ import sys
 src, dst, add = sys.argv[1:]
 t = open(src).read(); assert "\nsettings:\n  send_backs: 2\n" in t
 add = add.replace("\\n", "\n")
+t = t.replace("  items_per_day: 5\n", "  items_per_day: 50\n", 1)  # this test takes more than 5 items in a day
 if "send_backs" in add:
     t = t.replace("  send_backs: 2\n", "", 1)
 open(dst, "w").write(t.replace("\nsettings:\n", "\nsettings:\n" + add + "\n", 1))
@@ -142,15 +143,42 @@ sleep 0.5
 bin/site-run "$A" pb >"$H/b3" 2>&1; rc=$?
 kill "$SP" 2>/dev/null; wait "$SP" 2>/dev/null
 [ $rc = 2 ] && [ "$(jget pb held_reason)" = needs-person ] && [ -d "$W/.git" ]; ok "a shell still in the clone: site-run refuses (exit 2), still needs-person, clone kept" $?
+mkdir "$W/secret" && echo uncommitted > "$W/secret/notes" && chmod 000 "$W/secret"  # a folder nothing can read or archive
 bin/site-run "$A" pb >"$H/b4" 2>&1; rc=$?; [ $rc = 0 ] || cat "$H/b4"
 [ $rc = 0 ] && merged pb && git -C "$REPO" show main:person.txt | grep -q "built by a person"; ok "site-run resumes: checked, merged with the person's commit (exit 0)" $?
 [ "$(git -C "$REPO" rev-parse refs/factory/pb)" = "$(git -C "$REPO" rev-parse main^2)" ]; ok "the commit came in through the bundle path (refs/factory/pb)" $?
-[ ! -e "$W" ] && [ "$(ls "$S/items/pb/runs/"pb-work*.tar.gz | wc -l | tr -d ' ')" -ge 2 ]; ok "done: the person's clone is archived into runs/, then removed" $?
+[ "$(jget pb state)" = done ] && ls "$S/items/pb/runs/"pb-2*.md >/dev/null; ok "an unarchivable folder in the clone: still done, record written (exit 0 above)" $?
+D="$(ls -d "$S/person/pb-done-"* 2>/dev/null | head -1)"; chmod -R u+rwx "$S/person" 2>/dev/null
+[ ! -e "$W" ] && [ -n "$D" ] && grep -q uncommitted "$D/secret/notes"; ok "done: the clone that could not be archived is kept as pb-done-<time>, nothing lost" $?
+bin/site-run "$A" pb >/dev/null 2>&1; [ $? = 2 ] && [ "$(jget pb state)" = done ]; ok "a rerun of the done item: refused cleanly, still done" $?
+# a clone that can be archived: archived into runs/, then removed
+item pd; bin/site-run "$A" >/dev/null 2>&1; P2="$S/person/pd"
+printf 'x\n' > "$P2/x.txt"; git -C "$P2" add x.txt && git -C "$P2" -c user.name=p -c user.email=p@localhost commit -qm x
+bin/site-run "$A" pd >/dev/null 2>&1; [ $? = 0 ] && [ ! -e "$P2" ] && tar -tzf "$(ls -t "$S/items/pd/runs/"pd-work*.tar.gz | head -1)" | grep -q "pd/x.txt"; ok "done: the person's clone is archived into runs/, then removed" $?
+# G1: an agent checker's work clone is at the person's commit (archived when the item is held again after a send-back)
+item pg; bin/site-run "$A" >/dev/null 2>&1; P3="$S/person/pg"
+printf 'by a person\n' > "$P3/person.txt"; git -C "$P3" add person.txt && git -C "$P3" -c user.name=p -c user.email=p@localhost commit -qm p
+FACTORY_STUB_CHECKER=fail bin/site-run "$A" pg >"$H/g1" 2>&1; rc=$?
+X="$H/g1x"; mkdir "$X"; tar -xzf "$(ls -t "$S/items/pg/runs/"pg-work*.tar.gz | head -1)" -C "$X"
+[ $rc = 1 ] && [ "$(jget pg held_reason)" = needs-person ] && [ "$(git -C "$X/pg" rev-parse HEAD)" = "$(git -C "$REPO" rev-parse refs/factory/pg)" ] && [ -f "$X/pg/person.txt" ]; ok "checker=agent: the work clone the checker ran in is at refs/factory/pg (the person's commit)" $?
+# G3: roles.builder switched to agent while an item waits needs-person: done, and its person/<id> is still archived
+roles "  roles.builder: agent"
+bin/site-run "$A" pg >"$H/g3" 2>&1; rc=$?; [ $rc = 0 ] || cat "$H/g3"
+[ $rc = 0 ] && [ ! -e "$P3" ] && tar -tzf "$(ls -t "$S/items/pg/runs/"pg-work*.tar.gz | head -1)" | grep -q "pg/person.txt"; ok "builder switched to agent: done, the old person/pg archived into runs/ and removed" $?
+# items.remove_tree on a folder with a chmod 000 subfolder: removed, never raises
+python3 -I - "$ROOT" "$H/rt" <<'PY'; ok "items.remove_tree removes a tree with an unreadable folder, never raises" $?
+import importlib.util, os, sys
+root, d = sys.argv[1:]
+s = importlib.util.spec_from_file_location("items", f"{root}/lib/items.py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+os.makedirs(f"{d}/a/b"); open(f"{d}/a/b/f", "w").write("x"); os.chmod(f"{d}/a/b", 0); os.chmod(f"{d}/a", 0o500)
+m.remove_tree(d)
+assert not os.path.lexists(d)
+PY
 
 # ---- 4. merger = person: merge is red, held needs-approval, site-approve then site-run
 roles "  roles.merger: person"
 item pm
-bin/site-run "$A" >"$H/m1" 2>&1; rc=$?
+bin/site-run "$A" >"$H/m1" 2>&1; rc=$?; [ $rc = 1 ] || cat "$H/m1"
 [ $rc = 1 ] && [ "$(jget pm held_reason)" = needs-approval ] && ! merged pm; ok "merger=person: held needs-approval (merge is amber in the recipe)" $?
 bin/site-approve "$A" pm >/dev/null && bin/site-run "$A" pm >/dev/null 2>&1 && merged pm; ok "site-approve, then site-run: merged" $?
 

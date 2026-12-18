@@ -23,6 +23,7 @@ import importlib.util
 import json
 import os
 import re
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -145,10 +146,19 @@ def ready(pdir, items, item):
 
 
 def retire(pdir, items, item):
-    """The item is done: the person's clone is archived into runs/, then removed (its commits are in the trusted repo)."""
-    if os.path.lexists(pdir):
-        items.archive_work(pdir, Path(pdir).parent.parent / "items" / item / "runs", item)
-        items.remove_tree(pdir)
+    """The item is done (whatever roles.builder says now): a person's clone left in person/<id> is archived into runs/,
+    then removed; if it cannot be archived it is renamed <id>-done-<time> instead (never lost). Never raises: site-run
+    calls it last, after the record and the journal; a problem is only printed."""
+    p = Path(pdir)
+    try:
+        if not os.path.lexists(p):
+            return
+        if items.archive_work(p, p.parent.parent / "items" / item / "runs", item):
+            items.remove_tree(p)
+        else:
+            os.rename(p, p.with_name(f"{item}-done-{_stamp()}"))
+    except Exception as e:  # noqa: BLE001  the item is done; its clone stays for a person to look at
+        print(f"site-run: could not archive {p}: {e} (it is left there)", file=sys.stderr)
 
 
 def build(work, item, attempt, site, again=False):

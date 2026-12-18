@@ -682,7 +682,6 @@ def main(argv):
         else:
             code = 0
     finally:
-        roles.retire(run.person_dir, items, item_id) if code == 0 and run.person_dir else None  # archived once done
         if code in (1, None) and not busy:  # held (or crashed): keep the work clone for a person to look at
             run.archive = items.archive_work(run.work, h / "runs", item_id)
         if not busy:
@@ -691,6 +690,7 @@ def main(argv):
         rec = run.write()
         if code in (0, 1):  # the record first: a kill before this line redoes the stage, and finish is idempotent
             j.end("done" if code == 0 else "held", held_reason=run.held_reason, passed_sha=run.passed_sha)
+        roles.retire(roles.person_dir(site_dir, item_id), items, item_id) if code == 0 else None  # last; never raises
         notify.refresh_board(site_dir, final=True)  # the board matches the final state (waits out its window, <= 15 s)
     print(f"Record: {rec}")
     return code
@@ -852,6 +852,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             if run.roles.get("builder") == "person" and new in ("", tip):  # nothing new yet: held for the person (no send-back)
                 return roles.hold(run, "needs-person", roles.build(run.person_dir, item_id, attempt, site, run.person_back), "builder")
             j.set(tip=(tip := new))
+            run.roles.get("builder") == "person" and fresh_clone(run, repo, branch, item_id, tip)  # sessions see the person's commit
         at_check = False
         j.begin("checking-work", attempt)
         with run.limit("checking-work"):

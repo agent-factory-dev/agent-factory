@@ -28,7 +28,8 @@ Now a taken item has one home folder, and the factory writes where it is before 
   person/<id>/            roles.builder: person: the person's own clone (branch item-<id>), made with sandboxed git;
                           outside every session's reach (work/ is not: sessions write there). Kept while the item
                           waits; an unusable one (a link, no .git) is archived into runs/ and renamed
-                          <id>-unusable-<time>; archived into runs/ and removed once the item is done; site-drop moves it in
+                          <id>-unusable-<time>; once the item is done (whatever roles.builder is then) archived into runs/ and removed,
+                          or, if it cannot be archived, renamed <id>-done-<time>; site-drop moves it in
   notify-outbox.jsonl     notices for people (inbox file waiting too long); item 20 sends them
 ```
 
