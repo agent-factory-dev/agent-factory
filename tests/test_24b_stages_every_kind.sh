@@ -422,7 +422,7 @@ rm -f "$H/stage-mode"; : > "$H/tamper"; item a4; RR; rc=$?; rm -f "$H/tamper"
 [ $rc = 1 ] && [ "$(J a4)" = "held stuck checking-work/design-review" ] && ! merged a4 && [ "$(cat "$H/sessions")" = "$(printf 'builder\nchecker')" ] \
   && grep -q "plugin.lock pins" "$H/out"
 ok "a plugin copy changed before the stage's session: held stuck, the session never starts (27d)" $?
-bin/factory-install --area "$A" >/dev/null 2>&1; RR a4; rc=$?
-[ $rc = 0 ] && merged a4; ok "repaired copy: the item runs on and merges" $?
+bin/factory-install --area "$A" >/dev/null 2>&1; item a5; RR; rc=$?
+[ $rc = 0 ] && merged a5 && [ "$(cat "$H/sessions")" = "$(printf 'builder\nchecker\nstage')" ]; ok "repaired copy (factory-install --area): the next item runs its stage session and merges" $?
 put_site_file "$A" "$H/sf.md"
 exit $fail
