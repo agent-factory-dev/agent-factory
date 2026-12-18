@@ -59,16 +59,18 @@ site-new ~/code/my-project --approve-site-file <sha256>   # you read it, then ty
 factory-install --area ~/code/my-project                  # pins the plugin copy this area's sessions load
 ```
 
+The second `site-new` ends with a "plugin: none yet ... factory-install --area" line. That is a hint for the last command of this step, not an error.
+
 A plain folder (not a git repo) gets `factory.md` in its first commit, so skip the `git` line there. To have the work handed back as a branch in another repo of yours, use `site-new <area> --source <path>` ([set up a site](docs/how-to/set-up-a-site.md)).
 
 **3. Log in once for the area** (needed for real runs). The agents' Claude login is kept apart from yours, in the area:
 
 ```sh
 CLAUDE_CONFIG_DIR=~/code/my-project/.factory/config claude    # type /login, finish in the browser, then /exit
-site-check-wall ~/code/my-project                             # every row should say blocked
+site-check-wall ~/code/my-project                             # after login no row should say OPEN; before login, rows that need a live session say "not tested (not logged in)"
 ```
 
-**4. Add an item.** Copy [templates/item.md](templates/item.md), or write:
+**4. Add an item.** The file name without `.md` is the item id (`greeting.md` is `greeting`). An item needs a title line, what to change and where, and "Done when" lines that a command or a look can check; the checker agent asks questions about anything it cannot tell (`Kind: <name>` is an optional line). Copy [templates/item.md](templates/item.md) (its Why and "Not in this item" sections are optional), or write:
 
 ```markdown
 # Add a greeting to the README
@@ -89,23 +91,25 @@ site-run ~/code/my-project                 # one item: the oldest in the inbox, 
 site-run ~/code/my-project --all           # the whole queue, one item at a time
 ```
 
-A passed item is merged into the main of the area's trusted copy, `<area>/.factory/repo` (see it with `git --git-dir <area>/.factory/repo log main`), and you are told. An item too vague to build is held `unclear` with questions. Each run leaves a record in `<area>/.factory/items/<item>/runs/`.
+A passed item is merged into the main of the area's trusted copy, `<area>/.factory/repo` (see it with `git --git-dir <area>/.factory/repo log main`), and you are told (the alert goes to `<area>/.factory/notify.log`, or to Discord or ntfy once set up in step 8). An item too vague to build is held `unclear`. Its questions are in the item check record, `<area>/.factory/items/<item>/runs/<item>-check-*.md` (under "Reasons"). To release the hold, edit `<area>/.factory/items/<item>/item.md` to answer them, then `site-run <area> <item>`. Each run leaves a record in `<area>/.factory/items/<item>/runs/`.
 
-No login yet? Try the flow with the stand-in `claude` the tests use (it needs a C compiler). It makes no Claude calls and only commits a placeholder file:
+No login yet? Try the flow with the stand-in `claude` the tests use (it needs a C compiler). It makes no Claude calls and only commits a placeholder file, `stub-<item>.txt`:
 
 ```sh
 bash tests/make-stub-claude.sh /tmp/stub-claude
 FACTORY_CLAUDE=/tmp/stub-claude site-run ~/code/my-project --all
 ```
 
-**6. Approve.** When an item is held at red (an area with a `--source`, or one that made merges wait for you):
+Until alerts are set up (step 8), each run prints a `notify: no notifications set up (...)` line on stderr; the alert itself is written to `<area>/.factory/notify.log`.
+
+**6. Approve.** In a default area a merge is amber, so nothing waits at red and you can skip this step. It applies to an area with `--source` (an export is always red), or one whose `factory.md` sets `merge: red` under `approvals:` (or makes the merger a person). Then an item is held for you:
 
 ```sh
 site-approve ~/code/my-project greeting    # approves the exact commit the checker passed
 site-run ~/code/my-project greeting        # finishes it
 ```
 
-**7. Watch.** From inside the area folder: `factory-dashboard`, then open http://127.0.0.1:7419 (read-only; `--port N` for another port).
+**7. Watch.** `factory-dashboard`, then open http://127.0.0.1:7419 (read-only; `--port N`, or `FACTORY_PORT`, for another port). It shows every area's events from `$AGENT_FACTORY_HOME/events` (default `~/.agent-factory/events`) and works from any folder; run it from inside an area folder to also list that area's items waiting on you and their scores.
 
 **8. Alerts (optional).** Without setup, alerts go to `<area>/.factory/notify.log`. For a Discord channel: `factory-notify setup ~/code/my-project` (paste the webhook address; it is never printed), then `factory-notify test ~/code/my-project`. Each alert is one line with the next command; a Discord area also gets one board message, edited in place ([what it looks like](docs/how-it-works.md#discord-board-libboardpy)).
 
@@ -172,7 +176,7 @@ Every command takes the area's path, or runs from inside the area.
 | `site-proposals` | Lists the friction proposals; `<id> done` or `<id> no` archives one |
 | `site-check-wall` | Tests the wall around an area, row by row |
 | `recipe-check` | Checks a site file against the core rules |
-| `item-check` | Says whether an item is clear enough to build |
+| `item-check` | `item-check [--stdin] [<area>] <item-file>`: says whether an item is clear enough to build (exit 0 passes, 1 held with questions) |
 | `factory-config` | Prints a setting in force |
 | `factory-event` | Writes one event line |
 | `factory-notify` | `setup` saves the area's Discord webhook (or `--ntfy`); `test` sends one test message |

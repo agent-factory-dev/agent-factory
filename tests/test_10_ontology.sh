@@ -144,6 +144,7 @@ grep -q "^- recipe sha256: $want" "$S"/items/stuck/runs/stuck-2*.md; ok "record 
 bin/site-run "$A" >/dev/null 2>&1; [ $? = 1 ]; ok "vague item: exit 1" $?
 grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "unclear"'; ok "item check -> reason unclear" $?
 grep -q "^- held reason: unclear" "$S"/items/vague/runs/vague-check-*.md; ok "item-check record has held reason unclear" $?
+bin/site-approve "$A" vague >"$AGENT_FACTORY_HOME/o_ap" 2>&1; rc=$?; [ $rc = 1 ] && [ "$(wc -l < "$AGENT_FACTORY_HOME/o_ap" | tr -d ' ')" = 1 ] && grep -q "vague is not held for approval (held unclear" "$AGENT_FACTORY_HOME/o_ap" && ! grep -q "Traceback\|rev-parse\|exit status" "$AGENT_FACTORY_HOME/o_ap"; ok "site-approve on an unclear item: one plain line, exit 1, no traceback" $?
 # a merge that cannot happen holds the item as stuck
 : > "$EV"; sed 's/^# .*/# Merge clash/' tests/fixtures/item-clear.md > "$S/inbox/clash.md"
 printf '\nstub-builder: dirty\n' >> "$S/inbox/clash.md"  # commits a README change on its branch; the stub also moves the trusted main's README meanwhile: the merge conflicts
