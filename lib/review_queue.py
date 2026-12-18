@@ -6,6 +6,8 @@ holding the current folder, lib/area.py: nothing lists areas), site_state() read
 itself: the journal is read by lib/journal.py, a sidecar by lib/records.py. Agent text is never read: an item's
 title, a record's markdown and an outcome sentence stay where they are; what comes out is ids, fixed words
 and numbers. A file that cannot be read is listed as UNREADABLE (never hidden, never counted as fine).
+Open proposals (item 25) come from lib/proposals.py peek() (read only): a row each with its id, kind word and count, never the
+blocked text or the suggestion (those stay quoted in the proposal file; site-proposals shows them).
 """
 
 import importlib.util
@@ -26,7 +28,7 @@ def _load(name):
     return mod
 
 
-journal, records, notify, area = _load("journal"), _load("records"), _load("notify"), _load("area")
+journal, records, notify, area, proposals = _load("journal"), _load("records"), _load("notify"), _load("area"), _load("proposals")
 
 
 def site_dirs():
@@ -94,6 +96,21 @@ def _waiting_row(site, item, h, j, side):
     return _row(site, item, reason, state, f"runs/{rec}" if rec else "")
 
 
+def _proposal_rows(site, site_dir):
+    """A row per open proposal: its id, its kind and count (fixed words and a number), the command. Unreadable: one row."""
+    try:
+        found, bad = proposals.peek(site_dir)
+    except OSError:
+        found, bad = [], ["proposals"]
+    rows = [{"site": site, "item": "proposals", "reason": UNREADABLE, "command": "in the area folder: site-proposals"}] if bad else []
+    for p in found:
+        pid, kind, n = str(p["id"]), p["kind"], p.get("count")
+        n = n if isinstance(n, int) and not isinstance(n, bool) else "?"
+        rows.append({"site": site, "item": pid if notify.NAME.fullmatch(pid) else "?", "reason": f"proposal: {kind}, seen {n}",
+                     "command": f"in the area folder: site-proposals {pid if notify.NAME.fullmatch(pid) else ''}".rstrip()})  # fmt: skip
+    return rows
+
+
 def site_state(site, site_dir, now=None):
     """({'waiting': [...], 'unreadable': [...], 'scores': {...}}) for one site, from its item homes."""
     now = now or datetime.now(UTC)
@@ -131,7 +148,13 @@ def site_state(site, site_dir, now=None):
             if ended is not None and ended >= since:
                 done.append((h, j, side))
     lanes["done"] = [i for _, i in sorted(finished, reverse=True)]  # newest first
-    return {"waiting": waiting, "unreadable": unreadable, "scores": _scores(done), "lanes": lanes}
+    return {
+        "waiting": waiting,
+        "unreadable": unreadable,
+        "scores": _scores(done),
+        "lanes": lanes,
+        "proposals": _proposal_rows(site, site_dir),
+    }
 
 
 def _avg(xs):
@@ -175,7 +198,7 @@ def read_all(now=None):
     waiting, scores, unreadable = [], {}, []
     for name, d in site_dirs():
         s = site_state(name, d, now)
-        waiting += s["waiting"]
+        waiting += s["waiting"] + s["proposals"]
         scores[name] = s["scores"]
         unreadable += [f"{name}/{i}" for i in s["unreadable"]]
     return {"waiting": waiting, "scores": scores, "unreadable": unreadable}

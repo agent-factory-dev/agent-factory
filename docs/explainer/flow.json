@@ -148,6 +148,10 @@
   {
    "path": "area/.factory/plugin/",
    "meaning": "The area's pinned copy of the factory (plugin.lock: version, commit, tree hash). Its sessions load it and none can write it; it holds the floors. A changed copy refuses to run."
+  },
+  {
+   "path": "area/.factory/proposals/",
+   "meaning": "Friction proposals: what blocked a run (a refused command, tool or path, or an unclear hold), with a suggested factory.md change from a session without tools. Repeats add to a count. Never applied: the owner edits factory.md, then closes the proposal (site-proposals), which archives it."
   }
  ],
  "scenarios": [
@@ -284,7 +288,7 @@
     },
     {
      "stage": "held",
-     "note": "The item waits for the owner to clarify it.",
+     "note": "The item waits for the owner to clarify it. A proposal for factory.md is written too: quoted, never applied.",
      "reason": "unclear"
     },
     {

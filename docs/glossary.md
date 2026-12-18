@@ -49,6 +49,7 @@ flowchart TB
 | Item home | `items/<id>/`: everything about one taken item (item.md, journal, records, approval). inbox/ only receives new files |
 | Journal | `items/<id>/journal.json`: the factory's own state of an item, written before each stage, so a killed run is resumed by redoing its unfinished stage |
 | Time limit | Minutes a stage may run (`stage_minutes`); over it, the stage is stopped and the item held `stuck` |
+| Proposal | Item 25: what blocked a run (a refused command, tool or path, from Claude Code's `permission_denials`) or an `unclear` hold, written to `<area>/.factory/proposals/` with a suggested factory.md change drafted by a session without tools. Quoted data, never applied; repeats add to its count; `site-proposals <id> done` or `no` archives it |
 | Drop | A person's `site-drop`: the item's home (records, work clone, a bundle of its ref) is archived under `archive/dropped/`, never deleted. A file put back in `inbox/` is a new item |
 | Approval | A person's `site-approve`, naming the exact commit the checker passed |
 | Ref guard | The check that holds an item `stuck` if the builder changed any git ref but its own branch |

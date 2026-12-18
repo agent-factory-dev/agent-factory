@@ -60,6 +60,10 @@ LAYOUT = [
         "area/.factory/plugin/",
         "The area's pinned copy of the factory (plugin.lock: version, commit, tree hash). Its sessions load it and none can write it; it holds the floors. A changed copy refuses to run.",
     ),
+    (
+        "area/.factory/proposals/",
+        "Friction proposals: what blocked a run (a refused command, tool or path, or an unclear hold), with a suggested factory.md change from a session without tools. Repeats add to a count. Never applied: the owner edits factory.md, then closes the proposal (site-proposals), which archives it.",
+    ),
 ]
 # Scenarios: (id, label, [(stage, note, extra)]). extra: held reason, action, or "kill".
 SCEN = [
@@ -115,7 +119,11 @@ SCEN = [
         [
             ("queued", "An item arrives."),
             ("checking-item", "The checker has questions it cannot answer alone."),
-            ("held", "The item waits for the owner to clarify it.", {"reason": "unclear"}),
+            (
+                "held",
+                "The item waits for the owner to clarify it. A proposal for factory.md is written too: quoted, never applied.",
+                {"reason": "unclear"},
+            ),
             ("queued", "The owner edits the item and clears the hold; it starts again."),
         ],
     ),

@@ -135,6 +135,26 @@ folder above `T/`), which the static rows do not judge.
 | Work-item skill | `skills/work-item/SKILL.md` | The steps every builder follows | Change per site |
 | Core | `core/ontology.yaml` | Words, stages, held reasons, levels, actions, floors (in each area's plugin copy too) | Get loosened by a recipe |
 
+## Friction proposals (item 25, `site-proposals`, lib/proposals.py)
+When an item is held `unclear`, or a session's result (Claude Code's JSON) lists `permission_denials`, `site-run`
+writes a proposal after the run record: `<area>/.factory/proposals/<time>-<item>.json` (the state, read by one module)
+and `.md` (for people). A refused Bash command is `blocked-command`, a refused file tool's path `denied-path`, any
+other tool `denied-tool`; the wall's deny_paths send-back (item 24a) calls `proposals.denied_path()`. Only those
+structured fields decide that a proposal exists. The command or path itself is agent text: it is kept as quoted
+data, one JSON string per line inside a `~~~~` fence, so no line of it can look like a heading, a `---` line or an
+"approved" line. The same kind and subject while a proposal is open adds 1 to its count (under
+`locks/proposals.lock`, one atomic replace), so 3 repeats are one proposal with count 3. Each new proposal gets a
+suggested factory.md change from a `claude -p` session with no tools, no MCP and no slash commands, given fixed
+inputs only: the reason (a fixed sentence) and the current factory.md section as `lib/recipe.py` parsed it (the
+kinds for `unclear`, keeps_working and Extra rules otherwise), never the blocked text. Its answer is quoted the
+same way and never applied (stub mode: no call; a failed session is retried by the next run, 3 times at most).
+The factory never edits factory.md: to accept a proposal the owner edits factory.md, commits it and approves it
+(`site-approve --site-file`, red), then runs `site-proposals [<area>] <id> done` (or `no` to decline); both
+archive it to `.factory/archive/proposals/`, never deleted. `site-proposals [<area>]` lists the open ones,
+`site-proposals [<area>] <id>` shows one. The dashboard's "Waiting on you" has a row per open proposal (id, kind,
+count; no agent text) and the Discord board counts them. A proposal never blocks or passes an item: any error is
+printed on stderr (`site-run: proposal: ...`) and the run ends as it would have.
+
 ## Alerts (`factory-notify`, lib/notify.py)
 Each area owns its alerts: `<area>/.factory/notify.json` (mode 600), and there is no shared or fallback config (item 27a). One Discord server per area, a channel for alerts. Set up: create a server, make a channel, Channel settings, Integrations, Webhooks, New webhook, copy the address; then `factory-notify setup [<area>]` and paste it when asked (it is read without echo, never taken as an argument, never printed); `factory-notify test [<area>]` sends one generic message. `setup --ntfy [<area>]` still makes an ntfy topic config instead. Setup never overwrites or follows a symlink. An area with no `notify.json` writes its alerts to `<area>/.factory/notify.log` and prints a one-line warning; it never looks in the factory home. `site-run` sends one message, once per item and state, when an item is held, held `needs-approval`, merged at amber, or stopped by a time limit: `<area>: <item> <state> (<reason>). Next: in the area folder: <command>` (the no-area form of `site-approve`, `site-run`, `site-drop`; files as `.factory/items/<item>/...`; never a path). Fixed fields only, never a title or agent text; Discord messages carry empty `allowed_mentions`, so nothing pings. A push that fails never fails or delays a run (errors are logged by type, never the address); a wrong `notify.json` is reported on stderr. Sessions cannot read `notify.json` (the factory home is in denyRead) or reach discord.com or ntfy.sh; `site-check-wall` has a row for each.
 

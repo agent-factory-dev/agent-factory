@@ -114,4 +114,7 @@ wait (`item.md` time to `taken`), held wait (a held record's end to the next rec
 done item (sum of the run sidecars). It reads only journals and run sidecars, through one reader
 (`sites_dir()` and `site_dirs()` say where; item 27a changes only those). A file that cannot be read is listed
 as "unreadable — check". Only ids, fixed words and numbers are shown, never a title or a record's text, and
-everything is escaped. Needs-review and usage-limit rows come with their items.
+everything is escaped. Needs-review and usage-limit rows come with their items. Each open friction proposal (item 25,
+`lib/proposals.py` `peek()`, read only) is a row too: its id, `proposal: <kind>, seen <count>` and
+`site-proposals <id>`; the blocked text and the suggestion stay in the proposal file. The Discord board adds one line,
+`Proposals: <n> open (site-proposals)`.

@@ -112,11 +112,11 @@ source, kinds, recipe_lib, sandbox = (
 )
 items, journal, sitefile = _load("items", "lib/items.py"), _load("journal", "lib/journal.py"), _load("sitefile", "lib/sitefile.py")
 notify, area = _load("notify", "lib/notify.py"), _load("area", "lib/area.py")
-plugincopy = _load("plugincopy", "lib/plugincopy.py")
+plugincopy, proposals = _load("plugincopy", "lib/plugincopy.py"), _load("proposals", "lib/proposals.py")
 stamp = records.stamp
 SITE_TEXT = ""  # factory.md from the trusted main, read once by main() (its hash checked)
 JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
-SWEEP, SWEPT = None, []  # SWEEP(): kill what this run started that outlived its session (lib/sandbox.py leftovers)
+SWEEP, SWEPT, DENIED = None, [], []  # SWEEP(): kill what outlived a session (lib/sandbox.py); DENIED: permission_denials
 TOOLS_CHECKER = "Read,Grep,Glob,Skill"  # the tools the checker has; what it may use is path-scoped below
 
 
@@ -299,6 +299,7 @@ def claude_session(site_dir, site, role, prompt, cwd, extra):
         data = {}
     if not isinstance(data, dict):
         data = {}
+    DENIED.append(data.get("permission_denials"))  # Claude Code's structured field: a proposal (lib/proposals.py), never a decision
     result = data.get("result") or ""
     failed = r.returncode != 0 or data.get("is_error") or not result
     if failed:  # decide "not logged in" only on a failed turn
@@ -707,7 +708,9 @@ def main(argv):
         rec = run.write()
         if code in (0, 1):  # the record first: a kill before this line redoes the stage, and finish is idempotent
             j.end("done" if code == 0 else "held", held_reason=run.held_reason, passed_sha=run.passed_sha)
+        proposals.after_run(site_dir, item_id, run.held_reason, DENIED)  # the friction loop (item 25): never fails a run
         notify.refresh_board(site_dir, final=True)  # the board matches the final state (waits out its window, <= 15 s)
+    proposals.suggest(site_dir, recipe, stub, partial(config, site, "models.item_check"))  # drafted without tools, never applied
     print(f"Record: {rec}")
     return code
 
