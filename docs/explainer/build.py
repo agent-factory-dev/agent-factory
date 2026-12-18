@@ -34,6 +34,9 @@ REASONS = {
     "usage-limit": "The Claude plan's usage limit was hit; the item runs again after the reset.",
     "needs-login": "The area is not logged in to Claude; it runs again after a login.",
     "site-file-changed": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it.",
+    "needs-review": "The checker is a person: they read the diff and run site-verdict pass or send-back with a reason.",
+    "needs-person": "The builder is a person: they commit in their own clone (no agent can reach it), then run site-run.",
+    "needs-stage": "The item reached one of the area's own person stages; the owner reads the change and approves that stage.",
 }
 LEVELS = {
     "green": "Just do it; it is written in the record.",
@@ -47,7 +50,7 @@ ACTIONS = {
     "plugin-change": "A new plugin copy in the area. The owner types its tree hash.",
 }
 ACTORS = {
-    "person": "The owner. Drops items in, answers questions, approves red actions.",
+    "person": "The owner. Drops items in, answers questions, approves red actions; may also be the builder, checker or merger (settings roles.*).",
     "script": "The factory's script (site-run). Moves the item along; never changes code.",
     "builder": "An AI agent that builds and commits. It never merges, pushes or judges its own work.",
     "checker": "A different AI agent that reads and judges. It edits nothing.",
@@ -64,6 +67,10 @@ LAYOUT = [
     (
         "area/.factory/plugin/",
         "The area's pinned copy of the factory (plugin.lock: version, commit, tree hash). Its sessions load it and none can write it; it holds the floors. A changed copy refuses to run.",
+    ),
+    (
+        "area/.factory/proposals/",
+        "Friction proposals: what blocked a run (a refused command, tool or path, or an unclear hold), with a suggested factory.md change from a session without tools. Repeats add to a count. Never applied: the owner edits factory.md, then closes the proposal (site-proposals), which archives it.",
     ),
 ]
 # Scenarios: (id, label, [(stage, note, extra)]). extra: held reason, action, or "kill".
@@ -120,8 +127,37 @@ SCEN = [
         [
             ("queued", "An item arrives."),
             ("checking-item", "The checker has questions it cannot answer alone."),
-            ("held", "The item waits for the owner to clarify it.", {"reason": "unclear"}),
+            (
+                "held",
+                "The item waits for the owner to clarify it. A proposal for factory.md is written too: quoted, never applied.",
+                {"reason": "unclear"},
+            ),
             ("queued", "The owner edits the item and clears the hold; it starts again."),
+        ],
+    ),
+    (
+        "person-checker",
+        "A person is the checker",
+        [
+            ("queued", "An item arrives; the area's factory.md says roles.checker: person."),
+            ("checking-item", "Clear."),
+            ("building", "The builder builds."),
+            ("held", "The diff waits for a person's verdict.", {"reason": "needs-review"}),
+            ("sent-back", "The person runs site-verdict send-back with a reason; it goes to the builder as data."),
+            ("building", "The builder fixes it."),
+            ("held", "Waiting for the person again.", {"reason": "needs-review"}),
+            ("done", "The person runs site-verdict pass, then site-run; merged.", {"action": "merge"}),
+        ],
+    ),
+    (
+        "person-builder",
+        "A person is the builder",
+        [
+            ("queued", "An item arrives; roles.builder: person."),
+            ("checking-item", "Clear."),
+            ("held", "The factory makes the person's own clone; the person commits there.", {"reason": "needs-person"}),
+            ("checking-work", "The person runs site-run; their commits come out as a checked bundle and the checker judges them."),
+            ("done", "PASS, merged.", {"action": "merge"}),
         ],
     ),
     (
@@ -144,11 +180,34 @@ SCEN = [
             ("queued", "An item arrives."),
             ("checking-item", "Clear."),
             ("building", "The builder also changes a file under a path the area denies (its Deny paths, or the core floor)."),
-            ("checking-work", "The script reads the real diff with git: a denied path is touched, so it is a SEND BACK naming the path."),
+            ("checking-work", "git shows a denied path touched: a SEND BACK naming it, and a proposal (never applied)."),
             ("sent-back", "The path list goes back to the builder."),
             ("building", "The builder undoes that change."),
             ("checking-work", "Nothing denied is touched; the checker says PASS."),
             ("done", "Merged.", {"action": "merge"}),
+        ],
+    ),
+    (
+        "area-stages",
+        "The area's own stages",
+        [
+            (
+                "queued",
+                "An item arrives. The area's factory.md adds two stages after checking-work: an agent design review, then a person's sign-off.",
+            ),
+            ("checking-item", "Clear."),
+            ("building", "Built."),
+            (
+                "checking-work",
+                "The checker says PASS. The area's own design-review stage (an agent) reads the diff with its own checks: PASS.",
+            ),
+            ("held", "The area's sign-off stage is a person's: the run stops and waits.", {"reason": "needs-stage"}),
+            ("checking-work", "The owner approves the stage on that commit; the run goes on from there, nothing redone."),
+            (
+                "done",
+                "Merged. Had the design review said SEND BACK, the item would go back to the builder like a checker's.",
+                {"action": "merge"},
+            ),
         ],
     ),
     (

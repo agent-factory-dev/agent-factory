@@ -110,15 +110,16 @@ class Journal:
         self.d.update(kw)
         save(self.home, self.d)
 
-    def begin(self, stage, attempt=None):
+    def begin(self, stage, attempt=None, **extra):
         """Before a stage starts. A stage that is started again (after a kill or a stop) counts a try;
-        more than MAX_TRIES raises TooManyTries (the item is held stuck)."""
+        more than MAX_TRIES raises TooManyTries (the item is held stuck). extra: more fields, in the same write
+        (site-run: the site file the step runs under, so a kill can never leave a new sha with an old stage)."""
         attempt = self.d.get("attempt", 0) if attempt is None else attempt
         same = self.d.get("stage") == stage and self.d.get("attempt") == attempt and self.d.get("state") in UNFINISHED
         tries = int(self.d.get("tries") or 0) + 1 if same else 1
         if tries > MAX_TRIES:
             raise TooManyTries(f"stage {stage} was started {MAX_TRIES} times and never finished (killed or stopped each time)")
-        self.set(stage=stage, attempt=attempt, state="running", started=now(), tries=tries, pid=os.getpid(), child=None)
+        self.set(stage=stage, attempt=attempt, state="running", started=now(), tries=tries, pid=os.getpid(), child=None, **extra)
 
     def child(self, pid):
         """Remember the process group a stage started, so a resume can stop it if site-run was killed."""

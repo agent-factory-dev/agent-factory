@@ -45,6 +45,8 @@ flowchart LR
   held -- "a person clears it" --> queued
 ```
 
+An area may add its own stages after `building` or `checking-work` (`## Stages` in `factory.md`, [site recipe](site-recipe.md#stages)); they show under the core stage they refine. The core stages, their order and their gates stay: nothing can be removed, renamed, skipped or reordered.
+
 ## Finishing
 
 | The site has | PASS leads to | Level | A person must |
@@ -53,6 +55,8 @@ flowchart LR
 | `source:` (your own repo) | Held `needs-approval`; after approval, branch `factory/<item>` appears in your repo | `export` red | run `site-approve <area> <item>`, then `site-run <area> <item>`; you merge the branch yourself (see the note below) |
 
 Export only adds branch `factory/<item>` to your repo: no push, and your main and working files are untouched. Read the branch before you merge it. If your repo runs hooks from its own files (husky, for example), merging runs code the builder wrote.
+
+A role may be a person instead of an agent (`settings:` `roles.builder`, `roles.checker`, `roles.merger`; item 25b): a person checker holds the item `needs-review` until `site-verdict <area> <item> pass|send-back "<why>"`; a person builder holds it `needs-person` until they commit in their own clone `.factory/person/<item>` (outside every session's reach, unlike `work/`) and run `site-run`; a person merger makes merge red. The person's commits pass the same bundle check as an agent's, and a person's send-back reaches the builder as data, like a checker's. With an area's own stages the order stays building, its stages, checking-work, its stages: a person builder's commit goes through the stages after building, and the stages after checking-work wait for the checker's PASS, an agent's or a person's. An agent stage is a session like the checker's (the same result reader, plugin check and proposals).
 
 A recipe may raise a level (a green/amber/red action) but never lower the core's. Red holds the item until `site-approve`; the approval file names the exact commit the checker passed, and is refused if that commit moved.
 
@@ -138,8 +142,36 @@ folder above `T/`), which the static rows do not judge.
 | Work-item skill | `skills/work-item/SKILL.md` | The steps every builder follows | Change per site |
 | Core | `core/ontology.yaml` | Words, stages, held reasons, levels, actions, floors (in each area's plugin copy too) | Get loosened by a recipe |
 
+## Friction proposals (item 25, `site-proposals`, lib/proposals.py)
+When an item is held `unclear`, or a session's result (Claude Code's JSON, read only by `lib/claude_result.py`, whose
+`denials` field carries the list) lists `permission_denials`, `site-run`
+writes a proposal after the run record: `<area>/.factory/proposals/<time>-<item>.json` (the state, read by one module)
+and `.md` (for people). A refused Bash command is `blocked-command`, a refused file tool's path `denied-path`, any
+other tool `denied-tool`; item 24a's deny_paths send-back calls `proposals.denied_path()` for each denied path (after the
+decision, never raising). Only those
+structured fields decide that a proposal exists. The command or path itself is agent text: it is kept as quoted
+data, one JSON string per line inside a `~~~~` fence, so no line of it can look like a heading, a `---` line or an
+"approved" line. The same kind and subject while a proposal is open adds 1 to its count (under
+`locks/proposals.lock`, one atomic replace), so 3 repeats are one proposal with count 3. Each new proposal gets a
+suggested factory.md change from a `claude -p` session with no tools, no MCP and no slash commands, given fixed
+inputs only: the reason (a fixed sentence) and the current factory.md section as `lib/recipe.py` parsed it (the
+kinds for `unclear`, keeps_working and Extra rules otherwise), never the blocked text. Its answer is quoted the
+same way and never applied (stub mode: no call; a failed session is retried by the next run, 3 tries at most;
+a usage limit, not logged in, an API error (as `lib/claude_result.py` reads the answer) or no approved factory.md
+is not a try, an unreadable answer is; a draft is leased under the lock, so two runs in one area
+never draft the same proposal). Caps: only the first 200 denials of a session are read, a call makes at most 20 new
+proposals and an area holds at most 100 open ones; past a cap, the rest go to one proposal per kind with the fixed
+subject "(denials over the cap: not recorded one by one)" and add to its count. The dashboard shows 20 proposal rows,
+then "+N more".
+The factory never edits factory.md: to accept a proposal the owner edits factory.md, commits it and approves it
+(`site-approve --site-file`, red), then runs `site-proposals [<area>] <id> done` (or `no` to decline); both
+archive it to `.factory/archive/proposals/`, never deleted. `site-proposals [<area>]` lists the open ones,
+`site-proposals [<area>] <id>` shows one. The dashboard's "Waiting on you" has a row per open proposal (id, kind,
+count; no agent text) and the Discord board counts them. A proposal never blocks or passes an item: any error is
+printed on stderr (`site-run: proposal: ...`) and the run ends as it would have.
+
 ## Alerts (`factory-notify`, lib/notify.py)
-Each area owns its alerts: `<area>/.factory/notify.json` (mode 600), and there is no shared or fallback config (item 27a). One Discord server per area, a channel for alerts. Set up: create a server, make a channel, Channel settings, Integrations, Webhooks, New webhook, copy the address; then `factory-notify setup [<area>]` and paste it when asked (it is read without echo, never taken as an argument, never printed); `factory-notify test [<area>]` sends one generic message. `setup --ntfy [<area>]` still makes an ntfy topic config instead. Setup never overwrites or follows a symlink. An area with no `notify.json` writes its alerts to `<area>/.factory/notify.log` and prints a one-line warning; it never looks in the factory home. `site-run` sends one message, once per item and state, when an item is held, held `needs-approval`, merged at amber, or stopped by a time limit: `<area>: <item> <state> (<reason>). Next: in the area folder: <command>` (the no-area form of `site-approve`, `site-run`, `site-drop`; files as `.factory/items/<item>/...`; never a path). Fixed fields only, never a title or agent text; Discord messages carry empty `allowed_mentions`, so nothing pings. A push that fails never fails or delays a run (errors are logged by type, never the address); a wrong `notify.json` is reported on stderr. Sessions cannot read `notify.json` (the factory home is in denyRead) or reach discord.com or ntfy.sh; `site-check-wall` has a row for each.
+Each area owns its alerts: `<area>/.factory/notify.json` (mode 600), and there is no shared or fallback config (item 27a). One Discord server per area, a channel for alerts. Set up: create a server, make a channel, Channel settings, Integrations, Webhooks, New webhook, copy the address; then `factory-notify setup [<area>]` and paste it when asked (it is read without echo, never taken as an argument, never printed); `factory-notify test [<area>]` sends one generic message. `setup --ntfy [<area>]` still makes an ntfy topic config instead. Setup never overwrites or follows a symlink. An area with no `notify.json` writes its alerts to `<area>/.factory/notify.log` and prints a one-line warning; it never looks in the factory home. `site-run` sends one message, once per item and state, when an item is held, held `needs-approval`, merged at amber, or stopped by a time limit: `<area>: <item> <state> (<reason>). Next: in the area folder: <command>` (the no-area form of `site-approve`, `site-verdict`, `site-run`, `site-drop`; files as `.factory/items/<item>/...`; never a path). Fixed fields only, never a title or agent text; Discord messages carry empty `allowed_mentions`, so nothing pings. A push that fails never fails or delays a run (errors are logged by type, never the address); a wrong `notify.json` is reported on stderr. Sessions cannot read `notify.json` (the factory home is in denyRead) or reach discord.com or ntfy.sh; `site-check-wall` has a row for each.
 
 ## Discord board (item 23d, lib/board.py)
 An area whose hook is Discord also gets one board message, view only: Queued, Building, Checking, Held (reason and next command), Done (last 5). The area's own webhook posts it once into its channel (`?wait=true`) and every later refresh edits that message in place (`PATCH .../messages/<id>`); the id is kept in `<area>/.factory/board.json` (mode 600, no address in it). A deleted message (404) is posted again. It is refreshed after each stage event (`site-run`'s `event()`) and each alert (`area.tell`), from the dashboard's own reader (`lib/review_queue.py` `site_state`, one parser): item ids and fixed words only, never a title or agent text, `allowed_mentions` empty. At most one edit per 15 s per area, with or without a stored id (a skipped change leaves `<area>/.factory/board.dirty`; the end of every `site-run` refreshes once more, waiting out the rest of the window, at most 15 s, so the board matches the final state; the start of a run picks up a mark an earlier run left). Refreshes are serialised by `<area>/.factory/board.lock` (`flock`; a busy one is skipped and marked, so simultaneous refreshes post once). After 2 failed refreshes in a row a run stops trying. A POST that timed out may still have reached Discord, so a duplicate board message is possible after one; delete the extra by hand. An unchanged board is not sent, a failure is logged by error type only (never the address) and never fails a run; each call is bounded to about 6 s. Nothing is read back from Discord except the id of the message it just posted. A thread per item is not built: a webhook can start a thread only in a forum channel (or from an existing message), not in a plain text channel.

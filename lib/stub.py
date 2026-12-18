@@ -1,8 +1,9 @@
-"""The stub builder and checker of site-run (FACTORY_STUB=1: no Claude calls). Loaded by path from bin/site-run.
+"""The stub builder, checker and agent stage of site-run (FACTORY_STUB=1: no Claude calls). Loaded by path from bin/site-run.
 
 The fake builder commits a file stub-<id>.txt in the work clone (git only inside the sandbox, through the caller's
 sgit); the fake checker answers by FACTORY_STUB_CHECKER=pass|fail|fail-once, else a line "stub-checker: ..." in
-the item, else pass. Both build the same prompt a real session gets (and ignore it), so a bad prompt fails here too.
+the item, else pass; the fake agent stage (item 24b) says PASS. Each builds the same prompt a real session gets (and
+ignores it), so a bad prompt fails here too.
 `g` is bin/site-run itself (kinds, sgit, git, gout, gout_in).
 """
 
@@ -49,3 +50,10 @@ def checker(g, item_text, attempt, recipe="", kind="", diff=""):
             50,
         )
     return "PASS\n\n(stub) every Done-when line is met.", 50
+
+
+def stage(g, item_id, item_text, attempt, recipe, kind, st, diff):
+    """The fake agent stage (an area's ## Stages, item 24b): builds the same prompt a real one gets, then says PASS.
+    Tests change what it says from outside (tests/stage_build.py wraps this function)."""
+    g.kinds.stage_prompt(item_id, item_text, recipe, kind, st, diff)
+    return f"PASS\n\n(stub) stage {st.name}: every check is met.", 50

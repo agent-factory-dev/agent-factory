@@ -9,7 +9,7 @@ Things removed because nothing used them. Git history keeps them: `git show <com
 | `roles/` (README only) | The briefs are `agents/*.md` | `b34fe52` |
 | Config key `held_after_minutes` | Only validated, never acted on | `b34fe52` |
 | Config key `item_source` | Only validated, never acted on | `b34fe52` |
-| Config keys `roles.requester`, `.builder`, `.checker`, `.finisher` | Only validated; no run asked a person to fill a role | `b34fe52` |
+| Config keys `roles.requester`, `.builder`, `.checker`, `.finisher` | Only validated; no run asked a person to fill a role (item 25b brought back `roles.requester`, `.builder`, `.checker` and `.merger`, now acted on: docs/site-recipe.md) | `b34fe52` |
 
 A `factory.md` that still sets one of these keys is refused (`unknown setting`). No existing site did.
 

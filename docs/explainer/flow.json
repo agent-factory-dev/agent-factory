@@ -81,6 +81,18 @@
   {
    "name": "site-file-changed",
    "meaning": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it."
+  },
+  {
+   "name": "needs-review",
+   "meaning": "The checker is a person: they read the diff and run site-verdict pass or send-back with a reason."
+  },
+  {
+   "name": "needs-person",
+   "meaning": "The builder is a person: they commit in their own clone (no agent can reach it), then run site-run."
+  },
+  {
+   "name": "needs-stage",
+   "meaning": "The item reached one of the area's own person stages; the owner reads the change and approves that stage."
   }
  ],
  "levels": [
@@ -136,7 +148,7 @@
  "actors": [
   {
    "name": "person",
-   "meaning": "The owner. Drops items in, answers questions, approves red actions."
+   "meaning": "The owner. Drops items in, answers questions, approves red actions; may also be the builder, checker or merger (settings roles.*)."
   },
   {
    "name": "script",
@@ -163,6 +175,10 @@
   {
    "path": "area/.factory/plugin/",
    "meaning": "The area's pinned copy of the factory (plugin.lock: version, commit, tree hash). Its sessions load it and none can write it; it holds the floors. A changed copy refuses to run."
+  },
+  {
+   "path": "area/.factory/proposals/",
+   "meaning": "Friction proposals: what blocked a run (a refused command, tool or path, or an unclear hold), with a suggested factory.md change from a session without tools. Repeats add to a count. Never applied: the owner edits factory.md, then closes the proposal (site-proposals), which archives it."
   }
  ],
  "scenarios": [
@@ -299,12 +315,81 @@
     },
     {
      "stage": "held",
-     "note": "The item waits for the owner to clarify it.",
+     "note": "The item waits for the owner to clarify it. A proposal for factory.md is written too: quoted, never applied.",
      "reason": "unclear"
     },
     {
      "stage": "queued",
      "note": "The owner edits the item and clears the hold; it starts again."
+    }
+   ]
+  },
+  {
+   "id": "person-checker",
+   "label": "A person is the checker",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives; the area's factory.md says roles.checker: person."
+    },
+    {
+     "stage": "checking-item",
+     "note": "Clear."
+    },
+    {
+     "stage": "building",
+     "note": "The builder builds."
+    },
+    {
+     "stage": "held",
+     "note": "The diff waits for a person's verdict.",
+     "reason": "needs-review"
+    },
+    {
+     "stage": "sent-back",
+     "note": "The person runs site-verdict send-back with a reason; it goes to the builder as data."
+    },
+    {
+     "stage": "building",
+     "note": "The builder fixes it."
+    },
+    {
+     "stage": "held",
+     "note": "Waiting for the person again.",
+     "reason": "needs-review"
+    },
+    {
+     "stage": "done",
+     "note": "The person runs site-verdict pass, then site-run; merged.",
+     "action": "merge"
+    }
+   ]
+  },
+  {
+   "id": "person-builder",
+   "label": "A person is the builder",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives; roles.builder: person."
+    },
+    {
+     "stage": "checking-item",
+     "note": "Clear."
+    },
+    {
+     "stage": "held",
+     "note": "The factory makes the person's own clone; the person commits there.",
+     "reason": "needs-person"
+    },
+    {
+     "stage": "checking-work",
+     "note": "The person runs site-run; their commits come out as a checked bundle and the checker judges them."
+    },
+    {
+     "stage": "done",
+     "note": "PASS, merged.",
+     "action": "merge"
     }
    ]
   },
@@ -362,7 +447,7 @@
     },
     {
      "stage": "checking-work",
-     "note": "The script reads the real diff with git: a denied path is touched, so it is a SEND BACK naming the path."
+     "note": "git shows a denied path touched: a SEND BACK naming it, and a proposal (never applied)."
     },
     {
      "stage": "sent-back",
@@ -379,6 +464,42 @@
     {
      "stage": "done",
      "note": "Merged.",
+     "action": "merge"
+    }
+   ]
+  },
+  {
+   "id": "area-stages",
+   "label": "The area's own stages",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives. The area's factory.md adds two stages after checking-work: an agent design review, then a person's sign-off."
+    },
+    {
+     "stage": "checking-item",
+     "note": "Clear."
+    },
+    {
+     "stage": "building",
+     "note": "Built."
+    },
+    {
+     "stage": "checking-work",
+     "note": "The checker says PASS. The area's own design-review stage (an agent) reads the diff with its own checks: PASS."
+    },
+    {
+     "stage": "held",
+     "note": "The area's sign-off stage is a person's: the run stops and waits.",
+     "reason": "needs-stage"
+    },
+    {
+     "stage": "checking-work",
+     "note": "The owner approves the stage on that commit; the run goes on from there, nothing redone."
+    },
+    {
+     "stage": "done",
+     "note": "Merged. Had the design review said SEND BACK, the item would go back to the builder like a checker's.",
      "action": "merge"
     }
    ]

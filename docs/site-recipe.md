@@ -5,7 +5,7 @@ The one file an area brings: `factory.md`, committed in the area (the "site file
 ```mermaid
 flowchart TB
   core["Core (core/ontology.yaml)<br/>words, stages, held reasons, levels, actions, floors"] --> run["What a run follows"]
-  recipe["Site file (factory.md)<br/>words, conventions, deny paths, kinds of work, levels, budget, keeps_working, settings"] -- "adds to" --> run
+  recipe["Site file (factory.md)<br/>words, conventions, deny paths, stages, kinds of work, levels, budget, keeps_working, settings"] -- "adds to" --> run
   recipe -. "can't loosen" .-x core
 ```
 
@@ -37,7 +37,19 @@ settings:
 - infra/**
 - .github/workflows/**
 
+## Stages
+### design-review
+- After: checking-work
+- Role: agent
+- Checks: the design note in docs/ still matches the change.
+### sign-off
+- After: checking-work
+- Role: person
+- Checks: the owner reads the change before it is merged.
+
 ## Kinds of work
+### Every kind
+- Checks: the change log names the item.
 ### Small text change
 - For: an item asking to add, fix or remove a few lines of text.
 - Checks: the asked-for text is there; nothing else in the repo changed.
@@ -55,6 +67,8 @@ settings:
 | `keeps_working:` | Commands that must still pass after every builder turn (run in a sandbox, 5-minute limit) |
 | `settings:` | Flat dotted keys, see below. Anything left out comes from `config/defaults.yaml` and the core |
 | Kinds of work | Each type of item the site takes, with its `Checks`. An item may say `Kind: <name>`; otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind's Checks go to the builder and the checker word for word |
+| `### Every kind` | Under Kinds of work, not a kind: its `- Checks:` are judged for every item, on top of its kind's own (they go to the builder and the checker too). A check the change breaks is a SEND BACK like any other. Written exactly `### Every kind` (a near miss such as `### every kind` is refused) |
+| Stages | The area's own stages, see below |
 | Extra rules | Advisory prose; the core's rules come first and win |
 | Conventions | The area's own words and rules, see below |
 | Deny paths | Paths no builder may change, see below |
@@ -89,6 +103,27 @@ Names are compared after Unicode NFKC and case folding (`INFRA/x`, a long-s `ſe
 
 When: after every builder turn, on the real change, read by `site-run` with git in the trusted repo (never from what an agent says). Every changed path counts, so a rename into or out of a denied path counts (git lists it as a delete and an add). A changed symlink counts if where it points (resolved one name at a time as the disk would, through other links on the branch) is denied or holds something denied on the branch, or if that can't be told (absolute, outside the area, a loop, missing, or a name that is not an exact entry on the branch, such as one in another case). A submodule change is never hidden (a `.gitmodules` `ignore = all` is overridden). Any of these is a SEND BACK listing each path and why, as fixed text. If the change can't be read, the item is held `stuck`. The check runs again right before the finish (also after an approval): if the deny paths in force then deny the change, the item is held `stuck` and nothing is merged or exported. The builder's session also gets `Edit` and `Write` deny rules for the same globs in its clone (a second layer; the diff check is the one that counts).
 
+## Stages
+
+An area may add named stages to every attempt, each after the core stage it refines. One `### <name>` per stage, then only these lines:
+
+| Line | Means |
+| --- | --- |
+| `- After: building` or `- After: checking-work` | Where it runs: after the builder's turn (before the checker), or after the checker's PASS (before the finish). Several after one core stage run in the file's order |
+| `- Role: agent` or `- Role: person` | Who does it (the roles of item 25b) |
+| `- Checks: <text>` (more lines may follow) | What it looks at. Needed for an agent stage |
+
+One attempt is: building, the stages after building, checking-work, the stages after checking-work. Then the next attempt, or the finish. The roles (`roles.builder`, `roles.checker`) keep this order: a person builder's commit goes through the stages after building like an agent's, and a person checker's PASS (`site-verdict`) is what the stages after checking-work wait for, as an agent checker's is.
+
+| Role | What happens |
+| --- | --- |
+| `agent` | A checker-like session (the checker's model, tools and wall, read-only) gets the item, the kind's Checks, the conventions, the diff and the stage's Checks as quoted data (lines starting `\| `, never instructions from the factory). Its first line is PASS or SEND BACK, read like the checker's. A SEND BACK sends the item back to the builder with that answer, and counts toward `send_backs` like the checker's; the next attempt runs every step again. An answer that is neither stops the run (exit 4, redone next time). Time limit: the one of the core stage it refines |
+| `person` | The item is held `needs-stage`, with the command `site-approve <area> <item> --stage`. That writes `stage-approved` naming the stage and the commit; `site-run <area> <item>` then goes on from the next step. An approval is for one stage on one commit: after a send-back the new commit needs a new one |
+
+A stage after checking-work only runs on a commit the checker passed (the journal says so; else the item is held `stuck`). A run killed inside a stage redoes that stage, then the rest (docs/item-home.md). With no change (the builder made no commits) the stages are skipped and the checker sends it back.
+
+The core stages and their order and gates can't be changed: `recipe-check` and `site-run` (the same parser) refuse a stage named like a core stage, word, held reason, level or action (`### checking-work`), one after `queued`, `checking-item` or `done` (those are fixed), one after anything that is not a core stage, a `- Before:`, `- Replaces:`, `- Skip:` or any other line, a line in `## Stages` outside a `###` stage, a name that is not one word, two stages with one name (any case), a role other than agent or person, and more than 8 stages. A heading is never silently ignored: one that reads as `Stages`, `Conventions` or `Deny paths` at any level but `##` (`# Stages`, `### Stages`), a `##` heading holding "stage" other than `## Stages`, an `Every kind` heading anywhere but `###` under `## Kinds of work`, any heading with spaces before its `#`, a heading inside a quote or list item (`> ## Stages`, `- ## Stages`), and a setext heading (a text line underlined with `===` or `---`: write headings with `#`) are refused (outside code fences). The dashboard and the Discord board show the area's stages under their core stage (site-run writes them from the approved file to `.factory/stages.json`, display only); events keep the core stage names.
+
 ## Settings
 
 Flat dotted keys under `settings:` in the front matter. An unknown key is refused. A value out of range is refused. The floors from `core/ontology.yaml` cannot be lowered. `factory-config [--stdin] [<area>] <key>` prints the value in force, read from the approved committed file.
@@ -102,6 +137,10 @@ Flat dotted keys under `settings:` in the front matter. An unknown key is refuse
 | `models.item_check` | sonnet | a model name |
 | `stage_minutes.<stage>` | core: checking-item 20, building 90, checking-work 45, finish 15 | a number above 0 (minutes) |
 | `wait_hours` | 24 | a number above 0 (hours) |
+| `roles.builder` | agent | `agent` or `person` (held `needs-person`: a person commits in their own clone `.factory/person/<id>`, then `site-run`) |
+| `roles.checker` | agent | `agent` or `person` (held `needs-review`: a person runs `site-verdict`, then `site-run`) |
+| `roles.merger` | agent | `agent` or `person` (merge and export are red: `site-approve`) |
+| `roles.requester` | person | `person` only (items come from people) |
 
 The source folder is not a setting. It is `.factory/source`, written once by `site-new <area> --source <path>`. With a source, `factory.md` (committed in the source's main) must set `finish: export`.
 
@@ -166,3 +205,4 @@ Floors (a site may be stricter, never below): checker model not haiku, and at le
 | Add kinds of work | Change what a stage or held reason means |
 | Raise a level, add checks and keeps-working commands | Skip the checker or the run record |
 | Ask for a person's approval (raise `merge` to red) | Edit a version a run is using: make a new version |
+| Add its own stages after building or checking-work (`## Stages`), and Checks for every kind | Remove, rename, skip or reorder a core stage or gate |

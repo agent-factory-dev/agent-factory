@@ -49,15 +49,17 @@ def render(label, state):
     lanes = state["lanes"]
     held = [f"{name(r['item'])} ({r['reason'] if notify.WORD.fullmatch(r['reason']) else '?'}): {r['command']}" for r in state["waiting"]]
     iw = notify.word(state.get("words") or {}, "item")
+    then = lambda core: f" (then {', '.join(state.get('stages', {}).get(core, []))})" if state.get("stages", {}).get(core) else ""
     lines = [
         f"Board: {name(label)}" + (f" ({iw} ids)" if iw != "item" else ""),
         f"Queued: {ids(lanes['queued'])}",
-        f"Building: {ids(lanes['building'])}",
-        f"Checking: {ids(lanes['checking'])}",
+        f"Building{then('building')}: {ids(lanes['building'])}",
+        f"Checking{then('checking-work')}: {ids(lanes['checking'])}",
         "Held: " + ("-" if not held else ""),
         *[f"  {h}" for h in held[:PER_LANE]],
         *([f"  +{len(held) - PER_LANE} more"] if len(held) > PER_LANE else []),
         f"Done: {ids(lanes['done'][:DONE_N])}",
+        f"Proposals: {state.get('proposals_open', '?')} open (site-proposals)",
     ]
     return "\n".join(lines)[:LIMIT]
 
