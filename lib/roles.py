@@ -68,13 +68,19 @@ def clean_why(text):
 
 
 def write_verdict(home, sha, attempt, verdict, why):
-    """bin/site-verdict: items/<id>/verdict.json, created exclusively (never overwritten). FileExistsError if one is there."""
+    """bin/site-verdict: items/<id>/verdict.json, whole or not at all (a temp file, then a hard link, which never
+    replaces a file: FileExistsError if one is there). A kill leaves at most a .verdict-*.tmp, never a half verdict."""
     data = {"verdict": verdict, "sha": sha, "attempt": int(attempt), "why": clean_why(why), "at": _stamp()}
-    fd = os.open(Path(home) / VERDICT, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(data, fh)
-        fh.flush()
-        os.fsync(fh.fileno())
+    tmp = Path(home) / f".verdict-{_stamp()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(tmp, Path(home) / VERDICT)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def answer(home, sha, attempt):

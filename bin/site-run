@@ -828,7 +828,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             git(repo, "update-ref", f"refs/factory/{item_id}", tip)
         else:
             git(repo, "update-ref", "-d", f"refs/factory/{item_id}", check=False)
-    if not (run.person_back and (run.work / ".git").is_dir()):  # a person's clone is kept, never made afresh
+    if not (run.person_back and not run.work.is_symlink() and (run.work / ".git").is_dir()):  # a person's clone is kept, never made afresh
         fresh_clone(run, repo, branch, item_id, tip)
     sb = run.home / "send-back.txt"  # the last send-back, given to the next builder (data, never a decision)
     reasons = sb.read_text(encoding="utf-8") if sb.is_file() else ""
