@@ -64,7 +64,7 @@ Then it redoes the last unfinished stage:
 | queued, checking-item | the item check (a new check record) |
 | building (attempt n) | a fresh clone at `tip` (or `base`), the builder's attempt n with the saved reasons |
 | checking-work (attempt n) | a fresh clone at `tip`, only the checker |
-| `<core stage>/<name>` (an area's stage) | a fresh clone at `tip`, that stage and the steps after it (lib/stages.py); one after checking-work only if the journal's `checked` is `tip` (the checker passed it), else held `stuck`. A stage the site file no longer has: everything after building again |
+| `<core stage>/<name>` (an area's stage) | a fresh clone at `tip`, that stage and the steps after it (lib/stages.py); one after checking-work only if the journal's `checked` is `tip` (the checker passed it), else held `stuck`. A stage the site file no longer has, or an attempt started under another site file (the journal's `site_sha`): everything after building again, on the same commit. A held `needs-stage` item whose stage was removed is not waited for; an approval left unused is kept as `stage-approved-unused-<time>` at done |
 | finish-merge | if main already contains `passed_sha`: done, nothing merged again; else the merge |
 | finish-export | if the source's `factory/<id>` is already at `passed_sha`: done; else the export |
 

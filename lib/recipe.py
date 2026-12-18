@@ -129,6 +129,20 @@ def _lines(body):
 
 SECTIONS = {"denypaths": "Deny paths", "denypath": "Deny paths", "conventions": "Conventions", "convention": "Conventions",
             "stages": "Stages", "stage": "Stages"}  # fmt: skip
+EVERY = ("everykind", "everykinds", "allkinds")
+_INDENTED_HEAD = re.compile(r"^ {1,3}#{1,6}(\s|$)")
+
+
+def _heading_rules(level, text, cur):
+    """A heading that would be read as a section, a stage list or every-kind Checks only if written exactly is refused
+    when it is not exactly that (at any level): a near miss would be silently ignored, and a gate with it."""
+    near = re.sub(r"[^a-z]", "", text.lower())
+    if near in SECTIONS and (level, text) != (2, SECTIONS[near]):
+        raise RecipeError(f"'{'#' * level} {text}' is not read: write '## {SECTIONS[near]}' exactly")
+    if level == 2 and "stage" in near and text != "Stages":
+        raise RecipeError(f"'## {text}' is not read: the area's stages go under '## Stages' exactly")
+    if near in EVERY and (level, text, cur) != (3, "Every kind", "Kinds of work"):
+        raise RecipeError(f"'{'#' * level} {text}' is not read: write '### Every kind' exactly, under '## Kinds of work'")
 
 
 def _sections(lines):
@@ -136,14 +150,15 @@ def _sections(lines):
     section; ### starts a kind (under ## Kinds of work) or a stage (under ## Stages)."""
     sections, kinds, stages, cur, kind = {}, {}, {}, None, None
     for fenced, ln in lines:
+        if not fenced and _INDENTED_HEAD.match(ln):
+            raise RecipeError(f"{ln.strip()[:80]!r}: a heading starts at the line's first character (no spaces before #)")
         m = None if fenced else _HEAD.match(ln)
+        if m:
+            _heading_rules(len(m.group(1)), m.group(2), cur)
         if m and len(m.group(1)) <= 2:
             kind = None
             if len(m.group(1)) == 2:
                 cur = m.group(2)
-                near = re.sub(r"[^a-z]", "", cur.lower())
-                if near in SECTIONS and cur != SECTIONS[near]:
-                    raise RecipeError(f"'## {cur}' is not read: write '## {SECTIONS[near]}' exactly")
                 if cur in ("Kinds of work", "Extra rules", "Conventions", "Deny paths", "Stages") and cur in sections:
                     raise RecipeError(f"the recipe has more than one '## {cur}' section")
                 sections[cur] = []
@@ -401,10 +416,7 @@ def load(text):
         if not value:
             raise RecipeError(f"settings: {key} has no value")
     sections, raw_kinds, raw_stages = _sections(_lines(body))
-    every = [n for n in raw_kinds if re.sub(r"[^a-z]", "", n.lower()) in ("everykind", "everykinds", "allkinds")]
-    if every and every[0] != "Every kind":
-        raise RecipeError(f"'### {every[0]}' is not read: write '### Every kind' exactly")
-    every_kind = _kind("Every kind", raw_kinds.pop("Every kind")).checks if every else ""
+    every_kind = _kind("Every kind", raw_kinds.pop("Every kind")).checks if "Every kind" in raw_kinds else ""  # _heading_rules
     o, used = ontology.load(), {}
     for term, word in words.items():
         check_word(o, term, word, "words", used)

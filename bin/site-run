@@ -598,7 +598,7 @@ def main(argv):
         approval_check(j, repo, item_id, marker)
     elif j.get("state") == "held" and j.get("held_reason") == "needs-approval":
         die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
-    elif (j.get("state"), j.get("held_reason")) == ("held", "needs-stage") and not os.path.lexists(h / stages.MARKER):
+    elif stages.waiting(j, h, recipe):  # an approval not written yet, for a stage the site file still has
         die(f"{item_id} is held needs-stage at {j.get('stage')}: a person approves it first with  site-approve {site} {item_id} --stage")
     elif j.get("state") not in journal.UNFINISHED and (j.get("state"), j.get("held_reason")) not in stages.RESUMABLE:
         die(
@@ -663,6 +663,7 @@ def main(argv):
         rec = run.write()
         if code in (0, 1):  # the record first: a kill before this line redoes the stage, and finish is idempotent
             j.end("done" if code == 0 else "held", held_reason=run.held_reason, passed_sha=run.passed_sha)
+            stages.unused(h) if code == 0 else None  # an approval for a stage removed since: kept, never used
         notify.refresh_board(site_dir, final=True)  # the board matches the final state (waits out its window, <= 15 s)
     print(f"Record: {rec}")
     return code
@@ -822,7 +823,7 @@ def area_stage(run, site, repo, item_text, recipe, st, tip, label, stub):
 def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, branch, stub, send_backs, title):
     """Item check, then each attempt's steps (lib/stages.py: building, the area's stages after it, checking-work, the
     area's stages after it), send back, then finish. A resumed item starts at its journal's stage."""
-    j, order = run.j, stages.steps(recipe)
+    j, order, site_sha = run.j, stages.steps(recipe), run.recipe_sha256
     if j.get("stage") in ("queued", "checking-item"):
         doing = "taken from the inbox" + (f" as {item_id} (the name {run.renamed} was in use)" if run.renamed else "")
         event(site, item_id, "queued", doing if not run.recovered else f"resumed at {run.recovered}", title=title, actor="person")
@@ -830,17 +831,16 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             return 1
         attempt, start, tip = 1, 0, ""
         run.base = gout(repo, "rev-parse", "--verify", "refs/heads/main^{commit}")
-        j.set(base=run.base, tip="", attempt=1)
+        j.set(base=run.base, tip="", attempt=1, site_sha=site_sha)  # each attempt notes the site file it runs under
     else:  # building, checking-work or an area's stage: redo it from a fresh clone at the last checked work
         event(site, item_id, "queued", f"resumed at {run.recovered}", title=title, actor="person")
         run.kind, run.base, tip = j.get("kind") or "", j.get("base") or "", j.get("tip") or ""
-        attempt, start = int(j.get("attempt") or 1), stages.resume_at(order, j.get("stage"), tip)
+        attempt, start = int(j.get("attempt") or 1), stages.resume_at(order, j.get("stage"), tip, j.get("site_sha") == site_sha)
         if not re.fullmatch(r"[0-9a-f]{40}", run.base) or (tip and not re.fullmatch(r"[0-9a-f]{40}", tip)):
             raise RuntimeError("the journal has no base or tip to resume from")
-        if tip:  # back to the last checked work (a kill during a fetch leaves nothing unchecked behind)
-            git(repo, "update-ref", f"refs/factory/{item_id}", tip)
-        else:
-            git(repo, "update-ref", "-d", f"refs/factory/{item_id}", check=False)
+        ref = f"refs/factory/{item_id}"  # back to the last checked work (a kill during a fetch leaves nothing unchecked behind)
+        git(repo, "update-ref", ref, tip) if tip else git(repo, "update-ref", "-d", ref, check=False)
+        j.set(site_sha=site_sha)  # the attempt goes on under the site file in force now (a changed one: resume_at)
     fresh_clone(run, repo, branch, item_id, tip)
     sb = run.home / "send-back.txt"  # the last send-back, given to the next builder (data, never a decision)
     reasons = sb.read_text(encoding="utf-8") if sb.is_file() else ""
@@ -912,7 +912,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
         event(site, item_id, "sent-back", f"sent back to the builder ({attempt} of {send_backs})", actor="checker", reason=short)
         sb.write_text(reasons, encoding="utf-8")
         attempt += 1
-        j.set(attempt=attempt)
+        j.set(attempt=attempt, site_sha=site_sha)
 
     # 3. finish: local-merge, or export for a site with a source
     return do_finish(run, site, repo, branch, item_id, None, recipe)

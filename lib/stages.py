@@ -36,14 +36,31 @@ def steps(recipe):
     return out
 
 
-def resume_at(order, stage, tip):
-    """Index in `order` to start a resumed attempt at. The journal's stage if it is there; an added stage the site file
-    no longer has: right after building (everything after it is judged again on the same commit); no commit: building
-    (or checking-work for a stage past it, which sends back an empty change)."""
+def resume_at(order, stage, tip, same_file=True):
+    """Index in `order` to start a resumed attempt at. The journal's stage if it is there and the attempt started under
+    the site file in force now; else (a stage added, removed or moved since) right after building: everything after it
+    is judged again on the same commit. No commit: building (or checking-work for a stage past it, which sends back an
+    empty change). A build that did not end is always redone."""
     keys = [k for k, _ in order]
-    if stage in keys:
-        return keys.index(stage) if tip or stage == "building" else keys.index("checking-work")
-    return 1 if tip else 0
+    if stage == "building":
+        return 0
+    if not tip:
+        return keys.index("checking-work") if stage in keys else 0
+    return keys.index(stage) if stage in keys and same_file else 1
+
+
+def waiting(j, item_home, recipe):
+    """A held needs-stage item with no approval written, at a stage the site file still has: site-run refuses it with the
+    command. A stage since removed is not waited for (the run goes on: resume_at)."""
+    return ((j.get("state"), j.get("held_reason")) == ("held", "needs-stage") and not os.path.lexists(Path(item_home) / MARKER)
+            and j.get("stage") in dict(steps(recipe)))  # fmt: skip
+
+
+def unused(item_home):
+    """At done: an approval never used (its stage was removed) is kept as stage-approved-unused-<time>, never deleted."""
+    p = Path(item_home) / MARKER
+    if os.path.lexists(p):
+        os.rename(p, p.with_name(f"{MARKER}-unused-{_stamp()}"))
 
 
 def _stamp():

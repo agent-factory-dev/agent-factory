@@ -89,6 +89,20 @@ refused(base.replace("### sign-off", "### sign off"), "one word")
 refused(base.replace("- Role: person", "- Role: person\nfree text"), "is not an '- After:'")
 refused(base + "\n## Stages\n", "more than one '## Stages'")
 refused(base.replace("### Every kind", "### every kind"), "write '### Every kind' exactly")
+# send-back 1: a heading at the wrong level, indented, or in the wrong section is refused, never silently ignored
+person = "### sign-off\n- After: checking-work\n- Role: person\n"
+K = "## Kinds of work\n### Good\n- Checks: g.\n"
+FM = "---\nsite: t\nversion: 1\n---\n\n"
+refused(FM + "# Stages\n" + person + "\n" + K, "write '## Stages' exactly")
+refused(FM + " ## Stages\n" + person + "\n" + K, "no spaces before #")
+refused(FM + "   ### sign-off\n" + K, "no spaces before #")
+refused(FM + K + "\n## Extra rules\n### Stages\n" + person, "write '## Stages' exactly")
+refused(FM + "## Extra rules\n### Every kind\n- Checks: x.\n\n" + K, "under '## Kinds of work'")
+refused(FM + "#### Every kind\n- Checks: x.\n\n" + K, "under '## Kinds of work'")
+refused(FM + "## Our stages\n" + person + "\n" + K, "go under '## Stages' exactly")
+refused(FM + "## Stage list\n" + person + "\n" + K, "go under '## Stages' exactly")
+refused(FM + "## Conventions\n### Deny paths\n- infra/**\n\n" + K, "write '## Deny paths' exactly")
+assert r.load(FM + "```\n ## Stages\n# Stages\n```\n\n" + K).stages == ()  # inside a code fence: text, not a heading
 refused(base.replace("- Checks: the change log names the item.", "- For: all"), "kind 'Every kind': no Checks")
 refused(base.replace("### Good\n- Checks: be good.\n### Docs\n- Checks: docs only.\n", ""), "no kinds of work")
 # the every-kind Checks reach the builder and the checker for every kind; the kind's own are unchanged
@@ -193,6 +207,23 @@ printf 'approved sha: %s\nstage: checking-work/sign-off\napproved at: 2026-12-18
 SR p2; [ $? = 1 ] && ! merged p2 && [ "$(J p2)" = "held needs-stage checking-work/sign-off" ] && ls "$S"/items/p2/stage-approved-stale-* >/dev/null 2>&1
 ok "an approval naming another commit is kept as stale; the item is held again, nothing merged" $?
 bin/site-approve "$A" p2 --stage >/dev/null && SR p2 && merged p2; ok "a real approval then merges it" $?
+
+# 2b2. send-back 1: the site file changes while an item waits at the person stage
+sed 's/^### sign-off$/### late-review\n- After: checking-work\n- Role: agent\n- Checks: late.\n### sign-off/' "$H/sf.md" > "$H/late.md"
+item g1; SR; [ "$(J g1)" = "held needs-stage checking-work/sign-off" ] && bin/site-approve "$A" g1 --stage >/dev/null && put_site_file "$A" "$H/late.md"
+ok "g1 held at sign-off and approved; then a stage is added before sign-off" $?
+SR g1; rc=$?
+printf 'stage lint-review g1\nchecking-work Good Good every=yes\nstage design-review g1\nstage late-review g1\n' > "$H/want"
+[ $rc = 0 ] && merged g1 && cmp -s "$H/stage-log" "$H/want"; ok "the resume judges everything after building again (the added stage is not skipped), then merges" $?
+item g2; SR; [ "$(J g2)" = "held needs-stage checking-work/sign-off" ] && bin/site-approve "$A" g2 --stage >/dev/null; ok "g2 held at sign-off and approved" $?
+item g3; SR; [ "$(J g3)" = "held needs-stage checking-work/sign-off" ]; ok "g3 held at sign-off, not approved" $?
+put_site_file "$A" "$H/agents.md"; ok "the sign-off stage is removed" $?
+SR g3; rc=$?
+[ $rc = 0 ] && merged g3 && ! grep -q "site-approve" "$H/out"; ok "a held item at a removed stage is not refused for a ghost approval: it runs on and is merged" $?
+SR g2; rc=$?
+[ $rc = 0 ] && merged g2 && [ ! -e "$S/items/g2/stage-approved" ] && ls "$S"/items/g2/stage-approved-unused-* >/dev/null 2>&1
+ok "an approval for the removed stage is kept as unused at done" $?
+put_site_file "$A" "$H/sf.md"
 
 # 2c. a failing agent stage sends back like the checker and counts toward send_backs
 put_site_file "$A" "$H/agents.md"; ok "a site file with agent stages only" $?
