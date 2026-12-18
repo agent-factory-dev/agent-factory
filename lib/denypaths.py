@@ -160,7 +160,7 @@ def problems(git_out, base, ref, patterns):
             to = link_points(git_out, ref, path, blob)
             if to is None:
                 out.append((path, "a link whose target cannot be told (absolute, outside the area, missing, a loop, or another case)"))
-            elif hit := next((p for p in patterns for x in _under(git_out, ref, to) if matches(p, x)), None):
+            elif hit := next((p for x in _under(git_out, ref, to) for p in patterns if matches(p, x)), None):  # one ls-tree per link
                 out.append((path, f"a link into {hit}"))
     return out
 
