@@ -10,8 +10,6 @@ export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXX
 OUT="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-src.XXXXXX")" && pwd -P)"  # a source may not sit in the factory home
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}" "${OUT:?}"' EXIT
 H="$AGENT_FACTORY_HOME"
-export FACTORY_STUB=1
-unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
@@ -75,7 +73,7 @@ ls "$E/items/ex1/"approved-used-* >/dev/null 2>&1 && [ ! -e "$E/items/ex1/approv
 item clash clash1; run "$A"; item clash clash2; run "$A"
 [ "$(jget clash state)" = done ] && [ "$(jget clash-2 state)" = done ] && grep -q '"item": "clash-2".*the name clash was in use' "$H/events/$(cat "$A/.factory/id").jsonl"; ok "a clashing name gets a new id (clash-2), told in an event; both ran" $?
 grep -q "# clash1" "$S/items/clash/item.md" && grep -q "# clash2" "$S/items/clash-2/item.md"; ok "both files kept, nothing overwritten" $?
-item dr dr1; FACTORY_STUB_CHECKER=fail run "$A"; bin/site-drop "$A" dr >/dev/null 2>&1; ok "drop dr" $?
+item dr dr1; with_checker fail run "$A"; bin/site-drop "$A" dr >/dev/null 2>&1; ok "drop dr" $?
 item dr dr2; run "$A"; [ "$(jget dr-2 state)" = done ] && [ -f "$S/archive/dropped/dr/"*/item.md ]; ok "re-add after a drop: a new id that runs; the dropped one stays archived" $?
 item busy busy1; killrun build "$A"; ok "busy killed while building (unfinished)" $?
 python3 -I -c "
@@ -92,7 +90,7 @@ echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged 
 SH
 chmod +x "$H/nologin.sh"
 tests/make-stub-claude.sh "$H/claude-nologin" "$H/nologin.sh"
-item lg lg; (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-nologin" bin/site-run "$A" >"$H/lg.out" 2>&1); rc=$?
+item lg lg; (FACTORY_CLAUDE="$H/claude-nologin" bin/site-run "$A" >"$H/lg.out" 2>&1); rc=$?
 [ $rc = 3 ] && [ "$(jget lg state)" = held ] && [ "$(jget lg held_reason)" = needs-login ] && [ ! -e "$S/inbox/lg.md" ] && [ -f "$S/items/lg/item.md" ]; ok "not logged in: exit 3, held needs-login, the item in its home" $?
 run "$A"; [ "$(jget lg state)" = done ]; ok "not logged in: the next run (logged in) resumes it" $?
 printf '# Odd name\n\n## Done when\n- [ ] The file odd.txt exists in the repo root.\n' > "$S/inbox/odd name!.md"; run "$A"
@@ -114,7 +112,7 @@ T47="$$$RANDOM"; sed -i "" -e "s/SLEEPTAG/$T47/" -e "s|SLOWPID|$H/slow.pid|" "$H
 sed_site_file "$A" 's/^  finish: local-merge$/&\
   stage_minutes.building: 0.05/'
 item slow slow; t0=$(date +%s)
-(unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-slow" bin/site-run "$A" >"$H/slow.out" 2>&1); rc=$?; t1=$(date +%s)
+(FACTORY_CLAUDE="$H/claude-slow" bin/site-run "$A" >"$H/slow.out" 2>&1); rc=$?; t1=$(date +%s)
 [ $rc = 1 ] && [ "$(jget slow held_reason)" = stuck ] && grep -q "time limit: building" "$S/items/slow/runs/"slow-2*.md; ok "a builder over its limit (3 s): held stuck, 'time limit' in the record" $?
 [ $((t1 - t0)) -lt 40 ] && ! pgrep -f "sleep 47.$T47" >/dev/null; ok "the stage was stopped (its process is gone; took $((t1 - t0)) s)" $?
 item old old; touch -t 200001010000 "$S/inbox/old.md"
@@ -122,7 +120,7 @@ bin/site-run "$A" no-such-item >"$H/w1" 2>&1; bin/site-run "$A" no-such-item >"$
 grep -q "waiting: old.md has waited" "$H/w1" && [ "$(grep -c '"file": "old.md"' "$S/notify-outbox.jsonl")" = 1 ]; ok "an inbox file older than wait_hours is reported, written once to notify-outbox.jsonl" $?
 
 # ---- 7. site-new moves an older site (inbox/taken/, runs/, drops/) into items/; a held item stays held and approvable
-AM="$H/areas/mig"; mkdir -p "$AM"; printf '# test\n' > "$AM/README.md"; bin/site-new "$AM" >/dev/null; approve_new "$AM"; M="$AM/.factory"; sed_site_file "$AM" 's/  merge: amber/  merge: red/'
+AM="$H/areas/mig"; mkdir -p "$AM"; printf '# test\n' > "$AM/README.md"; bin/site-new "$AM" >/dev/null; approve_new "$AM"; pin_area "$AM"; M="$AM/.factory"; sed_site_file "$AM" 's/  merge: amber/  merge: red/'
 sed 's/^# .*/# old held/' tests/fixtures/item-clear.md > "$M/inbox/oh.md"; bin/site-run "$AM" >/dev/null 2>&1
 sed 's/^# .*/# old done/' tests/fixtures/item-clear.md > "$M/inbox/od.md"; sed_site_file "$AM" 's/  merge: red/  merge: amber/'; bin/site-run "$AM" >/dev/null 2>&1
 sed_site_file "$AM" 's/  merge: amber/  merge: red/'

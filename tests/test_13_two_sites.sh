@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Item 13: two sites with their own recipes: each builder prompt holds only its own site's words and paths;
 # approvals differ per site; one stub item each (test done, test-b held needs-approval); sidecar written atomically.
-# Stub mode only; temp AGENT_FACTORY_HOME.
+# Stub claude only (tests/stub_claude.py); temp AGENT_FACTORY_HOME.
 set -u
 cd "$(dirname "$0")/.."
 . tests/tmpdir.sh  # temp areas outside the tool scratch folder
@@ -9,10 +9,8 @@ ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
-export FACTORY_STUB=1
 if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
-unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 AA="$AGENT_FACTORY_HOME/areas/test"; AB="$AGENT_FACTORY_HOME/areas/test-b"
@@ -20,7 +18,7 @@ for d in "$AA" "$AB"; do mkdir -p "$d"; printf '# test\n' > "$d/README.md"; done
 . tests/site-file.sh
 bin/site-new "$AA" >/dev/null; ok "site-new <area> test" $?
 bin/site-new "$AB" >/dev/null; ok "site-new <area> test-b" $?
-bin/factory-install >/dev/null; ok "factory-install" $?
+bin/factory-install >/dev/null && pin_area "$AA" && pin_area "$AB"; ok "factory-install (and --area for both)" $?
 A="$AA/.factory"; B="$AB/.factory"; EV="$AGENT_FACTORY_HOME"/events
 mkdir -p "$EV"
 cat > "$AGENT_FACTORY_HOME/sf-a.md" <<'R'

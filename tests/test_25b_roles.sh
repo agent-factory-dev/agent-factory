@@ -12,10 +12,9 @@ ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
-export FACTORY_STUB=1
 if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
-unset FACTORY_STUB_CHECKER CLAUDE_CONFIG_DIR
+unset CLAUDE_CONFIG_DIR
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 H="$AGENT_FACTORY_HOME"
@@ -160,7 +159,7 @@ bin/site-run "$A" pd >/dev/null 2>&1; [ $? = 0 ] && [ ! -e "$P2" ] && tar -tzf "
 # G1: an agent checker's work clone is at the person's commit (archived when the item is held again after a send-back)
 item pg; bin/site-run "$A" >/dev/null 2>&1; P3="$S/person/pg"
 printf 'by a person\n' > "$P3/person.txt"; git -C "$P3" add person.txt && git -C "$P3" -c user.name=p -c user.email=p@localhost commit -qm p
-FACTORY_STUB_CHECKER=fail bin/site-run "$A" pg >"$H/g1" 2>&1; rc=$?
+with_checker fail bin/site-run "$A" pg >"$H/g1" 2>&1; rc=$?
 X="$H/g1x"; mkdir "$X"; tar -xzf "$(ls -t "$S/items/pg/runs/"pg-work*.tar.gz | head -1)" -C "$X"
 [ $rc = 1 ] && [ "$(jget pg held_reason)" = needs-person ] && [ "$(git -C "$X/pg" rev-parse HEAD)" = "$(git -C "$REPO" rev-parse refs/factory/pg)" ] && [ -f "$X/pg/person.txt" ]; ok "checker=agent: the work clone the checker ran in is at refs/factory/pg (the person's commit)" $?
 # G3: roles.builder switched to agent while an item waits needs-person: done, and its person/<id> is still archived

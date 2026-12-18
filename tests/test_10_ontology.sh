@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Item 10: core ontology, recipe-check, site-run preflight, factory-install from the commit.
-# Stub mode only; temp AGENT_FACTORY_HOME; no Claude session.
+# Stub claude only (tests/stub_claude.py); temp AGENT_FACTORY_HOME; no Claude session.
 set -u
 cd "$(dirname "$0")/.."
 . tests/tmpdir.sh  # temp areas outside the tool scratch folder
@@ -8,11 +8,9 @@ ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
-export FACTORY_STUB=1
 # the wall's "binary pinned" row needs a real executable: a compiled stub, never the owner's claude
 if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
-unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"; S="$A/.factory"
@@ -21,7 +19,7 @@ A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/READM
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 approve_new "$A"; ok "approve the site file" $?
 EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"  # events are keyed by the area id
-bin/factory-install >/dev/null; ok "factory-install" $?
+bin/factory-install >/dev/null && pin_area "$A"; ok "factory-install (and --area)" $?
 # the site file (recipe + settings) is factory.md on the trusted main: good copy kept; edits are made on sf.cur, committed and approved
 GOOD="$AGENT_FACTORY_HOME/factory.good"; CUR="$AGENT_FACTORY_HOME/sf.cur"; cp "$A/factory.md" "$GOOD"; cp "$GOOD" "$CUR"
 restore() { cp "$GOOD" "$CUR"; put_site_file "$A" "$GOOD"; }
@@ -137,7 +135,7 @@ bin/factory-event test x held "stopped" reason=whatever >/dev/null 2>&1; [ $? = 
 bin/factory-event test x held "stopped" >/dev/null 2>&1; [ $? = 2 ]; ok "factory-event refuses a held event with no reason" $?
 mkdir -p "$(dirname "$EV")"; : > "$EV"
 rm -f "$S/inbox/"*.md; sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
-FACTORY_STUB_CHECKER=fail bin/site-run "$A" >/dev/null 2>&1; [ $? = 1 ]; ok "send-back limit: exit 1" $?
+with_checker fail bin/site-run "$A" >/dev/null 2>&1; [ $? = 1 ]; ok "send-back limit: exit 1" $?
 grep '"stage": "held"' "$EV" | tail -1 | grep -q '"reason": "sent-back-limit"'; ok "send-back limit -> reason sent-back-limit" $?
 grep -q "^- held reason: sent-back-limit" "$S"/items/stuck/runs/stuck-2*.md; ok "record has held reason sent-back-limit" $?
 want="$(site_sha "$A")"

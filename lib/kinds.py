@@ -1,7 +1,7 @@
 """The prompts that carry a recipe's kinds of work. Standard library only. Takes a lib/recipe.py Recipe (never raw text).
 
 The kind's Checks reach three places: the item check (picks the kind), the builder and the checker.
-Both prompts are made here, so the stub runs and the real runs build exactly the same text.
+Both prompts are made here only (the tests' stand-in claude, tests/stub_claude.py, gets them through the real session path).
 """
 
 import importlib.util

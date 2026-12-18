@@ -20,16 +20,10 @@ rerun), 4 the agent's answer could not be read (an empty or unreadable result; a
 never 1), 5 the plan's usage limit was hit (stdout: `USAGE-LIMIT reset=<epoch>|none`), 6 the session ended with an API
 error (an outage: the item was NOT judged; site-run stops and the next run redoes the check). The session's result is read by
 lib/claude_result.py, the one reader of a claude result.
-
-Environment:
-  FACTORY_STUB=1        fake answer, no Claude call: passes if the item has a "Done when" section
-                        with at least one checkable line (a list line of 4+ words), else held.
 """
 
 import importlib.util
 import json
-import os
-import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -105,30 +99,6 @@ def die(msg, code=2):
 def event(site, item, stage, doing, *extra):
     cmd = [sys.executable, "-I", str(BIN / "factory-event"), site, item, stage, doing, *extra]
     subprocess.run(cmd, check=True)
-
-
-def section(text, name):
-    pattern = rf"^#{{1,3}}\s*{re.escape(name)}\s*$(.*?)(?=^#{{1,3}}\s|\Z)"
-    m = re.search(pattern, text, re.MULTILINE | re.DOTALL | re.IGNORECASE)
-    return m.group(1) if m else ""
-
-
-def stub_kind(recipe, item_text):
-    """The stub's pick: the one kind, else the first whose name words all appear in the item."""
-    known = list(recipe.kinds)
-    if len(known) == 1:
-        return known[0]
-    low = item_text.lower()
-    return next((k for k in known if all(w in low for w in k.lower().split())), "")
-
-
-def stub(item_text):
-    bullet = re.compile(r"^\s*[-*]\s+(\[.\]\s*)?")
-    lines = [bullet.sub("", ln) for ln in section(item_text, "Done when").splitlines() if bullet.match(ln)]
-    if any(len(ln.split()) >= 4 for ln in lines):
-        return "(stub) Done-when lines found; treated as clear.", []
-    q = 'The item has no "Done when" section with checkable lines: how would we know it is done?'
-    return "(stub) no checkable Done-when lines.", [q]
 
 
 def parse_answer(text):
@@ -256,10 +226,6 @@ def main(argv):
             "(not asked: the item names a kind the recipe lacks)",
             [],
         )
-    elif os.environ.get("FACTORY_STUB") == "1":
-        model, tokens = "stub", 0
-        answer, questions = stub(item_text)
-        picked = stub_kind(recipe, item_text)
     else:
         answer, model, tokens = ask_agent(site_dir, site, prompt)
         if answer is None:

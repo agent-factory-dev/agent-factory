@@ -332,7 +332,7 @@ def _pending(p, now):
     return p.get("suggestion") is None and not (isinstance(p.get("drafting_until"), (int, float)) and p["drafting_until"] > now)
 
 
-def suggest(site_dir, recipe, stub, model):
+def suggest(site_dir, recipe, model):
     """Draft the missing suggestions (at most PER_RUN sessions). model: a callable giving the model name. Never raises.
     No approved recipe: nothing drafted, nothing counted. Each draft is leased (drafting_until, under the lock) so two
     runs in one area never draft the same proposal; a killed run's lease runs out. A usage limit, no login or an API error
@@ -350,7 +350,7 @@ def suggest(site_dir, recipe, stub, model):
         for p in todo:
             try:
                 prompt = PROMPT.format(reason=REASONS[p["kind"]], section=section(recipe, p["kind"]))
-                text, err, tried = ("(stub: no Claude call) no change suggested." if stub else ask(site_dir, model(), prompt)), "", 1
+                text, err, tried = ask(site_dir, model(), prompt), "", 1
             except NotLoggedIn as e:
                 text, err, tried = None, f"{e} (not counted as a try)", 0
             except (Exception, SystemExit) as e:  # noqa: BLE001

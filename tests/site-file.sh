@@ -32,3 +32,11 @@ sed_site_file() {
 approved_before() {
   printf 'sha256: %s\nblob: %s\napproved at: 2026-01-01T00:00:00Z\n' "$(site_sha "$1")" "$(_sfgit "$1" rev-parse main:factory.md)" > "$1/.factory/site-file.approved"
 }
+# The stub claude's checker answer (tests/stub_claude.py) for one command: with_checker pass|fail|fail-once <cmd...>
+# (a mode file in $AGENT_FACTORY_HOME, removed after; installed code reads no test switch)
+with_checker() {
+  printf '%s\n' "$1" > "$AGENT_FACTORY_HOME/stub-checker" || return 1
+  "${@:2}"; local rc=$?; rm -f "$AGENT_FACTORY_HOME/stub-checker"; return $rc
+}
+# The area's pinned plugin copy (27d), which every run loads (the home install first: bin/factory-install)
+pin_area() { "$_SF_ROOT/bin/factory-install" --area "$1" >/dev/null; }

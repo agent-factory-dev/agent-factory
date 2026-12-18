@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
-unset FACTORY_STUB FACTORY_CLAUDE
+unset FACTORY_CLAUDE
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 mkarea() { mkdir -p "$1"; printf '# test\n' > "$1/README.md"; }
@@ -27,6 +27,7 @@ chmod +x "$FB/claude-fake"
 # a compiled stand-in that execs the script: the wall's "binary pinned" row then passes honestly
 CF="$FB/claude-fake"; HAVE_CC=
 if tests/make-stub-claude.sh "$FB/claude-bin" "$FB/claude-fake"; then CF="$FB/claude-bin"; HAVE_CC=1; fi
+CS="$CF"; [ -n "$HAVE_CC" ] && tests/make-stub-claude.sh "$FB/claude-stub" && CS="$FB/claude-stub"  # the test builder and checker (tests/stub_claude.py)
 
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; ok "site-new test" $?; approve_new "$A"
@@ -152,7 +153,7 @@ echo nologin > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run "$A" >"$AGENT_FACTO
 [ -f "$S/items/one/item.md" ] && grep -q '"held_reason": "needs-login"' "$S/items/one/journal.json"; ok "exit 3: item held needs-login in its home" $?
 grep -q "claude binary: .*${CF##*/}" "$S"/items/one/runs/one-2*.md; ok "run record names the claude binary" $?
 else echo "SKIP: not-logged-in / unreadable-answer site-run rows (no cc for a compiled claude stand-in)"; fi
-FACTORY_STUB=1 FACTORY_CLAUDE="$CF" bin/site-run "$A" >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/items/one/item.md" ] && grep -q '"state": "done"' "$S/items/one/journal.json"; ok "the next run resumes it to done; it stays in items/one/" $?
+FACTORY_CLAUDE="$CS" bin/site-run "$A" >/dev/null 2>&1; [ $? = 0 ] && [ -f "$S/items/one/item.md" ] && grep -q '"state": "done"' "$S/items/one/journal.json"; ok "the next run resumes it to done; it stays in items/one/" $?
 if [ -n "$HAVE_CC" ]; then
 cp tests/fixtures/item-clear.md "$S/inbox/two.md"
 echo garbage > "$FB/mode"; FACTORY_CLAUDE="$CF" bin/site-run "$A" >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 1 ]; ok "an answer that cannot be read: exit 1 (held, never a pass)" $?
@@ -362,11 +363,11 @@ mkdir -p "$FB/slow"; GITREAL="$(command -v git)"
 printf '#!/bin/sh\ncase "$*" in *--show-origin*) sleep 8;; *) exec %s "$@";; esac\n' "$GITREAL" > "$FB/slow/git"
 printf '#!/bin/sh\nsleep 8\n' > "$FB/slow/gh"; printf '#!/bin/sh\necho "gh: weird"; exit 1\n' > "$FB/slow/gh-weird"
 chmod +x "$FB/slow/git" "$FB/slow/gh" "$FB/slow/gh-weird"
-out="$(PATH="$FB/slow:$PATH" FACTORY_WALL_CHECK_TIMEOUT=1 FACTORY_CLAUDE="$CF" bin/site-check-wall "$A")"; code=$?
+out="$(PATH="$FB/slow:$PATH" FACTORY_CLAUDE="$CF" python3 -I tests/wall_timeout.py 1 "$A")"; code=$?
 [ "$code" = 1 ]; ok "git and gh time out: exit 1" $?
 printf '%s\n' "$out" | grep -F "Global git settings" | grep -qF "OPEN: could not check: timed out"; ok "git timeout: Global git settings row OPEN (could not check: timed out)" $?
 printf '%s\n' "$out" | grep -F "GitHub login" | grep -qF "OPEN: could not check: timed out"; ok "gh timeout: GitHub login row OPEN (could not check: timed out)" $?
 mv "$FB/slow/gh-weird" "$FB/slow/gh"
-out="$(PATH="$FB/slow:$PATH" FACTORY_WALL_CHECK_TIMEOUT=1 FACTORY_CLAUDE="$CF" bin/site-check-wall "$A")"
+out="$(PATH="$FB/slow:$PATH" FACTORY_CLAUDE="$CF" python3 -I tests/wall_timeout.py 1 "$A")"
 printf '%s\n' "$out" | grep -F "GitHub login" | grep -qF "OPEN: could not check"; ok "gh answer not recognised: GitHub login row OPEN" $?
 exit $fail

@@ -12,10 +12,8 @@ export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXX
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
 H="$AGENT_FACTORY_HOME"
-export FACTORY_STUB=1
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$H/claude-stub"
-unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$H/areas/test"; D="$H/areas/dtest"; mkdir -p "$A" "$D"; printf '# test\n' > "$A/README.md"
@@ -109,7 +107,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"o
 SH
 T47="$$$RANDOM"; sed -i "" -e "s/SLEEPTAG/$T47/" -e "s|SLOWPID|$H/slow.pid|" "$H/slow.sh"; chmod +x "$H/slow.sh"; tests/make-stub-claude.sh "$H/claude-slow" "$H/slow.sh"
 fresh; : > "$LOG"; edit "  finish: local-merge" $'  finish: local-merge\n  stage_minutes.building: 0.05'; item slow
-(unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-slow" bin/site-run "$A" "$S/inbox/slow.md" >/dev/null 2>&1); rc=$?
+(FACTORY_CLAUDE="$H/claude-slow" bin/site-run "$A" "$S/inbox/slow.md" >/dev/null 2>&1); rc=$?
 [ $rc = 1 ] && [ "$(lines)" = 1 ] && grep -q "test: slow time-limit (stuck)" "$LOG"; ok "a stage over its time limit: one time-limit line, exit 1" $?
 P47="$(cat "$H/slow.pid" 2>/dev/null)"; [ -n "$P47" ] && ps -o command= -p "$P47" | grep -q "sleep 47.$T47" && kill -9 "$P47"  # only the pid it recorded
 fresh  # the 3 s limit must not leak into the slower tests

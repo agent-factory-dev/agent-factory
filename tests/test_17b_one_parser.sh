@@ -17,7 +17,7 @@ if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler 
 export FACTORY_CLAUDE="$H/claude-stub"
 A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh
-bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install >/dev/null
+bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install >/dev/null; pin_area "$A"
 S="$A/.factory"
 wsf() { cat > "$H/sf.md"; put_site_file "$A" "$H/sf.md"; echo $? > "$H/wsf.rc"; }  # stdin -> factory.md on the trusted main, approved (wsf.rc: 0 if it was; a pipe runs this in a subshell)
 force_approve() {  # record main's factory.md as approved without site-approve (as an approval made before 27b send-back 1 could be)
@@ -39,7 +39,7 @@ run_case() {  # name kind expect  (the site file is factory.md on the trusted ma
   local name="$1" kind="$2" want="$3" a b id="odd-${1//[^a-z]/}"
   python3 -I bin/recipe-check "$A" >"$H/rc" 2>&1; a=$?
   item "$kind" > "$S/inbox/$id.md"
-  FACTORY_STUB=1 python3 -I bin/site-run "$A" >"$H/sr" 2>&1; b=$?
+  python3 -I bin/site-run "$A" >"$H/sr" 2>&1; b=$?
   local merged=1; git -C "$S/repo" log --oneline main | grep -q "$id" && merged=0
   if [ "$want" = refuse ] && [ "$(cat "$H/wsf.rc")" = 0 ]; then  # recipe.load takes it (a settings value only factory-config refuses)
     [ "$a" != 0 ] && [ "$b" = 2 ] && [ "$merged" = 1 ] && [ -f "$S/inbox/$id.md" ]; ok "$name: recipe-check and site-run both refuse, nothing merged" $?
@@ -47,7 +47,7 @@ run_case() {  # name kind expect  (the site file is factory.md on the trusted ma
     [ "$a" != 0 ] && [ "$b" = 1 ] && grep -q "site-file-changed\|changed since it was approved" "$H/sr" && [ "$merged" = 1 ]
     ok "$name: site-approve, recipe-check refuse; site-run holds it unapproved, nothing merged" $?
     rm -f "$S/inbox/$id.md"; force_approve; item "$kind" > "$S/inbox/$id.md"
-    FACTORY_STUB=1 python3 -I bin/site-run "$A" >"$H/sr" 2>&1; b=$?
+    python3 -I bin/site-run "$A" >"$H/sr" 2>&1; b=$?
     git -C "$S/repo" log --oneline main | grep -q "$id" && merged=0
     [ "$b" = 2 ] && [ "$merged" = 1 ] && [ -f "$S/inbox/$id.md" ]; ok "$name: approved anyway (an old approval): site-run refuses, nothing merged" $?
   elif [ "$want" = hold ]; then
@@ -151,7 +151,7 @@ fm $'settings:\n  models.checker: claude-opus-9\n'; run_case "floor: a full-name
 # item-check on a refused recipe: held, no agent, exit 1; and kind_block/resolve treat empty Checks as unclear
 printf '%s%s---\n\n%s' "$FM" $'## Kinds of work\n### Ghost kind\n- Checks: ghost.\n' "$KIND" | wsf
 item "Ghost kind" > "$H/i.md"
-FACTORY_STUB=1 python3 -I bin/item-check "$A" "$H/i.md" >"$H/o" 2>&1; [ $? = 1 ] && grep -q "refused" "$H/o"; ok "item-check holds an item when the recipe is refused" $?
+python3 -I bin/item-check "$A" "$H/i.md" >"$H/o" 2>&1; [ $? = 1 ] && grep -q "refused" "$H/o"; ok "item-check holds an item when the recipe is refused" $?
 python3 -I - "$ROOT" <<'PY'; ok "kind_block and resolve treat an empty Checks as unclear" $?
 import importlib.util, sys
 def load(n):

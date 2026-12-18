@@ -12,8 +12,7 @@ GA="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-area.XXXXXX")" && pwd -P)"  # out
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}" "${GA:?}"' EXIT
 H="$AGENT_FACTORY_HOME"
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit 0; fi
-export FACTORY_CLAUDE="$H/claude-stub" FACTORY_STUB=1
-unset FACTORY_STUB_CHECKER
+export FACTORY_CLAUDE="$H/claude-stub"
 . tests/site-file.sh
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -35,6 +34,7 @@ bin/site-new "$A" --approve-site-file "${SHA%?}0" >"$H/n2" 2>&1; rc=$?
 [ $rc = 1 ] && [ ! -e "$S/site-file.approved" ] && grep -q "nothing approved" "$H/n2"; ok "bootstrap refuses a wrong typed hash (exit 1, nothing written)" $?
 bin/site-new "$A" --approve-site-file "not-a-hash" >/dev/null 2>&1; [ $? = 1 ] && [ ! -e "$S/site-file.approved" ]; ok "bootstrap refuses a non-hash" $?
 bin/site-new "$A" --approve-site-file "$SHA" >/dev/null 2>&1 && grep -qx "sha256: $SHA" "$S/site-file.approved"; ok "the typed hash approves it (.factory/site-file.approved)" $?
+pin_area "$A"
 
 # ---- 2. editing the working tree's factory.md has no effect on a run
 printf -- '---\nsite: x\nversion: 9\napprovals:\n  merge: red\nsettings:\n  send_backs: 9\n---\n' > "$A/factory.md"
@@ -67,7 +67,7 @@ bin/site-approve "$A" --site-file "$(site_sha "$A")" >"$H/a1" 2>&1; rc=$?
 grep -qx "sha256: $(site_sha "$A")" "$S/site-file.approved" && ls "$S/archive/"site-file-*.approved >/dev/null 2>&1; ok "the new hash is recorded; the old approval is archived" $?
 grep -q "site-run .*second" "$H/a1" && grep -q "site-run .*third" "$H/a1"; ok "site-approve names the held items to run again" $?
 grep -q "'$A'" "$H/a1"; ok "the area path with a space is quoted in the commands" $?
-FACTORY_STUB_CHECKER=fail bin/site-run "$A" second >"$H/r3" 2>&1; rc=$?
+with_checker fail bin/site-run "$A" second >"$H/r3" 2>&1; rc=$?
 [ $rc = 1 ] && [ "$(jget second held_reason)" = sent-back-limit ] && [ "$(grep -c 'SEND BACK' "$S/items/second/runs/"second-*.md | awk -F: '{s+=$2} END {print s}')" -ge 2 ]; ok "the held item then runs, under the new settings (send_backs 1)" $?
 bin/site-run "$A" third >/dev/null 2>&1 && merged third; ok "the other held item runs to done" $?
 bin/site-approve "$A" --site-file >"$H/a2" 2>&1 && grep -q "already the approved one" "$H/a2"; ok "approving an unchanged file changes nothing" $?
@@ -209,7 +209,7 @@ gq add README.md && gq commit -qm init
 bin/site-new "$G" >"$H/g1" 2>&1; [ $? = 0 ] && [ -f "$G/factory.md" ] && grep -q "has no factory.md" "$H/g1"; ok "git area: site-new writes the template and says to commit it" $?
 gq add factory.md && gq commit -qm "site file"
 bin/site-new "$G" >"$H/g2" 2>&1 && grep -qx "sha256: $(site_sha "$G")" "$H/g2"; ok "git area: after the commit, site-new brings it to the trusted main and shows its hash" $?
-approve_new "$G" && cp tests/fixtures/item-clear.md "$G/.factory/inbox/g.md" && bin/site-run "$G" >/dev/null 2>&1; ok "git area: approved, an item runs" $?
+approve_new "$G" && pin_area "$G" && cp tests/fixtures/item-clear.md "$G/.factory/inbox/g.md" && bin/site-run "$G" >/dev/null 2>&1; ok "git area: approved, an item runs" $?
 # 27b-r: a non-UTF-8 locale cannot crash or mislabel what site-run passes to its children (SITE_TEXT is sent as UTF-8)
 if locale -a 2>/dev/null | grep -qx 'de_DE.ISO8859-1'; then
   cp tests/fixtures/item-clear.md "$G/.factory/inbox/g2.md"

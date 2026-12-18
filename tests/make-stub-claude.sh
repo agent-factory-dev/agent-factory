@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Build a tiny compiled stand-in for `claude` (a real executable, not a script, so the wall's
 # "binary pinned" row passes honestly). usage: make-stub-claude.sh <out-file> [script-to-exec]
-# It prints "2.1.341 (Claude Code)" for --version, else execs the script (if given), else prints one result line in
-# the real `claude -p --output-format json` shape (docs: usage-limit research, item 22) and exits 0.
-# Prints nothing and exits 1 when there is no C compiler (callers then say SKIP).
+# It prints "2.1.341 (Claude Code)" for --version, else execs the script: the one given, else tests/stub_claude.py
+# (the test builder, checker and item check: see its docstring; it answers in the real `claude -p --output-format json`
+# shape, docs: usage-limit research, item 22). Prints nothing and exits 1 when there is no C compiler (callers then say SKIP).
 set -u
-out="$1"; target="${2:-}"
+out="$1"; target="${2:-$(cd "$(dirname "$0")" && pwd -P)/stub_claude.py}"
 command -v cc >/dev/null 2>&1 || exit 1
 src="$(mktemp "${TMPDIR:-/tmp}/stubclaude.XXXXXX")" || exit 1
 mv "$src" "$src.c"; src="$src.c"

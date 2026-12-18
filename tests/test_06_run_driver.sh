@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Item 06: site-run in stub mode (no Claude calls): one item to done, one to held after send-backs.
+# Item 06: site-run with the stub claude (tests/stub_claude.py; no Claude calls): one item to done, one to held after send-backs.
 # Uses a temp AGENT_FACTORY_HOME, never the repo's .factory-home.
 set -u
 cd "$(dirname "$0")/.."
@@ -7,11 +7,9 @@ cd "$(dirname "$0")/.."
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
-export FACTORY_STUB=1
 # the wall's "binary pinned" row needs a real executable: a compiled stub, never the owner's claude
 if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
-unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
@@ -28,7 +26,7 @@ print(' '.join(json.loads(l)['stage'] for l in open('$EV') if json.loads(l)['ite
 # ---- 1. one item to done (checker fails once, then passes: one send-back)
 sed 's/^# .*/# Add a version flag/' tests/fixtures/item-clear.md > "$S/inbox/aaa-good.md"
 cp tests/fixtures/item-clear.md "$S/inbox/zzz-second.md"; touch -t 202001010000 "$S/inbox/aaa-good.md"  # aaa is the older file (no sleep)
-FACTORY_STUB_CHECKER=fail-once bin/site-run "$A" >"$AGENT_FACTORY_HOME/o1" 2>&1; ok "oldest inbox item runs; exit 0" $?
+with_checker fail-once bin/site-run "$A" >"$AGENT_FACTORY_HOME/o1" 2>&1; ok "oldest inbox item runs; exit 0" $?
 [ -f "$S/items/aaa-good/item.md" ] && [ ! -f "$S/inbox/aaa-good.md" ] && [ -f "$S/inbox/zzz-second.md" ]; ok "the oldest item moved to its home items/aaa-good/, the other stayed" $?
 git -C "$S/repo" log --oneline main | grep -q "Merge item-aaa-good"; ok "branch item-aaa-good merged into main" $?
 git -C "$S/repo" cat-file -e main:stub-aaa-good.txt; ok "built file is on main" $?
@@ -47,7 +45,7 @@ echo "--- run output:"; cat "$AGENT_FACTORY_HOME/o1"
 # ---- 2. one item to held after send_backs send-backs (default 2: three builds)
 : > "$EV"
 mkdir -p "$S/inbox"; sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
-FACTORY_STUB_CHECKER=fail bin/site-run "$A" "$S/inbox/stuck.md" >"$AGENT_FACTORY_HOME/o2" 2>&1; [ $? = 1 ]; ok "always-failing checker: exit 1 (held)" $?
+with_checker fail bin/site-run "$A" "$S/inbox/stuck.md" >"$AGENT_FACTORY_HOME/o2" 2>&1; [ $? = 1 ]; ok "always-failing checker: exit 1 (held)" $?
 [ "$(stages stuck)" = "queued checking-item checking-item building building checking-work checking-work sent-back building building checking-work checking-work sent-back building building checking-work checking-work held" ]; ok "events: two send-backs, then held" $?
 grep '"item": "stuck"' "$EV" | tail -1 | grep -q '"stage": "held".*"reason": "..*"'; ok "held event has a reason" $?
 ! git -C "$S/repo" log --oneline main | grep -q "item-stuck"; ok "held item is not merged into main" $?
@@ -73,7 +71,7 @@ FAKE
 chmod +x "$AGENT_FACTORY_HOME/fakebin/claude"
 : > "$EV"
 echo ok > "$AGENT_FACTORY_HOME/fakebin/mode"
-(unset FACTORY_STUB; FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check "$A" tests/fixtures/item-clear.md >/dev/null 2>&1); ok "good answer mentioning 'Not logged in' passes item-check" $?
+(FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check "$A" tests/fixtures/item-clear.md >/dev/null 2>&1); ok "good answer mentioning 'Not logged in' passes item-check" $?
 echo nologin > "$AGENT_FACTORY_HOME/fakebin/mode"
-(unset FACTORY_STUB; FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check "$A" tests/fixtures/item-clear.md >/dev/null 2>&1); [ $? = 3 ]; ok "no_credential failure exits 3" $?
+(FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check "$A" tests/fixtures/item-clear.md >/dev/null 2>&1); [ $? = 3 ]; ok "no_credential failure exits 3" $?
 exit $fail
