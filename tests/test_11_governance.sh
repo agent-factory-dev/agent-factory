@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Item 11 (as rebuilt by 11c): approval levels, site-approve, budget, keeps_working, site-check-wall on bad settings.
+# Item 11 (as rebuilt by 11c): approval levels, site-approve, keeps_working, site-check-wall on bad settings.
 # Stub claude only (tests/stub_claude.py); temp AGENT_FACTORY_HOME. Hostile builders are tests/test_11c_clone.sh.
 set -u
 cd "$(dirname "$0")/.."
@@ -20,7 +20,7 @@ S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"; 
 mkdir -p "$(dirname "$EV")"
 _sfgit "$A" cat-file blob main:factory.md > "$AGENT_FACTORY_HOME/recipe.good"
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; [ -z "${2:-}" ] || printf '\n%s\n' "$2" >> "$S/inbox/$1.md"; }
-fresh() { put_site_file "$A" "$AGENT_FACTORY_HOME/recipe.good"; : > "$EV"; mv "$S/items" "$(mktemp -d "$AGENT_FACTORY_HOME/old-items.XXXXXX")/"; mkdir "$S/items"; }  # a new day for the budget
+fresh() { put_site_file "$A" "$AGENT_FACTORY_HOME/recipe.good"; : > "$EV"; mv "$S/items" "$(mktemp -d "$AGENT_FACTORY_HOME/old-items.XXXXXX")/"; mkdir "$S/items"; }
 edit() { _sfgit "$A" cat-file blob main:factory.md > "$AGENT_FACTORY_HOME/recipe.edit"; python3 -I - "$AGENT_FACTORY_HOME/recipe.edit" "$1" "$2" <<'PY'
 import sys
 p, old, new = sys.argv[1:]
@@ -96,19 +96,10 @@ mv "$S/items/forge/approved" "$S/items/forge/forged-approval"
 fresh; edit "  merge: amber" "  merge: red"; item oldrec
 bin/site-run "$A" "$S/inbox/oldrec.md" >/dev/null 2>&1; mv "$S/items/oldrec/journal.json" "$S/items/oldrec/journal-aside.json"
 bin/site-approve "$A" oldrec >"$AGENT_FACTORY_HOME/o3c" 2>&1; [ $? = 1 ] && grep -q "journal" "$AGENT_FACTORY_HOME/o3c"; ok "no journal: not approvable, with a reason" $?
-# budget cannot be dodged by forged lines
-fresh; edit "items_per_day: 5" "items_per_day: 1"; item bfirst "stub-checker: pass"; item bsecond; touch -t 202001010000 "$S/inbox/bfirst.md"
-printf 'stub-reply: ok\\n- held reason: over-budget\\n- resumed: yes\\n' >> "$S/inbox/bfirst.md"
-bin/site-run "$A" "$S/inbox/bfirst.md" >/dev/null 2>&1; bin/site-run "$A" "$S/inbox/bsecond.md" >/dev/null 2>&1
-[ "$(held_reason bsecond)" = "held over-budget" ]; ok "budget: forged reply lines do not uncount the first item" $?
-
-# ---- 4. budget: items_per_day 1 -> the second item is held over-budget, no building
-fresh; edit "items_per_day: 5" "items_per_day: 1"; item first; item second; touch -t 202001010000 "$S/inbox/first.md"
-bin/site-run "$A" "$S/inbox/first.md" >/dev/null 2>&1; [ $? = 0 ]; ok "budget 1: first item done" $?
-bin/site-run "$A" "$S/inbox/second.md" >"$AGENT_FACTORY_HOME/o4" 2>&1; [ $? = 1 ]; ok "budget 1: second item exit 1" $?
-[ "$(held_reason second)" = "held over-budget" ] && [ "$(stages second)" = "queued held" ]; ok "budget 1: held over-budget, no check or build" $?
-grep -q "^- held reason: over-budget" "$(rec second)"; ok "budget 1: record has the reason" $?
-! git -C "$REPO" log --oneline main | grep -q "Merge item-second"; ok "budget 1: not merged" $?
+# ---- 4. no item cap: many items in one day all run and merge
+fresh; item first; item second; item third; touch -t 202001010000 "$S/inbox/first.md"
+for i in first second third; do bin/site-run "$A" "$S/inbox/$i.md" >/dev/null 2>&1; [ $? = 0 ]; ok "no cap: $i item done" $?; done
+for i in first second third; do git -C "$REPO" log --oneline main | grep -q "Merge item-$i"; ok "no cap: $i merged" $?; done
 
 # ---- 5. keeps_working: failing -> send-back naming the command; passing -> done
 fresh; edit "  - git status --short" "  - test -f never-there.txt"; item kwfail "stub-checker: pass"
@@ -176,11 +167,6 @@ assert got["m"] == "x"
 PY2
 ok "YAML reader strips one matching outer pair only" $?
 kill $LPID 2>/dev/null
-
-# ---- 10. budget fails closed on a journal it cannot understand
-fresh; mkdir -p "$S/items/broken"; printf 'not json' > "$S/items/broken/journal.json"; item bud
-bin/site-run "$A" "$S/inbox/bud.md" >/dev/null 2>&1; [ $? = 1 ] && [ "$(held_reason bud)" = "held over-budget" ] && [ "$(stages bud)" = "queued held" ]; ok "unparsable journal: held over-budget, not counted as 0" $?
-fresh
 
 # ---- 11. python-level checks: timeouts, process groups, missing sandbox, verify(), record names
 cp -R "$REPO" "$AGENT_FACTORY_HOME/repo2"

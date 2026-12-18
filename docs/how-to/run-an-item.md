@@ -30,8 +30,7 @@ site-run <area> --all        # the whole queue, one item at a time, then exits 0
 `--all` runs one item after another (each a plain `site-run <area>`), and each pass first sends again any alert left
 unsent and lets a session hold run again when it is due. It stops at a usage limit (exit 5), a missing login (exit 3)
 or anything but done or held. A second `--all` in the same area is refused (exit 6) while one runs, also after the
-first was killed, until its last run ends. When today's `items_per_day` is used up, unfinished items still resume,
-but no inbox file is taken: the inbox waits (exit 7, no hold, no alert); run `site-run <area> --all` tomorrow.
+first was killed, until its last run ends.
 If `factory.md` on the trusted main changed since it was approved, the next run holds one item `site-file-changed`
 (with an alert); `--all` then takes nothing more (exit 1) until the change is approved (`site-approve <area> --site-file`).
 `--all` never releases that item: after the approval, run it by name (`site-run <area> <item>`).
@@ -72,11 +71,10 @@ Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
 | `needs-review` | You are the checker (`roles.checker: person`). Read the diff in `.factory/items/<id>/review/`, then `site-verdict <area> <id> pass` or `site-verdict <area> <id> send-back "<why>"`, then `site-run <area> <id>` |
 | `needs-person` | You are the builder (`roles.builder: person`). Commit on branch `item-<id>` in `.factory/person/<id>` (your own clone; no agent session can reach it), close any shell or editor in that folder, then `site-run <area> <id>` |
 | `needs-stage` | One of the area's person stages: read the change, then `site-approve <area> <id> --stage`, then `site-run <area> <id>` |
-| `over-budget` | A file named on the command line when today's budget was used up. Wait for tomorrow, or raise `items_per_day` in a new recipe version |
 | `stuck` | A git, bundle or merge problem, a stage over its time limit, or a stage killed 3 times; the record says which |
 
 ## If you do not want it any more
 
 `site-drop <area> <id> [--reason "..."]` is a person's command. In order, each step checked before the next: it writes `items/<id>/drop.json` (state `dropping`, naming the folder `archive/dropped/<id>/<time>/`); saves `refs/factory/<id>` in the item home as a verified git bundle; moves a leftover work clone in; deletes the ref (only if it still has the bundled sha); renames the whole `items/<id>/` to the archive folder; and sets state `dropped` with a `dropped` event. Nothing is deleted, and inbox/ is never touched. It refuses while the item's run holds its lock. If a drop was cut short, run `site-drop` again: it repeats from the first unfinished step. To run a dropped item again, put a file in `inbox/`: it becomes a new item (`<id>-2`). An item whose drop is unfinished is refused by name and skipped by the queue, so it never blocks it.
 
-Exit codes of `site-run`: 0 done, 1 held, 2 refused (bad recipe or wall), 3 held `needs-login`, 4 an answer could not be read (the item waits in its home and the next run redoes the stage), 5 held `usage-limit` (or the area is waiting out one), 6 another `--all` is running in this area, 7 over `items_per_day` for today (nothing taken: the inbox waits; run `--all` tomorrow).
+Exit codes of `site-run`: 0 done, 1 held, 2 refused (bad recipe or wall), 3 held `needs-login`, 4 an answer could not be read (the item waits in its home and the next run redoes the stage), 5 held `usage-limit` (or the area is waiting out one), 6 another `--all` is running in this area (7 unused).

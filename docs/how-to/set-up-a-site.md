@@ -58,7 +58,7 @@ factory-install --area ~/areas/test
 
 ## 3. Edit and approve factory.md
 
-`site-new` writes the template `factory.md` into the area if it is missing. A plain folder gets it in the first commit. In a git area, edit it, commit it, then run `site-new <area>` again. Name the kinds of work, set budget, levels and `settings:`. See [site recipe](../site-recipe.md). `recipe-check <area>` prints `OK` or one line per problem.
+`site-new` writes the template `factory.md` into the area if it is missing. A plain folder gets it in the first commit. In a git area, edit it, commit it, then run `site-new <area>` again. Name the kinds of work, set levels and `settings:`. See [site recipe](../site-recipe.md). `recipe-check <area>` prints `OK` or one line per problem.
 
 `site-new` then prints the file and its sha256. Read it, then type the hash:
 

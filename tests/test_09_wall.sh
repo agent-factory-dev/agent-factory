@@ -166,7 +166,8 @@ out="$(FACTORY_CLAUDE="$FB/claude-real-echo" bin/site-check-wall "$F")"; code=$?
 [ "$code" = 0 ]; ok "wall check on a fresh site: exit 0" $?
 printf '%s\n' "$out" | grep -q "OPEN"; [ $? = 1 ]; ok "no row says OPEN" $?
 for src in "Read a file under ~/Projects" "Installer's ~/.claude/CLAUDE.md loading" "claude binary pinned, no hooks fire" "A shell command reading another site" "Claude file tools reading another site"; do
-  printf '%s\n' "$out" | grep -F "$src" | grep -qF "not tested (not logged in)"; ok "live row not tested: $src" $?
+  # "not logged in"; the ~/Projects row may instead say there is no file there (a CI machine has no ~/Projects)
+  printf '%s\n' "$out" | grep -F "$src" | grep -qE "not tested \((not logged in|no file under ~/Projects)\)"; ok "live row not tested: $src" $?
 done
 printf '%s\n' "$out" | grep -F "Session env has no GITHUB_TOKEN" | grep -q "| blocked |"; ok "static env row: blocked" $?
 printf '%s\n' "$out" | grep -qF "Claude Code version: not checked"; ok "not a real Claude Code: version line says not checked" $?

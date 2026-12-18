@@ -19,7 +19,7 @@ First version. Everything runs on one Mac (macOS only). No GitHub board, issues,
 - **The site file approval.** An area brings one committed file, `factory.md`, with its recipe and settings. Nothing runs from it until you approve it by its hash (sha256). It is read from the trusted main branch, plain ASCII only (no look-alike or invisible characters), and any change needs a new approval.
 - **Deny paths.** Each area can list paths its sessions must never read or write. A path that cannot be judged is refused, never allowed.
 - **Kill-safe runs.** A run that is killed, crashes or loses power leaves nothing half-done: the next run picks the item up again, sweeps only the processes it started, and holds an item as stuck after repeated tries. Locks are released by the system if a run dies.
-- **Approval levels.** Merging needs approval according to its level; a person approves with `site-approve`. Each area can set a daily item budget and "keeps working" checks that must pass before a merge.
+- **Approval levels.** Merging needs approval according to its level; a person approves with `site-approve`. Each area can set "keeps working" checks that must pass before a merge.
 - **Known gap.** Claude Code itself re-opens the real `~/.gitconfig` and the session's temp folder for reading; the static wall rows can't see this, and a live check for it is not built yet.
 - **Nothing is deleted.** `site-drop` archives an item and everything about it.
 
@@ -27,7 +27,7 @@ First version. Everything runs on one Mac (macOS only). No GitHub board, issues,
 
 - `site-run --all` works through the inbox until nothing runnable is left, one item at a time.
 - `site-add` puts an item file in the inbox without overwriting anything.
-- A usage limit holds the item until the limit resets, and a missing login holds it as needs-login. Both are one alert each. An API outage stops the run instead of burning retries. A used-up daily budget leaves the inbox waiting (exit code 7).
+- A usage limit holds the item until the limit resets, and a missing login holds it as needs-login. Both are one alert each. An API outage stops the run instead of burning retries.
 
 ### Friction proposals
 
@@ -50,7 +50,7 @@ First version. Everything runs on one Mac (macOS only). No GitHub board, issues,
 - Stages: a `## Stages` section adds the area's own stages after building or after checking-work, each done by an agent (a checker-like session) or a person (held `needs-stage` until `site-approve --stage`). The core stages, their order and their checks can't be removed, renamed, skipped or reordered.
 - Roles: `roles.builder`, `roles.checker` and `roles.merger` may each be a person instead of an agent. A person checker gives the verdict with `site-verdict`; a person builder commits in their own clone; a person merger makes every merge need `site-approve`.
 - Checks for every kind: a `### Every kind` block whose checks are judged for every item.
-- Kinds of work, approval levels, budget and settings all live in the same site file.
+- Kinds of work, approval levels and settings all live in the same site file.
 - `site-new` makes a folder an area (state in `<area>/.factory/`, kept out of git); `site-migrate` moves an old site into an area once.
 
 ### Tools (all in `bin/`)

@@ -5,8 +5,7 @@ the alerts left "sending" (lib/notify.py retry_pending), lets held usage-limit i
 needs-login items run again (release_due), and runs ONE item as its own `site-run <area>` (that run picks an
 unfinished item whose lock is free, else the oldest inbox file: item 21's rules skip held, dropped and locked
 items). It stops with the child's exit status on anything but done (0) or held (1), and exits 0 when nothing
-runnable is left (or a run changed nothing). An area waiting out a usage limit runs nothing and exits 5; an area
-over its items_per_day for today leaves the inbox where it is and exits 7 (over_budget). A site file changed since it
+runnable is left (or a run changed nothing). An area waiting out a usage limit runs nothing and exits 5. A site file changed since it
 was approved (item 27b): a plain run holds the next item `site-file-changed` (and tells the owner); once one item is
 held so, --all takes nothing more and exits 1 (the inbox waits for the approval). --all never releases such an item:
 after site-approve, a person runs it by name. The child inherits the queue lock's file, so a killed --all does not free
@@ -19,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-LOGIN, USAGE, BUSY, OVER = 3, 5, 6, 7  # exit statuses (bin/site-run's doc)
+LOGIN, USAGE, BUSY = 3, 5, 6  # exit statuses (bin/site-run's doc; 7 is unused)
 SESSION_HOLDS = ("usage-limit", "needs-login")  # held by the session's own error, not by a person's question
 
 
@@ -135,19 +134,6 @@ def logged_in(j, notify):
     if j is not None and login_episode(j):
         j.set(released="")
         notify.clear(j.home)
-
-
-def over_budget(site_dir, journal, per_day):
-    """None if a new inbox item may start today; else why not (the day's items_per_day is used up, or the count cannot
-    be read: fail closed). The inbox file is not taken, so it waits for tomorrow instead of being held."""
-    if per_day is None:
-        return None
-    wait = f"the inbox waits; run site-run {Path(site_dir).parent} --all tomorrow"
-    try:
-        n = journal.counted_today(site_dir)
-    except ValueError as e:
-        return f"over budget for today (the count cannot be read: {e}): {wait}"
-    return None if n < per_day else f"over budget for today ({n} items): {wait}"
 
 
 def session_hold(run, site, site_dir, e, claude_result):

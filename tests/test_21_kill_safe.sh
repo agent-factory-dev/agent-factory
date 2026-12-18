@@ -17,7 +17,6 @@ export FACTORY_CLAUDE="$H/claude-stub"
 bin/factory-install >/dev/null; A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install --area "$A" >/dev/null; S="$A/.factory"; R="$S/repo"
-sed_site_file "$A" 's/items_per_day: 5/items_per_day: 100/'
 item() { sed "s/^# .*/# $2/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; }
 jget() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1])).get(sys.argv[2]))" "$S/items/$1/journal.json" "$2"; }
 killrun() { echo "$1" > "$H/kill-at"; shift; ( python3 -I tests/run_kill.py "$@" ) >"$H/k.out" 2>&1; rc=$?; rm -f "$H/kill-at"; [ $rc = 137 ]; }
@@ -33,21 +32,15 @@ for at in item-check build check finish-merge; do
   [ "$(jget "$it" state)" = done ]; ok "$at: rerun resumes it to done" $?
   [ "$(merges "$it")" = 1 ]; ok "$at: exactly one merge commit" $?
   [ "$(git -C "$R" show "main:stub-$it.txt" | grep -c 'attempt 1')" = 1 ]; ok "$at: the builder's work is in main once" $?
-  [ "$(jget "$it" budget_day)" = "$(date -u +%Y%m%d)" ]; ok "$at: budget day written (counted)" $?
 done
 grep -q "already merged" "$S/items/k-finish-merge/runs/"k-finish-merge-2*.md; ok "finish-merge: the rerun saw main already merged and did not merge again" $?
 grep -q "resumed after a stop at: building" "$S/items/k-build/runs/"k-build-2*.md; ok "the resumed record names the stage it redid" $?
 
-# ---- 2. budget counts a killed run: items_per_day 1, killed item resumed (not counted twice), next one over budget
-sed_site_file "$A" 's/items_per_day: 100/items_per_day: 1/'
-mkdir -p "$H/old" && mv "$S/items" "$H/old/items-1" && mkdir "$S/items"  # (a test's own folder: a new day's count)
-item bud1 bud1; killrun build "$A"; ok "budget: bud1 killed while building" $?
+# ---- 2. no item cap: a killed item is resumed and the next one runs the same day
+item bud1 bud1; killrun build "$A"; ok "no cap: bud1 killed while building" $?
 item bud2 bud2; touch -t 200001010000 "$S/inbox/bud2.md"
-run "$A"; [ "$(jget bud1 state)" = done ]; ok "budget: bud1 resumed to done (not counted again)" $?
-bin/site-run "$A" >>"$L" 2>&1; rc=$?
-[ $rc = 7 ] && [ -f "$S/inbox/bud2.md" ] && [ ! -e "$S/items/bud2" ]; ok "budget: bud2 waits in the inbox, exit 7 (the killed run counted)" $?
-mv "$S/inbox/bud2.md" "$H/old/"  # (out of the way of the next sections)
-sed_site_file "$A" 's/items_per_day: 1$/items_per_day: 100/'; mv "$S/items" "$H/old/items-2"; mv "$H/old/items-1" "$S/items"
+run "$A"; [ "$(jget bud1 state)" = done ]; ok "no cap: bud1 resumed to done" $?
+run "$A"; [ "$(jget bud2 state)" = done ] && [ ! -e "$S/inbox/bud2.md" ]; ok "no cap: bud2 runs to done the same day" $?
 
 # ---- 3. a stage killed 3 times is held stuck with a record
 item k3 k3; for i in 1 2 3; do killrun build "$A"; done

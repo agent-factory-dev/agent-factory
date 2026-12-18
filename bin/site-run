@@ -61,8 +61,7 @@ commit is fetched into the source as branch factory/<item> (never main, never a 
 Governance (core/ontology.yaml, the recipe): the script's own action (merge) runs at the core's level or the recipe's if higher: green
 do, amber do and list under "Told the owner" (record and summary), red hold `needs-approval` until a person runs `site-approve <site>
 <item>`; then `site-run <site> <item>` goes straight to finish (refs/factory/<id> must still be the commit the checker passed, and the
-approval names it). `budget: items_per_day` in the recipe: that many records today -> the inbox waits (exit 7); a named file is
-held `over-budget` before any Claude call. Each `keeps_working:` command runs after every builder turn in a fresh checkout of
+approval names it). Each `keeps_working:` command runs after every builder turn in a fresh checkout of
 refs/factory/<id> made inside sandbox-exec (no network, no mach-lookup so open/osascript/launchctl fail, writes only to the checkout
 and a temp dir, reads only the system folders plain tools need, the checkout and the site's shell; a command can signal only its own
 sandbox; anything it leaves running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a
@@ -75,8 +74,7 @@ next run after the reset (needs-login: the next run), at the stage it stopped in
 
 Exit status: 0 done, 1 held (--all: or an item waits on a changed site file), 2 bad use or a refused recipe or wall, 3 held
 needs-login (log in, then run site-run <site> --all), 4 an answer could not be read or an API error (the next run redoes the stage), 5 held
-usage-limit (or the area waits out one: nothing run), 6 another --all is running in this area, 7 over items_per_day today
-(nothing taken; run --all tomorrow).
+usage-limit (or the area waits out one: nothing run), 6 another --all is running in this area (7 unused).
 
 Environment: AGENT_FACTORY_HOME (the factory home, else ~/.agent-factory), FACTORY_CLAUDE (the claude binary). Nothing
 else changes what a run does (docs/how-it-works.md "Environment").
@@ -350,8 +348,8 @@ def real_stage(site_dir, site, item_id, item_text, recipe, kind, st, diff, repo)
 
 
 def policy(recipe):
-    """(ontology, approvals, items_per_day or None, keeps_working commands) from the parsed recipe."""
-    return ontology.load(), recipe.approvals, recipe.items_per_day, recipe.keeps_working
+    """(ontology, approvals, keeps_working commands) from the parsed recipe."""
+    return ontology.load(), recipe.approvals, recipe.keeps_working
 
 
 def verify(run, repo, item_id, marker=None):
@@ -442,10 +440,9 @@ def acquire(site_dir, item):
         die(str(e))
 
 
-def choose(site_dir, repo, arg, per_day):
+def choose(site_dir, repo, arg):
     """(id, its lock, the file name asked for) of the item to run: a named id or file; else an unfinished
-    item whose lock is free (resume); else the oldest inbox file (taken: lib/items.py), unless today's
-    items_per_day is used up (exit 7, the inbox waits). Exit 0 if none."""
+    item whose lock is free (resume); else the oldest inbox file (taken: lib/items.py). Exit 0 if none."""
     exists = partial(ref_exists, repo)
     if arg and not Path(arg).is_file():
         if not lock.valid(arg):
@@ -467,8 +464,6 @@ def choose(site_dir, repo, arg, per_day):
     if got := runqueue.take_unfinished(site_dir, items, journal, lock):  # resume: an unfinished item, its lock free
         return got[0], got[1], got[0]
     files = items.inbox_files(site_dir)
-    if over := files and runqueue.over_budget(site_dir, journal, per_day):
-        die(over, runqueue.OVER)
     for f in files:
         try:
             return items.take(site_dir, f, lock, exists, journal)
@@ -549,7 +544,7 @@ def main(argv):
             die(f"finish step {finish!r} is not built yet; only local-merge and export are")
         for line in items.overdue(site_dir, float(config(site, "wait_hours"))):
             print(f"site-run: waiting: {line}", file=sys.stderr)  # also in notify-outbox.jsonl (item 20 sends it)
-    item_id, flock, asked = choose(site_dir, repo, argv[0] if argv else None, recipe and recipe.items_per_day)
+    item_id, flock, asked = choose(site_dir, repo, argv[0] if argv else None)
     h = items.home(site_dir, item_id)
     try:
         data = journal.read(h)
@@ -694,17 +689,7 @@ def check_item(site, item_path):
 
 
 def gate(run, site, site_dir, repo):
-    """Before any Claude call of a new item: the budget (counted in the journal, so a killed run counts),
-    then a refresh from the source. Returns 1 if held over budget, else 0."""
-    per_day = run.pol[2]
-    if per_day is not None and not run.j.get("budget_day"):
-        try:
-            over = "" if journal.counted_today(site_dir) < per_day else f"{per_day} item(s) a day already taken today"
-        except ValueError as e:
-            over = f"{e} (held, not counted as 0)"
-        if over:
-            return run.hold("over-budget", f"over budget: {over}")
-    run.j.set(budget_day=journal.today())
+    """Before any Claude call of a new item: a refresh from the source. Returns 0."""
     if run.source:  # refresh from the owner's repo before anything is built (fast-forward only, else held stuck)
         bad = source.problems(wall, site_dir, run.source, home()) or [source.refresh(wall, site_dir, repo, run.source)]
         if bad[0]:
@@ -853,7 +838,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             with run.limit("checking-work"):
                 failed = (
                     denied(run, repo, recipe)
-                    or keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[3], swept=run.swept, left=run.left)
+                    or keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[2], swept=run.swept, left=run.left)
                     if tip
                     else ""
                 )
