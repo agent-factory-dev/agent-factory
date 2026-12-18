@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Item 25b: roles (settings roles.builder / roles.checker / roles.merger: agent or person; requester always person).
 # checker = person: held needs-review, site-verdict pass|send-back, a send-back reaches the builder prompt as data.
-# builder = person: held needs-person, the person commits in the work clone, site-run collects it (bundle path).
+# builder = person: held needs-person, the person commits in person/<id>, site-run collects it (bundle path); a commit
+# to a deny path (24a) is sent back naming it before the checker, and refused again at finish.
 # merger = person: merge is red (needs-approval). Unknown role values: recipe-check and site-run both refuse.
 # Stub runs only; temp AGENT_FACTORY_HOME.
 set -u
@@ -22,6 +23,7 @@ A="$H/areas/roles"; mkdir -p "$A"; printf "# roles\n" > "$A/README.md"
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new <area>" $?
 bin/factory-install >/dev/null; ok "factory-install" $?
+bin/factory-install --area "$A" >/dev/null; ok "factory-install --area: the area's pinned plugin copy (27d)" $?
 S="$A/.factory"; REPO="$S/repo"
 _sfgit "$A" cat-file blob main:factory.md > "$H/recipe.good"
 # roles "<settings lines>": the good site file with these lines added under settings:, committed and approved
@@ -183,6 +185,38 @@ os.symlink(t, f"{d}/w/d/l"); os.chmod(f"{d}/w/d", 0o555)
 m.remove_tree(f"{d}/w")
 assert stat.S_IMODE(os.stat(t).st_mode) == 0o644 and not os.path.lexists(f"{d}/w")
 PY
+
+# ---- 3b. builder = person and the deny paths (24a): the person's commit is checked like an agent's, before the
+# checker and again at finish
+roles "  roles.builder: person"
+item pz; bin/site-run "$A" >/dev/null 2>&1; P4="$S/person/pz"
+printf '* text\n' > "$P4/.gitattributes"; git -C "$P4" add .gitattributes && git -C "$P4" -c user.name=p -c user.email=p@localhost commit -qm attrs
+bin/site-run "$A" pz >"$H/z1" 2>&1; rc=$?
+[ $rc = 1 ] && [ "$(jget pz held_reason)" = needs-person ] && [ "$(jget pz attempt)" = 2 ] && ! merged pz \
+  && grep -qF -- "- .gitattributes (matches .gitattributes)" "$S/items/pz/send-back.txt" \
+  && grep -q "The change touches paths no builder may change" "$S/items/pz/send-back.txt" \
+  && grep -q "sent back to the builder" "$H/events/$(cat "$S/id").jsonl"
+ok "builder=person: a commit to a denied path is sent back naming it, held needs-person again; nothing merged" $?
+! grep -q "stub) every Done-when" "$(ls "$S/items/pz/runs/"pz-2*.md | tail -1)"; ok "...the checker never passed it" $?
+roles "  roles.builder: person\n  roles.merger: person"
+item pf; bin/site-run "$A" >/dev/null 2>&1; P5="$S/person/pf"
+mkdir -p "$P5/docs" && printf 'x\n' > "$P5/docs/pf.txt"
+git -C "$P5" add docs/pf.txt && git -C "$P5" -c user.name=p -c user.email=p@localhost commit -qm pf
+bin/site-run "$A" pf >/dev/null 2>&1; [ $? = 1 ] && [ "$(jget pf held_reason)" = needs-approval ]; ok "builder=person: an allowed change waits for approval" $?
+python3 -I - "$H/recipe.roles" "$H/recipe.deny" <<'PY'; ok "docs/** added to the deny paths" $?
+import sys
+t = open(sys.argv[1]).read(); h = "\n## Deny paths\n"
+if h in t:
+    t = t.replace(h, h + "- docs/**\n", 1)
+else:
+    i = t.index("\n## "); t = t[:i] + "\n" + h + "- docs/**\n" + t[i:]
+open(sys.argv[2], "w").write(t)
+PY
+put_site_file "$A" "$H/recipe.deny" && bin/site-approve "$A" pf >/dev/null; ok "the new site file and the item are approved" $?
+bin/site-run "$A" pf >"$H/z2" 2>&1; rc=$?
+[ $rc = 1 ] && [ "$(jget pf held_reason)" = stuck ] && ! merged pf && grep -qF "docs/pf.txt (matches docs/**)" "$(ls "$S/items/pf/runs/"pf-2*.md | tail -1)"
+ok "builder=person: the approval refuses to merge, held stuck naming docs/pf.txt; nothing merged" $?
+roles "  roles.builder: agent"
 
 # ---- 4. merger = person: merge is red, held needs-approval, site-approve then site-run
 roles "  roles.merger: person"
