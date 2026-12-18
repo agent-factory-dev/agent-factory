@@ -56,6 +56,9 @@ _spec.loader.exec_module(wall)
 _sspec = importlib.util.spec_from_file_location("source", ROOT / "lib" / "source.py")
 source = importlib.util.module_from_spec(_sspec)
 _sspec.loader.exec_module(source)
+_nspec = importlib.util.spec_from_file_location("notify", ROOT / "lib" / "notify.py")
+notify = importlib.util.module_from_spec(_nspec)
+_nspec.loader.exec_module(notify)
 _aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
 area = importlib.util.module_from_spec(_aspec)
 _aspec.loader.exec_module(area)
@@ -416,6 +419,10 @@ def setup(now, site, name, flag_src, rebinding, typed):
     print("made: " + (", ".join(made) if made else "nothing (already complete)"))
     if not os.path.lexists(site / "plugin"):  # the area's pinned plugin copy (item 27d): the owner makes it
         print(f"plugin: none yet in this area: run  factory-install --area {shlex.quote(str(now))}")
+    if rc == 0 and notify.bot_ready(now):  # item 29: the Discord bot makes the area's channel on its next loop
+        notify.bot_add(now)
+        if not (site / "discord.json").is_file():
+            print(f"Discord: the bot will make #{notify.bot_channel_name(now)} within a minute")
     return rc
 
 

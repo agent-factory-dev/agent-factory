@@ -1,6 +1,7 @@
 """Tell the owner when an item needs them (item 20). Loaded by path; stdlib only.
 
-One interface: Notifier.send(event) -> None (raises on failure). Three kinds: DiscordNotifier (an HTTPS POST of
+One interface: Notifier.send(event) -> None (raises on failure). BotNotifier (item 29) writes the area's outbox for the Discord
+bot and is used for any area the bot serves (bot_area()); the rest of this note is the fallback kinds. Three kinds: DiscordNotifier (an HTTPS POST of
 JSON to a Discord webhook, 5 s; the default for new setups), NtfyNotifier (an HTTPS POST to ntfy.sh, 5 s) and LogNotifier (appends to <factory home>/notify.log; what the tests use, chosen by
 notify.json {"kind": "log"}, never by a flag or an environment variable).
 
@@ -263,6 +264,77 @@ class DiscordNotifier:
             raise box[0]
 
 
+def bot_home(area=None):
+    """The Discord bot's home (item 29): bot.json, areas.json, asks/. For an area: the nearest .factory-bot/ folder walking
+    up from the area's path (not above, nor in, $HOME: one bot per account folder); else FACTORY_BOT_HOME; else <factory home>/bot."""
+    if area is not None:
+        p, stop = Path(area).resolve(), Path.home().resolve()
+        for d in (p, *p.parents):
+            if d == stop:
+                break
+            if (d / ".factory-bot").is_dir():
+                return d / ".factory-bot"
+    return Path(os.environ.get("FACTORY_BOT_HOME") or home() / "bot")
+
+
+def bot_ready(area=None):
+    """True when a bot has been set up for this area (bot.json exists; it is never read here)."""
+    return (bot_home(area) / "bot.json").is_file()
+
+
+def bot_areas(area=None):
+    """The areas registered in the bot home that serves `area` (areas.json, a JSON list of strings); [] if none."""
+    try:
+        data = json.loads((bot_home(area) / "areas.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [x for x in data if isinstance(x, str)] if isinstance(data, list) else []
+
+
+def bot_add(area):
+    """Register an area with the bot home that serves it: its real path, once (atomic; safe to repeat). True when new."""
+    path = str(Path(area).resolve())
+    have = bot_areas(area)
+    if path in have:
+        return False
+    d = bot_home(area)
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / f".areas.json.tmp{secrets.token_hex(4)}"
+    tmp.write_text(json.dumps([*have, path], indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, d / "areas.json")
+    return True
+
+
+def bot_channel_name(area):
+    """The channel the bot makes for an area: its folder name, lowercase, letters, digits and dashes."""
+    return re.sub(r"[^a-z0-9]+", "-", Path(area).name.lower()).strip("-")[:100] or "area"
+
+
+def bot_area(site_dir):
+    """True when the bot serves this area: it has .factory/discord.json (the bot made its channel) or it is registered."""
+    site_dir = Path(site_dir)
+    return (site_dir / "discord.json").is_file() or str(site_dir.parent.resolve()) in bot_areas(site_dir.parent)
+
+
+class BotNotifier:
+    """The bot is the channel: send() writes <area>/.factory/outbox/<time>.json; `factory-bot run` posts it to the
+    area's channel and archives it in outbox/sent/. No network, no token."""
+
+    def __init__(self, site_dir):
+        self.outbox = Path(site_dir) / "outbox"
+
+    def send(self, event):
+        text = event if isinstance(event, str) else event.text()
+        self.outbox.mkdir(parents=True, exist_ok=True)
+        now = datetime.now(UTC)
+        name = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{secrets.token_hex(2)}.json"
+        tmp = self.outbox / f".{name}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"text": text, "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, fh)
+        os.replace(tmp, self.outbox / name)
+
+
 def notifier(cfg):
     if cfg["kind"] == "discord":
         return DiscordNotifier(cfg["url"])
@@ -328,7 +400,10 @@ def tell(site_dir, item_home, site, item, state, reason="", file="", until=""):
         state = reason  # a held item waiting for a person has its own state (and its own approve command)
     reason = reason if WORD.fullmatch(reason) else "none"
     try:
-        cfg = load(config_path(site_dir))
+        if bot_area(site_dir):  # the bot is the channel; the webhook (notify.json) is only the fallback for areas with no bot
+            cfg = {"kind": "bot"}
+        else:
+            cfg = load(config_path(site_dir))
     except ConfigMissing as e:  # no hook for this area: log the alert in the area, say so, look nowhere else
         print(f"site-run: notify: {e}; the alert is written to {Path(site_dir) / 'notify.log'}", file=sys.stderr)
         cfg = {"kind": "local"}
@@ -356,7 +431,13 @@ def tell(site_dir, item_home, site, item, state, reason="", file="", until=""):
             keep = {"key": key, "time": stamp, "kind": cfg["kind"], "file": file, "until": until}
             _write_marker(marker, {**keep, "status": "sending"})
             ev = Event(site, item, state, reason, file, until, item_word=area_words(site_dir).get("item", ""))
-            (LogNotifier(Path(site_dir) / "notify.log") if cfg["kind"] == "local" else notifier(cfg)).send(ev)
+            (
+                LogNotifier(Path(site_dir) / "notify.log")
+                if cfg["kind"] == "local"
+                else BotNotifier(site_dir)
+                if cfg["kind"] == "bot"
+                else notifier(cfg)
+            ).send(ev)
             _write_marker(marker, {**keep, "status": "sent"})
         except Exception as e:  # noqa: BLE001  never fail a run; "sending" stays, so a later call tries again
             with contextlib.suppress(OSError):

@@ -179,6 +179,7 @@ Every command takes the area's path, or runs from inside the area.
 | `item-check` | `item-check [--stdin] [<area>] <item-file>`: says whether an item is clear enough to build (exit 0 passes, 1 held with questions) |
 | `factory-config` | Prints a setting in force |
 | `factory-event` | Writes one event line |
+| `factory-bot` | The Discord bot: `setup`, `import`, `add <area>`, `invite`, `run`. It makes each area's channel and board, posts alerts, and takes your button taps ([bot/README.md](bot/README.md)) |
 | `factory-notify` | `setup` saves the area's Discord webhook (or `--ntfy`); `test` sends one test message |
 | `factory-dashboard` | Serves the read-only dashboard on 127.0.0.1:7419 |
 | `factory-install` | Installs the plugin on this Mac; `--area <area>` pins a copy in one area |

@@ -3,3 +3,6 @@ __pycache__/
 .test-areas/
 .ruff_cache/
 .claude/
+/.factory-bot/
+.venv/
+.pytest_cache/
