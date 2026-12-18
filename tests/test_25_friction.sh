@@ -194,4 +194,73 @@ import importlib.util,sys,pathlib
 s=importlib.util.spec_from_file_location('rq','$ROOT/lib/review_queue.py'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
 rows=m.site_state('t', pathlib.Path('.factory'))['proposals']; sys.exit(not any(r['reason'].startswith('unreadable') for r in rows))")
 ok "an unreadable proposal shows as unreadable on the dashboard" $?
+
+# ---- 8. send-back 1: caps, one item's denials never carried to the next, ids, tries, the draft lease, the archived markdown
+printf '#!/bin/sh\necho "{\\"type\\":\\"result\\",\\"is_error\\":true,\\"result\\":\\"Not logged in. Please run /login\\"}"; exit 1\n' > "$H/nologin.sh"
+printf '#!/bin/sh\nexit 1\n' > "$H/broken.sh"; chmod +x "$H/nologin.sh" "$H/broken.sh"
+tests/make-stub-claude.sh "$H/claude-nologin" "$H/nologin.sh"; tests/make-stub-claude.sh "$H/claude-broken" "$H/broken.sh"
+python3 -I - "$ROOT" "$S" "$H" <<'PY' || fail=1
+import importlib.util, json, os, subprocess, sys, time
+from pathlib import Path
+root, S, H = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+def load(n, f):
+    s = importlib.util.spec_from_file_location(n, f); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+pr, rq, rl = load("pr", root + "/lib/proposals.py"), load("rq", root + "/lib/review_queue.py"), load("rl", root + "/lib/recipe.py")
+board = load("bd", root + "/lib/board.py")
+bad = 0
+def ok(name, good):
+    global bad
+    print(("ok   " if good else "FAIL ") + name); bad += not good
+def opened(d): return [json.loads(f.read_text()) for f in sorted((d / "proposals").glob("*.json"))]
+T = H / "cap" / ".factory"; (T / "locks").mkdir(parents=True); (T / "id").write_text("cap\n")
+den = lambda n, tag: [{"tool_name": "Bash", "tool_input": {"command": f"{tag} {i}"}} for i in range(n)]
+ok("F1: a session's list is read up to 200 denials", len(pr.from_denials(den(500, "a"))) == 200)
+pr.after_run(T, "x", "", [den(500, "a")])
+ps = opened(T); fold = [p for p in ps if p["subject"] == pr.OVER]
+ok("F1: 500 distinct denials: 20 new proposals and one fold (cap+1)", len(ps) == 21 and len(fold) == 1 and fold[0]["count"] == 180)
+for k in range(10):
+    pr.after_run(T, "x", "", [den(500, f"b{k}")])
+ps = opened(T); fold = [p for p in ps if p["subject"] == pr.OVER]
+ok("F1: many more: at most 100 open plus the fold, every denial counted", len(ps) == 101 and sum(p["count"] for p in ps) == 11 * 200)
+ok("F1: the fold holds no agent text", all(p["tool"] == "?" for p in fold) and "b0" not in (T / "proposals" / f"{fold[0]['id']}.md").read_text())
+rows, n = rq._proposal_rows("t", T)
+ok("F1: the dashboard shows 20 rows, then +81 more", len(rows) == 21 and rows[-1]["reason"] == "proposal: +81 more" and n == 101)
+st = rq.site_state("t", T)
+ok("F1: the board counts all open proposals", "Proposals: 101 open" in board.render("t", st))
+lst = [den(1, "carry")]; pr.after_run(T, "y", "", lst)
+ok("F2: the denial list is emptied after use (the next item starts with none)", lst == [])
+f0 = sorted((T / "proposals").glob("*.json"))[0]; d = json.loads(f0.read_text())
+(T / "proposals" / "20260101T000000000000Z-z.json").write_text(json.dumps(d))
+_, badf = pr.peek(T)
+ok("F5: a proposal whose id is not its file name is unreadable", badf == ["20260101T000000000000Z-z.json"])
+r = subprocess.run([root + "/bin/site-proposals", str(T.parent), "../../x", "done"], capture_output=True, text=True)
+ok("F5: an id that is not a proposal id is refused", r.returncode == 1 and "not a proposal id" in r.stderr)
+r = subprocess.run([root + "/bin/site-proposals", str(T.parent), "a\\x00b"], capture_output=True, text=True)
+ok("F5: a show of a bad id is refused, no traceback", r.returncode == 2 and "Traceback" not in r.stderr)
+# F6: tries
+text = subprocess.run(["git", "--git-dir", str(S / "repo"), "show", "main:factory.md"], capture_output=True, text=True).stdout
+recipe = rl.load(text)
+pid = pr.record(S, "nl", [("blocked-command", "nl-cmd", "Bash")])[0]
+get = lambda: json.loads((S / "proposals" / f"{pid}.json").read_text())
+pr.suggest(S, None, False, lambda: "haiku")
+ok("F6: no approved factory.md: nothing drafted, not a try", get()["tries"] == 0 and get()["suggestion"] is None)
+os.environ["FACTORY_CLAUDE"] = str(H / "claude-nologin"); pr.suggest(S, recipe, False, lambda: "haiku")
+ok("F6: not logged in (the words, as item-check reads them): not a try", get()["tries"] == 0 and get()["suggestion"] is None)
+os.environ["FACTORY_CLAUDE"] = str(H / "claude-broken"); pr.suggest(S, recipe, False, lambda: "haiku")
+ok("F6: a failed session is a try", get()["tries"] == 1 and get()["suggestion"] is None and "drafting_until" not in get())
+# F7a: a lease held by another run
+with pr.locked(S):
+    p = get(); p["drafting_until"] = time.time() + 600; pr._write(S, p)
+pr.suggest(S, recipe, True, lambda: "haiku")
+ok("F7a: a proposal leased to another run is not drafted twice", get()["suggestion"] is None)
+with pr.locked(S):
+    p = get(); p["drafting_until"] = time.time() - 1; pr._write(S, p)
+pr.suggest(S, recipe, True, lambda: "haiku")
+ok("F7a: a lease that ran out (a killed run) is taken over", get()["suggestion"] is not None and "drafting_until" not in get())
+# F7b: killed between the JSON and the markdown of a close
+p = get(); p["status"] = "done"; (S / "proposals" / f"{pid}.json").write_text(json.dumps(p))
+pr.listing(S)
+ok("F7b: the archived markdown says what the JSON says", "- Status: done" in (S / "archive" / "proposals" / f"{pid}.md").read_text())
+sys.exit(1 if bad else 0)
+PY
 exit $fail

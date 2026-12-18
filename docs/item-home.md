@@ -116,5 +116,6 @@ done item (sum of the run sidecars). It reads only journals and run sidecars, th
 as "unreadable — check". Only ids, fixed words and numbers are shown, never a title or a record's text, and
 everything is escaped. Needs-review and usage-limit rows come with their items. Each open friction proposal (item 25,
 `lib/proposals.py` `peek()`, read only) is a row too: its id, `proposal: <kind>, seen <count>` and
-`site-proposals <id>`; the blocked text and the suggestion stay in the proposal file. The Discord board adds one line,
+`site-proposals <id>` (20 rows at most, then one "+N more" row); the blocked text and the suggestion stay in the
+proposal file. The Discord board adds one line,
 `Proposals: <n> open (site-proposals)`.

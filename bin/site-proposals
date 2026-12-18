@@ -56,7 +56,7 @@ def main(argv):
             return 0
         pid = rest[0]
         if len(rest) == 1:
-            if "/" in pid or pid.startswith("."):
+            if not proposals.PID.fullmatch(pid):
                 print(f"site-proposals: {pid!r} is not a proposal id", file=sys.stderr)
                 return 2
             for d in (proposals.folder(site_dir), proposals.archive_dir(site_dir)):
@@ -70,7 +70,7 @@ def main(argv):
             print(f"site-proposals: {rest[1]!r}: mark a proposal done or no", file=sys.stderr)
             return 2
         why = proposals.close(site_dir, pid, rest[1])
-    except (OSError, TimeoutError) as e:
+    except (OSError, TimeoutError, ValueError) as e:
         print(f"site-proposals: {e}", file=sys.stderr)
         return 1
     if why:

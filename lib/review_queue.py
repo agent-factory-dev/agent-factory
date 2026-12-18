@@ -19,6 +19,7 @@ from pathlib import Path
 DAYS = 7
 APPROVAL = "needs-approval"  # the one held reason with its own notifier state and command
 UNREADABLE = "unreadable — check"
+PROPOSAL_ROWS = 20  # open proposals shown one by one; the rest as one "+N more" row
 
 
 def _load(name):
@@ -97,18 +98,22 @@ def _waiting_row(site, item, h, j, side):
 
 
 def _proposal_rows(site, site_dir):
-    """A row per open proposal: its id, its kind and count (fixed words and a number), the command. Unreadable: one row."""
+    """(rows, how many are open): a row per open proposal (at most PROPOSAL_ROWS, then one "+N more" row): its id, its
+    kind and count (fixed words and a number), the command. Unreadable files: one row."""
     try:
         found, bad = proposals.peek(site_dir)
     except OSError:
         found, bad = [], ["proposals"]
     rows = [{"site": site, "item": "proposals", "reason": UNREADABLE, "command": "in the area folder: site-proposals"}] if bad else []
-    for p in found:
+    for p in found[:PROPOSAL_ROWS]:
         pid, kind, n = str(p["id"]), p["kind"], p.get("count")
         n = n if isinstance(n, int) and not isinstance(n, bool) else "?"
         rows.append({"site": site, "item": pid if notify.NAME.fullmatch(pid) else "?", "reason": f"proposal: {kind}, seen {n}",
                      "command": f"in the area folder: site-proposals {pid if notify.NAME.fullmatch(pid) else ''}".rstrip()})  # fmt: skip
-    return rows
+    if len(found) > PROPOSAL_ROWS:
+        rows.append({"site": site, "item": "proposals", "reason": f"proposal: +{len(found) - PROPOSAL_ROWS} more",
+                     "command": "in the area folder: site-proposals"})  # fmt: skip
+    return rows, len(found)
 
 
 def site_state(site, site_dir, now=None):
@@ -148,12 +153,14 @@ def site_state(site, site_dir, now=None):
             if ended is not None and ended >= since:
                 done.append((h, j, side))
     lanes["done"] = [i for _, i in sorted(finished, reverse=True)]  # newest first
+    prows, nprops = _proposal_rows(site, site_dir)
     return {
         "waiting": waiting,
         "unreadable": unreadable,
         "scores": _scores(done),
         "lanes": lanes,
-        "proposals": _proposal_rows(site, site_dir),
+        "proposals": prows,
+        "proposals_open": nprops,
     }
 
 

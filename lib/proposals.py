@@ -4,7 +4,7 @@ A proposal is two factory-written files in <area>/.factory/proposals/: <time>-<i
 this module reads for a decision) and <time>-<item>.md (for a person; rendered from the JSON, never parsed). It is
 written when an item is held `unclear`, or when a session's result JSON (written by Claude Code) lists
 `permission_denials`: a Bash command (blocked-command), a file tool's path (denied-path), else the tool (denied-tool).
-The wall's own deny_paths send-back (item 24a) calls denied_path(). That a proposal exists is decided only from those
+Item 24a's deny_paths send-back, when merged, will call denied_path(). That a proposal exists is decided only from those
 structured fields; what they hold (the command, the path) is agent text: it is kept as quoted data only, one JSON
 string per line inside a fence, so no line of it can start a heading, a --- line or an "approved" line.
 
@@ -44,6 +44,12 @@ MAX_ITEMS = 20  # item ids kept on one proposal
 TRIES = 3  # suggestion sessions tried per proposal before it says "none"
 PER_RUN = 3  # suggestion sessions one run may start
 LOCK_WAIT = 30
+MAX_DENIALS = 200  # denials read from one session's list; the rest are not read
+MAX_NEW = 20  # new proposals one call may make; the rest are folded
+MAX_OPEN = 100  # open proposals in the area; past it, new ones are folded
+OVER = "(denials over the cap: not recorded one by one)"  # the fixed subject of a kind's fold proposal: no agent text
+LEASE = 400  # seconds a suggestion draft is leased to one site-run (the session's timeout is 300)
+PID = re.compile(r"[0-9]{8}T[0-9]{12}Z-[A-Za-z0-9_.-]{1,200}")  # a proposal id: <time>-<item>[-n]
 STAMP = "%Y%m%dT%H%M%S%fZ"
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,63}")  # a tool name shown outside a quote
 PATH_KEYS = ("file_path", "path", "notebook_path")
@@ -117,7 +123,7 @@ def from_denials(denials):
     if not isinstance(denials, list):
         return [("denied-tool", "(permission_denials is not a list: the factory cannot read it)", "?")]
     out = []
-    for d in denials:
+    for d in denials[:MAX_DENIALS]:  # only the first MAX_DENIALS of a session are read
         if not isinstance(d, dict):
             out.append(("denied-tool", "(a denial the factory cannot read)", "?"))
             continue
@@ -143,8 +149,9 @@ def _read(f):
         d = json.loads(Path(f).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    ok = isinstance(d, dict) and d.get("kind") in KINDS and isinstance(d.get("id"), str) and isinstance(d.get("items"), list)
-    return d if ok and type(d.get("count")) is int and isinstance(d.get("subject"), str) else None
+    ok = isinstance(d, dict) and d.get("kind") in KINDS and isinstance(d.get("items"), list) and type(d.get("count")) is int
+    ok = ok and isinstance(d.get("id"), str) and d["id"] == Path(f).stem and PID.fullmatch(d["id"]) is not None
+    return d if ok and isinstance(d.get("subject"), str) else None
 
 
 def _write(site_dir, p, new=False):
@@ -224,12 +231,17 @@ def record(site_dir, item, found):
     touched = []
     with locked(site_dir):
         have = _open(site_dir)
-        changed = {}
+        changed, opened, made = {}, sum(p.get("subject") != OVER for p in have.values()), 0
         for kind, subject, tool in found:
             subject = str(subject)[:CAP]
             k = _key(kind, subject)
             p = changed.get(k) or have.get(k)
+            if p is None and subject != OVER and (made >= MAX_NEW or opened >= MAX_OPEN):  # over a cap: the kind's fold
+                subject, tool, k = OVER, "?", _key(kind, OVER)
+                p = changed.get(k) or have.get(k)
             if p is None:
+                made += subject != OVER
+                opened += subject != OVER
                 p = {"id": "", "kind": kind, "key": k, "subject": subject, "tool": tool, "count": 0, "items": [], "first": _now(),
                      "status": "open", "suggestion": None, "tries": 0}  # fmt: skip
             p["count"] = int(p.get("count") or 0) + 1
@@ -254,7 +266,7 @@ def record(site_dir, item, found):
 
 
 def denied_path(site_dir, item, path, tool="deny_paths"):
-    """The hook for the wall's deny_paths send-back (item 24a). Never raises."""
+    """The hook for the wall's deny_paths send-back: item 24a, when merged, will call it. Never raises."""
     try:
         return record(site_dir, item, [("denied-path", path, tool)])
     except Exception as e:  # noqa: BLE001  a proposal never stops a run
@@ -263,7 +275,8 @@ def denied_path(site_dir, item, path, tool="deny_paths"):
 
 
 def after_run(site_dir, item, held_reason, denials):
-    """site-run's hook after the run record: denials from every session of the run, and an unclear hold. Never raises."""
+    """site-run's hook after the run record: denials from every session of the run (the list is emptied), and an unclear
+    hold. Never raises."""
     try:
         found = [f for d in denials for f in from_denials(d)]
         if held_reason == "unclear":
@@ -272,6 +285,8 @@ def after_run(site_dir, item, held_reason, denials):
     except Exception as e:  # noqa: BLE001  a proposal never stops a run
         log(f"not written: {type(e).__name__}: {e}")
         return []
+    finally:
+        denials.clear()  # used once: the next item of the same process starts with none
 
 
 # ---------------------------------------------------------------- the suggestion (a session without tools)
@@ -306,30 +321,45 @@ def ask(site_dir, model, prompt, timeout=300):
         data = {}
     result = data.get("result") if isinstance(data, dict) else None
     if r.returncode != 0 or not isinstance(result, str) or not result.strip() or data.get("is_error"):
-        if isinstance(data, dict) and data.get("api_error") == "no_credential":
+        out = r.stdout + r.stderr  # decided only on a failed turn, as item-check does
+        if (isinstance(data, dict) and data.get("api_error") == "no_credential") or "Not logged in" in out or "/login" in out:
             raise NotLoggedIn("the area is not logged in")
         raise RuntimeError(f"the suggestion session gave no answer (exit {r.returncode})")
     return result
 
 
+def _pending(p, now):
+    return p.get("suggestion") is None and not (isinstance(p.get("drafting_until"), (int, float)) and p["drafting_until"] > now)
+
+
 def suggest(site_dir, recipe, stub, model):
-    """Draft the missing suggestions (at most PER_RUN sessions). model: a callable giving the model name. Never raises."""
+    """Draft the missing suggestions (at most PER_RUN sessions). model: a callable giving the model name. Never raises.
+    No approved recipe: nothing drafted, nothing counted. Each draft is leased (drafting_until, under the lock) so two
+    runs in one area never draft the same proposal; a killed run's lease runs out. Not logged in is not a try."""
+    if recipe is None:
+        return
     try:
         with locked(site_dir):
-            todo = [p for p in _open(site_dir).values() if p.get("suggestion") is None]
-        for p in sorted(todo, key=lambda p: p["id"])[:PER_RUN]:
+            todo, now = [], time.time()
+            for p in sorted(_open(site_dir).values(), key=lambda p: p["id"]):
+                if len(todo) < PER_RUN and _pending(p, now):
+                    p["drafting_until"] = now + LEASE
+                    _write(site_dir, p)
+                    todo.append(p)
+        for p in todo:
             try:
-                if recipe is None:
-                    raise RuntimeError("no approved factory.md to quote")
                 prompt = PROMPT.format(reason=REASONS[p["kind"]], section=section(recipe, p["kind"]))
-                text, err = ("(stub: no Claude call) no change suggested." if stub else ask(site_dir, model(), prompt)), ""
+                text, err, tried = ("(stub: no Claude call) no change suggested." if stub else ask(site_dir, model(), prompt)), "", 1
+            except NotLoggedIn as e:
+                text, err, tried = None, f"{e} (not counted as a try)", 0
             except (Exception, SystemExit) as e:  # noqa: BLE001
-                text, err = None, f"{type(e).__name__}: {e}"
+                text, err, tried = None, f"{type(e).__name__}: {e}", 1
             with locked(site_dir):
                 cur = _read(folder(site_dir) / f"{p['id']}.json")
                 if cur is None or cur.get("status") != "open" or cur.get("suggestion") is not None:
                     continue
-                cur["tries"] = int(cur.get("tries") or 0) + (0 if err.startswith("NotLoggedIn") else 1)
+                cur["tries"] = int(cur.get("tries") or 0) + tried
+                cur.pop("drafting_until", None)
                 if text is not None:
                     cur["suggestion"] = text[:CAP]
                 elif cur["tries"] >= TRIES:
@@ -361,6 +391,11 @@ def _finish(site_dir, pid):
     """Move a closed proposal's files to the archive: the markdown, then the JSON (a rerun continues)."""
     a = archive_dir(site_dir)
     a.mkdir(parents=True, exist_ok=True)
+    p = _read(folder(site_dir) / f"{pid}.json")
+    if p is not None and os.path.lexists(folder(site_dir) / f"{pid}.md"):  # the markdown says what the JSON says
+        tmp = folder(site_dir) / f".{pid}.md.tmp"
+        tmp.write_text(render(p), encoding="utf-8")
+        os.replace(tmp, folder(site_dir) / f"{pid}.md")
     for ext in (".md", ".json"):
         src = folder(site_dir) / f"{pid}{ext}"
         if os.path.lexists(src):
@@ -387,7 +422,7 @@ def close(site_dir, pid, status):
     """Mark a proposal done or no and archive it (never deleted). Returns '' or why not."""
     if status not in ("done", "no"):
         return f"{status!r} is not done or no"
-    if "/" in pid or pid.startswith(".") or not pid:
+    if not PID.fullmatch(pid):
         return f"{pid!r} is not a proposal id"
     with locked(site_dir):
         p = _read(folder(site_dir) / f"{pid}.json")
