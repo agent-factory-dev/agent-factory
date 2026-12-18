@@ -2,7 +2,9 @@
 
 usage: python3 -I tests/run_kill.py <site-run args...>
 The test creates $AGENT_FACTORY_HOME/kill-at holding one of: item-check (after the item check ran), build
-(after the builder session ended: its commits are in the work clone), check (after the checker session answered), finish-merge (after main
+(after the builder session ended: its commits are in the work clone), check (after the checker session answered), stage
+(after an area's agent stage session answered, item 24b), clone (after a resumed run's fresh work clone, before its first
+step starts), finish-merge (after main
 moved), finish-export (after the source got the branch). No file: a plain run. site-run itself reads
 nothing of the kind; this wrapper loads it as a module and wraps its functions from outside.
 """
@@ -36,6 +38,7 @@ def after(owner, name):
 
 
 targets = {"item-check": (run, "check_item"), "build": (run, "real_builder"), "check": (run, "real_checker"),
+           "stage": (run, "real_stage"), "clone": (run, "fresh_clone"),
            "finish-merge": (run, "merge_main"), "finish-export": (run.source, "export")}  # fmt: skip
 if when:
     after(*targets[when])

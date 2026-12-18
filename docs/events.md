@@ -52,6 +52,7 @@ A `held` event's `reason` is exactly one of these (the detail goes in `doing`). 
 | `usage-limit` | A session hit the plan's usage limit; it runs again after the reset (`resume_after`) |
 | `needs-login` | The area is not logged in; it runs again after a login |
 | `site-file-changed` | The area's `factory.md` on the trusted main differs from the approved one; a person runs `site-approve <area> --site-file` (shows the diff and hash), then types `site-approve <area> --site-file <sha256>` |
+| `needs-stage` | The item is at one of the area's person stages (`## Stages`); a person runs `site-approve <area> <item> --stage`, then `site-run <area> <item>` |
 
 ## Writing one
 
@@ -77,5 +78,9 @@ A stage name that is not in the table is refused.
 
 Other ends: `held` replaces step 9 when the item check has questions (step 3 is then `held`, sent by
 `item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails. A red action holds `needs-approval` instead of step 9; a used-up budget holds a named file `over-budget` before step 1's Claude calls (an inbox file is not taken: no events).
+An area's own stages (`## Stages`, item 24b) send their events under the core stage they refine: an agent stage after
+building sends `building` events after step 5 ("area stage <name> judging the diff", then "... said PASS or SEND BACK"),
+one after checking-work sends `checking-work` events after step 7 (only after PASS). Their SEND BACK is step 8. A person
+stage sends `held` with reason `needs-stage`, and a `building` or `checking-work` event "approved by a person" once approved.
 Minutes and tokens sit only on the "finished" events, so the dashboard adds them up without double counting.
 A site that is not logged in is held `needs-login`; a used-up plan is held `usage-limit` (lib/claude_result.py reads the session's result).
