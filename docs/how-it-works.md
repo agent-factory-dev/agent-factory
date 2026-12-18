@@ -53,7 +53,7 @@ flowchart LR
 
 Export only adds branch `factory/<item>` to your repo: no push, and your main and working files are untouched. Read the branch before you merge it. If your repo runs hooks from its own files (husky, for example), merging runs code the builder wrote.
 
-A role may be a person instead of an agent (`settings:` `roles.builder`, `roles.checker`, `roles.merger`; item 25b): a person checker holds the item `needs-review` until `site-verdict <area> <item> pass|send-back "<why>"`; a person builder holds it `needs-person` until they commit in `.factory/work/<item>` and run `site-run`; a person merger makes merge red. The person's commits pass the same bundle check as an agent's, and a person's send-back reaches the builder as data, like a checker's.
+A role may be a person instead of an agent (`settings:` `roles.builder`, `roles.checker`, `roles.merger`; item 25b): a person checker holds the item `needs-review` until `site-verdict <area> <item> pass|send-back "<why>"`; a person builder holds it `needs-person` until they commit in their own clone `.factory/person/<item>` (outside every session's reach, unlike `work/`) and run `site-run`; a person merger makes merge red. The person's commits pass the same bundle check as an agent's, and a person's send-back reaches the builder as data, like a checker's.
 
 A recipe may raise a level (a green/amber/red action) but never lower the core's. Red holds the item until `site-approve`; the approval file names the exact commit the checker passed, and is refused if that commit moved.
 

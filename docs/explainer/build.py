@@ -33,7 +33,7 @@ REASONS = {
     "stuck": "A stage ran over its time limit, or a guard tripped.",
     "site-file-changed": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it.",
     "needs-review": "The checker is a person: they read the diff and run site-verdict pass or send-back with a reason.",
-    "needs-person": "The builder is a person: they commit in the item's work clone, then run site-run.",
+    "needs-person": "The builder is a person: they commit in their own clone (no agent can reach it), then run site-run.",
 }
 LEVELS = {
     "green": "Just do it; it is written in the record.",
@@ -141,7 +141,7 @@ SCEN = [
         [
             ("queued", "An item arrives; roles.builder: person."),
             ("checking-item", "Clear."),
-            ("held", "The work clone is kept; the person commits there.", {"reason": "needs-person"}),
+            ("held", "The factory makes the person's own clone; the person commits there.", {"reason": "needs-person"}),
             ("checking-work", "The person runs site-run; their commits come out as a checked bundle and the checker judges them."),
             ("done", "PASS, merged.", {"action": "merge"}),
         ],

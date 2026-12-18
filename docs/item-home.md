@@ -24,8 +24,11 @@ Now a taken item has one home folder, and the factory writes where it is before 
   archive/layout-<time>/  the old layout (inbox/taken, runs/, drops/) after migration
   locks/<id>.lock         lib/lock.py: one run or drop of an item at a time (the OS frees it on a kill)
   locks/<id>.mark         an empty file each run holds open; every child it starts inherits it (the sweep below)
-  work/<id>/              the throwaway clone of a running item (removed at the end; a leftover is redone);
-                          kept while the item is held needs-person (roles.builder: person commits here)
+  work/<id>/              the throwaway clone of a running item (removed at the end; a leftover is redone)
+  person/<id>/            roles.builder: person: the person's own clone (branch item-<id>), made with sandboxed git;
+                          outside every session's reach (work/ is not: sessions write there). Kept while the item
+                          waits; an unusable one (a link, no .git) is archived into runs/ and renamed
+                          <id>-unusable-<time>; archived into runs/ and removed once the item is done; site-drop moves it in
   notify-outbox.jsonl     notices for people (inbox file waiting too long); item 20 sends them
 ```
 
@@ -111,7 +114,7 @@ Nothing is deleted; each move is a rename, and a rerun skips what is already mov
 
 ## Dashboard: waiting on you and scores (item 23, lib/review_queue.py)
 `factory-dashboard` shows, above the lanes, every held item with its reason and the exact next command (the
-text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; needs-review `read items/<id>/review/, then site-verdict <area> <id> pass (or send-back "<why>"), then site-run <area> <id>`; needs-person `commit on branch item-<id> in work/<id>, then site-run <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; the phone message names the folder `runs/` when the record is not written yet). Under
+text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; needs-review `read items/<id>/review/, then site-verdict <area> <id> pass (or send-back "<why>"), then site-run <area> <id>`; needs-person `commit on branch item-<id> in person/<id>, then site-run <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; the phone message names the folder `runs/` when the record is not written yet). Under
 it, per site, the last 7 days (items whose journal ended `done` in that time): items done, done without help
 (no held record, no resumed record, no send-back), send-backs per done item (journal `attempt` - 1), inbox
 wait (`item.md` time to `taken`), held wait (a held record's end to the next record's start) and tokens per

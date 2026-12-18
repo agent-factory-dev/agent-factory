@@ -636,6 +636,7 @@ def main(argv):
     run.renamed = asked if items.plain(asked) != item_id else ""
     run.roles = roles.of(partial(config, site)) if recipe else {}  # who does each job: agent or person (lib/roles.py)
     run.person_back = (j.get("state"), j.get("held_reason")) == ("held", "needs-person")
+    run.person_dir = roles.person_dir(site_dir, item_id) if run.roles.get("builder") == "person" else None  # outside every session
     stage = j.get("stage")
     if j.get("tries") or stage not in ("queued",):
         run.recovered = "" if approving else f"{stage} (attempt {j.get('attempt')})"
@@ -681,7 +682,7 @@ def main(argv):
         else:
             code = 0
     finally:
-        busy = busy or run.held_reason == "needs-person"  # a person builds in work/<id>: kept for them as it is
+        roles.retire(run.person_dir, items, item_id) if code == 0 and run.person_dir else None  # archived once done
         if code in (1, None) and not busy:  # held (or crashed): keep the work clone for a person to look at
             run.archive = items.archive_work(run.work, h / "runs", item_id)
         if not busy:
@@ -695,12 +696,12 @@ def main(argv):
     return code
 
 
-def collect(run, repo, branch, item_id):
+def collect(run, repo, branch, item_id, work=None):
     """Bring the builder's commits out of the work clone: a bundle made inside the sandbox, verified and
     fetched (data only) into the trusted repo as refs/factory/<id>. Returns the commit, or '' if the
     builder made no commits. RuntimeError (held stuck) for a missing or invalid bundle, one that is
     not built on the main the clone was made from, or a branch that is gone."""
-    work, out = run.work, run.tmp / "out"
+    work, out = work or run.work, run.tmp / "out"
     items.remove_tree(out)
     out.mkdir()
     bundle = out / "item.bundle"
@@ -794,10 +795,10 @@ def item_check(run, site, item_path, item_id, recipe):
     return 0
 
 
-def fresh_clone(run, repo, branch, item_id, tip):
+def fresh_clone(run, repo, branch, item_id, tip, work=None):
     """The throwaway work clone (git only inside the sandbox): main, then branch at `tip` (the last checked
     work of this item, fetched from refs/factory/<id>) or at the base."""
-    work = run.work
+    work = work or run.work  # or the person builder's own clone (lib/roles.py person_dir)
     items.remove_tree(work)  # a leftover from a killed run: throwaway by design
     work.mkdir(parents=True)  # the sandbox may write only inside it (not create it)
     sgit(run, work, "clone", "-q", "--no-local", "--no-hardlinks", "--template=", "-b", "main", str(repo), ".", write=[work], read=[repo])
@@ -828,8 +829,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             git(repo, "update-ref", f"refs/factory/{item_id}", tip)
         else:
             git(repo, "update-ref", "-d", f"refs/factory/{item_id}", check=False)
-    if not (run.person_back and not run.work.is_symlink() and (run.work / ".git").is_dir()):  # a person's clone is kept, never made afresh
-        fresh_clone(run, repo, branch, item_id, tip)
+    fresh_clone(run, repo, branch, item_id, tip)
     sb = run.home / "send-back.txt"  # the last send-back, given to the next builder (data, never a decision)
     reasons = sb.read_text(encoding="utf-8") if sb.is_file() else ""
     while True:
@@ -838,7 +838,8 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             j.begin("building", attempt)
             event(site, item_id, "building", f"builder working on {branch} ({label})", actor="builder")
             if run.roles.get("builder") == "person":  # the person's commits are collected below like an agent's
-                fn = partial(tuple, ("(a person builds in the work clone)", 0))
+                roles.ready(run.person_dir, items, item_id) or fresh_clone(run, repo, branch, item_id, tip, run.person_dir)
+                fn = partial(tuple, ("(a person builds in their own clone)", 0))
             elif stub:
                 fn = partial(stub_builder, run, item_id, run.work, attempt, reasons, item_text, recipe, branch, run.kind)
             else:
@@ -847,9 +848,9 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
                 said, tokens, minutes = run.timed(f"building ({label})", fn)
                 run.builder_said.append(f"{label}: " + str(said))
                 event(site, item_id, "building", f"builder finished ({label})", actor="builder", minutes=minutes, tokens=tokens)
-                new = collect(run, repo, branch, item_id)  # the work leaves the clone only as a checked bundle
+                new = collect(run, repo, branch, item_id, run.person_dir)  # the work leaves the clone only as a checked bundle
             if run.roles.get("builder") == "person" and new in ("", tip):  # nothing new yet: held for the person (no send-back)
-                return roles.hold(run, "needs-person", roles.build(run.work, item_id, attempt, site, run.person_back), "builder")
+                return roles.hold(run, "needs-person", roles.build(run.person_dir, item_id, attempt, site, run.person_back), "builder")
             j.set(tip=(tip := new))
         at_check = False
         j.begin("checking-work", attempt)

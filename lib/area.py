@@ -78,6 +78,7 @@ SETUP = (
     "repo",
     "plugin",
     "plugin.lock",
+    "person",
     *DIRS,
 )
 

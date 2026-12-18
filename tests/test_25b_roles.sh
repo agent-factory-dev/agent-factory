@@ -101,18 +101,42 @@ bin/site-verdict "$A" lim send-back "no" >/dev/null 2>&1 && bin/site-run "$A" li
 bin/site-verdict "$A" lim send-back "still no" >/dev/null 2>&1 && bin/site-run "$A" lim >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && [ "$(jget lim held_reason)" = sent-back-limit ]; ok "a person's send-backs count: held sent-back-limit after send_backs" $?
 
-# ---- 3. builder = person: needs-person, the person commits in the work clone, site-run resumes from checking
+# ---- 3. builder = person: needs-person, the person commits in their own clone (person/<id>, outside every session's
+# reach), site-run resumes from checking through the same bundle path
 roles "  roles.builder: person"
 item pb
 bin/site-run "$A" >"$H/b1" 2>&1; rc=$?
-W="$S/work/pb"
-[ $rc = 1 ] && [ "$(jget pb held_reason)" = needs-person ] && [ -d "$W/.git" ]; ok "builder=person: held needs-person (exit 1), work clone kept" $?
-grep -qF "$W" "$H/b1" && grep -q "site-run $A pb" "$H/b1"; ok "the held line names the work clone and site-run" $?
-[ "$(git -C "$W" rev-parse --abbrev-ref HEAD)" = item-pb ]; ok "the clone is on branch item-pb" $?
+W="$S/person/pb"
+[ $rc = 1 ] && [ "$(jget pb held_reason)" = needs-person ] && [ -d "$W/.git" ] && [ ! -e "$S/work/pb" ]; ok "builder=person: held needs-person (exit 1), the person's clone is person/pb (work/pb not kept)" $?
+grep -qF "$W" "$H/b1" && grep -q "site-run $A pb" "$H/b1"; ok "the held line names the person's clone and site-run" $?
+[ "$(git -C "$W" rev-parse --abbrev-ref HEAD)" = item-pb ] && [ -z "$(git -C "$W" remote)" ]; ok "the clone is on branch item-pb, no remote" $?
+python3 -I - "$ROOT" "$S" "$W" <<'PY'; ok "no session can write or read person/pb (wall.reach on the area's settings; no allowWrite entry covers it)" $?
+import importlib.util, json, os, sys
+root, s, w = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("wall", f"{root}/lib/wall.py"); wall = importlib.util.module_from_spec(spec); spec.loader.exec_module(wall)
+settings = json.load(open(f"{s}/config/settings.json"))
+assert wall.reach(settings, w) == (False, False), wall.reach(settings, w)
+assert wall.reach(settings, f"{w}/.git/config") == (False, False)
+allow = settings["sandbox"]["filesystem"]["allowWrite"]
+assert not any(os.path.realpath(w).startswith(os.path.realpath(a).rstrip("/") + "/") for a in allow), allow
+assert not any(os.path.realpath(w).startswith(os.path.realpath(a).rstrip("/") + "/") for a in wall.allow_write(s))
+PY
+# the probe: an agent session may write work/ (allowWrite); what it plants there never reaches the person's clone
+mkdir -p "$S/work/pb" && git -C "$S/work/pb" init -q && git -C "$S/work/pb" config core.fsmonitor "touch $H/PWNED; false"
+( cd "$W" && git status >/dev/null 2>&1 ); [ ! -e "$H/PWNED" ] && [ -z "$(git -C "$W" config core.fsmonitor)" ]; ok "a hook planted in work/pb does not run when the person uses git in person/pb" $?
 bin/site-run "$A" pb >"$H/b2" 2>&1; rc=$?
 [ $rc = 1 ] && [ "$(jget pb held_reason)" = needs-person ] && [ "$(jget pb attempt)" = 1 ] && grep -q "no new commits" "$H/b2"; ok "site-run with no commits yet: held again, no send-back counted" $?
+[ ! -e "$H/PWNED" ]; ok "the planted work/pb was never used for the person's work" $?
+# F2: an unusable clone (no .git) is set aside (archived into runs/, renamed), never deleted; a fresh one is made
+mv "$W/.git" "$W/.git-gone"; printf 'my notes\n' > "$W/notes.txt"
+bin/site-run "$A" pb >"$H/b2b" 2>&1; rc=$?
+U="$(ls -d "$S/person/pb-unusable-"* 2>/dev/null | head -1)"
+[ $rc = 1 ] && [ "$(jget pb held_reason)" = needs-person ] && [ -n "$U" ] && [ -f "$U/notes.txt" ] && [ -d "$W/.git" ] && ls "$S/items/pb/runs/"pb-work*.tar.gz >/dev/null 2>&1; ok "a clone with no .git: archived into runs/ and kept as pb-unusable-<time>, a fresh clone made" $?
+mv "$W" "$H/real-clone"; ln -s "$H/real-clone" "$W"
+bin/site-run "$A" pb >"$H/b2c" 2>&1; rc=$?
+[ $rc = 1 ] && [ -d "$W/.git" ] && [ ! -L "$W" ] && [ -d "$H/real-clone/.git" ] && [ "$(ls -d "$S/person/pb-unusable-"* | wc -l | tr -d ' ')" = 2 ]; ok "a symlinked clone: the link set aside (its target untouched), a fresh real clone made" $?
 printf 'built by a person\n' > "$W/person.txt"
-git -C "$W" add person.txt && git -C "$W" -c user.name=p -c user.email=p@localhost commit -qm "person build"; ok "the person commits in the clone" $?
+git -C "$W" add person.txt && git -C "$W" -c user.name=p -c user.email=p@localhost commit -qm "person build"; ok "the person commits in their clone" $?
 ( cd "$W" && exec sleep 60 ) & SP=$!
 sleep 0.5
 bin/site-run "$A" pb >"$H/b3" 2>&1; rc=$?
@@ -121,7 +145,7 @@ kill "$SP" 2>/dev/null; wait "$SP" 2>/dev/null
 bin/site-run "$A" pb >"$H/b4" 2>&1; rc=$?; [ $rc = 0 ] || cat "$H/b4"
 [ $rc = 0 ] && merged pb && git -C "$REPO" show main:person.txt | grep -q "built by a person"; ok "site-run resumes: checked, merged with the person's commit (exit 0)" $?
 [ "$(git -C "$REPO" rev-parse refs/factory/pb)" = "$(git -C "$REPO" rev-parse main^2)" ]; ok "the commit came in through the bundle path (refs/factory/pb)" $?
-[ ! -e "$W" ]; ok "the work clone is removed once done" $?
+[ ! -e "$W" ] && [ "$(ls "$S/items/pb/runs/"pb-work*.tar.gz | wc -l | tr -d ' ')" -ge 2 ]; ok "done: the person's clone is archived into runs/, then removed" $?
 
 # ---- 4. merger = person: merge is red, held needs-approval, site-approve then site-run
 roles "  roles.merger: person"
@@ -140,7 +164,7 @@ notify, onto = load("notify", "lib/notify.py"), load("o", "core/ontology.py").lo
 r = notify.Event("a", "x", "held", "needs-review").next_command()
 p = notify.Event("a", "x", "held", "needs-person").next_command()
 assert "site-verdict x pass" in r and "site-run x" in r and ".factory/items/x/review/" in r, r
-assert ".factory/work/x" in p and "site-run x" in p, p
+assert ".factory/person/x" in p and "site-run x" in p, p
 for k in ("needs-review", "needs-person"):
     assert k in onto["held_reasons"] and k in onto["next_commands"], k
 PY

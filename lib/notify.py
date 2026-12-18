@@ -96,7 +96,7 @@ class Event:
         if self.state == "held" and self.reason == "needs-review":  # roles.checker: person (lib/roles.py)
             return f'{here}read .factory/items/{item}/review/, then site-verdict {item} pass (or send-back "<why>"), then site-run {item}'
         if self.state == "held" and self.reason == "needs-person":  # roles.builder: person
-            return f"{here}commit on branch item-{item} in .factory/work/{item}, then site-run {item}"
+            return f"{here}commit on branch item-{item} in .factory/person/{item}, then site-run {item}"
         if self.state == "held" and self.reason == "stuck":
             return f"{here}read {look}, then site-run {item} or site-drop {item}"
         return "factory-dashboard"

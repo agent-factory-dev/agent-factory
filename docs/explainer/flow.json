@@ -80,7 +80,7 @@
   },
   {
    "name": "needs-person",
-   "meaning": "The builder is a person: they commit in the item's work clone, then run site-run."
+   "meaning": "The builder is a person: they commit in their own clone (no agent can reach it), then run site-run."
   }
  ],
  "levels": [
@@ -356,7 +356,7 @@
     },
     {
      "stage": "held",
-     "note": "The work clone is kept; the person commits there.",
+     "note": "The factory makes the person's own clone; the person commits there.",
      "reason": "needs-person"
     },
     {

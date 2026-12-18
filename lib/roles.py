@@ -9,9 +9,9 @@ always `person` (items come from people).
                     (bin/site-verdict writes items/<id>/verdict.json, naming the commit and attempt), then
                     `site-run <area> <id>`. A send-back counts like an agent checker's; its why is data, given to
                     the builder as the checker's reasons.
-  builder = person  the item is held `needs-person` with its work clone <area>/.factory/work/<id> kept; the person
-                    commits on branch item-<id> there, then `site-run <area> <id>` brings the commits out the same
-                    way as an agent's (a bundle made in the sandbox, verified, fetched): untrusted code either way.
+  builder = person  the item is held `needs-person`; the person commits on branch item-<id> in their own clone
+                    <area>/.factory/person/<id> (never in work/, which sessions can write), then
+                    `site-run <area> <id>` brings the commits out the same way as an agent's (a bundle made in the sandbox, verified, fetched): untrusted code either way.
   merger = person   merge (and export) are red: held `needs-approval` for site-approve, as today.
 
 Every decision here reads only factory-written files (the journal, verdict.json); a verdict that does not name the
@@ -122,9 +122,38 @@ def review(home, item, attempt, sha, diff, site):
             f"needs review by a person (attempt {attempt}): {f.name}", f"review (person): {cmd}")  # fmt: skip
 
 
+def person_dir(site_dir, item):
+    """The person builder's own clone: <area>/.factory/person/<id>. Not under work/ (every session of the area may
+    write there: lib/wall.py allow_write) nor any other session grant, so nothing an agent wrote is in it, and a git
+    command the person runs there cannot run an agent's planted hook or fsmonitor. Made and read by the factory only
+    with sandboxed git (site-run fresh_clone, collect)."""
+    return Path(site_dir) / "person" / item
+
+
+def ready(pdir, items, item):
+    """True if the person's clone is there to use (a real folder, not a link, with .git/). Else False, after setting
+    aside whatever is there (archive, never delete): a real folder is archived into runs/ (items.archive_work), then
+    renamed <id>-unusable-<time>; a link or file is renamed so. The caller then makes a fresh clone."""
+    p, runs = Path(pdir), Path(pdir).parent.parent / "items" / item / "runs"
+    if p.is_dir() and not p.is_symlink() and (p / ".git").is_dir() and not (p / ".git").is_symlink():
+        return True
+    if os.path.lexists(p):
+        if p.is_dir() and not p.is_symlink():
+            items.archive_work(p, runs, item)
+        os.rename(p, p.with_name(f"{item}-unusable-{_stamp()}"))
+    return False
+
+
+def retire(pdir, items, item):
+    """The item is done: the person's clone is archived into runs/, then removed (its commits are in the trusted repo)."""
+    if os.path.lexists(pdir):
+        items.archive_work(pdir, Path(pdir).parent.parent / "items" / item / "runs", item)
+        items.remove_tree(pdir)
+
+
 def build(work, item, attempt, site, again=False):
-    """(why, doing, waiting) for the needs-person hold: the work clone, the branch and what to run."""
-    sb = Path(work).parent.parent / "items" / item / "send-back.txt"
+    """(why, doing, waiting) for the needs-person hold: the person's clone, the branch and what to run."""
+    sb = Path(work).parent.parent / "items" / item / "send-back.txt"  # work: person_dir(), <area>/.factory/person/<id>
     note = f"; the last send-back is in {sb}" if attempt > 1 else ""
     first = "no new commits on the branch yet; " if again else ""
     why = (f"the builder is a person: {first}commit on branch item-{item} in {work}{note}; leave that folder (no shell or "
@@ -142,7 +171,7 @@ def may_resume(j, home, site, item, leftovers, die):
     """site-run, for an item held needs-review / needs-person: die (exit 2, nothing changed) unless it may run again
     now. leftovers: lib/sandbox.py's, run on the work clone (a person's shell or editor there is named, never killed)."""
     state = Path(home).parent.parent  # <area>/.factory
-    sweep = lambda: leftovers(state / "locks" / f"{item}.mark", [state / "work" / item])
+    sweep = lambda: leftovers(state / "locks" / f"{item}.mark", [person_dir(state, item)])
     if j.get("held_reason") == "needs-review" and not os.path.lexists(Path(home) / VERDICT):
         die(f'{item} is held needs-review: a person gives the verdict first:  site-verdict {site} {item} pass  (or send-back "<why>")')
     if j.get("held_reason") == "needs-person" and (why := sweep()[1]):
