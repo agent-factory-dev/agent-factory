@@ -71,7 +71,9 @@ def area_install(argv, home):
         print(f"factory-install: {e}", file=sys.stderr)
         return 1
     except OSError as e:
-        print(f"factory-install: the area's plugin copy could not be made ({e}); nothing is in use until it is: run it again", file=sys.stderr)
+        print(
+            f"factory-install: the area's plugin copy could not be made ({e}); nothing is in use until it is: run it again", file=sys.stderr
+        )
         return 1
     print("\n".join(lines))
     return 0
