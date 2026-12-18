@@ -47,6 +47,8 @@ A `held` event's `reason` is exactly one of these (the detail goes in `doing`). 
 | `needs-approval` | A red action waits for a person |
 | `over-budget` | The site's items per day are used up |
 | `stuck` | A git or merge problem stopped the run, or a session ended with an error the factory does not know |
+| `needs-review` | `roles.checker: person`: the diff waits for a person's verdict, `site-verdict <area> <item> pass` or `site-verdict <area> <item> send-back "<why>"`, then `site-run <area> <item>` |
+| `needs-person` | `roles.builder: person`: a person commits on branch `item-<item>` in their own clone `<area>/.factory/person/<item>`, then runs `site-run <area> <item>` |
 | `usage-limit` | A session hit the plan's usage limit; it runs again after the reset (`resume_after`) |
 | `needs-login` | The area is not logged in; it runs again after a login |
 | `site-file-changed` | The area's `factory.md` on the trusted main differs from the approved one; a person runs `site-approve <area> --site-file` (shows the diff and hash), then types `site-approve <area> --site-file <sha256>` |

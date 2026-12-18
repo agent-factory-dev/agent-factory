@@ -34,6 +34,8 @@ REASONS = {
     "usage-limit": "The Claude plan's usage limit was hit; the item runs again after the reset.",
     "needs-login": "The area is not logged in to Claude; it runs again after a login.",
     "site-file-changed": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it.",
+    "needs-review": "The checker is a person: they read the diff and run site-verdict pass or send-back with a reason.",
+    "needs-person": "The builder is a person: they commit in their own clone (no agent can reach it), then run site-run.",
 }
 LEVELS = {
     "green": "Just do it; it is written in the record.",
@@ -47,7 +49,7 @@ ACTIONS = {
     "plugin-change": "A new plugin copy in the area. The owner types its tree hash.",
 }
 ACTORS = {
-    "person": "The owner. Drops items in, answers questions, approves red actions.",
+    "person": "The owner. Drops items in, answers questions, approves red actions; may also be the builder, checker or merger (settings roles.*).",
     "script": "The factory's script (site-run). Moves the item along; never changes code.",
     "builder": "An AI agent that builds and commits. It never merges, pushes or judges its own work.",
     "checker": "A different AI agent that reads and judges. It edits nothing.",
@@ -130,6 +132,31 @@ SCEN = [
                 {"reason": "unclear"},
             ),
             ("queued", "The owner edits the item and clears the hold; it starts again."),
+        ],
+    ),
+    (
+        "person-checker",
+        "A person is the checker",
+        [
+            ("queued", "An item arrives; the area's factory.md says roles.checker: person."),
+            ("checking-item", "Clear."),
+            ("building", "The builder builds."),
+            ("held", "The diff waits for a person's verdict.", {"reason": "needs-review"}),
+            ("sent-back", "The person runs site-verdict send-back with a reason; it goes to the builder as data."),
+            ("building", "The builder fixes it."),
+            ("held", "Waiting for the person again.", {"reason": "needs-review"}),
+            ("done", "The person runs site-verdict pass, then site-run; merged.", {"action": "merge"}),
+        ],
+    ),
+    (
+        "person-builder",
+        "A person is the builder",
+        [
+            ("queued", "An item arrives; roles.builder: person."),
+            ("checking-item", "Clear."),
+            ("held", "The factory makes the person's own clone; the person commits there.", {"reason": "needs-person"}),
+            ("checking-work", "The person runs site-run; their commits come out as a checked bundle and the checker judges them."),
+            ("done", "PASS, merged.", {"action": "merge"}),
         ],
     ),
     (

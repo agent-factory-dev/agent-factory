@@ -7,7 +7,7 @@ Archives the item's home <area>/.factory/items/<item>/ as .factory/archive/dropp
 step checked before the next (docs/item-home.md):
   1 write items/<item>/drop.json (state `dropping`, the archive folder)   2 bundle refs/factory/<item> into
   items/<item>/item.bundle and verify it names that ref and sha   3 move a leftover work clone work/<item> in
-  4 delete the ref (only if it still has that sha)   5 rename items/<item> to the archive folder
+  (and a person's clone person/<item>)   4 delete the ref (only if it still has that sha)   5 rename items/<item> to the archive folder
   6 a `dropped` event, then state `dropped`.
 First (before any step) every process a run of the item left is killed: each holding locks/<item>.mark,
 also a child left stopped by a kill (lib/sandbox.py leftovers); a process found only by its cwd in the work clone
@@ -97,6 +97,9 @@ def step3(c):
     work = c["site_dir"] / "work" / c["item"]
     if os.path.lexists(work):
         move(work, c["home"] / "work-clone")
+    person = c["site_dir"] / "person" / c["item"]  # roles.builder: person's own clone (lib/roles.py)
+    if os.path.lexists(person):
+        move(person, c["home"] / "person-clone")
 
 
 def step4(c):
@@ -179,7 +182,9 @@ def main(argv):
         else:
             gone = (site_dir / "archive" / "dropped" / item).is_dir()
             return refuse(f"{item!r} is already dropped" if gone else f"no item {item!r} in the area {site} (items/{item}/ does not exist)")
-        killed, why = sandbox.leftovers(site_dir / "locks" / f"{item}.mark", [site_dir / "work" / item, home / "work-clone"])
+        killed, why = sandbox.leftovers(
+            site_dir / "locks" / f"{item}.mark", [site_dir / "work" / item, home / "work-clone", site_dir / "person" / item]
+        )
         for k in killed:
             print(f"site-drop: killed a process left by a run of {item}: {k}")
         if why:

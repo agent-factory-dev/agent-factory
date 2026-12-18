@@ -49,7 +49,7 @@ arguments as JSON and runs nothing.
 Before anything else (no event, item untouched in inbox/): the trusted repo check, `recipe-check <site>` and the static rows of
 `site-check-wall --static <site>` must pass; any problem or OPEN row = exit 2. The run record carries the site file's sha256. Held
 events and records use a reason from core/ontology.yaml: unclear (item check), sent-back-limit, stuck (git, bundle or merge failure),
-site-file-changed.
+site-file-changed, needs-review and needs-person (a role done by a person: settings roles.*, lib/roles.py, site-verdict).
 
 A site with a source (.factory/source and `finish: export`, lib/source.py): before each new item (not a resume after approval) the
 trusted repo's main is fast-forwarded from the source's main (fetch only, safe git options); if the source's main was rewritten (no
@@ -124,7 +124,7 @@ items, journal, sitefile = _load("items", "lib/items.py"), _load("journal", "lib
 claude_result, runqueue = _load("claude_result", "lib/claude_result.py"), _load("runqueue", "lib/runqueue.py")
 notify, area, stub_lib = _load("notify", "lib/notify.py"), _load("area", "lib/area.py"), _load("stub", "lib/stub.py")
 denypaths, plugincopy = _load("denypaths", "lib/denypaths.py"), _load("plugincopy", "lib/plugincopy.py")
-proposals = _load("proposals", "lib/proposals.py")
+proposals, roles = _load("proposals", "lib/proposals.py"), _load("roles", "lib/roles.py")
 stamp = records.stamp
 SITE_TEXT = ""  # factory.md from the trusted main, read once by main() (its hash checked)
 JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
@@ -357,13 +357,6 @@ def policy(recipe):
     return ontology.load(), recipe.approvals, recipe.items_per_day, recipe.keeps_working
 
 
-def approved_sha(marker):
-    m = re.fullmatch(r"approved sha: ([0-9a-f]{40})\n.*", marker.read_text(encoding="utf-8"), re.DOTALL)
-    if not m:
-        raise ValueError(f"{marker} is not an approval")
-    return m.group(1)
-
-
 def verify(run, repo, item_id, marker=None):
     """Hold (RuntimeError = stuck) unless refs/factory/<id> is at the commit the checker passed and,
     for an approved merge, the approval names that commit."""
@@ -372,7 +365,7 @@ def verify(run, repo, item_id, marker=None):
         raise RuntimeError(f"refs/factory/{item_id} is at {tip[:10]}, not the {run.passed_sha[:10]} the checker passed")
     if marker is not None:
         try:
-            approved = approved_sha(marker)
+            approved = roles.approved_sha(marker)
         except (OSError, ValueError) as e:
             raise RuntimeError(f"cannot read the approval: {e}") from e
         if approved != tip:
@@ -521,21 +514,6 @@ def choose(site_dir, repo, arg, per_day):
     die(f"nothing to run in {site_dir / 'inbox'}", 0)
 
 
-def approval_check(j, repo, item_id, marker):
-    """An approved item may go to finish only if refs/factory/<id> is exactly the commit the journal says the
-    checker passed and was held for approval, and the person approved that commit. Else refuse (exit 2)."""
-    try:
-        approved = approved_sha(marker)
-        tip = gout(repo, "rev-parse", "--verify", f"refs/factory/{item_id}^{{commit}}")
-    except (OSError, ValueError, RuntimeError) as e:
-        die(f"cannot resume {item_id}: {e}")
-    if approved != tip:
-        die(f"cannot resume {item_id}: the approval ({approved[:10]}) does not match refs/factory/{item_id} ({tip[:10]}); "
-            f"move items/{item_id}/approved aside and run site-approve again")  # fmt: skip
-    if not records.held_for_approval(j.d, tip):
-        die(f"cannot resume {item_id}: its journal does not show a PASS on this commit held for approval")
-
-
 def plugin_or_die(site_dir):
     """The area's plugin copy is there and is what plugin.lock pins (27d), else exit 2 with the next command."""
     try:
@@ -622,9 +600,11 @@ def main(argv):
     marker = h / "approved"
     approving = marker.exists()
     if approving:
-        approval_check(j, repo, item_id, marker)
+        roles.approval_check(j, item_id, marker, partial(gout, repo, "rev-parse", "--verify", f"refs/factory/{item_id}^{{commit}}"), die)
     elif j.get("state") == "held" and j.get("held_reason") == "needs-approval":
         die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
+    elif j.get("state") == "held" and j.get("held_reason") in roles.HOLDS:  # a person did the role's work (lib/roles.py)
+        roles.may_resume(j, h, site, item_id, sandbox.leftovers, die)
     elif j.get("state") == "held" and j.get("held_reason") in runqueue.SESSION_HOLDS:
         runqueue.unhold(j, journal.now())  # named by a person: its stage is redone now
     elif j.get("state") not in journal.UNFINISHED and (j.get("state"), j.get("held_reason")) != ("held", "site-file-changed"):
@@ -638,6 +618,9 @@ def main(argv):
     JOURNAL, run.flock = j, flock  # the item's lock: held until the record is written (the OS frees it if we die)
     run.pol, run.resumed, run.finish, run.source = recipe and policy(recipe), approving, finish, run_source
     run.renamed = asked if items.plain(asked) != item_id else ""
+    run.roles = roles.of(partial(config, site)) if recipe else {}  # who does each job: agent or person (lib/roles.py)
+    run.person_back = (j.get("state"), j.get("held_reason")) == ("held", "needs-person")
+    run.person_dir = roles.person_dir(site_dir, item_id) if run.roles.get("builder") == "person" else None  # outside every session
     stage = j.get("stage")
     if j.get("tries") or stage not in ("queued",):
         run.recovered = "" if approving else f"{stage} (attempt {j.get('attempt')})"
@@ -689,18 +672,19 @@ def main(argv):
                 tell(run, run.told_state, run.held_reason if code else "", rec)
             j.end("done" if code == 0 else "held", held_reason=run.held_reason, passed_sha=run.passed_sha)
         proposals.after_run(site_dir, item_id, run.held_reason, DENIED)  # the friction loop (item 25): never fails a run
+        roles.retire(roles.person_dir(site_dir, item_id), items, item_id) if code == 0 else None  # after record and journal; never raises
         notify.refresh_board(site_dir, final=True)  # the board matches the final state (waits out its window, <= 15 s)
     proposals.suggest(site_dir, recipe, stub, partial(config, site, "models.item_check"))  # drafted without tools, never applied
     print(f"Record: {rec}")
     return code
 
 
-def collect(run, repo, branch, item_id):
+def collect(run, repo, branch, item_id, work=None):
     """Bring the builder's commits out of the work clone: a bundle made inside the sandbox, verified and
     fetched (data only) into the trusted repo as refs/factory/<id>. Returns the commit, or '' if the
     builder made no commits. RuntimeError (held stuck) for a missing or invalid bundle, one that is
     not built on the main the clone was made from, or a branch that is gone."""
-    work, out = run.work, run.tmp / "out"
+    work, out = work or run.work, run.tmp / "out"
     items.remove_tree(out)
     out.mkdir()
     bundle = out / "item.bundle"
@@ -803,10 +787,10 @@ def item_check(run, site, item_path, item_id, recipe):
     return 0
 
 
-def fresh_clone(run, repo, branch, item_id, tip):
+def fresh_clone(run, repo, branch, item_id, tip, work=None):
     """The throwaway work clone (git only inside the sandbox): main, then branch at `tip` (the last checked
     work of this item, fetched from refs/factory/<id>) or at the base."""
-    work = run.work
+    work = work or run.work  # or the person builder's own clone (lib/roles.py person_dir)
     items.remove_tree(work)  # a leftover from a killed run: throwaway by design
     work.mkdir(parents=True)  # the sandbox may write only inside it (not create it)
     sgit(run, work, "clone", "-q", "--no-local", "--no-hardlinks", "--template=", "-b", "main", str(repo), ".", write=[work], read=[repo])
@@ -845,7 +829,10 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
         if not at_check:
             j.begin("building", attempt)
             event(site, item_id, "building", f"builder working on {branch} ({label})", actor="builder")
-            if stub:
+            if run.roles.get("builder") == "person":  # the person's commits are collected below like an agent's
+                roles.ready(run.person_dir, items, item_id) or fresh_clone(run, repo, branch, item_id, tip, run.person_dir)
+                fn = partial(tuple, ("(a person builds in their own clone)", 0))
+            elif stub:
                 fn = partial(stub_lib.builder, HERE, run, item_id, run.work, attempt, reasons, item_text, recipe, branch, run.kind)
             else:
                 fn = partial(real_builder, site_dir, site, item_id, item_text, recipe, run.work, branch, reasons, run.kind)
@@ -853,8 +840,11 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
                 said, tokens, minutes = run.timed(f"building ({label})", fn)
                 run.builder_said.append(f"{label}: " + str(said))
                 event(site, item_id, "building", f"builder finished ({label})", actor="builder", minutes=minutes, tokens=tokens)
-                tip = collect(run, repo, branch, item_id)  # the work leaves the clone only as a checked bundle
-            j.set(tip=tip)
+                new = collect(run, repo, branch, item_id, run.person_dir)  # the work leaves the clone only as a checked bundle
+            if run.roles.get("builder") == "person" and new in ("", tip):  # nothing new yet: held for the person (no send-back)
+                return roles.hold(run, "needs-person", roles.build(run.person_dir, item_id, attempt, site, run.person_back), "builder")
+            j.set(tip=(tip := new))
+            run.roles.get("builder") == "person" and fresh_clone(run, repo, branch, item_id, tip)  # sessions see the person's commit
         at_check = False
         j.begin("checking-work", attempt)
         with run.limit("checking-work"):
@@ -871,6 +861,10 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
                 fn = partial(tuple, ("SEND BACK\n\nThe builder made no commits: the diff is empty.", 0))
             elif failed:
                 fn = partial(tuple, (failed, 0))
+            elif run.roles.get("checker") == "person":
+                if (got := roles.answer(run.home, tip, attempt)) is None:  # the person's verdict (site-verdict), this commit only
+                    return roles.hold(run, "needs-review", roles.review(run.home, item_id, attempt, tip, diff, site), "checker")
+                fn = partial(tuple, (got, 0))
             elif stub:
                 fn = partial(stub_lib.checker, HERE, item_text, attempt, recipe, run.kind, diff)
             else:
@@ -881,6 +875,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             raise Unreadable("the checker's first line was neither PASS nor SEND BACK")
         short = " ".join(answer.split())[:300]
         run.verdicts.append(f"{label}: {verdict}: " + " ".join(answer.split())[:3000])  # the whole verdict (not the 300-char event text)
+        roles.used(run.home)  # a person's verdict is used once (kept as verdict-used-<time>.json)
         event(site, item_id, "checking-work", f"checker said {verdict} ({label})", actor="checker", minutes=minutes, tokens=tokens)
         if verdict == "PASS":
             run.passed_sha = tip
@@ -922,12 +917,6 @@ def merge_main(repo, branch, item_id):
     return ""
 
 
-def used(marker):
-    """An approval is kept after its finish, renamed approved-used-<time> (never deleted, never used twice)."""
-    if marker and marker.exists():
-        os.rename(marker, marker.with_name(f"approved-used-{datetime.now(UTC).strftime(records.STAMP)}"))
-
-
 def finished_meanwhile(run, repo, marker):
     """Before holding for a time limit or too many tries: is the checked commit already merged (main contains it) or
     exported (the source's factory/<id> is at it)? Then the item is done (returns 0), else 1 (hold it)."""
@@ -940,7 +929,7 @@ def finished_meanwhile(run, repo, marker):
         return 1
     run.passed_sha, done = sha, (f"exported to the source as factory/{item}" if run.finish == "export" else f"item-{item} merged into main")
     run.exported = f"{run.source} factory/{item} {sha}" if run.finish == "export" else ""
-    used(marker)
+    roles.used_approval(marker)
     run.outcome = f"done: {done} (already, found before holding)"
     event(run.site, item, "done", done, actor="finisher")
     print(f"DONE {item}: {done} (already).")
@@ -966,7 +955,7 @@ def do_finish(run, site, repo, branch, item_id, marker, recipe):
     with run.limit("finish"):
         if run.finish == "export":
             return export_item(run, site, repo, branch, item_id, marker)
-        level = ontology.effective_level(run.pol[0], run.pol[1], "merge")
+        level = roles.level(run.roles, ontology.effective_level(run.pol[0], run.pol[1], "merge"))
         t0, s = time.monotonic(), datetime.now(UTC)
         if git(repo, "merge-base", "--is-ancestor", run.passed_sha, "refs/heads/main", check=False).returncode == 0:
             finish_row(run, "finish (local-merge)", t0, s, "already merged")  # a rerun after a kill: nothing to do twice
@@ -988,7 +977,7 @@ def do_finish(run, site, repo, branch, item_id, marker, recipe):
                 run.told.append(f"merged {branch} into main (merge is amber)")
                 print(f"Told the owner: merged {branch} into main (merge is amber)")
                 run.told_state = "amber-done"
-        used(marker)
+        roles.used_approval(marker)
     run.outcome = f"done: {branch} merged into main"
     event(site, item_id, "done", f"{branch} merged into main", actor="finisher")
     print(f"DONE {item_id}: {branch} merged into main.")
@@ -999,7 +988,7 @@ def export_item(run, site, repo, branch, item_id, marker):
     """Finish step `export`: red (core), so held `needs-approval` until a person runs site-approve; then the
     checked commit is fetched into the source as factory/<id> (lib/source.py). The trusted main is not touched.
     Idempotent: a source branch already at the checked commit is done, never exported twice."""
-    level = ontology.effective_level(run.pol[0], run.pol[1], "export")
+    level = roles.level(run.roles, ontology.effective_level(run.pol[0], run.pol[1], "export"))
     t0, s = time.monotonic(), datetime.now(UTC)
     if source.exported(wall, run.site_dir, run.source, item_id, run.passed_sha):
         finish_row(run, "finish (export)", t0, s, "already exported")
@@ -1016,7 +1005,7 @@ def export_item(run, site, repo, branch, item_id, marker):
         finish_row(run, "finish (export)", t0, s, "export failed" if why else "exported")
         if why:
             return run.hold("stuck", f"export failed: {why}")
-    used(marker)
+    roles.used_approval(marker)
     run.exported = f"{run.source} factory/{item_id} {run.passed_sha}"
     run.outcome = f"done: {run.passed_sha[:10]} exported to the source as factory/{item_id}"
     event(site, item_id, "done", f"exported to the source as factory/{item_id}", actor="finisher")

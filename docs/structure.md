@@ -92,9 +92,10 @@ machine-wide install `~/.agent-factory/plugin/current` (with `<version>-<sha>.lo
 
 | Role | Done by | Notes |
 | --- | --- | --- |
-| Builder | an agent (`agents/builder.md`) | In a throwaway clone; never merges or judges |
-| Checker | a fresh agent (`agents/checker.md`) | Sees the item, the diff and the kind's Checks |
+| Requester | a person | Puts item files in `inbox/`; `roles.requester` can only be `person` |
+| Builder | an agent (`agents/builder.md`), or a person with `roles.builder: person` | In a throwaway clone; never merges or judges. A person: held `needs-person`, commits in its own clone `.factory/person/<id>` (no session can reach it), then `site-run` |
+| Checker | a fresh agent (`agents/checker.md`), or a person with `roles.checker: person` | Sees the item, the diff and the kind's Checks. A person: held `needs-review`, then `site-verdict` |
 | Finisher | the `site-run` script | Merges or exports; never an agent |
-| Approver | a person | `site-approve`; no agent can |
+| Approver | a person | `site-approve`; no agent can. `roles.merger: person` makes merge red, so every merge waits for it |
 | Dropper | a person | `site-drop`; no agent can |
 | Recipe owner | a person | edits, commits and approves factory.md (`site-approve --site-file`); closes proposals with `site-proposals`; the factory never edits factory.md |

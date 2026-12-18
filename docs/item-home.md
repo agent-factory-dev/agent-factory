@@ -14,6 +14,9 @@ Now a taken item has one home folder, and the factory writes where it is before 
     runs/                 run records <id>-<time>.md + .json, item-check records, work-clone archives
     approved              approval marker written by site-approve (renamed approved-used-<time> after finish)
     send-back.txt         the last send-back, given to the next builder (data: no decision reads it)
+    review/               roles.checker: person: the diff held for review, attempt-<n>-<sha>.diff (kept)
+    verdict.json          a person's verdict written by site-verdict (commit, attempt, pass or send-back, why);
+                          used once, kept as verdict-used-<time>.json (a stale one: verdict-stale-<time>.json)
     drop.json             only while a drop is under way (site-drop)
     notified.json         the last phone message (state:reason, sending/sent); archived as notified-cleared-<time>.json when the item runs again
   checks/                 item-check records for a file that is not an item (item-check run by hand)
@@ -22,6 +25,11 @@ Now a taken item has one home folder, and the factory writes where it is before 
   locks/<id>.lock         lib/lock.py: one run or drop of an item at a time (the OS frees it on a kill)
   locks/<id>.mark         an empty file each run holds open; every child it starts inherits it (the sweep below)
   work/<id>/              the throwaway clone of a running item (removed at the end; a leftover is redone)
+  person/<id>/            roles.builder: person: the person's own clone (branch item-<id>), made with sandboxed git;
+                          outside every session's reach (work/ is not: sessions write there). Kept while the item
+                          waits; an unusable one (a link, no .git) is archived into runs/ and renamed
+                          <id>-unusable-<time>; once the item is done (whatever roles.builder is then) archived into runs/ and removed,
+                          or, if it cannot be archived, renamed <id>-done-<time>; site-drop moves it in
   notify-outbox.jsonl     notices for people (inbox file waiting too long); item 20 sends them
 ```
 
@@ -117,7 +125,7 @@ Nothing is deleted; each move is a rename, and a rerun skips what is already mov
 
 ## Dashboard: waiting on you and scores (item 23, lib/review_queue.py)
 `factory-dashboard` shows, above the lanes, every held item with its reason and the exact next command (the
-text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; usage-limit `site-run --all after <reset>`; needs-login `CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all`). The alert is sent after the run record is written and names it (`Record: .factory/items/<id>/runs/<record>`); one left "sending" is sent again by the next `site-run --all` pass; a notify lock that cannot be opened is printed and listed on the dashboard ("Alert not sent", from `<area>/.factory/notify-problems.jsonl`). Under
+text the notifier sends, from `Event.next_command` in lib/notify.py, relative to the site's state folder: needs-approval `site-approve <area> <id>`; needs-review `read items/<id>/review/, then site-verdict <area> <id> pass (or send-back "<why>"), then site-run <area> <id>`; needs-person `commit on branch item-<id> in person/<id>, then site-run <area> <id>`; unclear `edit items/<id>/item.md, then site-run <area> <id>`; stuck `read items/<id>/runs/<record>, then site-run <area> <id> or site-drop <area> <id>`; time limit `read ...<record>, then site-run <area> <id>`; unreadable `read items/<id>/<file>`; usage-limit `site-run --all after <reset>`; needs-login `CLAUDE_CONFIG_DIR="$PWD/.factory/config" claude, type /login, then site-run --all`). The alert is sent after the run record is written and names it (`Record: .factory/items/<id>/runs/<record>`); one left "sending" is sent again by the next `site-run --all` pass; a notify lock that cannot be opened is printed and listed on the dashboard ("Alert not sent", from `<area>/.factory/notify-problems.jsonl`). Under
 it, per site, the last 7 days (items whose journal ended `done` in that time): items done, done without help
 (no held record, no resumed record, no send-back), send-backs per done item (journal `attempt` - 1), inbox
 wait (`item.md` time to `taken`), held wait (a held record's end to the next record's start) and tokens per
