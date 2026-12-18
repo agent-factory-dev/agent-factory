@@ -179,6 +179,7 @@ def build_state(site=None, now=None):
         "waiting": queue["waiting"],
         "scores": queue["scores"],
         "unreadable": queue["unreadable"],
+        "notify_problems": queue["notify_problems"],
         "site": site,
         "sites": sites,
         "lanes": [{"stage": s, "label": label(s)} for s in LANES],
@@ -234,6 +235,7 @@ li{padding:5px 8px;border-bottom:1px solid var(--line);font-size:13px}li:last-ch
 <header><h1>Agent Factory</h1><span id="picker"></span>
 <span class="mute" id="stamp">loading...</span></header>
 <h2 id="waith">Waiting on you</h2><div class="wrap"><table id="wait"></table></div>
+<div class="wrap"><table id="nprob"></table></div>
 <h2>Scores, last 7 days</h2><div class="wrap"><table id="scores"></table></div>
 <div class="flow" id="flow"></div>
 <div class="side" id="side"></div>
@@ -264,6 +266,9 @@ function render(d){
   document.getElementById("wait").innerHTML=wr?
     '<tr><th>Site</th><th>'+esc(cap(d.item_word))+'</th><th>Why</th><th>Next command</th></tr>'+wr:
     '<tr><td class="mute">Nothing is waiting on you.</td></tr>';
+  var np=(d.notify_problems||[]).map(function(p){
+    return '<tr><td>'+esc(p.site)+'</td><td>'+esc(p.item)+'</td><td>'+esc(p.time)+'</td><td>'+esc(p.problem)+'</td></tr>';}).join("");
+  document.getElementById("nprob").innerHTML=np?'<tr><th>Site</th><th>Item</th><th>When</th><th>Alert not sent</th></tr>'+np:'';
   var sc=d.scores||{},num=function(v,u){return v==null?'-':esc(v)+(u||'');};
   var sr=Object.keys(sc).sort().map(function(k){var c=sc[k];
     return '<tr><td>'+esc(k)+'</td><td class="n">'+num(c.done)+'</td><td class="n">'+num(c.done_without_help_pct,' %')+

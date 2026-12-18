@@ -40,7 +40,7 @@ mkdir -p "$AGENT_FACTORY_HOME/fakebin"
 cat > "$AGENT_FACTORY_HOME/fakebin/claude" <<'FAKE'
 #!/usr/bin/env bash
 [ "${1:-}" = "--version" ] && { echo "2.1.341 (Claude Code)"; exit 0; }
-echo '{"type":"result","is_error":true,"api_error":"no_credential","result":"Not logged in - Please run /login"}'; exit 1
+echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}'; exit 1
 FAKE
 chmod +x "$AGENT_FACTORY_HOME/fakebin/claude"
 : > "$EV"

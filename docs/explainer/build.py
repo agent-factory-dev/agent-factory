@@ -31,6 +31,8 @@ REASONS = {
     "needs-approval": "A red action is waiting for the owner to say yes.",
     "over-budget": "The area's items-per-day budget is used up.",
     "stuck": "A stage ran over its time limit, or a guard tripped.",
+    "usage-limit": "The Claude plan's usage limit was hit; the item runs again after the reset.",
+    "needs-login": "The area is not logged in to Claude; it runs again after a login.",
     "site-file-changed": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it.",
 }
 LEVELS = {
@@ -120,6 +122,19 @@ SCEN = [
             ("checking-item", "The checker has questions it cannot answer alone."),
             ("held", "The item waits for the owner to clarify it.", {"reason": "unclear"}),
             ("queued", "The owner edits the item and clears the hold; it starts again."),
+        ],
+    ),
+    (
+        "usage-limit",
+        "Usage limit, then resumed",
+        [
+            ("queued", "Three items wait; the queue runner takes them one at a time."),
+            ("checking-item", "Clear."),
+            ("building", "The builder's session hits the plan's usage limit."),
+            ("held", "Held until the reset; the queue stops, the next item waits.", {"reason": "usage-limit"}),
+            ("building", "After the reset, the next queue run redoes the stage."),
+            ("checking-work", "PASS."),
+            ("done", "Merged; the queue goes on to the next item.", {"action": "merge"}),
         ],
     ),
     (

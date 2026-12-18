@@ -71,6 +71,14 @@
    "meaning": "A stage ran over its time limit, or a guard tripped."
   },
   {
+   "name": "usage-limit",
+   "meaning": "The Claude plan's usage limit was hit; the item runs again after the reset."
+  },
+  {
+   "name": "needs-login",
+   "meaning": "The area is not logged in to Claude; it runs again after a login."
+  },
+  {
    "name": "site-file-changed",
    "meaning": "The area's factory.md changed since the owner approved it; the owner reads the change and types its hash to approve it."
   }
@@ -297,6 +305,42 @@
     {
      "stage": "queued",
      "note": "The owner edits the item and clears the hold; it starts again."
+    }
+   ]
+  },
+  {
+   "id": "usage-limit",
+   "label": "Usage limit, then resumed",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "Three items wait; the queue runner takes them one at a time."
+    },
+    {
+     "stage": "checking-item",
+     "note": "Clear."
+    },
+    {
+     "stage": "building",
+     "note": "The builder's session hits the plan's usage limit."
+    },
+    {
+     "stage": "held",
+     "note": "Held until the reset; the queue stops, the next item waits.",
+     "reason": "usage-limit"
+    },
+    {
+     "stage": "building",
+     "note": "After the reset, the next queue run redoes the stage."
+    },
+    {
+     "stage": "checking-work",
+     "note": "PASS."
+    },
+    {
+     "stage": "done",
+     "note": "Merged; the queue goes on to the next item.",
+     "action": "merge"
     }
    ]
   },

@@ -5,7 +5,6 @@ Both prompts are made here, so the stub runs and the real runs build exactly the
 """
 
 import importlib.util
-import os
 import re
 from pathlib import Path
 
@@ -123,24 +122,3 @@ def verdict_of(text):
     if first.startswith("PASS"):
         return "PASS"
     return None
-
-
-def stub_checker_mode(item_text):
-    """The stub run's checker answer: FACTORY_STUB_CHECKER, else the item's `stub-checker:` line, else pass."""
-    mode = os.environ.get("FACTORY_STUB_CHECKER")
-    if not mode:
-        m = re.search(r"stub-checker:\s*(pass|fail|fail-once)", item_text)
-        mode = m.group(1) if m else "pass"
-    return mode
-
-
-def stub_checker(item_text, attempt, recipe="", kind="", diff=""):
-    """The fake checker (bin/site-run with FACTORY_STUB=1): builds the same prompt a real checker gets, then answers."""
-    checker_prompt("stub", item_text, recipe, kind, diff)  # the same prompt a real checker gets
-    mode = stub_checker_mode(item_text)
-    if mode == "fail" or (mode == "fail-once" and attempt == 1):
-        return (
-            "SEND BACK\n\n(stub) Done-when line 1 is not met: no proof found in the diff.",
-            50,
-        )
-    return "PASS\n\n(stub) every Done-when line is met.", 50

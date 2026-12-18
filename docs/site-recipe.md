@@ -51,7 +51,7 @@ settings:
 | `site`, `version` | Which site, and which version of the recipe. Every run record names the version and the recipe's sha256 |
 | `words:` | Core word to this site's word (display and the builder prompt only), e.g. `item: story` |
 | `approvals:` | Action to level. May raise the core level, never lower it |
-| `budget:` | `items_per_day`, a whole number above 0 |
+| `budget:` | Optional. `items_per_day`, a whole number above 0; no `budget:` means no cap |
 | `keeps_working:` | Commands that must still pass after every builder turn (run in a sandbox, 5-minute limit) |
 | `settings:` | Flat dotted keys, see below. Anything left out comes from `config/defaults.yaml` and the core |
 | Kinds of work | Each type of item the site takes, with its `Checks`. An item may say `Kind: <name>`; otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind's Checks go to the builder and the checker word for word |
@@ -118,7 +118,7 @@ The factory reads `factory.md` only as committed on the main of the trusted bare
 | Bootstrap | You | `site-new <area>` writes the template into the area if `factory.md` is missing. A plain folder gets it in the first commit. A git area: you commit it, then run `site-new` again. Until the first approval, `site-new` fast-forwards the trusted main from the area's main (or the source's) |
 | First approval | You | `site-new` prints the file and its sha256. You type `site-new <area> --approve-site-file <sha256>`. A wrong hash is refused. Stored in `.factory/site-file.approved` (sha256, git blob, time) |
 | Before approval | Script | `site-run` refuses (exit 2) |
-| A later change | Script | If the trusted main's `factory.md` sha256 differs from the approved one, every item is held `site-file-changed` (red) before any stage |
+| A later change | Script | If the trusted main's `factory.md` sha256 differs from the approved one, the next item run is held `site-file-changed` (red) before any stage; `--all` then takes nothing more (exit 1) |
 | Approve the change | You | `site-approve <area> --site-file` shows the diff and the new sha256 and writes nothing. You type `site-approve <area> --site-file <sha256>`: it records the new hash only if it is the hash of the file as read then (the old approval is archived) and lists the held items. Then `site-run <area> <item>` runs each from where it was |
 | A file the factory cannot use | Script | An empty file, one that is not UTF-8, or one `recipe-check --stdin <area>` refuses is never shown as approvable or approved (`site-new` and `site-approve` call recipe-check's own check on the same bytes). Refused characters: a BOM, and any character that is not printable ASCII (0x20-0x7E) or a tab, so no control, no lookalike letter (a Cyrillic e), no invisible or "printable" filler (U+034F, U+3164), no accented letter: the error names the line and the character (`U+XXXX`). Why: the file is approved by eye and acted on by a parser, and any character outside ASCII can look like nothing or like another letter, so two different files can look the same. Only a newline ends a line (a CR just before it is ignored). In what is shown, a tab after a line's indentation is `\t` and every other non-printable character is escaped (`\xNN`, `\u{...}`) |
 

@@ -76,10 +76,10 @@ def _word(v):
     return v if isinstance(v, str) and notify.WORD.fullmatch(v) else "?"
 
 
-def _row(site, item, reason, state, file=""):
+def _row(site, item, reason, state, file="", until=""):
     """A row: the reason and the command, both from the notifier's one Event (a name that is not plain shows as ?)."""
     name = lambda v: v if notify.NAME.fullmatch(v) else "?"
-    cmd = notify.Event(name(site), name(item), state, reason, file).next_command()
+    cmd = notify.Event(name(site), name(item), state, reason, file, until).next_command()
     return {"site": site, "item": item, "reason": reason, "command": cmd}
 
 
@@ -91,7 +91,7 @@ def _waiting_row(site, item, h, j, side):
     if reason == "stuck" and last.startswith("held: time limit:"):  # a prefix the factory itself writes
         reason, state = "time-limit", "time-limit"
     rec = notify.latest_record(h)
-    return _row(site, item, reason, state, f"runs/{rec}" if rec else "")
+    return _row(site, item, reason, state, f"runs/{rec}" if rec else "", str(j.get("resume_after") or ""))
 
 
 def site_state(site, site_dir, now=None):
@@ -132,7 +132,14 @@ def site_state(site, site_dir, now=None):
                 done.append((h, j, side))
     lanes["done"] = [i for _, i in sorted(finished, reverse=True)]  # newest first
     words = notify.area_words(site_dir)  # display only (item 24a)
-    return {"waiting": waiting, "unreadable": unreadable, "scores": _scores(done), "lanes": lanes, "words": words}
+    return {
+        "waiting": waiting,
+        "unreadable": unreadable,
+        "scores": _scores(done),
+        "lanes": lanes,
+        "notify_problems": notify.problems(site_dir),
+        "words": words,
+    }
 
 
 def _avg(xs):
@@ -172,10 +179,12 @@ def _scores(done):
 
 
 def read_all(now=None):
-    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...], 'words': {area id: {core term: area word}}} for
-    the area (site_dirs). Words are kept per area, by its id (the key its events carry; two areas may share a label),
-    so one area's words are never shown for another; an area whose id cannot be read shows the core words."""
-    waiting, scores, unreadable, words = [], {}, [], {}
+    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...], 'notify_problems': [...], 'words': {area id:
+    {core term: area word}}} for the area (site_dirs). notify_problems: alerts that could not be sent (lib/notify.py
+    problem), newest last, so a failure is never silent. Words are kept per area, by its id (the key its events carry;
+    two areas may share a label), so one area's words are never shown for another; an area whose id cannot be read
+    shows the core words."""
+    waiting, scores, unreadable, problems, words = [], {}, [], [], {}
     for name, d in site_dirs():
         s = site_state(name, d, now)
         try:
@@ -185,4 +194,5 @@ def read_all(now=None):
         waiting += s["waiting"]
         scores[name] = s["scores"]
         unreadable += [f"{name}/{i}" for i in s["unreadable"]]
-    return {"waiting": waiting, "scores": scores, "unreadable": unreadable, "words": words}
+        problems += [{"site": name, **p} for p in s["notify_problems"]]
+    return {"waiting": waiting, "scores": scores, "unreadable": unreadable, "notify_problems": problems, "words": words}

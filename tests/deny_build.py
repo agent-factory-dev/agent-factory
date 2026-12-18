@@ -3,7 +3,7 @@
 usage: python3 -I tests/deny_build.py <site-run args...>
 $AGENT_FACTORY_HOME/deny-ops holds one step per line, done in the work clone after the stub's own commit, then
 committed (every attempt):  write <path>   |   mv <from> <to>   |   ln <target> <path>   (a symlink)
-site-run itself reads nothing of the kind: this wrapper loads it as a module and wraps stub_builder from outside.
+site-run itself reads nothing of the kind: this wrapper loads it as a module and wraps its stub builder (lib/stub.py) from outside.
 """
 
 import importlib.machinery
@@ -19,11 +19,11 @@ spec = importlib.util.spec_from_file_location("site_run", path, loader=importlib
 sr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sr)
 ops = Path(os.environ["AGENT_FACTORY_HOME"]) / "deny-ops"
-real = sr.stub_builder
+real = sr.stub_lib.builder
 
 
-def builder(run, item_id, work, attempt, *a, **k):
-    out = real(run, item_id, work, attempt, *a, **k)
+def builder(g, run, item_id, work, attempt, *a, **k):
+    out = real(g, run, item_id, work, attempt, *a, **k)
     steps = ops.read_text().splitlines() if ops.is_file() else []
     for step in steps:
         op, *args = step.split()
@@ -44,5 +44,5 @@ def builder(run, item_id, work, attempt, *a, **k):
     return out
 
 
-sr.stub_builder = builder
+sr.stub_lib.builder = builder
 sys.exit(sr.main(sys.argv[1:]))
