@@ -3,8 +3,8 @@
 Each thing that happens to an item is one line of JSON, added to the end of
 `$AGENT_FACTORY_HOME/events/<site>.jsonl`. `AGENT_FACTORY_HOME` defaults to `~/.agent-factory`. `<site>` is the
 area's folder name made plain (lib/area.py label, display only); the file is named by the area's random id
-(`events/<id>.jsonl`, field `area`), so two areas with the same folder name never share one. The events move into
-each area in item 27e.
+(`events/<id>.jsonl`, field `area`), so two areas with the same folder name never share one. The events will move into
+each area in a later version.
 Lines are only ever added, never changed.
 
 | Field | Needed | What it is |
@@ -78,7 +78,7 @@ A stage name that is not in the table is refused.
 
 Other ends: `held` replaces step 9 when the item check has questions (step 3 is then `held`, sent by
 `item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails. A red action holds `needs-approval` instead of step 9; a used-up budget holds a named file `over-budget` before step 1's Claude calls (an inbox file is not taken: no events).
-An area's own stages (`## Stages`, item 24b) send their events under the core stage they refine: an agent stage after
+An area's own stages (`## Stages`) send their events under the core stage they refine: an agent stage after
 building sends `building` events after step 5 ("area stage <name> judging the diff", then "... said PASS or SEND BACK"),
 one after checking-work sends `checking-work` events after step 7 (only after PASS). Their SEND BACK is step 8. A person
 stage sends `held` with reason `needs-stage`, and a `building` or `checking-work` event "approved by a person" once approved.

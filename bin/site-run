@@ -742,6 +742,7 @@ def item_check(run, site, item_path, item_id, recipe):
         runqueue.logged_in(run.j, notify)
     if rc == 1:
         run.outcome, run.held_reason = "held: the item check had questions (see the item check record)", "unclear"
+        run.told_state = "held"  # item-check wrote the held event; the person still gets the alert
         return 1
     if rc != 0:  # 6: an API error (outage): stopped, redone by the next run; else unknown: held, never a pass
         raise (Unreadable if rc == 6 else RuntimeError)(f"item-check failed (exit {rc}): {err.strip()[:300]}")

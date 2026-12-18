@@ -67,7 +67,7 @@ each command takes the area's path, or finds the area from the folder it runs in
 ├── items/<id>/   one item: item.md, journal.json (its state, written by the factory), runs/ (records: .md for people,
 │                 .json the factory trusts), approved (docs/item-home.md)
 ├── locks/        one lock file per item: site-run and site-drop never touch an item at the same time
-├── proposals/    friction proposals (item 25): <time>-<item>.json (the state) and .md (quoted, for people); site-proposals
+├── proposals/    friction proposals: <time>-<item>.json (the state) and .md (quoted, for people); site-proposals
 ├── archive/      dropped items (`dropped/<item>/<time>/`, with drop.json), the old layout (`layout-<time>/`), closed
 │                 proposals (`proposals/`); never deleted
 ├── config/       the site's own Claude config folder (login, settings)
@@ -83,7 +83,7 @@ it) that is a symbolic link, and an area the wall would not cover (not under a d
 re-opened to every area). From inside a folder, the nearest folder with `.factory` or `.git` decides: a git repo
 that is not an area is refused. For a plain folder, secret-looking files (`.env`, `.env.*`, `*.pem`, `*.key`,
 `id_rsa*`, `id_ed25519*`, `.npmrc`, `.netrc`, `.pypirc`, `credentials*`, `*.p12`, `*.keystore`) are not copied
-into `repo/`; their names are printed once. Until item 27e, events still go to
+into `repo/`; their names are printed once. For now, events still go to
 `~/.agent-factory/events/<area id>.jsonl` (the area's random id; its folder name is shown, never a key). The
 machine-wide install `~/.agent-factory/plugin/current` (with `<version>-<sha>.lock`) is only the source that
 `factory-install --area` copies from: no session loads or reads it. `site-run` refuses (exit 2) while the area's

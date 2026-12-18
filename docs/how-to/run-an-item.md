@@ -41,8 +41,8 @@ The file moves to its item home `items/<id>/item.md` (the id is the file name; i
 ## 3. Watch it
 
 ```sh
-ls ~/.agent-factory/sites/test/items/<id>/runs/
-cat ~/.agent-factory/sites/test/items/<id>/runs/<id>-*.md
+ls <area>/.factory/items/<id>/runs/
+cat <area>/.factory/items/<id>/runs/<id>-*.md
 ```
 
 Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.

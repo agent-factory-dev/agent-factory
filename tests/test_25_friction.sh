@@ -93,6 +93,7 @@ touch "$H/unclear"; item vague vague; run; rm -f "$H/unclear"
 [ "$(cat "$H/rc")" = 1 ] && [ "$(jget vague held_reason)" = unclear ]; ok "the item is held unclear (as before)" $?
 pjson | python3 -I -c "import json,sys; p=[x for x in json.load(sys.stdin) if x['kind']=='unclear']; sys.exit(not (len(p)==1 and p[0]['items']==['vague']))"
 ok "an unclear hold: a proposal" $?
+grep -q "vague held (unclear)" "$S/notify.log" 2>/dev/null; ok "an unclear hold from the item check sends the held alert (here the area's own log)" $?
 cp tests/fixtures/item-vague.md "$S/inbox/vague2.md"; (bin/site-run "$A" >/dev/null 2>&1)
 pjson | python3 -I -c "import json,sys; p=[x for x in json.load(sys.stdin) if x['kind']=='unclear']; sys.exit(not (len(p)==1 and p[0]['count']==2))"
 ok "a second unclear hold (stub claude) groups onto it" $?

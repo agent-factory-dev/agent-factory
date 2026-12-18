@@ -110,7 +110,7 @@ An area may add named stages to every attempt, each after the core stage it refi
 | Line | Means |
 | --- | --- |
 | `- After: building` or `- After: checking-work` | Where it runs: after the builder's turn (before the checker), or after the checker's PASS (before the finish). Several after one core stage run in the file's order |
-| `- Role: agent` or `- Role: person` | Who does it (the roles of item 25b) |
+| `- Role: agent` or `- Role: person` | Who does it (a person or an agent, as for `roles.*`) |
 | `- Checks: <text>` (more lines may follow) | What it looks at. Needed for an agent stage |
 
 One attempt is: building, the stages after building, checking-work, the stages after checking-work. Then the next attempt, or the finish. The roles (`roles.builder`, `roles.checker`) keep this order: a person builder's commit goes through the stages after building like an agent's, and a person checker's PASS (`site-verdict`) is what the stages after checking-work wait for, as an agent checker's is.
@@ -148,7 +148,7 @@ The source folder is not a setting. It is `.factory/source`, written once by `si
 
 The factory reads `factory.md` only as committed on the main of the trusted bare repo (`<area>/.factory/repo`), by `git cat-file` with safe git options. It never reads the working tree, because a builder or anything else may have written there. `site-run` reads it once and gives the same text to `recipe-check --stdin`, `factory-config --stdin` and `item-check --stdin`.
 
-`.factory/recipe.md` and `.factory/site.yaml` are gone. If either is still there, every command refuses and says to move it to `.factory/archive/`. Old areas are moved in item 27e (not built yet).
+`.factory/recipe.md` and `.factory/site.yaml` are gone. If either is still there, every command refuses and says to move it to `.factory/archive/`. An old site is moved once with `site-migrate` ([how-to](how-to/migrate-a-site.md)).
 
 ## Approval
 
