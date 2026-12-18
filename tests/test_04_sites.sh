@@ -24,7 +24,7 @@ S="$A/.factory"
 bin/site-new "$A" >/dev/null; ok "site-new exits 0" $?
 FACTORY_STUB=1 bin/site-run "$A" >/dev/null 2>&1; [ $? = 2 ]; ok "site-run before the owner approves the site file: exit 2" $?
 approve_new "$A"; ok "owner approves the site file" $?
-bin/factory-install >/dev/null; ok "factory-install" $?
+bin/factory-install >/dev/null && bin/factory-install --area "$A" >/dev/null; ok "factory-install (and --area: the area's pinned copy)" $?
 for p in config config/settings.json site-file.approved inbox repo/HEAD items; do
   [ -e "$S/$p" ]; ok "has $p" $?
 done

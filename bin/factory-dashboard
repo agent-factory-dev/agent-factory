@@ -171,15 +171,19 @@ def build_state(site=None, now=None):
         "send_backs": sum(i["send_backs"] for i in out_items),
     }
     queue = review_queue.read_all(now)
+    shown = next((e["area"] for e in events if isinstance(e.get("area"), str)), None)  # the shown area's id (its events')
+    item_word = queue["words"].get(shown, {}).get("item") or "item"  # that area's own word, never another's (display only, 24a)
+    label = lambda s: LABELS[s].replace("item", item_word)
     return {
+        "item_word": item_word,
         "waiting": queue["waiting"],
         "scores": queue["scores"],
         "unreadable": queue["unreadable"],
         "notify_problems": queue["notify_problems"],
         "site": site,
         "sites": sites,
-        "lanes": [{"stage": s, "label": LABELS[s]} for s in LANES],
-        "side": [{"stage": s, "label": LABELS[s]} for s in SIDE],
+        "lanes": [{"stage": s, "label": label(s)} for s in LANES],
+        "side": [{"stage": s, "label": label(s)} for s in SIDE],
         "counts": counts,
         "items": out_items,
         "doing_now": doing_now,
@@ -250,6 +254,7 @@ return who+esc(e.title)+" ("+esc(e.item)+") is now "+esc(e.stage.replace("-"," "
 (e.reason?" (why: "+esc(e.reason)+")":"");}
 function chips(items){return items.map(function(i){
 return '<span class="chip" title="'+esc(i.doing)+'"><b>'+esc(i.item)+'</b> '+esc(i.title)+'</span>';}).join("");}
+function cap(s){s=String(s||"");return s.charAt(0).toUpperCase()+s.slice(1);}
 function render(d){
   site=d.site;
   document.getElementById("picker").innerHTML=d.sites.length>1?
@@ -259,7 +264,7 @@ function render(d){
   var wr=(d.waiting||[]).map(function(w){
     return '<tr><td>'+esc(w.site)+'</td><td>'+esc(w.item)+'</td><td>'+esc(w.reason)+'</td><td><code>'+esc(w.command)+'</code></td></tr>';}).join("");
   document.getElementById("wait").innerHTML=wr?
-    '<tr><th>Site</th><th>Item</th><th>Why</th><th>Next command</th></tr>'+wr:
+    '<tr><th>Site</th><th>'+esc(cap(d.item_word))+'</th><th>Why</th><th>Next command</th></tr>'+wr:
     '<tr><td class="mute">Nothing is waiting on you.</td></tr>';
   var np=(d.notify_problems||[]).map(function(p){
     return '<tr><td>'+esc(p.site)+'</td><td>'+esc(p.item)+'</td><td>'+esc(p.time)+'</td><td>'+esc(p.problem)+'</td></tr>';}).join("");
@@ -284,7 +289,7 @@ function render(d){
     return '<tr><td>'+esc(l.label)+'</td><td>'+esc(n.item)+' '+esc(n.title)+'</td><td>'+esc(n.doing)+
       '</td><td class="n">'+ago(n.seconds_here)+'</td></tr>';}).join("");
   document.getElementById("now").innerHTML=rows?
-    '<tr><th>Stage</th><th>Item</th><th>Doing</th><th>Time here</th></tr>'+rows:
+    '<tr><th>Stage</th><th>'+esc(cap(d.item_word))+'</th><th>Doing</th><th>Time here</th></tr>'+rows:
     '<tr><td class="mute">Nothing is in the factory yet.</td></tr>';
   var st=d.lanes.map(function(l){return l.stage;}).filter(function(s){return s!=="done";});
   var fin=d.items.filter(function(i){return i.stage==="done"||i.stage==="held";});
@@ -293,7 +298,7 @@ function render(d){
       return '<td class="n">'+(p?p.minutes+' min / '+p.tokens+' tok':'-')+'</td>';}).join("")+
       '<td class="n">'+i.send_backs+'</td><td>'+esc(i.outcome)+'</td></tr>';}).join("");
   document.getElementById("nums").innerHTML=
-    '<tr><th>Finished item</th><th>Queued</th><th>Checking item</th><th>Building</th><th>Checking work</th>'+
+    '<tr><th>Finished '+esc(d.item_word)+'</th><th>Queued</th><th>Checking '+esc(d.item_word)+'</th><th>Building</th><th>Checking work</th>'+
     '<th>Send-backs</th><th>Outcome</th></tr>'+
     (nr||'<tr><td colspan="7" class="mute">No finished items yet.</td></tr>')+
     '<tr><th>Totals</th><td colspan="3">'+d.totals.items+' items, '+d.totals.finished+' finished</td>'+

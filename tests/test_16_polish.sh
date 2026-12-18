@@ -41,7 +41,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"ok\n{\"que
 FAKE
 chmod +x "$H/fakebin/claude"
 . tests/site-file.sh
-bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install >/dev/null
+bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install >/dev/null; bin/factory-install --area "$A" >/dev/null
 FACTORY_CLAUDE="$H/fakebin/claude" bin/item-check "$A" tests/fixtures/item-check/clear-1.md >"$H/o1" 2>&1; ok "item-check with usage passes" $?
 grep -q "Tokens: 4330" "$H/o1" && grep -q '^- tokens: 4330$' "$A"/.factory/checks/clear-1-check-*.md; ok "item-check prints and records its tokens (4330)" $?
 

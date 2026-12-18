@@ -27,7 +27,7 @@ def _lib(name, rel):
 
 
 ontology, area, recipe_lib = _lib("ontology", "core/ontology.py"), _lib("area", "lib/area.py"), _lib("recipe", "lib/recipe.py")
-sitefile = _lib("sitefile", "lib/sitefile.py")
+sitefile, plugincopy = _lib("sitefile", "lib/sitefile.py"), _lib("plugincopy", "lib/plugincopy.py")
 FLOORS = ontology.load()["floors"]
 STAGE_MINUTES, WAIT_HOURS = ontology.load()["stage_minutes"], ontology.load()["wait_hours"]  # core defaults
 ROLES = {"builder", "checker", "item_check"}
@@ -70,15 +70,16 @@ def parse(text, where):
     return out
 
 
-def check(cfg):
-    """Refuse values outside their allowed range."""
+def check(cfg, floors=None):
+    """Refuse values outside their allowed range. floors: the area's (lib/plugincopy.py floors), else the core's."""
+    fl = floors or FLOORS
 
     def whole(key, lo, hi):
         v = cfg.get(key)
         if v is None or not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
             raise ConfigError(f"{key} is {v!r}: must be a whole number from {lo} to {hi}")
 
-    whole("send_backs", FLOORS["send_backs_min"], FLOORS["send_backs_max"])
+    whole("send_backs", fl["send_backs_min"], fl["send_backs_max"])
     if not NAME.fullmatch(cfg.get("finish", "")):
         raise ConfigError(f"finish is {cfg.get('finish')!r}: must be a plain name")
     for role in ROLES:
@@ -133,7 +134,11 @@ def from_text(site_dir, text):
         if key not in cfg:
             raise ConfigError(f"settings: unknown setting {key!r}")
     cfg.update(settings, source=source(site_dir))
-    check(cfg)
+    try:
+        floors = plugincopy.floors(site_dir, ontology.load())
+    except plugincopy.PluginCopyError as e:
+        raise ConfigError(str(e)) from None
+    check(cfg, floors)
     return cfg
 
 

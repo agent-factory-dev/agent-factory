@@ -48,8 +48,9 @@ def render(label, state):
     )
     lanes = state["lanes"]
     held = [f"{name(r['item'])} ({r['reason'] if notify.WORD.fullmatch(r['reason']) else '?'}): {r['command']}" for r in state["waiting"]]
+    iw = notify.word(state.get("words") or {}, "item")
     lines = [
-        f"Board: {name(label)}",
+        f"Board: {name(label)}" + (f" ({iw} ids)" if iw != "item" else ""),
         f"Queued: {ids(lanes['queued'])}",
         f"Building: {ids(lanes['building'])}",
         f"Checking: {ids(lanes['checking'])}",

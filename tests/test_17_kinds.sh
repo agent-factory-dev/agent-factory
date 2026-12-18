@@ -16,7 +16,7 @@ if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler 
 export FACTORY_CLAUDE="$H/claude-stub"
 A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh
-bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install >/dev/null
+bin/site-new "$A" >/dev/null; approve_new "$A"; bin/factory-install >/dev/null; bin/factory-install --area "$A" >/dev/null
 S="$A/.factory"
 RF="$H/recipe.work"  # the site file is edited here, then committed and approved on the trusted main
 cat > "$RF" <<'R'

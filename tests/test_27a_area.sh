@@ -195,8 +195,8 @@ bin/site-new "$SP" >/dev/null 2>"$T/s1"; ok "site-new on a plain folder with sec
 [ "$(git -C "$SP/.factory/repo" ls-tree -r --name-only main | tr '\n' ' ')" = "factory.md main.txt " ]; ok "only main.txt (and the template factory.md) is in repo/: no .env, .env.*, *.pem, *.key, id_rsa*, id_ed25519*, .npmrc, .netrc, .pypirc, credentials*, *.p12, *.keystore, .envrc, *.tfvars, secrets.*, *service-account*.json, .git-credentials" $?
 [ "$(grep -c . "$T/s1")" = 1 ] && grep -q "not copied.*\.env, .*sub/x.key" "$T/s1" && ! grep -q SECRET "$T/s1"; ok "the skipped names are printed once (names only)" $?
 
-# ---- 27c: one write model; the installed plugin is never writable by a session
-PL="$AGENT_FACTORY_HOME/plugin"
+# ---- 27c: one write model; the plugin (since 27d: the area's own copy) is never writable by a session
+PL="$A2/.factory/plugin"
 cp "$A2/.factory/config/settings.json" "$T/settings.keep"
 python3 -I - "$ROOT" "$A2" "$PL" <<'PY'; ok "27c settings: no plugin in additionalDirectories; denyWrite holds the plugin and the zsh start files; Edit/Write deny rules name the plugin" $?
 import importlib.util, json, sys
@@ -208,7 +208,7 @@ assert st["permissions"]["additionalDirectories"] == [str(a / ".factory/shell/tm
 dw = st["sandbox"]["filesystem"]["denyWrite"]
 assert pl in dw and all(str(a / ".factory/shell" / f) in dw for f in w.SHELL_RC) and str(a / ".factory/shell") not in dw, dw
 assert f"Edit(/{pl}/**)" in st["permissions"]["deny"] and f"Write(/{pl}/**)" in st["permissions"]["deny"]
-assert w.reach(st, pl + "/current/x") == (True, False) and w.reach(st, a / ".factory/shell/tmp/x") == (True, True)
+assert w.reach(st, pl + "/x") == (True, False) and w.reach(st, a / ".factory/shell/tmp/x") == (True, True)
 # denyWrite over an allowWrite path: not writable; a grant from additionalDirectories or an Edit allow rule: writable
 s2 = json.loads(json.dumps(st)); s2["sandbox"]["filesystem"]["allowWrite"].append("/Volumes/x-area"); s2["sandbox"]["filesystem"]["denyWrite"].append("/Volumes/x-area/keep")
 assert w.reach(s2, "/Volumes/x-area/a")[1] and not w.reach(s2, "/Volumes/x-area/keep/a")[1]
@@ -231,8 +231,8 @@ python3 -I -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['permissi
 bin/site-check-wall --static "$A2" >"$T/pl1"; [ $? = 1 ] && grep "^| Installed plugin: write" "$T/pl1" | grep -q "OPEN: .*a write grant covers the plugin: $PL"; ok "site-check-wall: the plugin back in additionalDirectories is an OPEN row" $?
 bin/site-new "$A2" >/dev/null && python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); assert sys.argv[2] not in d['permissions']['additionalDirectories']" "$A2/.factory/config/settings.json" "$PL" \
   && bin/site-check-wall --static "$A2" >"$T/pl2" && grep -q "^| Installed plugin: write *| blocked" "$T/pl2"; ok "site-new takes an old area's plugin entry out of additionalDirectories" $?
-python3 -I -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['sandbox']['filesystem']['allowWrite'].append(sys.argv[2]); json.dump(d,open(p,'w'))" "$A2/.factory/config/settings.json" "$PL/current"
-bin/site-check-wall --static "$A2" >"$T/pl3"; [ $? = 1 ] && grep "^| Installed plugin: write" "$T/pl3" | grep -q "OPEN: .*a write grant covers the plugin: $PL/current"; ok "site-check-wall: the plugin in allowWrite is an OPEN row (even with denyWrite)" $?
+python3 -I -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['sandbox']['filesystem']['allowWrite'].append(sys.argv[2]); json.dump(d,open(p,'w'))" "$A2/.factory/config/settings.json" "$PL/agents"
+bin/site-check-wall --static "$A2" >"$T/pl3"; [ $? = 1 ] && grep "^| Installed plugin: write" "$T/pl3" | grep -q "OPEN: .*a write grant covers the plugin: $PL/agents"; ok "site-check-wall: the plugin in allowWrite is an OPEN row (even with denyWrite)" $?
 cp "$T/settings.keep" "$A2/.factory/config/settings.json"
 python3 -I -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['sandbox']['filesystem']['denyWrite'].remove(sys.argv[2]); json.dump(d,open(p,'w'))" "$A2/.factory/config/settings.json" "$PL"
 bin/site-check-wall --static "$A2" >"$T/pl4"; [ $? = 1 ] && grep "^| Installed plugin: write" "$T/pl4" | grep -q "OPEN: .*denyWrite lacks $PL"; ok "site-check-wall: the plugin missing from denyWrite is an OPEN row" $?
@@ -352,7 +352,7 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
 a = Path(sys.argv[2]); site = a / ".factory"
 dw = json.loads((site / "config/settings.json").read_text())["sandbox"]["filesystem"]["denyWrite"]
-need = [w.plugin_root(w.home_of(site)), *(site / "shell" / f for f in w.SHELL_RC), *w.user_temp()]
+need = [w.area_plugin(site), *(site / "shell" / f for f in w.SHELL_RC), *w.user_temp()]
 assert all(os.path.realpath(p) in dw and str(p) in dw for p in need), [p for p in need if os.path.realpath(p) not in dw]
 assert any(x.startswith("/private/var/folders/") for x in dw) and any(x.startswith("/var/folders/") for x in dw), dw
 PY
@@ -378,5 +378,5 @@ ok "sweep-test-areas: an old folder of a live test (pid alive) stays; a recent o
 grep -q 'tests/sweep-test-areas.sh "$ROOT"' tests/verify.sh && ! grep -q -- '-mmin +60 -exec' tests/verify.sh; ok "verify.sh sweeps with sweep-test-areas.sh (no folder-mtime-only removal)" $?
 
 # ---- no code reads sites/ under a factory home
-! grep -rnIE '/ "sites"|"sites" /|sites_dir|/sites/' "$ROOT/bin" "$ROOT/lib" | grep -v __pycache__; ok "grep: no code reads sites/ under a factory home" $?
+! grep -rnIE '/ "sites"|"sites" /|sites_dir|/sites/' "$ROOT/bin" "$ROOT/lib" | grep -v __pycache__ | grep -v "/bin/site-migrate:"; ok "grep: no code reads sites/ under a factory home (bar the one-time site-migrate, which reads the old layout)" $?
 exit $fail

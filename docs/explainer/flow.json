@@ -107,14 +107,32 @@
    "name": "export",
    "level": "red",
    "meaning": "Hand the branch to the owner's own repo."
+  },
+  {
+   "name": "site-file-change",
+   "level": "red",
+   "meaning": "A new factory.md. The owner reads it and types its hash."
+  },
+  {
+   "name": "plugin-change",
+   "level": "red",
+   "meaning": "A new plugin copy in the area. The owner types its tree hash."
   }
  ],
  "floors": {
   "checker_model_not": "haiku",
+  "checker_model_min": "sonnet",
   "send_backs_min": 1,
   "send_backs_max": 4,
   "finish_folder": "finish"
  },
+ "deny_paths": [
+  "factory.md",
+  ".factory",
+  ".gitmodules",
+  ".gitattributes",
+  "**/.gitattributes"
+ ],
  "actors": [
   {
    "name": "person",
@@ -136,15 +154,15 @@
  "layout": [
   {
    "path": "area/factory.md",
-   "meaning": "Committed with the area. The one file of words, kinds, checks and approvals."
+   "meaning": "Committed with the area. The one file of words, conventions, deny paths, kinds, checks and approvals."
   },
   {
    "path": "area/.factory/",
    "meaning": "The area's own state on this machine: items, journals, locks, login, trusted copy. Not committed (git's exclude file); a moved or copied area refuses to run until it is rebound."
   },
   {
-   "path": "plugin copy",
-   "meaning": "A pinned copy of the factory inside the area. It holds the floors and knows no other area."
+   "path": "area/.factory/plugin/",
+   "meaning": "The area's pinned copy of the factory (plugin.lock: version, commit, tree hash). Its sessions load it and none can write it; it holds the floors. A changed copy refuses to run."
   }
  ],
  "scenarios": [
@@ -322,6 +340,45 @@
     {
      "stage": "done",
      "note": "Merged; the queue goes on to the next item.",
+     "action": "merge"
+    }
+   ]
+  },
+  {
+   "id": "denied",
+   "label": "Touches a denied path",
+   "steps": [
+    {
+     "stage": "queued",
+     "note": "An item arrives."
+    },
+    {
+     "stage": "checking-item",
+     "note": "Clear."
+    },
+    {
+     "stage": "building",
+     "note": "The builder also changes a file under a path the area denies (its Deny paths, or the core floor)."
+    },
+    {
+     "stage": "checking-work",
+     "note": "The script reads the real diff with git: a denied path is touched, so it is a SEND BACK naming the path."
+    },
+    {
+     "stage": "sent-back",
+     "note": "The path list goes back to the builder."
+    },
+    {
+     "stage": "building",
+     "note": "The builder undoes that change."
+    },
+    {
+     "stage": "checking-work",
+     "note": "Nothing denied is touched; the checker says PASS."
+    },
+    {
+     "stage": "done",
+     "note": "Merged.",
      "action": "merge"
     }
    ]

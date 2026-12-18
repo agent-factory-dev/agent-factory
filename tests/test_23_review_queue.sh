@@ -86,7 +86,7 @@ sc = r["scores"]["s1"]
 want = {"done": 3, "done_without_help_pct": 33, "send_backs_per_done": 0.67, "inbox_wait_min": 16.7, "held_wait_min": 30.0, "tokens_per_done": 1667}
 ok("scores match the hand-computed numbers", sc == want, sc)
 os.chdir(home / "areas" / "plain")
-ok("outside any area, no crash: nothing listed", rq.read_all(now) == {"waiting": [], "scores": {}, "unreadable": [], "notify_problems": []})
+ok("outside any area, no crash: nothing listed", rq.read_all(now) == {"waiting": [], "scores": {}, "unreadable": [], "notify_problems": [], "words": {}})
 os.chdir(AREA)
 
 # agent text: a title, a record outcome and an item id holding <script>

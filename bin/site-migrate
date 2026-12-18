@@ -274,7 +274,7 @@ def make_area(old_home, site, target):
         if stage.exists():
             os.rename(stage, stage.with_name(stage.name + "-failed"))  # archive, never delete
         raise
-    r = subprocess.run([str(ROOT / "bin" / "site-new"), str(now)], check=False)
+    r = subprocess.run([sys.executable, "-I", str(ROOT / "bin" / "site-new"), str(now)], check=False)
     if r.returncode != 0:
         raise Refuse(f"site-new failed (exit {r.returncode}); fix what it says, then run  site-new {shlex.quote(str(now))}")
     q = shlex.quote(str(now))

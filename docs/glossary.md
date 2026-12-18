@@ -23,14 +23,15 @@ flowchart TB
 | run | One try at an item, from start to done or held |
 | verdict | The checker's answer: PASS or SEND BACK, with reasons |
 | record | The written account of one run (a `.md` for people, a `.json` the factory trusts). It names the recipe version and its sha256 |
-| action | Something a script does that has a level, such as `merge` or `export` |
+| action | Something that has a level: `merge` and `export` (site-run's finish steps), `site-file-change` and `plugin-change` (always red: a person types the hash) |
 
 ## Other words
 
 | Word | Means |
 | --- | --- |
 | Claude Code | Anthropic's program that runs Claude agents |
-| Plugin | An add-on for Claude Code. The factory is one plugin, installed once with `factory-install` |
+| Plugin | An add-on for Claude Code. The factory is one plugin, installed once with `factory-install`, then pinned in each area with `factory-install --area` |
+| Plugin copy | An area's own pinned copy of the plugin, `<area>/.factory/plugin/`, with `plugin.lock` (version, commit, tree hash). Its sessions load it; none can write it; it holds the floors |
 | Core | The part every site shares: `core/ontology.yaml` plus the scripts |
 | Area | A folder of yours (usually a git repo) a site lives in; commands take its path or run inside it. Nothing lists areas |
 | Site home | `<area>/.factory/`: everything a site owns (excluded from git in `.git/info/exclude`) |
@@ -56,6 +57,8 @@ flowchart TB
 | Approval | A person's `site-approve`, naming the exact commit the checker passed |
 | Ref guard | The check that holds an item `stuck` if the builder changed any git ref but its own branch |
 | Budget | `items_per_day` in the recipe (optional: absent, no cap), counted from journals (a killed run counts). Over it, the inbox waits until tomorrow (`site-run` exit 7); a file named on the command line is held `over-budget` |
+| Conventions | `## Conventions` in `factory.md`: the area's own words for core terms (`- Word: item = ticket`, `- Word: merge = ship`) and its plain rules (`- Rule: ...`). A core term the core does not have is refused. Builders and checkers get them as quoted data marked as the area's rules; the dashboard, the Discord board and messages show the area's words (from `.factory/words.json`, display only); events and records keep the core words |
+| Deny paths | Paths in the area no builder may change: the core floor (`factory.md`, `.factory`, `.gitmodules`, `.gitattributes`, `**/.gitattributes`) plus the globs in `## Deny paths` (an area adds, never removes). Checked on the real diff after every builder turn; a touched one is a SEND BACK naming it |
 | Keeps-working | Commands in the recipe that must still pass after every builder turn |
 | Wall | What keeps a site apart: own config folder, throwaway clone, sandbox, allowlisted env, path-scoped tools |
 | Sandbox | macOS `sandbox-exec`: limits what a command may read, write and reach |

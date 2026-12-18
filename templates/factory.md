@@ -20,6 +20,15 @@ settings:
 (site, recipe, kind, item, run, verdict, record, action) can be renamed. Display only: events and
 records always use the core words. -->
 
+## Conventions
+<!-- This area's own words and rules, one line each: "- Word: <core term> = <area word>" (e.g. "- Word: merge = ship";
+core terms: the core words above and the actions merge, export) or "- Rule: <text>" (e.g. "- Rule: branch names
+start with feat/"). Builders and checkers get them as the area's rules; words are display only. -->
+
+## Deny paths
+<!-- Paths no builder may change, one "- <glob>" line each, relative to the area's root (e.g. "- infra/**").
+factory.md, .factory, .gitmodules and every .gitattributes are always denied. See docs/site-recipe.md for the glob rules. -->
+
 ## Kinds of work
 <!-- Each type of item this site takes, with the checks the checker uses. Every kind needs Checks. -->
 ### Task

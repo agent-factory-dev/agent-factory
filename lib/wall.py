@@ -45,10 +45,6 @@ class NoClaude(Exception):
     pass
 
 
-class NoPlugin(Exception):
-    pass
-
-
 def home_of(site_dir):
     """The factory home (the installed plugin and, until item 27e, the events). It holds no area's state:
     an area's state is <area>/.factory (lib/area.py)."""
@@ -78,22 +74,15 @@ MCP_ARGS = ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
 
 
 def plugin_root(home):
-    """Where factory-install puts the plugin: <home>/plugin/<version>-<sha>/, `current` -> newest."""
+    """Where factory-install puts the machine-wide plugin: <home>/plugin/<version>-<sha>/, `current` -> newest. Since
+    item 27d it is only the source of each area's copy (factory-install --area); no session loads or reads it."""
     return Path(home) / "plugin"
 
 
-def installed_plugin(home):
-    """The installed plugin folder (<home>/plugin/current), or None if factory-install has not run."""
-    cur = plugin_root(home) / "current"
-    if (cur / ".claude-plugin" / "plugin.json").is_file():
-        return cur
-    return None
-
-
-def installed_version(home):
-    """Name of the installed version folder, e.g. 0.1.0-c668873 (None if not installed)."""
-    cur = installed_plugin(home)
-    return cur.resolve().name if cur else None
+def area_plugin(site_dir):
+    """The area's own pinned plugin copy, <area>/.factory/plugin (item 27d, lib/plugincopy.py): what its sessions load
+    (--plugin-dir), read-only to them (denyWrite and Edit/Write deny rules; re-opened for reading)."""
+    return Path(site_dir) / "plugin"
 
 
 # The wall without a list (item 27a, from spike 27s): a session's sandbox denies every root an area or a person's
@@ -132,14 +121,14 @@ def user_temp():
 def allow_read(site_dir):
     """The only places inside the denied roots a session's shell may read: this area's work/ (the throwaway
     clones sessions run in) and shell/ (with shell/tmp), its gitconfig file (git in the builder's shell fails
-    without it: GIT_CONFIG_GLOBAL points there), the installed plugin folder, the Bash tool's scratch folder and
+    without it: GIT_CONFIG_GLOBAL points there), the area's plugin copy, the Bash tool's scratch folder and
     the system folders plain tools read. Never the trusted repo/, config/ (the login) or the alert hook."""
     site_dir = Path(site_dir)
     return [
         str(site_dir / "work"),
         str(site_dir / "shell"),
         str(site_dir / "gitconfig"),
-        str(plugin_root(home_of(site_dir))),
+        str(area_plugin(site_dir)),
         *tool_scratch(),
         *TOOL_READ,
     ]
@@ -157,7 +146,7 @@ SHELL_RC = (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout")
 
 
 def deny_write(site_dir):
-    """sandbox.filesystem.denyWrite (item 27c): the installed plugin (every path spelling), each of the area's
+    """sandbox.filesystem.denyWrite (item 27c): the area's plugin copy (27d; every path spelling), each of the area's
     zsh start files, with the compiled .zwc copy zsh prefers when it is newer, and the per-user temp folder (a
     default write location shared by every area; sessions use shell/tmp). Not shell/ as a whole: denyWrite wins
     over an allowWrite folder inside it, so it would also close shell/tmp, the sessions' TMPDIR. site-new and
@@ -165,7 +154,7 @@ def deny_write(site_dir):
     path (path_variants): the sandbox matches a deny only as spelled, never through a link or the /private alias, and
     reach() judges a deny the same way (_denied)."""
     rc = [Path(site_dir) / "shell" / f"{f}{z}" for f in SHELL_RC for z in ("", ".zwc")]
-    own = [v for p in [plugin_root(home_of(site_dir)), *rc] for v in path_variants(p)]
+    own = [v for p in [area_plugin(site_dir), *rc] for v in path_variants(p)]
     return list(dict.fromkeys([*own, *user_temp()]))
 
 
@@ -196,18 +185,42 @@ def _under(path, roots):
     return any(k == r or k.startswith(r.rstrip("/") + "/") for k in keys for r in rk)
 
 
+def _case_insensitive(path):
+    """True only if the volume(s) holding `path` surely ignore case: the deepest existing folder of `path` that has a
+    letter is the same file (os.stat) when spelled with every letter's case swapped. Unsure (nothing to compare, an
+    error, a case-sensitive volume anywhere on the way): False."""
+    p = os.path.realpath(os.fspath(path))
+    while p not in ("/", ""):
+        if os.path.lexists(p):
+            break
+        p = os.path.dirname(p)
+    if p.swapcase() == p:
+        return False
+    try:
+        return os.path.samestat(os.stat(p), os.stat(p.swapcase()))
+    except OSError:
+        return False
+
+
 def _denied(path, denies):
     """True if `path` is surely under one of `denies` (folders from _deny_root), judged narrowly (item 27c): the
     sandbox honours a deny only as it is spelled, not through a link or the /tmp, /var, /etc -> /private alias (a
     deny on /tmp/x leaves /private/tmp/x writable). So only the path's real path counts, against each deny entry with
-    '..' and '//' folded but no link resolved and no alias added. Case is folded on both sides: a wrong-case deny is
-    honoured on this case-insensitive volume. Narrower than the sandbox, never wider: a deny never looks stronger
-    than it is."""
-    rp = os.path.realpath(os.fspath(path)).casefold()
+    '..' and '//' folded but no link resolved and no alias added. A deny that matches only when case is folded counts
+    only on a volume that surely ignores case (_case_insensitive; item 27d): unsure = no match, the path stays open.
+    Narrower than the sandbox, never wider: a deny never looks stronger than it is."""
+    rp = os.path.realpath(os.fspath(path))
+    folded = None
     for d in denies:
-        dn = os.path.normpath(d).casefold().rstrip("/")
+        dn = os.path.normpath(d).rstrip("/")
         if rp == dn or rp.startswith(dn + "/") or dn == "":
             return True
+        rf, df = rp.casefold(), dn.casefold()
+        if rf == df or rf.startswith(df + "/"):
+            if folded is None:
+                folded = _case_insensitive(rp)
+            if folded:
+                return True
     return False
 
 
@@ -302,19 +315,48 @@ def foreign_grants(settings, site_dir):
     return out
 
 
+def split_rules(rules):
+    """The rules of one --allowedTools value: split at commas and spaces outside parentheses (a path in a rule may hold
+    either). An unbalanced ')' or '(' keeps the rest in one fragment, which then does not parse."""
+    out, cur, depth = [], "", 0
+    for c in rules:
+        if c in ", \t\n" and depth == 0:
+            if cur:
+                out.append(cur)
+            cur = ""
+            continue
+        depth += 1 if c == "(" else -1 if c == ")" and depth > 0 else 0
+        cur += c
+    return [*out, cur] if cur else out
+
+
+def _balanced(rule):
+    """True if every '(' in `rule` is closed by a later ')' and no ')' comes without one."""
+    depth = 0
+    for c in rule:
+        depth += 1 if c == "(" else -1 if c == ")" else 0
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+_WRITE_TOOL = re.compile(r"(Edit|Write|NotebookEdit)(?![A-Za-z0-9_])")
+
+
 def tool_rule_problems(site_dir, allowed):
     """Write grants a session gets on its command line (item 27c): the Edit(...), Write(...) and NotebookEdit(...)
     rules of each role's --allowedTools (`allowed`: {role: comma-joined rules}, as site-run builds them, e.g.
-    builder_allowed). Each must stay inside what the wall lets a session write (allow_write); a bare one, a relative
-    one or one beyond is a problem."""
+    builder_allowed), split outside parentheses (split_rules; 27d). Each must stay inside what the wall lets a session
+    write (allow_write); a bare one, a relative one or one beyond is a problem, and so is a fragment that starts like
+    one of these tools but does not parse as a whole rule (fail closed)."""
     mine = allow_write(site_dir)
-    return [
-        f"{role} --allowedTools {r} writes beyond this area's own folders"
-        for role, rules in allowed.items()
-        for r in rules.split(",")
-        for g in _rule_grants([r])
-        if not _under(g, mine)
-    ]
+    out = []
+    for role, rules in allowed.items():
+        for r in split_rules(rules):
+            if _WRITE_TOOL.match(r) and (not _rule_grants([r]) or not _balanced(r)):
+                out.append(f"{role} --allowedTools {r} does not parse as one rule (a write grant this check cannot judge)")
+            out += [f"{role} --allowedTools {r} writes beyond this area's own folders" for g in _rule_grants([r]) if not _under(g, mine)]
+    return out
 
 
 def reach(settings, path):
@@ -357,11 +399,18 @@ def uncovered(area):
     """Why the wall would not cover an area at this path ('' = covered): it must be under a denied root and not
     inside a folder open to every area (the Bash tool's scratch folder, the system folders tools read, the
     sandbox's default write folders /tmp/claude and ~/.npm/_logs, and the per-user temp folder: denyWrite closes it
-    to writes, but every area's sessions may read it, a default write location)."""
+    to writes, but every area's sessions may read it, a default write location), nor in the folder above it (27d),
+    nor inside (or at) a folder named .factory (another area's state, 27d)."""
     if not _under(area, DENY_ROOTS):
         return f"{area} is not under any folder the wall denies ({', '.join(DENY_ROOTS)}): put the area under one"
     if _under(area, user_temp()):
         return f"{area} is inside the per-user temp folder ({user_temp()[0]}), which every area's sessions may read: put the area elsewhere"
+    up = [os.path.dirname(t) for t in user_temp()]  # /var/folders/xx/yyy: T/ and the per-user cache C/ (item 27d)
+    if up and _under(area, up):
+        return f"{area} is inside the per-user folder that holds the temp folder ({up[0]}): put the area elsewhere"
+    for spelling in dict.fromkeys([os.fspath(area), os.path.realpath(os.fspath(area))]):
+        if any(part.casefold() == ".factory" for part in Path(spelling).parts):
+            return f"{area} is inside another area's state folder (.factory): put the area elsewhere"
     shared = [*tool_scratch(), *TOOL_READ, *(_grant_root(x) for x in DEFAULT_WRITE)]
     if _under(area, shared):
         return f"{area} is inside a folder every area's sessions may read or write ({', '.join(shared)}): put the area elsewhere"
@@ -549,7 +598,7 @@ def wall_settings(site_dir, installer):
     deny = ["SendMessage", "ListAgents", *GIT_DENY, *NTFY_DENY, *DISCORD_DENY]
     for p in [*path_variants(installer), *path_variants(site_dir / "repo")]:
         deny += [f"Read({abs_rule(p)})", f"Edit({abs_rule(p)})"]
-    for p in path_variants(plugin_root(home_of(site_dir))):  # the installed plugin: read, never written (27c)
+    for p in path_variants(area_plugin(site_dir)):  # the area's plugin copy: read, never written (27c, 27d)
         deny += [f"Edit({abs_rule(p)})", f"Write({abs_rule(p)})"]
     return {
         "permissions": {
@@ -557,7 +606,7 @@ def wall_settings(site_dir, installer):
             "blockReadsOutsideWorkingDirectories": True,
             "blockWritesOutsideWorkingDirectories": True,
             # the file tools may also use the area's shell/tmp (spike 27s); never the rest of shell/ (its zsh
-            # start files run in every later session) and never the installed plugin: an additional directory is
+            # start files run in every later session) and never the plugin copy: an additional directory is
             # also a sandbox write grant (item 27c). Claude Code loads the plugin itself (--plugin-dir), and a
             # session's shell still reads it through allowRead.
             "additionalDirectories": [str(site_dir / "shell" / "tmp")],

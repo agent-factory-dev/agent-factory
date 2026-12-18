@@ -50,6 +50,9 @@ SITE_TEXT = None  # the site file text main() read (its settings name the model)
 _rspec = importlib.util.spec_from_file_location("recipe", ROOT / "lib" / "recipe.py")
 recipe_lib = importlib.util.module_from_spec(_rspec)
 _rspec.loader.exec_module(recipe_lib)
+_pcspec = importlib.util.spec_from_file_location("plugincopy", ROOT / "lib" / "plugincopy.py")
+plugincopy = importlib.util.module_from_spec(_pcspec)
+_pcspec.loader.exec_module(plugincopy)
 _aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
 area = importlib.util.module_from_spec(_aspec)
 _aspec.loader.exec_module(area)
@@ -157,9 +160,10 @@ def ask_agent(site_dir, site, prompt):
     except wall.NoClaude as e:
         die(str(e), 4)
     env = wall.session_env(site_dir, binary)
-    plugin = wall.installed_plugin(wall.home_of(site_dir))
-    if not plugin:
-        die("the plugin is not installed: run factory-install", 4)
+    try:
+        plugin, _ = plugincopy.verify(site_dir)  # the area's pinned copy (27d)
+    except plugincopy.PluginCopyError as e:
+        die(str(e), 4)
     cmd = [
         binary, "-p", prompt, "--model", model, "--output-format", "json",
         "--no-session-persistence", "--tools", "",

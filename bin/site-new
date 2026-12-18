@@ -352,11 +352,16 @@ def setup(now, site, name, flag_src, rebinding, typed):
                 d[k] = [x for x in d[k] if x != str(site / "shell")]
                 old.append(k)
         # and the installed plugin as an additional directory, which is also a sandbox write grant (item 27c)
-        plug = wall.path_variants(wall.plugin_root(wall.home_of(site)))
+        plug = wall.path_variants(wall.plugin_root(wall.home_of(site)))  # the machine-wide install
+        mine = [*plug, *wall.path_variants(wall.area_plugin(site))]  # and the area's own copy (27d)
         add = perms.get("additionalDirectories")
-        if isinstance(add, list) and any(x in plug for x in add):
-            perms["additionalDirectories"] = [x for x in add if x not in plug]
+        if isinstance(add, list) and any(x in mine for x in add):
+            perms["additionalDirectories"] = [x for x in add if x not in mine]
             old.append("additionalDirectories")
+        # and the machine-wide install as readable: sessions now load only the area's own copy (item 27d)
+        if isinstance(fs.get("allowRead"), list) and any(x in plug for x in fs["allowRead"]):
+            fs["allowRead"] = [x for x in fs["allowRead"] if x not in plug]
+            old.append("allowRead")
         if merge_missing(have, want) or old:
             sj.write_text(json.dumps(have, indent=2) + "\n")
             made.append("config/settings.json (added missing rules)")
@@ -409,6 +414,8 @@ def setup(now, site, name, flag_src, rebinding, typed):
     rc = site_file(now, site, src, typed, made)
     print(f"area {name}: {now}" + (f" (source: {src})" if src else ""))
     print("made: " + (", ".join(made) if made else "nothing (already complete)"))
+    if not os.path.lexists(site / "plugin"):  # the area's pinned plugin copy (item 27d): the owner makes it
+        print(f"plugin: none yet in this area: run  factory-install --area {shlex.quote(str(now))}")
     return rc
 
 

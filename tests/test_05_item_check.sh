@@ -14,7 +14,7 @@ A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/READM
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; ok "site-new <area>" $?
 approve_new "$A"; ok "approve the site file" $?
-bin/factory-install >/dev/null; ok "factory-install" $?
+bin/factory-install >/dev/null && bin/factory-install --area "$A" >/dev/null; ok "factory-install (and --area)" $?
 EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"; mkdir -p "$(dirname "$EV")"
 R="$A/.factory/checks"  # a file that is not an item: its check records go here
 

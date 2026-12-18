@@ -131,12 +131,14 @@ def site_state(site, site_dir, now=None):
             if ended is not None and ended >= since:
                 done.append((h, j, side))
     lanes["done"] = [i for _, i in sorted(finished, reverse=True)]  # newest first
+    words = notify.area_words(site_dir)  # display only (item 24a)
     return {
         "waiting": waiting,
         "unreadable": unreadable,
         "scores": _scores(done),
         "lanes": lanes,
         "notify_problems": notify.problems(site_dir),
+        "words": words,
     }
 
 
@@ -177,13 +179,20 @@ def _scores(done):
 
 
 def read_all(now=None):
-    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...], 'notify_problems': [...]} for the area (site_dirs).
-    notify_problems: alerts that could not be sent (lib/notify.py problem), newest last, so a failure is never silent."""
-    waiting, scores, unreadable, problems = [], {}, [], []
+    """{'waiting': [...], 'scores': {site: scores}, 'unreadable': [...], 'notify_problems': [...], 'words': {area id:
+    {core term: area word}}} for the area (site_dirs). notify_problems: alerts that could not be sent (lib/notify.py
+    problem), newest last, so a failure is never silent. Words are kept per area, by its id (the key its events carry;
+    two areas may share a label), so one area's words are never shown for another; an area whose id cannot be read
+    shows the core words."""
+    waiting, scores, unreadable, problems, words = [], {}, [], [], {}
     for name, d in site_dirs():
         s = site_state(name, d, now)
+        try:
+            words[area.key(d.parent)] = s["words"]
+        except (OSError, ValueError):
+            pass
         waiting += s["waiting"]
         scores[name] = s["scores"]
         unreadable += [f"{name}/{i}" for i in s["unreadable"]]
         problems += [{"site": name, **p} for p in s["notify_problems"]]
-    return {"waiting": waiting, "scores": scores, "unreadable": unreadable, "notify_problems": problems}
+    return {"waiting": waiting, "scores": scores, "unreadable": unreadable, "notify_problems": problems, "words": words}

@@ -85,6 +85,33 @@ def waiting_limit(site_dir, journal, unstamp, now=None):
     return None
 
 
+def limit_gate(site_dir, journal, lock, unstamp):
+    """A plain run's usage-limit gate: releases what is due (release_due: past a usage limit's reset; needs-login),
+    then None, or why nothing may start (an item is held usage-limit until a reset still ahead: waiting_limit)."""
+    release_due(site_dir, journal, lock, unstamp)
+    wait = waiting_limit(site_dir, journal, unstamp)
+    if not wait:
+        return None
+    where = Path(site_dir).parent
+    return (f"{wait[0]} is held usage-limit until {wait[1]}: nothing runs before then. Run  site-run {where} --all  "
+            f"after it (or  site-run {where} {wait[0]}  to try it now)")  # fmt: skip
+
+
+def take_unfinished(site_dir, items, journal, lock):
+    """(id, its lock) of the first unfinished item whose lock is free and that is still there (not dropped), else None."""
+    for item in items.unfinished(site_dir, journal):
+        try:
+            fh = lock.acquire(site_dir, item)
+        except lock.Locked:
+            continue
+        h = items.home(site_dir, item)  # a drop may have started (or finished) between the listing and the lock
+        if os.path.lexists(h / "drop.json") or not os.path.lexists(h / "item.md"):
+            fh.close()
+            continue
+        return item, fh
+    return None
+
+
 def runnable(site_dir, items, journal, lock):
     """What a run could take now: unfinished items whose lock is free, then inbox files (names only)."""
     out = []

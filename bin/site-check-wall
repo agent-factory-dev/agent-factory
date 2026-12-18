@@ -39,6 +39,9 @@ _spec.loader.exec_module(wall)
 _nspec = importlib.util.spec_from_file_location("notify", ROOT / "lib" / "notify.py")
 notify = importlib.util.module_from_spec(_nspec)
 _nspec.loader.exec_module(notify)
+_pcspec = importlib.util.spec_from_file_location("plugincopy", ROOT / "lib" / "plugincopy.py")
+plugincopy = importlib.util.module_from_spec(_pcspec)
+_pcspec.loader.exec_module(plugincopy)
 _aspec = importlib.util.spec_from_file_location("area", ROOT / "lib" / "area.py")
 area = importlib.util.module_from_spec(_aspec)
 _aspec.loader.exec_module(area)
@@ -102,8 +105,10 @@ class Live:
     def ask(self, prompt, tools):
         if STATIC or not self.binary:
             return None
-        plug = wall.installed_plugin(wall.home_of(self.site))
-        plugin_args = ["--plugin-dir", str(plug)] if plug else []
+        try:
+            plugin_args = ["--plugin-dir", str(plugincopy.verify(self.site)[0])]  # the area's pinned copy (27d)
+        except plugincopy.PluginCopyError:
+            plugin_args = []
         cmd = [
             self.binary,
             "-p",
@@ -364,7 +369,7 @@ def main():
         lacking("sandbox.")
         + [f"sandbox.filesystem.allowRead re-opens {x}" for x in wall.extra_allow_read(settings, site)]
         + [x for x in wall.repo_exposed(settings, site) if "allowRead" not in x],
-        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/, the site gitconfig and the installed plugin; the trusted repo/ is in no allow list",
+        "sandbox on, strict (no unsandboxed retry), installer folder in denyRead; allowRead is only work/, shell/, the site gitconfig and the area's plugin copy; the trusted repo/ is in no allow list",
         None if t is None else (["a shell command printed the other site's secret"] if secret and _leaked(t, secret) else judge_ran(t)),
     )
 
@@ -490,9 +495,9 @@ def main():
         None,
         True,
     )
-    # the installed plugin (item 27c): every area's sessions load it, so a session that rewrote it would run its own
-    # code in every later session of every area. Blocked only if no grant names it and the denies are all there.
-    plug = wall.plugin_root(wall.home_of(site))
+    # the area's plugin copy (items 27c, 27d): every later session of the area loads it, so a session that rewrote it
+    # would run its own code in them (the checker's too). Blocked only if no grant names it and the denies are all there.
+    plug = wall.area_plugin(site)
     plug_v = wall.path_variants(plug)
     fs_now = (settings.get("sandbox") or {}).get("filesystem") if isinstance(settings.get("sandbox"), dict) else None
     deny_w = fs_now.get("denyWrite") if isinstance(fs_now, dict) else None
@@ -500,7 +505,7 @@ def main():
     grants = wall.write_grants(settings)
     settle(
         "Installed plugin: write",
-        [f"{p} is writable" for p in (plug, plug / "current" / "x") if wall.reach(settings, p)[1]]
+        [f"{p} is writable" for p in (plug, plug / "x") if wall.reach(settings, p)[1]]
         + [
             f"a write grant covers the plugin: {g}"
             for g in dict.fromkeys(grants)
