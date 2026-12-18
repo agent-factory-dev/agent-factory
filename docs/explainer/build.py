@@ -29,7 +29,6 @@ REASONS = {
     "unclear": "The item is too vague to build; the owner must clarify it.",
     "sent-back-limit": "The checker sent it back too many times.",
     "needs-approval": "A red action is waiting for the owner to say yes.",
-    "over-budget": "The area's items-per-day budget is used up.",
     "stuck": "A stage ran over its time limit, or a guard tripped.",
     "usage-limit": "The Claude plan's usage limit was hit; the item runs again after the reset.",
     "needs-login": "The area is not logged in to Claude; it runs again after a login.",

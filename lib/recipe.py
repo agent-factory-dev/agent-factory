@@ -7,6 +7,7 @@ main (lib/sitefile.py), never from a working tree. Strict: anything odd raises R
 
 import importlib.util
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -74,7 +75,6 @@ class Recipe:
     version: str
     words: dict = field(default_factory=dict)  # core word -> site word (may be '' if the recipe left it empty)
     approvals: dict = field(default_factory=dict)  # action -> level, as written
-    items_per_day: int | None = None
     keeps_working: list = field(default_factory=list)
     kinds: dict = field(default_factory=dict)  # name -> Kind
     extra_rules: str = ""
@@ -402,18 +402,9 @@ def load(text):
         raise RecipeError("words: must be 'core word: site word' lines")
     if not isinstance(approvals, dict):
         raise RecipeError("approvals: must be 'action: level' lines")
-    per_day = None
-    if "budget" in fm:
-        budget = fm["budget"]
-        if not isinstance(budget, dict):
-            raise RecipeError("budget: must hold 'items_per_day: <number>'")
-        for key in budget:
-            if key != "items_per_day":
-                raise RecipeError(f"budget: unknown setting {key!r} (only items_per_day)")
-        n = budget.get("items_per_day", "")
-        if not re.fullmatch(r"[0-9]+", n) or int(n) < 1:
-            raise RecipeError(f"budget: items_per_day is {n!r}: must be a whole number above 0")
-        per_day = int(n)
+    if "budget" in fm and not getattr(sys, "_factory_budget_noted", False):  # an old recipe: say so once a process
+        sys._factory_budget_noted = True  # on sys: a second copy of this module in the process sees it too
+        print("budget: is no longer used (no item caps); it is ignored", file=sys.stderr)
     keeps = fm.get("keeps_working") or []
     if not isinstance(keeps, list):
         raise RecipeError("keeps_working: must be a list of commands ('- command' lines)")
@@ -443,7 +434,6 @@ def load(text):
         version=fm["version"],
         words={**words, **terms},
         approvals=approvals,
-        items_per_day=per_day,
         keeps_working=keeps,
         kinds={n: _kind(n, ls) for n, ls in raw_kinds.items()},
         extra_rules="\n".join(ln for _, ln in sections.get("Extra rules", [])).strip(),

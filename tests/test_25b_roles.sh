@@ -31,7 +31,6 @@ import sys
 src, dst, add = sys.argv[1:]
 t = open(src).read(); assert "\nsettings:\n  send_backs: 2\n" in t
 add = add.replace("\\n", "\n")
-t = t.replace("  items_per_day: 5\n", "  items_per_day: 50\n", 1)  # this test takes more than 5 items in a day
 if "send_backs" in add:
     t = t.replace("  send_backs: 2\n", "", 1)
 open(dst, "w").write(t.replace("\nsettings:\n", "\nsettings:\n" + add + "\n", 1))

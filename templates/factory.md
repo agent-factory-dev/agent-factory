@@ -5,8 +5,6 @@ words:
   item: item
 approvals:
   merge: amber
-budget:
-  items_per_day: 5
 keeps_working:
   - git status --short
 # Settings (anything left out comes from the plugin's config/defaults.yaml and core/ontology.yaml).
