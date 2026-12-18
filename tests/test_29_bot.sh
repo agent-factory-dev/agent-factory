@@ -68,4 +68,10 @@ assert not n.bot_area(sys.argv[2])
 PY
 ok "an unregistered area is not a bot area" $?
 [ ! -d "$A/.factory/outbox" ]; ok "and has no outbox" $?
+
+# ---- live bug 2026-12-18: the wall check's throwaway probe areas registered with the bot (they would get channels)
+mkdir -p "$T/areas/tmp"; TMPDIR="$T/areas/tmp" bin/site-check-wall "$B" >/dev/null 2>&1  # full check: it makes a probe area, here under the bot home
+python3 -I -c 'import json,sys; a=json.load(open(sys.argv[1])); assert a == [sys.argv[2]], a' "$BH/areas.json" "$(cd "$B" && pwd -P)"; ok "a wall check registers no probe area with the bot" $?
+FACTORY_NO_BOT=1 bin/site-new "$A" >/dev/null 2>&1
+python3 -I -c 'import json,sys; assert len(json.load(open(sys.argv[1]))) == 1' "$BH/areas.json"; ok "FACTORY_NO_BOT=1: site-new registers nothing" $?
 [ "$fail" = 0 ]
