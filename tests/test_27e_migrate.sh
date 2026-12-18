@@ -11,8 +11,7 @@ H="$AGENT_FACTORY_HOME"
 GA="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-area.XXXXXX")" && pwd -P)"  # outside the factory home (an area may not be in it)
 trap 'rm -rf "${H:?}" "${GA:?}"' EXIT
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit 0; fi
-export FACTORY_CLAUDE="$H/claude-stub" FACTORY_STUB=1
-unset FACTORY_STUB_CHECKER
+export FACTORY_CLAUDE="$H/claude-stub"
 . tests/site-file.sh
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -21,7 +20,7 @@ bin/factory-install >/dev/null; ok "factory-install (temp home)" $?
 
 # ---- 0. a fake old home: built by running the current tools in a scratch area, then laid out the OLD way
 B="$GA/builder"; mkdir -p "$B"; printf '# test\n' > "$B/README.md"
-bin/site-new "$B" >/dev/null; approve_new "$B"
+bin/site-new "$B" >/dev/null; approve_new "$B"; pin_area "$B"
 BS="$B/.factory"
 cp tests/fixtures/item-clear.md "$BS/inbox/s1-done.md"
 bin/site-run "$B" >/dev/null 2>&1; ok "fake old site: an item runs to done" $?
@@ -85,6 +84,7 @@ bin/site-migrate "$OH" test "$NA" --copy-state >"$H/c0" 2>&1; [ $? = 1 ] && grep
 bin/site-migrate "$OH" test "$NA" >"$H/m1b" 2>&1; [ $? = 1 ]; ok "step 1 again on the made area is refused (not empty)" $?
 bin/site-new "$NA" --approve-site-file "${SHA%?}0" >/dev/null 2>&1; [ $? = 1 ] && [ ! -e "$NA/.factory/site-file.approved" ]; ok "a wrong typed hash is refused" $?
 bin/site-new "$NA" --approve-site-file "$SHA" >/dev/null 2>&1 && grep -qx "sha256: $SHA" "$NA/.factory/site-file.approved"; ok "the typed hash approves it" $?
+pin_area "$NA"  # the plugin copy every run loads (27d)
 [ "$(bin/factory-config "$NA" send_backs)" = 3 ] && [ "$(bin/factory-config "$NA" stage_minutes.building)" = 40 ]; ok "factory-config reads the migrated settings" $?
 
 # ---- 2b. step 2 refusals: nothing may be copied (each on a copy of the old home)

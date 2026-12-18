@@ -63,7 +63,7 @@ assert "QUOKKA-RULE" in seen[1][1]
 PY
 
 # ---- item check: strict kind
-IC() { FACTORY_STUB=1 bin/item-check "$A" "$1" >"$H/o" 2>&1; echo $?; }
+IC() { bin/item-check "$A" "$1" >"$H/o" 2>&1; echo $?; }
 side() { python3 -I -c "import json,re,sys; m=re.search(r'Record: (\\S+)\.md', open('$H/o').read()); print(json.load(open(m.group(1)+'.json'))['kind'])"; }
 item "" > "$H/no-kind.md"; item "Kind: Small text change" > "$H/named.md"; item "Kind: Big rewrite" > "$H/unknown.md"
 [ "$(IC "$H/no-kind.md")" = 0 ] && [ "$(side no-kind)" = "Small text change" ]; ok "no Kind line: a kind is picked and recorded in the sidecar" $?
@@ -83,7 +83,7 @@ put_site_file "$A" "$RF"
 
 # ---- two item checks in the same second never share a record
 mkdir -p "$S/checks"; mv "$S/checks" "$(mktemp -d "$H/old.XXXXXX")/"
-item "" > "$H/same.md"; for i in 1 2 3; do FACTORY_STUB=1 bin/item-check "$A" "$H/same.md" >/dev/null 2>&1 & done; wait
+item "" > "$H/same.md"; for i in 1 2 3; do bin/item-check "$A" "$H/same.md" >/dev/null 2>&1 & done; wait
 [ "$(ls "$S"/checks/same-check-*.md | wc -l | tr -d ' ')" = 3 ] && [ "$(ls "$S"/checks/same-check-*.json | wc -l | tr -d ' ')" = 3 ]; ok "three item checks at once: three records, three sidecars" $?
 
 # ---- the item check's answer is parsed strictly (fake claude)
@@ -111,11 +111,11 @@ open(p, "w").write(t)
 PY
 put_site_file "$A" "$RF"
 cp "$H/named.md" "$S/inbox/named.md"
-FACTORY_STUB=1 bin/site-run "$A" >"$H/o" 2>&1; ok "stub run of an item with a kind: exit 0" $?
+bin/site-run "$A" >"$H/o" 2>&1; ok "stub run of an item with a kind: exit 0" $?
 python3 -I -c "import json,glob; d=json.load(open(glob.glob('$S/items/named/runs/named-2*.json')[0])); assert d['kind']=='Small text change', d"; ok "run sidecar has the kind" $?
 grep -q "kind of work: Small text change" "$S"/items/named/runs/named-2*.md; ok "run record shows the kind" $?
 cp "$H/unknown.md" "$S/inbox/unknown2.md"
-FACTORY_STUB=1 bin/site-run "$A" >"$H/o" 2>&1; [ $? = 1 ]; ok "stub run of an unknown Kind: held, nothing built" $?
+bin/site-run "$A" >"$H/o" 2>&1; [ $? = 1 ]; ok "stub run of an unknown Kind: held, nothing built" $?
 ! git -C "$S/repo" log --oneline main | grep -q unknown2; ok "held item not merged" $?
 
 # ---- fail closed: no kind, or a kind the recipe lost, never reaches the builder or checker
@@ -131,7 +131,7 @@ python3 -I bin/recipe-check "$A" >"$H/o" 2>&1; [ $? != 0 ] && grep -q "no kinds 
 [ "$(IC "$H/no-kind.md")" = 1 ] && grep -q "no kinds of work" "$H/o"; ok "item-check holds an item when the recipe has no kinds" $?
 [ "$(IC "$H/named.md")" = 1 ]; ok "a Kind line is not ignored when the recipe has no kinds" $?
 cp "$H/named.md" "$S/inbox/nokinds.md"
-FACTORY_STUB=1 bin/site-run "$A" >"$H/o" 2>&1; [ $? = 2 ] && [ -f "$S/inbox/nokinds.md" ]; ok "site-run refuses (exit 2) a recipe with no kinds; the item stays in inbox" $?
+bin/site-run "$A" >"$H/o" 2>&1; [ $? = 2 ] && [ -f "$S/inbox/nokinds.md" ]; ok "site-run refuses (exit 2) a recipe with no kinds; the item stays in inbox" $?
 rm -f "$S/inbox/nokinds.md"
 ! git -C "$S/repo" log --oneline main | grep -q nokinds; ok "no-kinds item not merged" $?
 cp "$H/recipe.good" "$RF"; put_site_file "$A" "$RF"
@@ -148,7 +148,7 @@ sys.exit(r.returncode)
 WRAP
 chmod +x "$W/bin/item-check"
 cp "$H/no-kind.md" "$S/inbox/changed.md"
-FACTORY_STUB=1 python3 -I "$W/bin/site-run" "$A" >"$H/o" 2>&1; [ $? = 0 ]; ok "site file changed under site-run: the run keeps the bytes it read first (done, exit 0)" $?
+python3 -I "$W/bin/site-run" "$A" >"$H/o" 2>&1; [ $? = 0 ]; ok "site file changed under site-run: the run keeps the bytes it read first (done, exit 0)" $?
 git -C "$S/repo" cat-file blob main:factory.md | grep -q "### Renamed kind" && ! grep -q "unclear" "$H/o"; ok "...the change really landed on the trusted main, and nothing was held unclear" $?
 python3 -I -c "import json,glob; d=json.load(open(sorted(glob.glob('$S/items/changed/runs/changed-2*.json'))[-1])); assert d['kind']=='Small text change', d"; ok "...the item's kind is the one from the bytes the run read" $?
 git -C "$S/repo" log --oneline main | grep -q changed; ok "...and it merged under them" $?

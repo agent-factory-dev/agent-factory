@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Item 05: item-check passes a clear item and holds a vague one, and both send events.
-# Stub mode always; real agent when the site is logged in.
+# Stub claude (tests/stub_claude.py) always; real agent when the site is logged in.
 # Uses a temp AGENT_FACTORY_HOME.
 set -u
 cd "$(dirname "$0")/.."
@@ -32,7 +32,9 @@ run_pair() { # $1 = label
   echo "--- $label output (clear, then vague):"; cat "$AGENT_FACTORY_HOME/out1" "$AGENT_FACTORY_HOME/out2"
 }
 
-FACTORY_STUB=1 run_pair "stub"
+if tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then
+  FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub" run_pair "stub"  # the test item check (tests/stub_claude.py)
+else echo "SKIP: stub rows (no C compiler (cc) for the stub claude)"; fi
 
 # site not logged in: a distinct exit code, and the item is not held
 # (a fake claude that says not-logged-in; never the owner's claude)
@@ -44,7 +46,7 @@ echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged 
 FAKE
 chmod +x "$AGENT_FACTORY_HOME/fakebin/claude"
 : > "$EV"
-env -u FACTORY_STUB FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check "$A" tests/fixtures/item-vague.md >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
+env FACTORY_CLAUDE="$AGENT_FACTORY_HOME/fakebin/claude" bin/item-check "$A" tests/fixtures/item-vague.md >"$AGENT_FACTORY_HOME/o3" 2>&1; rc=$?
 if [ "$rc" = 3 ]; then
   ok "site not logged in: exit 3" 0
   grep -q "/login" "$AGENT_FACTORY_HOME/o3"; ok "login command printed" $?
@@ -56,7 +58,7 @@ else
 fi
 
 if [ "$rc" = 0 ] || [ "$rc" = 1 ]; then
-  unset FACTORY_STUB; run_pair "real"
+  run_pair "real"
 else
   echo "SKIP: real run (needs a logged-in real Claude Code; the tests never use the owner's). After login: CLAUDE_CONFIG_DIR=<site>/config claude (then /login)"
 fi

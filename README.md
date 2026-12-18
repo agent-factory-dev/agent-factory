@@ -91,7 +91,12 @@ site-run ~/code/my-project --all           # the whole queue, one item at a time
 
 A passed item is merged into the main of the area's trusted copy, `<area>/.factory/repo` (see it with `git --git-dir <area>/.factory/repo log main`), and you are told. An item too vague to build is held `unclear` with questions. Each run leaves a record in `<area>/.factory/items/<item>/runs/`.
 
-No login yet? `FACTORY_STUB=1 site-run ~/code/my-project --all` runs the whole flow with a stand-in builder and checker and no Claude calls. The stand-in only commits a placeholder file; no real work is done.
+No login yet? Try the flow with the stand-in `claude` the tests use (it needs a C compiler). It makes no Claude calls and only commits a placeholder file:
+
+```sh
+bash tests/make-stub-claude.sh /tmp/stub-claude
+FACTORY_CLAUDE=/tmp/stub-claude site-run ~/code/my-project --all
+```
 
 **6. Approve.** When an item is held at red (an area with a `--source`, or one that made merges wait for you):
 

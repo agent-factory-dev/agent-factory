@@ -142,6 +142,22 @@ folder above `T/`), which the static rows do not judge.
 | Work-item skill | `skills/work-item/SKILL.md` | The steps every builder follows | Change per site |
 | Core | `core/ontology.yaml` | Words, stages, held reasons, levels, actions, floors (in each area's plugin copy too) | Get loosened by a recipe |
 
+## Environment
+
+These are the only variables of its own the installed commands read (besides the usual `PATH`, `HOME`, `USER`,
+`TMPDIR`). None is a test switch: there is no fake builder, checker or item
+check inside them. The tests put a stand-in `claude` in front of them instead (`tests/stub_claude.py`,
+compiled into a binary by `tests/make-stub-claude.sh` and named by `FACTORY_CLAUDE`), so a test run goes through the
+same session code a real run does.
+
+| Variable | Read by | Why |
+| --- | --- | --- |
+| `AGENT_FACTORY_HOME` | every command | Where the factory home is (default `~/.agent-factory`); the only factory variable a session gets |
+| `FACTORY_CLAUDE` | `site-run`, `item-check`, `site-check-wall`, the friction drafts | The real `claude` binary, when the first `claude` on PATH is a wrapper script (a terminal's hook shim). Trusted like `PATH` (only you set it), never passed to a session; a script is refused by the wall check's "claude binary pinned" row |
+| `FACTORY_PORT` | `factory-dashboard` | The dashboard's port (`--port` wins) |
+| `CLAUDE_CONFIG_DIR` | `site-verdict` | Refuses to run inside the area's own sessions (a verdict is a person's) |
+| `FACTORY_SITE` | the wall check's probes only | Set by `site-new` in the area's own `.zshrc` (the area's name); no command of yours reads it |
+
 ## Friction proposals (`site-proposals`, lib/proposals.py)
 When an item is held `unclear`, or a session's result (Claude Code's JSON, read only by `lib/claude_result.py`, whose
 `denials` field carries the list) lists `permission_denials`, `site-run`
@@ -156,7 +172,7 @@ data, one JSON string per line inside a `~~~~` fence, so no line of it can look 
 suggested factory.md change from a `claude -p` session with no tools, no MCP and no slash commands, given fixed
 inputs only: the reason (a fixed sentence) and the current factory.md section as `lib/recipe.py` parsed it (the
 kinds for `unclear`, keeps_working and Extra rules otherwise), never the blocked text. Its answer is quoted the
-same way and never applied (stub mode: no call; a failed session is retried by the next run, 3 tries at most;
+same way and never applied (a failed session is retried by the next run, 3 tries at most;
 a usage limit, not logged in, an API error (as `lib/claude_result.py` reads the answer) or no approved factory.md
 is not a try, an unreadable answer is; a draft is leased under the lock, so two runs in one area
 never draft the same proposal). Caps: only the first 200 denials of a session are read, a call makes at most 20 new

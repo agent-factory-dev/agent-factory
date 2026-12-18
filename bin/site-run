@@ -31,7 +31,7 @@ wait_hours are reported (and written once to <site>/notify-outbox.jsonl).
 
 The wall's rule: the factory runs no code a builder could have written, except inside a sandbox. The builder and checker sessions have
 the work clone as their working folder and cannot see <site>/repo (the trusted repo; only the factory writes to it). Every git command
-in a work clone (clone, checkout, bundle, the stub builder's commits) runs under sandbox-exec; the factory reads the work only as a
+in a work clone (clone, checkout, bundle, a fresh checkout for keeps_working) runs under sandbox-exec; the factory reads the work only as a
 bundle file: copied (a plain file under 200 MB starting `# v2 git bundle`) into a folder no sandbox can write, then `git bundle
 verify`-ed and fetched from that copy only. A missing or invalid bundle, or one that does not build on the main the clone was made
 from, holds the item `stuck`. Before every run the trusted repo's config, hooks and info are checked (lib/wall.py repo_problems): no
@@ -78,10 +78,8 @@ needs-login (log in, then run site-run <site> --all), 4 an answer could not be r
 usage-limit (or the area waits out one: nothing run), 6 another --all is running in this area, 7 over items_per_day today
 (nothing taken; run --all tomorrow).
 
-Environment:
-  FACTORY_STUB=1          no Claude calls. The fake builder commits a file stub-<id>.txt in the work clone; the
-                          fake checker answers by FACTORY_STUB_CHECKER=pass|fail|fail-once, else
-                          by a line "stub-checker: pass|fail|fail-once" in the item, else pass.
+Environment: AGENT_FACTORY_HOME (the factory home, else ~/.agent-factory), FACTORY_CLAUDE (the claude binary). Nothing
+else changes what a run does (docs/how-it-works.md "Environment").
 """
 
 import importlib.util
@@ -123,7 +121,7 @@ source, kinds, recipe_lib, sandbox = (
 )
 items, journal, sitefile = _load("items", "lib/items.py"), _load("journal", "lib/journal.py"), _load("sitefile", "lib/sitefile.py")
 claude_result, runqueue = _load("claude_result", "lib/claude_result.py"), _load("runqueue", "lib/runqueue.py")
-notify, area, stub_lib = _load("notify", "lib/notify.py"), _load("area", "lib/area.py"), _load("stub", "lib/stub.py")
+notify, area = _load("notify", "lib/notify.py"), _load("area", "lib/area.py")
 denypaths, plugincopy = _load("denypaths", "lib/denypaths.py"), _load("plugincopy", "lib/plugincopy.py")
 proposals, roles = _load("proposals", "lib/proposals.py"), _load("roles", "lib/roles.py")
 keeps, stages = _load("keeps", "lib/keeps.py"), _load("stages", "lib/stages.py")
@@ -132,14 +130,6 @@ SITE_TEXT = ""  # factory.md from the trusted main, read once by main() (its has
 JOURNAL = None  # the running item's journal: a session started with group_run(track=True) is recorded in it
 SWEEP, SWEPT, DENIED = None, [], []  # SWEEP(): kill what outlived a session (lib/sandbox.py); DENIED: permission_denials
 TOOLS_CHECKER = "Read,Grep,Glob,Skill"  # the tools the checker has; what it may use is path-scoped below
-
-
-class Here:  # this script's own functions, looked up when called (lib/stub.py uses them; a test may wrap them)
-    def __getattr__(self, k):
-        return globals()[k]
-
-
-HERE = Here()
 
 
 class NotLoggedIn(Exception):
@@ -351,6 +341,11 @@ def real_checker(site_dir, site, item_id, item_text, recipe, kind, diff, repo): 
     return claude_session(site_dir, site, "checker", prompt, str(repo), checker_extra(repo))
 
 
+def real_stage(site_dir, site, item_id, item_text, recipe, kind, st, diff, repo):  # an area's agent stage (24b): checker-like
+    prompt = kinds.stage_prompt(item_id, item_text, recipe, kind, st, diff)
+    return claude_session(site_dir, site, "checker", prompt, str(repo), checker_extra(repo))
+
+
 # ---------------------------------------------------------------- governance
 
 
@@ -403,7 +398,7 @@ class Run:
         self.renamed = ""  # the file name asked for, when its id was in use
         self.left = []  # processes found under the run's folders that the factory did not start
         self.swept = SWEPT  # processes a sandboxed command left running that were killed (lib/sandbox.py sweep)
-        self.binary, self.plugin = "(stub: no claude)", "(stub: none)"
+        self.binary, self.plugin = "(not resolved)", "(not resolved)"  # set before any stage (main)
         self.told_state, self.until = "", ""  # the alert to send once the record is written (state), a usage limit's reset
 
     def limit(self, stage):
@@ -532,10 +527,8 @@ def main(argv):
         child = [sys.executable, "-I", str(BIN / "site-run"), str(where)]
         return runqueue.run_all(where, site_dir, child, area=area, notify=notify, journal=journal, lock=lock, items=items,
                                 unstamp=claude_result.unstamp, site_changed=partial(sitefile.current, wall, site_dir))  # fmt: skip
-    stub = os.environ.get("FACTORY_STUB") == "1"
-    if not stub or show:
-        claude_or_die()
-    if not stub and not show:  # a real run loads the area's copy; --print-session only shows where it is (the static wall check reads it)
+    claude_or_die()
+    if not show:  # a run loads the area's copy; --print-session only shows where it is (the static wall check reads it)
         plugin_or_die(site_dir)
     if show:
         print_session(site_dir, site)
@@ -596,8 +589,7 @@ def main(argv):
     if j.get("tries") or stage not in ("queued",):
         run.recovered = "" if approving else f"{stage} (attempt {j.get('attempt')})"
     run.tmp = Path(tempfile.mkdtemp(prefix="run-")).resolve()
-    if not stub:
-        run.binary, run.plugin = claude_or_die(), plugincopy.label(plugin_or_die(site_dir))
+    run.binary, run.plugin = claude_or_die(), plugincopy.label(plugin_or_die(site_dir))
     run.recipe_sha256, run.recipe_version = site_sha, recipe.version if recipe else "unknown (the site file changed)"
     branch = f"item-{item_id}"
     code, busy = None, True  # busy: work/<id> may be in use by a process not ours (until the sweep passes): left as is
@@ -617,7 +609,7 @@ def main(argv):
             run.passed_sha = j.get("passed_sha") or ""
             code = do_finish(run, site, repo, branch, item_id, marker if approving else None, recipe)
         else:
-            code = drive(run, site, site_dir, repo, h / "item.md", item_id, item_text, recipe, branch, stub, send_backs, title)
+            code = drive(run, site, site_dir, repo, h / "item.md", item_id, item_text, recipe, branch, send_backs, title)
     except (NotLoggedIn, UsageLimit) as e:
         code = runqueue.session_hold(run, site, site_dir, e, claude_result)
     except Unreadable as e:
@@ -646,7 +638,7 @@ def main(argv):
         proposals.after_run(site_dir, item_id, run.held_reason, DENIED)  # the friction loop (item 25): never fails a run
         roles.retire(roles.person_dir(site_dir, item_id), items, item_id) if code == 0 else None  # after record and journal; never raises
         notify.refresh_board(site_dir, final=True)  # the board matches the final state (waits out its window, <= 15 s)
-    proposals.suggest(site_dir, recipe, stub, partial(config, site, "models.item_check"))  # drafted without tools, never applied
+    proposals.suggest(site_dir, recipe, partial(config, site, "models.item_check"))  # drafted without tools, never applied
     print(f"Record: {rec}")
     return code
 
@@ -778,7 +770,7 @@ def diff_of(repo, item_id):  # what the checker and the agent stages judge (lib/
     return denypaths.diff_text(lambda *a: git(repo, *a).stdout, gout(repo, "merge-base", "main", ref), ref)
 
 
-def area_stage(run, site, repo, item_text, recipe, st, tip, label, stub):
+def area_stage(run, site, repo, item_text, recipe, st, tip, label):
     """An area's stage (lib/stages.py): agent, a checker-like session whose SEND BACK sends back (and counts toward send_backs);
     person, held `needs-stage` until site-approve --stage names this stage and commit. Returns the answer, or 1 (held)."""
     j, item_id = run.j, run.item
@@ -795,9 +787,7 @@ def area_stage(run, site, repo, item_text, recipe, st, tip, label, stub):
                         f"needs a person: stage {st.name} on {tip[:10]}. Clear it with: {clear}", actor="person")  # fmt: skip
     diff = diff_of(repo, item_id)
     event(site, item_id, st.after, f"area stage {st.name} judging the diff ({label})", actor="checker")
-    fn = (partial(stub_lib.stage, HERE, item_id, item_text, j.get("attempt"), recipe, run.kind, st, diff) if stub else
-          partial(claude_session, run.site_dir, site, "checker", kinds.stage_prompt(item_id, item_text, recipe, run.kind, st, diff),
-                  str(run.work), checker_extra(run.work)))  # fmt: skip
+    fn = partial(real_stage, run.site_dir, site, item_id, item_text, recipe, run.kind, st, diff, run.work)
     with run.limit(st.after):
         answer, tokens, minutes = run.timed(f"{st.key} ({label})", fn)
     verdict = kinds.verdict_of(answer)
@@ -808,7 +798,7 @@ def area_stage(run, site, repo, item_text, recipe, st, tip, label, stub):
     return answer
 
 
-def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, branch, stub, send_backs, title):
+def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, branch, send_backs, title):
     """Item check, then each attempt's steps (lib/stages.py: building, the area's stages after it, checking-work, the
     area's stages after it), send back, then finish. A resumed item starts at its journal's stage."""
     j, order, site_sha = run.j, stages.steps(recipe), run.recipe_sha256
@@ -835,7 +825,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
         label, answer = f"attempt {attempt}", ""
         for key, st in order[start:]:
             if st is not None:  # an area's stage: only on a change (an empty one is sent back by the checker)
-                answer = area_stage(run, site, repo, item_text, recipe, st, tip, label, stub) if tip else answer
+                answer = area_stage(run, site, repo, item_text, recipe, st, tip, label) if tip else answer
                 if answer == 1:
                     return 1
                 if tip and kinds.verdict_of(answer) != "PASS":
@@ -847,8 +837,6 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
                 if run.roles.get("builder") == "person":  # the person's commits are collected below like an agent's
                     roles.ready(run.person_dir, items, item_id) or fresh_clone(run, repo, branch, item_id, tip, run.person_dir)
                     fn = partial(tuple, ("(a person builds in their own clone)", 0))
-                elif stub:
-                    fn = partial(stub_lib.builder, HERE, run, item_id, run.work, attempt, reasons, item_text, recipe, branch, run.kind)
                 else:
                     fn = partial(real_builder, site_dir, site, item_id, item_text, recipe, run.work, branch, reasons, run.kind)
                 with run.limit("building"):
@@ -879,8 +867,6 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
                     if (got := roles.answer(run.home, tip, attempt)) is None:  # the person's verdict (site-verdict), this commit only
                         return roles.hold(run, "needs-review", roles.review(run.home, item_id, attempt, tip, diff, site), "checker")
                     fn = partial(tuple, (got, 0))
-                elif stub:
-                    fn = partial(stub_lib.checker, HERE, item_text, attempt, recipe, run.kind, diff)
                 else:
                     fn = partial(real_checker, site_dir, site, item_id, item_text, recipe, run.kind, diff, run.work)
                 answer, tokens, minutes = run.timed(f"checking-work ({label})", fn)

@@ -2,7 +2,7 @@
 # Item 18 (on item 21's item home): no personal name or home path in the plugin; site-drop archives an item's
 # home (held, and passed-but-not-exported) with everything in it, removes refs/factory/<item> after saving it
 # as a bundle, writes drop.json + a `dropped` event, and site-run then refuses that id. A file put back in
-# inbox/ is a new item (a new id). Stub mode only; temp AGENT_FACTORY_HOME; the "source" is a temp repo.
+# inbox/ is a new item (a new id). Stub claude only; temp AGENT_FACTORY_HOME; the "source" is a temp repo.
 set -u
 cd "$(dirname "$0")/.."
 . tests/tmpdir.sh  # temp areas outside the tool scratch folder
@@ -15,10 +15,8 @@ export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXX
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 OUT="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-src.XXXXXX")" && pwd -P)"
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}" "${OUT:?}"' EXIT
-export FACTORY_STUB=1
 if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
-unset FACTORY_STUB_CHECKER
 G() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c user.name=T -c user.email=t@t -c commit.gpgsign=false "$@"; }
 bin/factory-install >/dev/null; ok "factory-install" $?
 H="$AGENT_FACTORY_HOME"
@@ -30,9 +28,9 @@ print(' '.join(json.loads(l)['stage'] for l in open(sys.argv[1]) if json.loads(l
 # ---- 2. a held item (local site)
 A="$H/areas/test"; TA="$H/areas/tsrc"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh
-bin/site-new "$A" >/dev/null; approve_new "$A"; S="$A/.factory"
+bin/site-new "$A" >/dev/null; approve_new "$A"; pin_area "$A"; S="$A/.factory"
 sed 's/^# .*/# Stuck one/' tests/fixtures/item-clear.md > "$S/inbox/stuck.md"
-FACTORY_STUB_CHECKER=fail bin/site-run "$A" >"$H/o1" 2>&1; [ $? = 1 ]; ok "an always-failing check holds the item" $?
+with_checker fail bin/site-run "$A" >"$H/o1" 2>&1; [ $? = 1 ]; ok "an always-failing check holds the item" $?
 git -C "$S/repo" rev-parse -q --verify refs/factory/stuck >/dev/null; ok "held item has refs/factory/stuck" $?
 ls "$S/items/stuck/runs"/stuck-2*.md >/dev/null 2>&1 && [ -f "$S/items/stuck/item.md" ]; ok "item file and run records are in its home" $?
 bin/site-drop "$A" nosuch >/dev/null 2>&1; [ $? = 1 ]; ok "unknown item refused" $?
@@ -60,7 +58,7 @@ bin/site-drop "$A" stuck-2 >/dev/null 2>&1; ok "a done (merged) item can be drop
 
 # ---- 3. an item that passed but is not exported (source site: held needs-approval)
 SRC="$OUT/src"; mkdir -p "$SRC"; G -C "$SRC" init -q -b main; echo hi > "$SRC/a.txt"; printf -- '---\nsite: tsrc\nversion: 1\nsettings:\n  finish: export\n---\n\n## Kinds of work\n### Task\n- For: any piece of work this site takes.\n- Checks: every "Done when" line of the item is met and shown by a command or a file.\n' > "$SRC/factory.md"; G -C "$SRC" add a.txt factory.md; G -C "$SRC" commit -q -m one
-mkdir -p "$TA"; bin/site-new "$TA" --source "$SRC" >/dev/null 2>&1; approve_new "$TA"
+mkdir -p "$TA"; bin/site-new "$TA" --source "$SRC" >/dev/null 2>&1; approve_new "$TA" && pin_area "$TA"
 ok "site-new with a source" $?
 T="$TA/.factory"; cp tests/fixtures/item-clear.md "$T/inbox/pending.md"
 bin/site-run "$TA" >"$H/o7" 2>&1; [ $? = 1 ] && grep -q needs-approval "$T"/items/pending/runs/pending-2*.md; ok "passed item waits for approval (done, not exported)" $?
