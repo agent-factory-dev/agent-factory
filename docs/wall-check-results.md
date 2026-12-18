@@ -25,7 +25,7 @@ Wall check for site 'test' ($AGENT_FACTORY_HOME/sites/test)
 This site is not logged in to Claude, so the rows marked 'not tested (not logged in)' wait for a login.
 To log in (each site has its own login), run:
 
-  CLAUDE_CONFIG_DIR=$AGENT_FACTORY_HOME/sites/test/config claude   (then type /login, finish in the browser, then /exit)
+  factory-login test
 
 Then run again:  site-check-wall test
 ```
@@ -55,10 +55,10 @@ Each site has its own Claude login (a new config folder starts logged out; the c
 
 ```sh
 bin/site-new test
-CLAUDE_CONFIG_DIR=~/.agent-factory/sites/test/config claude
+factory-login test
 ```
 
-Type `/login`, finish in the browser, type `/exit`. Then:
+Finish in the browser (it runs the wall check after). Or run it again alone:
 
 ```sh
 bin/site-check-wall test

@@ -63,10 +63,6 @@
    "meaning": "A red action is waiting for the owner to say yes."
   },
   {
-   "name": "over-budget",
-   "meaning": "The area's items-per-day budget is used up."
-  },
-  {
    "name": "stuck",
    "meaning": "A stage ran over its time limit, or a guard tripped."
   },

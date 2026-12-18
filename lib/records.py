@@ -36,7 +36,7 @@ def pattern(item):
 
 def sidecar(path):
     """The machine-readable twin of a run record: <record>.json, written only by the factory.
-    Every decision (approve, resume, budget) reads this, never the markdown, which holds agent text."""
+    Every decision (approve, resume) reads this, never the markdown, which holds agent text."""
     return path.with_suffix(".json")
 
 

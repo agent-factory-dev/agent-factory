@@ -5,7 +5,7 @@ The one file an area brings: `factory.md`, committed in the area (the "site file
 ```mermaid
 flowchart TB
   core["Core (core/ontology.yaml)<br/>words, stages, held reasons, levels, actions, floors"] --> run["What a run follows"]
-  recipe["Site file (factory.md)<br/>words, conventions, deny paths, stages, kinds of work, levels, budget, keeps_working, settings"] -- "adds to" --> run
+  recipe["Site file (factory.md)<br/>words, conventions, deny paths, stages, kinds of work, levels, keeps_working, settings"] -- "adds to" --> run
   recipe -. "can't loosen" .-x core
 ```
 
@@ -19,8 +19,6 @@ words:
   item: story
 approvals:
   merge: amber
-budget:
-  items_per_day: 5
 keeps_working:
   - git status --short
 settings:
@@ -63,7 +61,6 @@ settings:
 | `site`, `version` | Which site, and which version of the recipe. Every run record names the version and the recipe's sha256 |
 | `words:` | Core word to this site's word (display and the builder prompt only), e.g. `item: story` |
 | `approvals:` | Action to level. May raise the core level, never lower it |
-| `budget:` | Optional. `items_per_day`, a whole number above 0; no `budget:` means no cap |
 | `keeps_working:` | Commands that must still pass after every builder turn (run in a sandbox, 5-minute limit) |
 | `settings:` | Flat dotted keys, see below. Anything left out comes from `config/defaults.yaml` and the core |
 | Kinds of work | Each type of item the site takes, with its `Checks`. An item may say `Kind: <name>`; otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind's Checks go to the builder and the checker word for word |

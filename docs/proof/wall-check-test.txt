@@ -16,6 +16,6 @@ Wall check for site 'test' (<checkout>/.factory-home/sites/test)
 This site is not logged in to Claude, so the rows marked 'not tested (not logged in)' wait for a login.
 To log in (each site has its own login), run:
 
-  CLAUDE_CONFIG_DIR=<checkout>/.factory-home/sites/test/config claude   (then type /login, finish in the browser, then /exit)
+  factory-login test
 
 Then run again:  site-check-wall test

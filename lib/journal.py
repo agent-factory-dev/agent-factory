@@ -2,8 +2,7 @@
 
 Only the factory writes it, whole, to a temp file renamed over the old one (a reader sees the old or the
 new). site-run writes it before each stage, so a kill at any point leaves the stage to redo
-(docs/item-home.md). Agent text never goes in it. Also here: the budget count (from journals) and
-the stage time limit.
+(docs/item-home.md). Agent text never goes in it. Also here: the stage time limit.
 """
 
 import contextlib
@@ -60,7 +59,7 @@ def save(home, data):
 
 def new(item, came_from):
     return {"item": item, "state": "running", "stage": "queued", "started": now(), "attempt": 0, "tries": 0,
-            "pid": os.getpid(), "child": None, "budget_day": None, "taken": now(), "from": came_from}  # fmt: skip
+            "pid": os.getpid(), "child": None, "taken": now(), "from": came_from}  # fmt: skip
 
 
 class TooManyTries(Exception):
@@ -146,18 +145,6 @@ class Journal:
 
     def end(self, state, **kw):
         self.set(state=state, pid=None, child=None, ended=now(), **kw)
-
-
-def counted_today(site_dir):
-    """Items that passed the budget gate today (UTC): journals in items/ and archive/dropped/ whose
-    budget_day is today. A killed run counts (the day is written before any Claude call); a resumed one
-    is not counted again. ValueError if a journal cannot be read (the caller holds the item)."""
-    site_dir, n, day = Path(site_dir), 0, today()
-    for p in [*site_dir.glob("items/*/journal.json"), *site_dir.glob("archive/dropped/*/*/journal.json")]:
-        d = read(p.parent)
-        if d and d.get("budget_day") == day:
-            n += 1
-    return n
 
 
 class TimeLimit(BaseException):  # not an Exception: no handler meant for errors may swallow it

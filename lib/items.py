@@ -194,7 +194,7 @@ def _migrated_journal(h, item, records):
     """The journal of a migrated item, from its newest run sidecar: held (reason, passed sha) or done;
     otherwise `migrated` (never resumed by itself)."""
     d = {"item": item, "state": "migrated", "stage": "queued", "started": "", "attempt": 0, "tries": 0, "pid": None,
-         "child": None, "budget_day": None, "taken": "", "from": "migrated from the layout before item 21"}  # fmt: skip
+         "child": None, "taken": "", "from": "migrated from the layout before item 21"}  # fmt: skip
     try:
         _, st = records.latest(h / "runs", item) if (h / "runs").is_dir() else (None, None)
     except (OSError, ValueError):

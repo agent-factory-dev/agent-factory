@@ -12,9 +12,8 @@ a site word that is a core word, stage, held reason, level or action name; a "##
 "- Word: <core term> = <area word>" or "- Rule: <text>", or names an unknown core term; a "## Deny paths" glob that is
 empty, absolute, holds "..", starts with "!" or uses a character outside the plain set (lib/recipe.py check_glob); a "## Stages"
 stage that would remove, rename or reorder a core stage (named like a core name, after queued, checking-item or done, or with a
-line other than After, Role and Checks), or an agent stage without Checks; a near miss of "### Every kind"; a missing site or version; a kind with no or empty Checks; a front-matter key that is not site, version, words, approvals, budget, keeps_working or settings; an unknown setting or one out of range; a
-duplicate key; flow-style or otherwise unparsable front matter; a budget that is not a positive whole
-number (ASCII digits only); a checker model, send_backs or finish below the floor (the floors are the stricter of
+line other than After, Role and Checks), or an agent stage without Checks; a near miss of "### Every kind"; a missing site or version; a kind with no or empty Checks; a front-matter key that is not site, version, words, approvals, keeps_working or settings (an old budget is accepted and ignored); an unknown setting or one out of range; a
+duplicate key; flow-style or otherwise unparsable front matter; a checker model, send_backs or finish below the floor (the floors are the stricter of
 core/ontology.yaml and the area's plugin copy's: lib/plugincopy.py); a wall, sandbox, permissions, plugin or floors
 key (lib/recipe.py code_only); an approval below red for export, site-file-change or plugin-change. Prose under "Extra rules" is
 advisory and never checked.

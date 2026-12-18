@@ -148,7 +148,10 @@ def resolve_config(cfg, guilds):
 
 # The owner's value: Manage Channels, View Channels, Send Messages, Manage Messages (pinning), Read Message History,
 # Create Public Threads, Send Messages in Threads. (No Add Reactions or Embed Links: the bot skips its check-mark reaction.)
-PERMISSIONS = 309237722128
+PIN_MESSAGES = 1 << 51  # Discord split pinning out of Manage Messages; nice to have (boards are pinned)
+PERMISSIONS = 309237722128 | PIN_MESSAGES  # what the invite link asks for
+# What the bot cannot work without: View Channels, Send Messages, Manage Channels, Read Message History.
+REQUIRED = (1 << 10) | (1 << 11) | (1 << 4) | (1 << 16)
 
 
 def invite_url(app_id):

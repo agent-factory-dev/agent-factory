@@ -22,7 +22,7 @@ sequenceDiagram
   Run->>Checker: item + diff + the kind's Checks + the area's conventions (fresh session)
   Checker-->>Run: PASS or SEND BACK, with reasons
   alt PASS
-    Run->>Run: keeps-working commands, approval level, budget
+    Run->>Run: keeps-working commands, approval level
     Run->>Repo: local merge, or export as branch factory/item
   else SEND BACK
     Run->>Builder: reasons, try again (at most send_backs times)
@@ -41,7 +41,7 @@ flowchart LR
   queued --> checking-item --> building --> checking-work --> done
   checking-work -- "SEND BACK" --> sent-back --> building
   checking-item -- "questions" --> held
-  checking-work -- "limit, approval, budget, stuck, usage limit, login" --> held
+  checking-work -- "limit, approval, stuck, usage limit, login" --> held
   held -- "a person clears it" --> queued
 ```
 
@@ -65,7 +65,6 @@ A recipe may raise a level (a green/amber/red action) but never lower the core's
 | Guard | What it does |
 | --- | --- |
 | Ref guard | `site-run` records every git ref before the builder runs and holds the item `stuck` if anything but its own branch changed |
-| Budget | `budget: items_per_day` in the recipe (optional; absent = no cap). Used up: the inbox waits (exit 7, nothing taken); a file named on the command line is held `over-budget` before any Claude call |
 | Session result | One reader (lib/claude_result.py), fail closed: a usage limit holds `usage-limit` until the reset, no login holds `needs-login`, any other failed turn (an API error, an outage) stops the run (exit 4; the next run redoes the stage, a third start holds `stuck`), an empty result holds `stuck`. Never a pass |
 | Deny paths | After every builder turn, `site-run` reads the change itself (`git diff --raw --no-renames` in the trusted repo, from the merge base of main to `refs/factory/<item>`) and checks every path against the core floor (`factory.md`, `.factory`, `.gitmodules`, `.gitattributes`, `**/.gitattributes`) plus the area's `## Deny paths` (`lib/denypaths.py`). A touched path, a rename into or out of one, a submodule change (never hidden), or a changed symlink that points into one (or whose target can't be told, or is not an exact entry on the branch) is a SEND BACK listing the paths as fixed text. A change it can't read holds the item `stuck`, never passes. It runs again right before the finish (also after an approval): a change the deny paths now deny is held `stuck`, never merged. A second layer: the builder's session gets `Edit`/`Write` deny rules for the same globs in its clone |
 | Keeps-working | `keeps_working:` commands run after every builder turn, in a fresh checkout, inside a sandbox, no network. Any failure is a SEND BACK |
@@ -185,6 +184,9 @@ archive it to `.factory/archive/proposals/`, never deleted. `site-proposals [<ar
 `site-proposals [<area>] <id>` shows one. The dashboard's "Waiting on you" has a row per open proposal (id, kind,
 count; no agent text) and the Discord board counts them. A proposal never blocks or passes an item: any error is
 printed on stderr (`site-run: proposal: ...`) and the run ends as it would have.
+
+## Login (`factory-login`)
+`factory-login [<area>]` logs an area into its own Claude account: `claude auth login` with `CLAUDE_CONFIG_DIR=<area>/.factory/config` and the real HOME, USER and LOGNAME (the same env as `site-run`), then `claude auth status`, then `site-check-wall <area>`. One line per step. Exit 0 logged in and no row `OPEN`; 1 login failed, not logged in, or a row `OPEN`; 2 bad use (not an area, no real `claude`).
 
 ## The bot channel (`factory-bot`, bot/, item 29)
 One bot per account, one process (`factory-bot run`). Its home is the nearest `.factory-bot/` folder above an area, else `FACTORY_BOT_HOME`, else `~/.agent-factory/bot/`: `bot.json` (token, mode 600), `areas.json` (area paths), `asks/`. For each registered area it makes `#<folder name>` under the category "factory" (an existing channel with that name is reused), posts and pins a board message and keeps it up to date, posts `<area>/.factory/outbox/*.json` (what `BotNotifier` in lib/notify.py writes) and archives each in `outbox/sent/`. An ask is `asks/<id>.json`; a tap by the owner writes `asks/<id>.answer.json`. Approve, merge, drop, run and ship are never buttons. The webhook below is only the fallback for an area with no bot.

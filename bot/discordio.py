@@ -101,7 +101,7 @@ def run(cfg):
         g = client.get_guild(found.guild)
         if g is None or memo.get("perm_asked"):
             return
-        need = discord.Permissions(core.PERMISSIONS)
+        need = discord.Permissions(core.REQUIRED)  # only ask the owner for what the bot can't work without
         if need.is_subset(g.me.guild_permissions):
             return
         memo["perm_asked"] = True

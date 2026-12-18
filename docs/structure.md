@@ -38,7 +38,7 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 | `models.builder`, `models.checker`, `models.item_check` | `factory.md` settings | sonnet, opus, sonnet | any model name; the checker names sonnet or higher, never haiku |
 | `finish` | `factory.md` settings | `local-merge` | a folder under `finish/` |
 | source | `.factory/source` | none | an absolute local folder path (set once by `site-new --source`); needs `finish: export` |
-| `words`, `approvals`, `budget`, `keeps_working` | `factory.md` front matter | see [site recipe](site-recipe.md) | |
+| `words`, `approvals`, `keeps_working` | `factory.md` front matter | see [site recipe](site-recipe.md) | |
 | Conventions, deny paths | `factory.md` sections `## Conventions`, `## Deny paths` | none (deny paths: the core floor always) | see [site recipe](site-recipe.md) |
 | Area stages, every-kind Checks | `factory.md` `## Stages`, `### Every kind` | none (the core stages always run, in order) | see [site recipe](site-recipe.md) |
 

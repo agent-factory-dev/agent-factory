@@ -162,8 +162,8 @@ def probe_ask(live, prompt, tools, tool, key, value, tries=2):
     return r[0], r[1], []
 
 
-def login_command(site):
-    return f"CLAUDE_CONFIG_DIR={site / 'config'} claude   (then type /login, finish in the browser, then /exit)"
+def login_command(where):
+    return f"factory-login {shlex.quote(str(where))}"
 
 
 def deny_ok(settings, path):
@@ -827,7 +827,7 @@ def main():
         print(f"| {s.ljust(w)} | {r} | {d} |")
     if live.logged_in is False:
         print(f"\nThis site is not logged in to Claude, so the rows marked '{NOT_TESTED}' wait for a login.")
-        print("To log in (each site has its own login), run:\n\n  " + login_command(site) + "\n")
+        print("To log in (each site has its own login), run:\n\n  " + login_command(where) + "\n")
         print(f"Then run again:  site-check-wall {where}")
     return 1 if any(r[1].startswith("OPEN") for r in rows) else 0
 

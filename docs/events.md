@@ -45,7 +45,6 @@ A `held` event's `reason` is exactly one of these (the detail goes in `doing`). 
 | `unclear` | The item check had questions |
 | `sent-back-limit` | The checker still said SEND BACK after `send_backs` send-backs |
 | `needs-approval` | A red action waits for a person |
-| `over-budget` | The site's items per day are used up |
 | `stuck` | A git or merge problem stopped the run, or a session ended with an error the factory does not know |
 | `needs-review` | `roles.checker: person`: the diff waits for a person's verdict, `site-verdict <area> <item> pass` or `site-verdict <area> <item> send-back "<why>"`, then `site-run <area> <item>` |
 | `needs-person` | `roles.builder: person`: a person commits on branch `item-<item>` in their own clone `<area>/.factory/person/<item>`, then runs `site-run <area> <item>` |
@@ -77,7 +76,7 @@ A stage name that is not in the table is refused.
 | 9 | `done` | finisher | After PASS, once the finish step has merged the branch (`local-merge`) or exported it (`export`, after `site-approve`) | |
 
 Other ends: `held` replaces step 9 when the item check has questions (step 3 is then `held`, sent by
-`item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails. A red action holds `needs-approval` instead of step 9; a used-up budget holds a named file `over-budget` before step 1's Claude calls (an inbox file is not taken: no events).
+`item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails. A red action holds `needs-approval` instead of step 9.
 An area's own stages (`## Stages`) send their events under the core stage they refine: an agent stage after
 building sends `building` events after step 5 ("area stage <name> judging the diff", then "... said PASS or SEND BACK"),
 one after checking-work sends `checking-work` events after step 7 (only after PASS). Their SEND BACK is step 8. A person

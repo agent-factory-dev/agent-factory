@@ -41,6 +41,26 @@ def test_add_makes_category_channel_and_board_once(cfg, api, area):
     assert core.add_area(area) is False and json.loads((core.bot_home() / "areas.json").read_text()) == [str(area.resolve())]
 
 
+def test_failed_pin_never_posts_a_second_board(cfg, api, area):
+    """Live bug 2026-12-18: the pin failed (no Pin Messages permission) and every pass posted a new board (81)."""
+
+    async def no_pin(channel, message):
+        raise PermissionError("Missing Permissions")
+
+    api.pin = no_pin
+    core.add_area(area)
+    memo = {}
+    for _ in range(5):
+        tick(cfg, api, memo)
+    boards = [m for m in api.made if m[0] == "message"]
+    assert len(boards) == 1, boards
+    assert json.loads((area / ".factory" / "discord.json").read_text())["board"] == boards[0][1]
+
+
+def test_required_permissions_are_a_subset_of_the_invite():
+    assert core.REQUIRED & core.PERMISSIONS == core.REQUIRED and core.PERMISSIONS & core.PIN_MESSAGES
+
+
 def test_second_area_shares_the_category(cfg, api, area, tmp_path):
     other = tmp_path / "other"
     (other / ".factory").mkdir(parents=True)
@@ -293,7 +313,7 @@ def test_add_registers_once(home, area, capsys):
 
 def test_invite_permissions():
     url = cli.invite_url(42)
-    assert "client_id=42" in url and "scope=bot%20applications.commands" in url and "permissions=309237722128&" in url
+    assert "client_id=42" in url and "scope=bot%20applications.commands" in url and f"permissions={309237722128 | (1 << 51)}&" in url
     perms = int(url.split("permissions=")[1].split("&")[0])
     for name, bit in {
         "view": 10,
