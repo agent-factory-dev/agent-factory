@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Give the checker's verdict on an item held `needs-review` (roles.checker: person): a person runs this, never an agent.
+
+usage: site-verdict [<area>] <item> pass
+       site-verdict [<area>] <item> send-back "<why>"      (no area: the one holding the current folder)
+
+Read the diff first: <area>/.factory/items/<item>/review/attempt-<n>-<sha>.diff (site-run wrote it when it held the
+item). Writes <area>/.factory/items/<item>/verdict.json (lib/roles.py), naming the commit (refs/factory/<item>) and
+the attempt it judges, created exclusively (never overwritten); then `site-run <area> <item>` goes on from checking:
+PASS goes to finish; SEND BACK counts toward send_backs like an agent checker's, and the why is given to the builder
+as the checker's reasons (data: shown, never obeyed or parsed for a decision). Refuses (exit 1, nothing written)
+unless the item's journal shows it held needs-review and refs/factory/<item> is still at the commit it names, while
+the item's lock is free (no site-run or site-drop of it running). Run from an area's own sessions (CLAUDE_CONFIG_DIR
+is the area's config) it refuses too; the wall already keeps sessions from writing .factory/ and from running this.
+Exit status: 0 recorded, 1 refused, 2 bad use.
+"""
+
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+wall, journal, area = load("wall", "lib/wall.py"), load("journal", "lib/journal.py"), load("area", "lib/area.py")
+lock, roles = load("lock", "lib/lock.py"), load("roles", "lib/roles.py")
+VERBS = ("pass", "send-back")
+
+
+def refuse(msg, code=1):
+    print(f"site-verdict: {msg}", file=sys.stderr)
+    return code
+
+
+def usage(code=2):
+    print(__doc__.strip())
+    return code
+
+
+def main(argv):
+    if argv[:1] in (["-h"], ["--help"]):
+        return usage(0)
+    k = next((i for i in (1, 2) if len(argv) > i and argv[i] in VERBS), None)
+    if k is None:
+        return usage()
+    rest = argv[k + 1 :]
+    if (argv[k] == "pass" and rest) or (argv[k] == "send-back" and len(rest) != 1):
+        return usage()
+    verdict, why, item = argv[k], (rest[0] if rest else ""), argv[k - 1]
+    if verdict == "send-back" and not roles.clean_why(why):
+        return refuse('send-back needs a reason: site-verdict <area> <item> send-back "<why>"', 2)
+    if not lock.valid(item):
+        return refuse("bad item name: use letters, digits, - _ . only", 2)
+    try:
+        where = area.find(argv[0]) if k == 2 else area.find()
+    except area.NotArea as e:
+        return refuse(str(e), 2)
+    site_dir = area.state(where)
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    if cfg and Path(cfg).resolve() == (site_dir / "config").resolve():
+        return refuse("this is a person's command: it does not run inside the area's own sessions")
+    home, repo = site_dir / "items" / item, site_dir / "repo"
+    try:
+        held = lock.acquire(site_dir, item) if home.is_dir() else None
+    except lock.Locked as e:
+        return refuse(str(e))
+    try:
+        state = journal.read(home) if held else None
+        if state is None:
+            return refuse(f"{item} has no item home with a journal ({home})")
+        if (state.get("state"), state.get("held_reason")) != ("held", "needs-review"):
+            return refuse(f"{item} is not held needs-review (it is {state.get('state')} {state.get('held_reason') or ''})")
+        sha, attempt = str(state.get("tip") or ""), state.get("attempt")
+        tip = subprocess.run(
+            ["git", "-C", str(repo), *wall.GIT_SAFE, "rev-parse", "--verify", f"refs/factory/{item}^{{commit}}"],
+            capture_output=True, text=True, check=True, env=wall.git_env(site_dir),
+        ).stdout.strip()  # fmt: skip
+        if not re.fullmatch(r"[0-9a-f]{40}", sha) or tip != sha or not isinstance(attempt, int):
+            return refuse(f"refs/factory/{item} is not the commit the item was held for review on: nothing recorded")
+        roles.write_verdict(home, sha, attempt, verdict, why)
+    except FileExistsError:
+        return refuse(f"a verdict for {item} is already given (items/{item}/{roles.VERDICT}); run  site-run {where} {item}")
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        return refuse(f"cannot record the verdict on {item}: {e}")
+    finally:
+        if held is not None:
+            held.close()
+    print(f"Recorded {verdict} on {item} at {sha[:10]} (attempt {attempt}). Now run:  site-run {where} {item}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

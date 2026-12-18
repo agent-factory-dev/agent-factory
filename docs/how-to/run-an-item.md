@@ -59,6 +59,8 @@ Or open the dashboard: `factory-dashboard`, then http://127.0.0.1:7419.
 | `unclear` | The item check had questions; answer them in the item and run again |
 | `sent-back-limit` | The checker kept sending it back; read the verdicts, fix the item |
 | `needs-approval` | `site-approve`, then `site-run <area> <id>` |
+| `needs-review` | You are the checker (`roles.checker: person`). Read the diff in `.factory/items/<id>/review/`, then `site-verdict <area> <id> pass` or `site-verdict <area> <id> send-back "<why>"`, then `site-run <area> <id>` |
+| `needs-person` | You are the builder (`roles.builder: person`). Commit on branch `item-<id>` in `.factory/work/<id>`, close any shell or editor in that folder, then `site-run <area> <id>` |
 | `over-budget` | Wait for tomorrow, or raise `items_per_day` in a new recipe version |
 | `stuck` | A git, bundle or merge problem, a stage over its time limit, or a stage killed 3 times; the record says which |
 

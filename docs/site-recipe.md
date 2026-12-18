@@ -63,6 +63,10 @@ Flat dotted keys under `settings:` in the front matter. An unknown key is refuse
 | `models.item_check` | sonnet | a model name |
 | `stage_minutes.<stage>` | core: checking-item 20, building 90, checking-work 45, finish 15 | a number above 0 (minutes) |
 | `wait_hours` | 24 | a number above 0 (hours) |
+| `roles.builder` | agent | `agent` or `person` (held `needs-person`: a person commits in the work clone, then `site-run`) |
+| `roles.checker` | agent | `agent` or `person` (held `needs-review`: a person runs `site-verdict`, then `site-run`) |
+| `roles.merger` | agent | `agent` or `person` (merge and export are red: `site-approve`) |
+| `roles.requester` | person | `person` only (items come from people) |
 
 The source folder is not a setting. It is `.factory/source`, written once by `site-new <area> --source <path>`. With a source, `factory.md` (committed in the source's main) must set `finish: export`.
 

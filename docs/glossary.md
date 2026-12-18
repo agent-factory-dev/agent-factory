@@ -44,7 +44,11 @@ flowchart TB
 | Site-file approval | The owner types the file's sha256 (`site-new <area> --approve-site-file <sha256>` the first time). A later change holds every item `site-file-changed` until the owner sees it with `site-approve <area> --site-file` and types its hash: `site-approve <area> --site-file <sha256>`. A file `recipe-check --stdin <area>` refuses (any character that is not printable ASCII or a tab: so no invisible or lookalike characters, whatever the language; a BOM, a recipe that does not load, a value out of range) is never approved |
 | Export | Handing a checked commit to the source as branch `factory/<item>`. Never main, never a push |
 | Stage | Where an item is: `queued`, `checking-item`, `building`, `checking-work`, `done`, or the side stages `sent-back`, `held`, `dropped` (terminal) |
-| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget`, `stuck` or `site-file-changed` |
+| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `over-budget`, `stuck`, `site-file-changed`, `needs-review` or `needs-person` |
+| Role | Who does a job: `settings:` `roles.builder`, `roles.checker`, `roles.merger`, each `agent` (default) or `person`; `roles.requester` is always `person`. Any other value is refused by `recipe-check` and `site-run` alike |
+| Needs review | Held `needs-review`: the checker is a person. The diff is in `items/<id>/review/`; the person runs `site-verdict <area> <id> pass` or `site-verdict <area> <id> send-back "<why>"`, then `site-run <area> <id>`. A send-back counts toward `send_backs`; its why goes to the builder as data |
+| Needs person | Held `needs-person`: the builder is a person. They commit on branch `item-<id>` in `<area>/.factory/work/<id>` (kept for them), leave the folder, then run `site-run <area> <id>`; the commits come out through the same bundle check as an agent's |
+| Verdict (person) | `site-verdict`: a person's command, never an agent's; writes `items/<id>/verdict.json` naming the commit and attempt it judges |
 | Level | How careful an action must be: `green` (just do it), `amber` (do it and tell), `red` (a person approves first) |
 | Item home | `items/<id>/`: everything about one taken item (item.md, journal, records, approval). inbox/ only receives new files |
 | Journal | `items/<id>/journal.json`: the factory's own state of an item, written before each stage, so a killed run is resumed by redoing its unfinished stage |
