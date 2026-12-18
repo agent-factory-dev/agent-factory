@@ -112,7 +112,7 @@ def write_run(run, runs):
     ]  # fmt: skip
     L += [f"| {s['stage']} | {s['start']} | {s['end']} | {s['minutes']} | {s['tokens']} | {s['result']} |" for s in run.stages]
     L += [f"| total | | | {total_m} | {total_t} | |", "", "## Checker verdicts", "", fenced(run.verdicts, "(none)")]
-    L += ["", "## Builder said", "", fenced(run.builder_said, "(nothing; stub or no attempt)")]
+    L += ["", "## Builder said", "", fenced(run.builder_said, "(nothing; no attempt)")]
     L += ["", "## Told the owner", ""] + ([f"- {x}" for x in run.told] or ["- (nothing)"])
     L += ["", "## Outcome", "", oneline(run.outcome), ""]
     while True:

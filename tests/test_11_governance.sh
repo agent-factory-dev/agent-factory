@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Item 11 (as rebuilt by 11c): approval levels, site-approve, budget, keeps_working, site-check-wall on bad settings.
-# Stub mode only; temp AGENT_FACTORY_HOME. Hostile builders are tests/test_11c_clone.sh.
+# Stub claude only (tests/stub_claude.py); temp AGENT_FACTORY_HOME. Hostile builders are tests/test_11c_clone.sh.
 set -u
 cd "$(dirname "$0")/.."
 . tests/tmpdir.sh  # temp areas outside the tool scratch folder
@@ -8,16 +8,14 @@ ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
-export FACTORY_STUB=1
 if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
-unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 A="$AGENT_FACTORY_HOME/areas/test"; mkdir -p "$A"; printf "# test\n" > "$A/README.md"
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new <area>" $?
-bin/factory-install >/dev/null; ok "factory-install" $?
+bin/factory-install >/dev/null && pin_area "$A"; ok "factory-install (and --area)" $?
 S="$A/.factory"; EV="$AGENT_FACTORY_HOME/events/$(cat "$A/.factory/id").jsonl"; REPO="$S/repo"
 mkdir -p "$(dirname "$EV")"
 _sfgit "$A" cat-file blob main:factory.md > "$AGENT_FACTORY_HOME/recipe.good"

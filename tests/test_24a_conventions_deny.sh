@@ -157,17 +157,14 @@ text = d.diff_text(lambda *a: g(*a), step2, "refs/factory/t")
 assert "infra/sub" in text and other[:7] in text, text
 PY
 
-# ---- 2. an area with deny paths, run by the stub (no claude)
+# ---- 2. an area with deny paths, run with the stub claude (tests/stub_claude.py) and tests/deny_build.py
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit $fail; fi
-export FACTORY_CLAUDE="$H/claude-stub" FACTORY_STUB=1
-# a stand-in installed plugin (only its manifest: the stub runs no session), so the wall's session rows can be judged
-mkdir -p "$H/plugin/0.0.0-test/.claude-plugin" && cp .claude-plugin/plugin.json "$H/plugin/0.0.0-test/.claude-plugin/" \
-  && ln -s 0.0.0-test "$H/plugin/current"
-unset FACTORY_STUB_CHECKER
+export FACTORY_CLAUDE="$H/claude-stub"
+bin/factory-install >/dev/null  # the sessions (the stub claude) load the area's pinned copy of it
 A="$H/areas/test"; mkdir -p "$A/docs" "$A/infra"; printf '# test\n' > "$A/README.md"
 printf 'a\n' > "$A/docs/a.txt"; printf 'keep\n' > "$A/infra/keep.txt"
 . tests/site-file.sh
-bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new and first approval" $?
+bin/site-new "$A" >/dev/null; approve_new "$A" && pin_area "$A"; ok "site-new, first approval and the plugin copy" $?
 S="$A/.factory"
 cat > "$H/sf.md" <<'EOF'
 ---

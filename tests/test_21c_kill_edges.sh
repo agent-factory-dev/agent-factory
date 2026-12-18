@@ -17,15 +17,13 @@ reap_mine() {  # kill only pids this run recorded, and only while they still car
   while read -r p; do ps -o command= -p "$p" 2>/dev/null | grep -q "$U" && kill -9 "$p" 2>/dev/null; done < "$H/pids"; true; }
 G3="[Pp]ython[^ ]* -c import os,time; os.fork.*3173.$U"  # the setsid grandchild of point 3
 trap 'reap_mine; rm -rf "${H:?}"' EXIT
-export FACTORY_STUB=1
-unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$H/claude-stub"
 bin/factory-install >/dev/null; A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh
-bin/site-new "$A" >/dev/null; approve_new "$A"; S="$A/.factory"; R="$S/repo"
+bin/site-new "$A" >/dev/null; approve_new "$A"; pin_area "$A"; S="$A/.factory"; R="$S/repo"
 sed_site_file "$A" 's/items_per_day: 5/items_per_day: 100/'
 item() { sed "s/^# .*/# $2/" tests/fixtures/item-clear.md > "$3/inbox/$1.md"; }
 jget() { python3 -I -c "import json,sys;print(json.load(open(sys.argv[1])).get(sys.argv[2]))" "$1/items/$2/journal.json" "$3"; }
@@ -90,7 +88,7 @@ gone "^sleep 3171.$U$"; ok "1: ps cannot run: the recorded child's group is kill
 [ "$(jget "$S" p1 state)" = held ] && [ "$(jget "$S" p1 held_reason)" = stuck ] && grep -q "process table" "$S/items/p1/runs/"p1-2*.md; ok "1: ...and the item is held stuck (survivors cannot be ruled out)" $?
 
 # ---- 2. a child is recorded before it runs: killed between its start and the record, it never ran, and is gone
-AK="$H/areas/kw"; mkdir -p "$AK"; printf '# test\n' > "$AK/README.md"; bin/site-new "$AK" >/dev/null; approve_new "$AK"; K="$AK/.factory"
+AK="$H/areas/kw"; mkdir -p "$AK"; printf '# test\n' > "$AK/README.md"; bin/site-new "$AK" >/dev/null; approve_new "$AK"; pin_area "$AK"; K="$AK/.factory"
 sed_site_file "$AK" 's/items_per_day: 5/items_per_day: 100/'
 keeps() { _sfgit "$AK" cat-file blob main:factory.md > "$H/kw.md"; python3 -I -c "import sys; p, c = sys.argv[1:]; t = open(p).read().split('keeps_working:\n  - ', 1); open(p, 'w').write(t[0] + 'keeps_working:\n  - ' + c + '\n' + t[1].split('\n', 1)[1])" "$H/kw.md" "$1"; put_site_file "$AK" "$H/kw.md"; }
 keeps "sh -c \"sleep 3172.$U & exit 0\""

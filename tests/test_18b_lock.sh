@@ -12,7 +12,6 @@ export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXX
 OUT="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-src.XXXXXX")" && pwd -P)"
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "${AGENT_FACTORY_HOME:?}" "${OUT:?}"' EXIT
 H="$AGENT_FACTORY_HOME"
-unset FACTORY_STUB FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 G() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c user.name=T -c user.email=t@t -c commit.gpgsign=false "$@"; }
@@ -85,12 +84,12 @@ m.acquire(Path(sys.argv[1]),'pend')" "$T"; ok "kill -9 of the holder frees the l
 S="$S0"
 
 # ---- 4. a drop a crash left half-done: left alone by the queue, refused by name, finished by site-drop
-item half; FACTORY_STUB=1 bin/site-run "$A" "$S/inbox/half.md" >/dev/null 2>&1
+item half; bin/site-run "$A" "$S/inbox/half.md" >/dev/null 2>&1
 echo 1 > "$H/kill-after"; ( python3 -I tests/drop_kill.py "$A" half ) >/dev/null 2>&1; rm "$H/kill-after"
 [ "$(state "$S/items/half/drop.json")" = dropping ]; ok "a drop killed after step 1 is left in state dropping" $?
 bin/site-run "$A" half >"$H/o4" 2>&1; [ $? != 0 ] && grep -q "site-drop $A half" "$H/o4"; ok "site-run of a half-dropped item is refused, with the command to finish it" $?
 bin/site-drop "$A" half >/dev/null 2>&1; ok "site-drop finishes it" $?
 D="$(ls -d "$S"/archive/dropped/half/*)"
 [ "$(state "$D/drop.json")" = dropped ] && ls "$D/runs"/half-2*.md >/dev/null 2>&1 && ! git -C "$S/repo" rev-parse -q --verify refs/factory/half >/dev/null; ok "finished in its archive: state dropped, records there, ref gone" $?
-item half; FACTORY_STUB=1 bin/site-run "$A" >"$H/o5" 2>&1; grep -q "^Record:" "$H/o5" && [ -f "$S/items/half-2/item.md" ]; ok "re-added by a person: it runs again as half-2 (not refused)" $?
+item half; bin/site-run "$A" >"$H/o5" 2>&1; grep -q "^Record:" "$H/o5" && [ -f "$S/items/half-2/item.md" ]; ok "re-added by a person: it runs again as half-2 (not refused)" $?
 exit $fail

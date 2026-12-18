@@ -8,7 +8,6 @@ ROOT="$(pwd -P)"
 T="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-27d.XXXXXX")" && pwd -P)" || { echo "no temp dir"; exit 1; }
 trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "${T:?}"' EXIT
 export AGENT_FACTORY_HOME="$T/home"
-unset FACTORY_STUB FACTORY_STUB_CHECKER
 if ! tests/make-stub-claude.sh "$T/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$T/claude-stub"
 fail=0
@@ -144,7 +143,7 @@ printf '%s  send_backs: 3\n%s' "$FM" "$KIND" > "$T/sb3.md"; put_site_file "$A" "
 pin_floor send_backs_max 2
 python3 -I bin/recipe-check "$A" >"$T/f1" 2>&1; [ $? = 1 ] && grep -q "send_backs is '3': must be a whole number from 1 to 2" "$T/f1"; ok "the copy's stricter floor (send_backs_max 2): recipe-check refuses send_backs 3" $?
 cp tests/fixtures/item-clear.md "$S/inbox/f1.md"
-FACTORY_STUB=1 bin/site-run "$A" >"$T/f2" 2>&1; [ $? = 2 ] && [ -f "$S/inbox/f1.md" ]; ok "site-run refuses it too (exit 2, item in the inbox)" $?
+bin/site-run "$A" >"$T/f2" 2>&1; [ $? = 2 ] && [ -f "$S/inbox/f1.md" ]; ok "site-run refuses it too (exit 2, item in the inbox)" $?
 printf '%s  send_backs: 4\n%s' "$FM" "$KIND" > "$T/sb4.md"; commit_site_file "$A" "$T/sb4.md"
 bin/site-approve "$A" --site-file "$(site_sha "$A")" >"$T/f4" 2>&1; [ $? != 0 ] && ! grep -q "$(site_sha "$A")" "$S/site-file.approved"; ok "a site file breaking the copy's floor cannot be approved" $?
 pin_floor send_backs_max 9

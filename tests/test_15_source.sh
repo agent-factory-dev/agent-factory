@@ -3,7 +3,7 @@
 # its main into the bare trusted repo; site-run fast-forwards from it (rewritten = held stuck); finish is
 # `export`: after PASS the item waits for site-approve, then site-run fetches the checked commit into the
 # source as factory/<item> and nothing else changes. The trusted main is never merged into locally, so the
-# loop (export, owner merges, next item) keeps working. Stub mode only; temp AGENT_FACTORY_HOME.
+# loop (export, owner merges, next item) keeps working. Stub claude only; temp AGENT_FACTORY_HOME.
 set -u
 cd "$(dirname "$0")/.."
 . tests/tmpdir.sh  # temp areas outside the tool scratch folder
@@ -11,10 +11,8 @@ ROOT="$(pwd -P)"
 export AGENT_FACTORY_HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-test.XXXXXX")" && pwd -P)"
 [ -d "$AGENT_FACTORY_HOME" ] || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${AGENT_FACTORY_HOME:?}"' EXIT
-export FACTORY_STUB=1
 if ! tests/make-stub-claude.sh "$AGENT_FACTORY_HOME/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$AGENT_FACTORY_HOME/claude-stub"
-unset FACTORY_STUB_CHECKER
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 G() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c user.name=T -c user.email=t@t -c commit.gpgsign=false "$@"; }
@@ -63,7 +61,7 @@ rm -rf "$C1" "$C2" "$AGENT_FACTORY_HOME/c2.md"
 [ -f finish/export/README.md ]; ok "finish/export/README.md exists" $?
 [ ! -e bin/site-export ]; ok "no separate site-export script" $?
 
-bin/factory-install >/dev/null; ok "factory-install" $?
+bin/factory-install >/dev/null && pin_area "$AR"; ok "factory-install (and --area)" $?
 last_event() { python3 -I -c "
 import json,sys
 e=[json.loads(l) for l in open(sys.argv[1]) if json.loads(l)['item']==sys.argv[2]][-1]

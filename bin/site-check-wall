@@ -54,11 +54,8 @@ NOT_TESTED = "not tested (not logged in)"
 
 
 def static_timeout():
-    """Seconds a static row's command may take (FACTORY_WALL_CHECK_TIMEOUT only shortens it for tests)."""
-    try:
-        return float(os.environ.get("FACTORY_WALL_CHECK_TIMEOUT") or 60)
-    except ValueError:
-        return 60.0
+    """Seconds a static row's command may take (tests/wall_timeout.py shortens it from outside)."""
+    return 60.0
 
 
 def could_not_check(code, err=""):

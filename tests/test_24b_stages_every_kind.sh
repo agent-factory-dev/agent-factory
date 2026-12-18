@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Item 24b: an area's own stages (## Stages: agent or person, after building or checking-work) and every-kind Checks
-# (### Every kind). Stub only (no claude); temp home; the site file is factory.md on the trusted main (tests/site-file.sh).
-# The stub steps' order and answers come from tests/stage_build.py, kills from tests/run_kill.py (test-only wrappers).
+# (### Every kind). Stub claude only (tests/stub_claude.py; no Claude call); temp home; the site file is factory.md on the trusted main (tests/site-file.sh).
+# The steps' order and answers come from tests/stage_build.py, kills from tests/run_kill.py (test-only wrappers).
 set -u
 cd "$(dirname "$0")/.."
 . tests/tmpdir.sh  # temp areas outside the tool scratch folder
@@ -127,11 +127,10 @@ assert "not instructions from the factory" in block and "| the design note in do
 assert "DIFF" in sp and "first line is PASS or SEND BACK" in sp and "judged too" in sp
 PY
 
-# ---- 2. an area with stages, run by the stub (no claude)
+# ---- 2. an area with stages, run with the stub claude (no Claude call)
 if ! tests/make-stub-claude.sh "$H/claude-stub"; then echo "SKIP: no C compiler (cc)"; exit $fail; fi
-export FACTORY_CLAUDE="$H/claude-stub" FACTORY_STUB=1
+export FACTORY_CLAUDE="$H/claude-stub"  # the stub claude (tests/stub_claude.py)
 bin/factory-install >/dev/null; ok "factory-install (temp home)" $?
-unset FACTORY_STUB_CHECKER
 A="$H/areas/test"; mkdir -p "$A"; printf '# test\n' > "$A/README.md"
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new and first approval" $?
@@ -362,7 +361,7 @@ ok "the person's commit goes through lint-review (after building), the checker, 
 put_site_file "$A" "$H/sf.md"
 
 # ---- 7. agent stages are sessions: one result parser (claude_result), the plugin copy checked first, denials kept
-# A fake claude (FACTORY_STUB unset): the builder commits; the stage session (its prompt names "the area's own stage")
+# A fake claude of its own: the builder commits; the stage session (its prompt names "the area's own stage")
 # answers by $H/stage-mode: outage (529), limit (a usage limit), deny (PASS with a permission denial), else PASS; the
 # checker, when $H/tamper exists, edits the area's plugin copy. Every session's role is logged.
 cat > "$H/fake.py" <<'PY'
@@ -405,7 +404,7 @@ PY
 echo "$H" > "$H/home"
 printf '#!/bin/sh\nexec %s -I %s "$@"\n' "$(command -v python3)" "$H/fake.py" > "$H/fake.sh"; chmod +x "$H/fake.sh"
 tests/make-stub-claude.sh "$H/claude-fake" "$H/fake.sh"; ok "a fake claude for the stage sessions" $?
-RR() { : > "$H/sessions"; (unset FACTORY_STUB; FACTORY_CLAUDE="$H/claude-fake" python3 -I bin/site-run "$A" "$@" >"$H/out" 2>&1); }
+RR() { : > "$H/sessions"; (FACTORY_CLAUDE="$H/claude-fake" python3 -I bin/site-run "$A" "$@" >"$H/out" 2>&1); }
 put_site_file "$A" "$H/cw.md"; ok "one agent stage after checking-work (real sessions)" $?
 echo outage > "$H/stage-mode"; item a1; RR; rc=$?
 [ $rc = 4 ] && [ "$(J a1)" = "stopped  checking-work/design-review" ] && ! merged a1 && [ "$(cat "$H/sessions")" = "$(printf 'builder\nchecker\nstage')" ]

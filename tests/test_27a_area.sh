@@ -6,8 +6,7 @@ cd "$(dirname "$0")/.."
 ROOT="$(pwd -P)"
 T="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/factory-27a.XXXXXX")" && pwd -P)" || { echo "no temp dir"; exit 1; }
 trap 'rm -rf "${T:?}"' EXIT
-export AGENT_FACTORY_HOME="$T/home" FACTORY_STUB=1
-unset FACTORY_STUB_CHECKER
+export AGENT_FACTORY_HOME="$T/home"
 if ! tests/make-stub-claude.sh "$T/claude-stub"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$T/claude-stub"
 bin/factory-install >/dev/null || { echo "FAIL factory-install into the temp home"; exit 1; }
@@ -19,8 +18,8 @@ snap() { (cd "$1" && find . -print0 | LC_ALL=C sort -z | xargs -0 -n 50 shasum -
 
 A="$T/areas/work"; B="$T/areas/side"; mkarea "$A"; mkarea "$B"
 . tests/site-file.sh
-bin/site-new "$A" >/dev/null; ok "site-new <area> exits 0" $?; approve_new "$A"
-bin/site-new "$B" >/dev/null; ok "site-new on a second area exits 0" $?; approve_new "$B"
+bin/site-new "$A" >/dev/null; ok "site-new <area> exits 0" $?; approve_new "$A"; pin_area "$A"
+bin/site-new "$B" >/dev/null; ok "site-new on a second area exits 0" $?; approve_new "$B"; pin_area "$B"
 for d in id path config items inbox locks work shell shell/tmp archive repo; do
   [ -e "$A/.factory/$d" ] || { echo "missing .factory/$d"; false; }
 done; ok "the area's .factory has id, path, config/, items/, inbox/, locks/, work/, shell/tmp, archive/, repo/" $?
@@ -67,15 +66,15 @@ bin/site-run "$C" >"$T/o9" 2>&1; [ $? = 2 ] && grep -q "moved or copied" "$T/o9"
 
 # ---- refusal: .factory tracked in the trusted repo
 D="$T/areas/tracked"; mkarea "$D"; mkdir "$D/.factory"; echo x > "$D/.factory/note"; G -C "$D" add -f .factory/note; G -C "$D" commit -qm oops
-rm -rf "${D:?}/.factory"; bin/site-new "$D" >/dev/null; ok "site-new on an area whose main tracks .factory/ (the run refuses)" $?; approve_new "$D"
+rm -rf "${D:?}/.factory"; bin/site-new "$D" >/dev/null; ok "site-new on an area whose main tracks .factory/ (the run refuses)" $?; approve_new "$D"; pin_area "$D"
 cp tests/fixtures/item-clear.md "$D/.factory/inbox/t.md"
 bin/site-run "$D" >"$T/o10" 2>&1; [ $? = 2 ] && grep -q "tracks .factory/.*git -C $D rm -r --cached .factory.*site-new $D" "$T/o10" && [ -f "$D/.factory/inbox/t.md" ]; ok ".factory tracked: exit 2 with the fix command, item left in inbox" $?
 G -C "$D" rm -rq --cached .factory && G -C "$D" commit -qm "drop .factory" && PATH="$ROOT/bin:$PATH" eval "$(sed -n 's/.*make a new one:  //p' "$T/o10")" >/dev/null \
-  && bin/site-run "$D" >"$T/o10b" 2>&1 && ls "$D"/.factory/archive/repo-tracked-*/HEAD >/dev/null; ok "the printed fix works: new copy made, old kept in archive/, the item runs" $?
+  && pin_area "$D" && bin/site-run "$D" >"$T/o10b" 2>&1 && ls "$D"/.factory/archive/repo-tracked-*/HEAD >/dev/null; ok "the printed fix works: new copy made, old kept in archive/, the item runs" $?
 
 # ---- a plain folder (not git): seeded bare repo, no exclude needed
 P="$T/areas/plain"; mkdir -p "$P"; echo hello > "$P/notes.txt"
-bin/site-new "$P" >/dev/null; ok "site-new on a folder that is not a git repo" $?; approve_new "$P"
+bin/site-new "$P" >/dev/null; ok "site-new on a folder that is not a git repo" $?; approve_new "$P"; pin_area "$P"
 [ "$(git -C "$P/.factory/repo" show main:notes.txt)" = hello ] && ! git -C "$P/.factory/repo" ls-tree -r --name-only main | grep -q '^\.factory'; ok "its repo/ is seeded from its files, never .factory/" $?
 cp tests/fixtures/item-clear.md "$P/.factory/inbox/p.md"
 bin/site-run "$P" >"$T/o11" 2>&1; rc=$?; [ $rc = 0 ] || cat "$T/o11"; ok "a stub item runs to done in a plain-folder area" $rc
@@ -169,7 +168,7 @@ bin/site-run "$L" >"$T/l4" 2>&1; [ $? = 2 ] && grep -q "^site-run: .factory is a
 
 # ---- send-back 3: a space, a quote and a $ in the area path
 for n in "with space" "it's \$HOME 'q\""; do
-  Q="$T/areas/$n"; mkarea "$Q" && bin/site-new "$Q" >/dev/null && approve_new "$Q" && cp tests/fixtures/item-clear.md "$Q/.factory/inbox/sp.md" \
+  Q="$T/areas/$n"; mkarea "$Q" && bin/site-new "$Q" >/dev/null && approve_new "$Q" && pin_area "$Q" && cp tests/fixtures/item-clear.md "$Q/.factory/inbox/sp.md" \
     && bin/site-run "$Q" >"$T/q" 2>&1 && python3 -I -c "import json,sys; assert json.load(open(sys.argv[1]))['state']=='done'" "$Q/.factory/items/sp/journal.json" \
     && bin/site-approve "$Q" sp >/dev/null 2>&1; [ $? = 1 ]; ok "area path [$n]: an item runs to done (and site-approve finds it, nothing to approve)" $?
 done
