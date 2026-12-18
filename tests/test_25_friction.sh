@@ -282,12 +282,16 @@ ok("M1: a failed turn keeps its denials too", cr.parse(json.dumps({"type": "resu
    "permission_denials": dl}), "", 1).denials == dl)
 sr = open(root + "/bin/site-run").read()
 ok("M1: site-run reads them from the one parser only", "DENIED.append(res.denials)" in sr and ".get(\"permission_denials\")" not in sr
-   and "json.loads(r.stdout)" not in sr)
+   and "claude_result.parse(r.stdout" in sr)
 ok("M1: proposals.ask reads the session through lib/claude_result.py", '_load("claude_result").parse(' in open(root + "/lib/proposals.py").read())
 ok("M2: denied_path never raises (no such area)", pr.denied_path(H / "nowhere" / "x", "i", "p") == [])
-pr.on_denied(T, "dp")("secrets/a.txt")
-ok("M2: on_denied records a denied-path proposal", any(p["kind"] == "denied-path" and p["subject"] == "secrets/a.txt" and p["items"] == ["dp"]
-   for p in opened(T)))
+U = H / "hook" / ".factory"; (U / "locks").mkdir(parents=True); (U / "id").write_text("hook\n")
+pr.on_denied(U, "dp")("secrets/a.txt")
+ok("M2: on_denied records a denied-path proposal", [(p["kind"], p["subject"], p["items"], p["tool"]) for p in opened(U)]
+   == [("denied-path", "secrets/a.txt", ["dp"], "deny_paths")])
+rqsrc = open(root + "/lib/runqueue.py").read()
+ok("M3: site-run --all runs each pass as a child process (DENIED never crosses items), after_run still clears it",
+   "subprocess.run(child," in rqsrc and "denials.clear()" in open(root + "/lib/proposals.py").read())
 sys.exit(1 if bad else 0)
 PY
 exit $fail
