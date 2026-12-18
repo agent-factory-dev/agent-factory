@@ -22,7 +22,8 @@ def ok(name, bad):
 bins = sorted(p.name for p in (root / "bin").iterdir() if p.is_file())
 # 1. every command named in the docs exists in bin/
 cmd = re.compile(r"(?<![\w/-])((?:site|factory)-[a-z]+(?:-[a-z]+)*|recipe-check|item-check)(?![\w-]|\.md)")
-bad = [f"{p.name}: {m}" for p, t in text.items() for m in sorted(set(cmd.findall(t))) if m not in bins and m not in onto["held_reasons"] and m not in onto["actions"]]
+sessions = {"factory-funnel", "factory-worker", "factory-ontology", "factory-refinement", "factory-watcher"}  # Claude session names, not commands
+bad = [f"{p.name}: {m}" for p, t in text.items() for m in sorted(set(cmd.findall(t))) if m not in bins and m not in sessions and m not in onto["held_reasons"] and m not in onto["actions"]]
 ok("every command in the docs exists in bin/", bad)
 # 2. every bin/ script is in the README and in at least one other doc
 bad = [b for b in bins if f"`{b}`" not in text[root / "README.md"]]
