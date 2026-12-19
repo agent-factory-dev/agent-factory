@@ -185,6 +185,7 @@ Every command takes the area's path, or runs from inside the area.
 | `factory-bot` | The Discord bot: `setup`, `import`, `add <area>`, `invite`, `run`. It makes each area's channel and board, posts alerts, and takes your button taps ([bot/README.md](bot/README.md)) |
 | `factory-notify` | `setup` saves the area's Discord webhook (or `--ntfy`); `test` sends one test message |
 | `factory-dashboard` | Serves the read-only dashboard on 127.0.0.1:7419 |
+| `factory-project` | `list`, `next`, `take`, `renew`, `release`, `hold`, `done`, `check`, `add`: reads a project folder of deliverable files and claims and proves them ([docs/projects.md](docs/projects.md)) |
 | `factory-install` | Installs the plugin on this Mac; `--area <area>` pins a copy in one area |
 
 Also in `bin/`: `site-migrate`, a one-time tool for setups from before areas.
