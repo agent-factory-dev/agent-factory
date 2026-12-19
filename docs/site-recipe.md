@@ -62,6 +62,7 @@ settings:
 | `words:` | Core word to this site's word (display and the builder prompt only), e.g. `item: story` |
 | `approvals:` | Action to level. May raise the core level, never lower it |
 | `keeps_working:` | Commands that must still pass after every builder turn (run in a sandbox, 5-minute limit) |
+| `scan_deny:` | Optional list of words (`- word` lines, 2 to 80 plain characters) the push-pr scan holds on, whole words in any case; a finding is shown as `scan_deny word #n`, never the word |
 | `settings:` | Flat dotted keys, see below. Anything left out comes from `config/defaults.yaml` and the core |
 | Kinds of work | Each type of item the site takes, with its `Checks`. An item may say `Kind: <name>`; otherwise the item check picks one. An unknown or unpicked kind holds the item `unclear`. The kind's Checks go to the builder and the checker word for word |
 | `### Every kind` | Under Kinds of work, not a kind: its `- Checks:` are judged for every item, on top of its kind's own (they go to the builder and the checker too). A check the change breaks is a SEND BACK like any other. Written exactly `### Every kind` (a near miss such as `### every kind` is refused) |
@@ -128,7 +129,8 @@ Flat dotted keys under `settings:` in the front matter. An unknown key is refuse
 | Key | Default | Allowed |
 | --- | --- | --- |
 | `send_backs` | 2 | a whole number from 1 to 4 |
-| `finish` | `local-merge` | a plain folder name under `finish/`; must be `export` when the area has a source |
+| `finish` | `local-merge` | a plain folder name under `finish/` (`local-merge`, `export`, `push-pr`); must be `export` when the area has a source |
+| `branch` | `factory/{id}-{slug}` | push-pr only: letters, digits, `. _ - /` and the placeholders `{id}`, `{slug}`, `{issue}`; must hold `{id}` or `{issue}` and start with a plain folder (like `factory/`), so it never names `main` or a release branch (an item with no `Issue: #N` line gets the default; a name another item has gets `-<id>`) |
 | `models.builder` | sonnet | a model name |
 | `models.checker` | opus | a model name, never haiku |
 | `models.item_check` | sonnet | a model name |
@@ -189,10 +191,11 @@ Core actions and the lowest level a recipe may give them:
 | --- | --- | --- |
 | `merge` | `amber` | Merge a checked branch into the site's own main |
 | `export` | `red` | Hand a checked branch to the site's source repo |
+| `push` | `red` | Push a checked branch to the area repo's `origin` and open a pull request (`finish: push-pr`) |
 | `site-file-change` | `red` | A new `factory.md` (the owner types its hash: `site-approve --site-file`) |
 | `plugin-change` | `red` | A new plugin copy in the area (the owner types its tree hash: `factory-install --area --approve`) |
 
-Floors (a site may be stricter, never below): checker model not haiku, and at least sonnet (`model_ranks` in `core/ontology.yaml`: haiku, sonnet, opus, fable; the checker's model must name one); `send_backs` from 1 to 4; finish step must be a folder under `finish/`; red for `export`, `site-file-change` and `plugin-change`; the deny paths `factory.md`, `.factory`, `.gitmodules`, `.gitattributes`, `**/.gitattributes` (an area adds deny paths, never removes one). The floors live in the plugin, so in each area's pinned copy too: the stricter of the running code's and the copy's applies. The wall is built by code only: a front-matter key or setting named `wall`, `sandbox`, `permissions`, `deny`, `allow`, `plugin` or `floors` (or starting with one, like `plugin_version` or `sandbox.enabled`) is refused, so the site file can never name a plugin version, set a wall key or lower a floor. Any other unknown key is refused too.
+Floors (a site may be stricter, never below): checker model not haiku, and at least sonnet (`model_ranks` in `core/ontology.yaml`: haiku, sonnet, opus, fable; the checker's model must name one); `send_backs` from 1 to 4; finish step must be a folder under `finish/`; red for `export`, `push`, `site-file-change` and `plugin-change`; the deny paths `factory.md`, `.factory`, `.gitmodules`, `.gitattributes`, `**/.gitattributes` (an area adds deny paths, never removes one). The floors live in the plugin, so in each area's pinned copy too: the stricter of the running code's and the copy's applies. The wall is built by code only: a front-matter key or setting named `wall`, `sandbox`, `permissions`, `deny`, `allow`, `plugin` or `floors` (or starting with one, like `plugin_version` or `sandbox.enabled`) is refused, so the site file can never name a plugin version, set a wall key or lower a floor. Any other unknown key is refused too.
 
 ## May and may never
 

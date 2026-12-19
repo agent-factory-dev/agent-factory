@@ -52,6 +52,9 @@ A `held` event's `reason` is exactly one of these (the detail goes in `doing`). 
 | `needs-login` | The area is not logged in; it runs again after a login |
 | `site-file-changed` | The area's `factory.md` on the trusted main differs from the approved one; a person runs `site-approve <area> --site-file` (shows the diff and hash), then types `site-approve <area> --site-file <sha256>` |
 | `needs-stage` | The item is at one of the area's person stages (`## Stages`); a person runs `site-approve <area> <item> --stage`, then `site-run <area> <item>` |
+| `scan-finding` | `finish: push-pr`: the public-repo scan found a home path, a secret-shaped string or a `scan_deny:` word in a commit it would push (the `file:line` list is in the record and journal); nothing was pushed. `site-approve <area> <item> --scan <sha>` waives those findings for that one commit |
+| `pr-open` | `finish: push-pr`: the branch is pushed and its pull request is open (address in the journal); the owner merges it and the next `site-run` marks the item done |
+| `pr-closed` | `finish: push-pr`: the pull request was closed without a merge |
 
 ## Writing one
 
@@ -73,10 +76,11 @@ A stage name that is not in the table is refused.
 | 6 | `checking-work` | checker | The checker starts on the diff | |
 | 7 | `checking-work` | checker | The checker has answered PASS or SEND BACK | `minutes`, `tokens` |
 | 8 | `sent-back` | checker | Only after SEND BACK, while send-backs are left; then back to step 4 | `reason` |
-| 9 | `done` | finisher | After PASS, once the finish step has merged the branch (`local-merge`) or exported it (`export`, after `site-approve`) | |
+| 9 | `done` | finisher | After PASS, once the finish step has merged the branch (`local-merge`) or exported it (`export`, after `site-approve`); with push-pr, when a later run sees the pull request merged | |
 
 Other ends: `held` replaces step 9 when the item check has questions (step 3 is then `held`, sent by
 `item-check`), when SEND BACK is still the answer after `send_backs` send-backs, or when the merge fails. A red action holds `needs-approval` instead of step 9.
+With push-pr, the approved run sends `held` with `scan-finding`, `stuck` (gh not logged in, the repo not found, unpushed commits on main, a failed push or PR) or `pr-open`; a later run sends `done` (merged) or `held` `pr-closed`, or `stuck` if the pull request no longer has the pushed commit. A waived scan sends `checking-work` with actor `person` and doing `public-repo scan: N finding(s) waived by a person for <sha>`.
 An area's own stages (`## Stages`) send their events under the core stage they refine: an agent stage after
 building sends `building` events after step 5 ("area stage <name> judging the diff", then "... said PASS or SEND BACK"),
 one after checking-work sends `checking-work` events after step 7 (only after PASS). Their SEND BACK is step 8. A person

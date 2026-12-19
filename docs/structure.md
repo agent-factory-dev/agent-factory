@@ -25,7 +25,7 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 | `core/` | `ontology.yaml` (the words, stages, levels, floors) and its reader | Change the core, for every site |
 | `lib/` | One reader per file kind (recipe, records, kinds, source, wall, sandbox) | Replace one reader |
 | `agents/`, `skills/` | The builder and checker briefs; the steps every builder follows | Edit one brief |
-| `finish/` | What "done" does: `local-merge` or `export` (each has a README) | Change `finish` in `factory.md`'s `settings:` |
+| `finish/` | What "done" does: `local-merge`, `export` or `push-pr` (each has a README) | Change `finish` in `factory.md`'s `settings:` |
 | `config/defaults.yaml` | Settings every site starts with | The area's `factory.md` settings win |
 | `templates/` | The blank `factory.md` and item `site-new` and people copy | Edit the template |
 | `tests/` | One test script per item; `tests/test_14_docs.sh` checks these docs | Add a test |
@@ -36,7 +36,9 @@ Solid arrows are the item's path; dotted arrows are settings being read. An **ev
 | --- | --- | --- | --- |
 | `send_backs` | `factory.md` settings | 2 | 1 to 4 |
 | `models.builder`, `models.checker`, `models.item_check` | `factory.md` settings | sonnet, opus, sonnet | any model name; the checker names sonnet or higher, never haiku |
-| `finish` | `factory.md` settings | `local-merge` | a folder under `finish/` |
+| `finish` | `factory.md` settings | `local-merge` | a folder under `finish/`: `local-merge`, `export`, `push-pr` |
+| `branch` | `factory.md` settings | `factory/{id}-{slug}` | push-pr's branch name: `{id}`, `{slug}`, `{issue}`; holds `{id}` or `{issue}` |
+| `scan_deny` | `factory.md` front matter | none | words the push-pr scan holds on |
 | source | `.factory/source` | none | an absolute local folder path (set once by `site-new --source`); needs `finish: export` |
 | `words`, `approvals`, `keeps_working` | `factory.md` front matter | see [site recipe](site-recipe.md) | |
 | Conventions, deny paths | `factory.md` sections `## Conventions`, `## Deny paths` | none (deny paths: the core floor always) | see [site recipe](site-recipe.md) |
@@ -96,7 +98,7 @@ machine-wide install `~/.agent-factory/plugin/current` (with `<version>-<sha>.lo
 | Requester | a person | Puts item files in `inbox/`; `roles.requester` can only be `person` |
 | Builder | an agent (`agents/builder.md`), or a person with `roles.builder: person` | In a throwaway clone; never merges or judges. A person: held `needs-person`, commits in its own clone `.factory/person/<id>` (no session can reach it), then `site-run` |
 | Checker | a fresh agent (`agents/checker.md`), or a person with `roles.checker: person` | Sees the item, the diff and the kind's Checks. A person: held `needs-review`, then `site-verdict` |
-| Finisher | the `site-run` script | Merges or exports; never an agent |
+| Finisher | the `site-run` script | Merges, exports, or pushes and opens a pull request (push-pr); never an agent |
 | Approver | a person | `site-approve`; no agent can. `roles.merger: person` makes merge red, so every merge waits for it |
 | Dropper | a person | `site-drop`; no agent can |
 | Recipe owner | a person | edits, commits and approves factory.md (`site-approve --site-file`); closes proposals with `site-proposals`; the factory never edits factory.md |

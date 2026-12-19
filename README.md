@@ -109,6 +109,8 @@ site-approve ~/code/my-project greeting    # approves the exact commit the check
 site-run ~/code/my-project greeting        # finishes it
 ```
 
+With `finish: push-pr` in `factory.md` (a git area with an `origin` remote), the approval leads to a pull request instead of a local merge: `site-run` scans every commit it would push, pushes the item's branch to `origin` with your own git login and opens the pull request with `gh` (push-pr; `Closes #N` when the item has an `Issue: #N` line). It never merges it: you do, and the next `site-run` marks the item done ([finish/push-pr](finish/push-pr/README.md)).
+
 **7. Watch.** `factory-dashboard`, then open http://127.0.0.1:7419 (read-only; `--port N`, or `FACTORY_PORT`, for another port). It shows every area's events from `$AGENT_FACTORY_HOME/events` (default `~/.agent-factory/events`) and works from any folder; run it from inside an area folder to also list that area's items waiting on you and their scores.
 
 **8. Alerts (optional).** Without setup, alerts go to `<area>/.factory/notify.log`. For a Discord channel: `factory-notify setup ~/code/my-project` (paste the webhook address; it is never printed), then `factory-notify test ~/code/my-project`. Each alert is one line with the next command; a Discord area also gets one board message, edited in place ([what it looks like](docs/how-it-works.md#discord-board-libboardpy)).
@@ -168,8 +170,8 @@ Every command takes the area's path, or runs from inside the area.
 | --- | --- |
 | `site-new` | Makes a folder an area (`--approve-site-file <sha256>` approves its site file; `--rebind` after the area moved) |
 | `site-add` | Puts an item file in the area's inbox (never overwrites) |
-| `site-run` | Runs one item; `--all` runs the queue until nothing runnable is left |
-| `site-approve` | Approves an item held `needs-approval`; `--stage` one held at a person stage; `--site-file` a changed `factory.md` |
+| `site-run` | Runs one item; `--all` runs the queue until nothing runnable is left; with push-pr it first settles items whose pull request merged or closed |
+| `site-approve` | Approves an item held `needs-approval` (with push-pr: the push and its pull request); `--stage` one held at a person stage; `--site-file` a changed `factory.md`; push-pr: `--red <sha>` a change to `.github/**` (shown first), `--scan [<sha>]` shows the findings of an item held `scan-finding` and waives them for that one commit |
 | `site-verdict` | A person checker's verdict on an item held `needs-review` |
 | `site-drop` | Drops an item: everything about it is archived, nothing deleted |
 | `site-proposals` | Lists the friction proposals; `<id> done` or `<id> no` archives one |

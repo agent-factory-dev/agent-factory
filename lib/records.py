@@ -96,6 +96,7 @@ def write_run(run, runs):
     total_m = round(sum(s["minutes"] for s in run.stages), 2)
     total_t = sum(s["tokens"] for s in run.stages)
     opt = [("held reason", run.held_reason), ("passed sha", run.passed_sha), ("exported", run.exported),
+           ("pull request", getattr(run, "pr_url", "")), ("public-repo scan", getattr(run, "scanned", "")),
            ("work clone archived", run.archive), ("waiting for approval", run.waiting), ("resumed", run.resumed and "yes"),
            ("resumed after a stop at", run.recovered)]  # fmt: skip
     L = [
@@ -127,7 +128,7 @@ def write_run(run, runs):
             state = {
                 "site": run.site, "item": run.item, "record": path.name, "started": stamp(run.start), "ended": stamp(),
                 "outcome": oneline(run.outcome), "outcome_kind": run.outcome.split(":", 1)[0], "held_reason": run.held_reason,
-                "passed_sha": run.passed_sha, "exported": run.exported, "finish": run.finish, "resumed": run.resumed,
+                "passed_sha": run.passed_sha, "exported": run.exported, "pr_url": getattr(run, "pr_url", ""), "finish": run.finish, "resumed": run.resumed,
                 "recipe_sha256": run.recipe_sha256, "recipe_version": run.recipe_version, "kind": run.kind,
                 "tokens": total_t, "minutes": total_m, "stages": run.stages,
             }  # fmt: skip

@@ -113,6 +113,12 @@ class Event:
             return f'{here}read .factory/items/{item}/review/, then site-verdict {item} pass (or send-back "<why>"), then site-run {item}'
         if self.state == "held" and self.reason == "needs-person":  # roles.builder: person
             return f"{here}commit on branch item-{item} in .factory/person/{item}, then site-run {item}"
+        if self.state == "held" and self.reason == "pr-open":  # finish push-pr (lib/pushpr.py): the owner merges the PR
+            return f"{here}review and merge its pull request; the next site-run marks it done (or site-run {item} now)"
+        if self.state == "held" and self.reason == "pr-closed":
+            return f"{here}reopen its pull request, then site-run {item}; or site-drop {item}"
+        if self.state == "held" and self.reason == "scan-finding":  # nothing was pushed
+            return f"{here}read {look}, then site-drop {item}"
         if self.state == "held" and self.reason == "stuck":
             return f"{here}read {look}, then site-run {item} or site-drop {item}"
         return "factory-dashboard"

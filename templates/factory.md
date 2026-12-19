@@ -8,6 +8,9 @@ approvals:
 keeps_working:
   - git status --short
 # Settings (anything left out comes from the plugin's config/defaults.yaml and core/ontology.yaml).
+# finish: local-merge, export (an area with a source) or push-pr (after your approval: scan, push the item's branch to
+# this repo's origin, open a pull request; you merge it). push-pr also reads branch: (default "factory/{id}-{slug}";
+# {issue} comes from an item's "Issue: #N" line) and an optional front-matter list scan_deny: of words never to publish.
 settings:
   send_backs: 2
   finish: local-merge

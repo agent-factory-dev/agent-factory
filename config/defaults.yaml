@@ -15,8 +15,13 @@ models:
   # item_check: reads an item before work starts and says if it is clear enough to build.
   item_check: sonnet
 
-# What "done" does with finished work. Name of a folder under finish/.
+# What "done" does with finished work. Name of a folder under finish/: local-merge, export (an area with a source) or
+# push-pr (push the item's branch to the area repo's origin and open a pull request, after the owner's approval).
 finish: local-merge
+
+# push-pr only: the branch name. Placeholders {id} (the item id), {slug} (from its title), {issue} (its "Issue: #N"
+# line; an item with none gets factory/{id}-{slug}). Must hold {id} or {issue}.
+branch: factory/{id}-{slug}
 
 # Who does each job: agent (an AI session) or person (item 25b). requester is always a person (items come from people).
 # checker: person -> the item is held needs-review; a person runs site-verdict. builder: person -> held needs-person;

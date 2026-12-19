@@ -15,7 +15,9 @@ _spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolv
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
 
-FRONT_KEYS = ("site", "version", "words", "approvals", "budget", "keeps_working", "settings")
+FRONT_KEYS = ("site", "version", "words", "approvals", "budget", "keeps_working", "settings", "scan_deny")
+DENY_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._@+-]{1,79}")  # a scan_deny word or phrase (finish push-pr, lib/scan.py)
+MAX_DENY_WORDS = 200
 SETTING = re.compile(r"[a-z_]+(\.[a-z_-]+)?")  # send_backs, models.builder, stage_minutes.checking-item
 
 
@@ -83,6 +85,7 @@ class Recipe:
     deny_paths: tuple = ()  # the area's own deny globs (## Deny paths); the core's floor is added by lib/denypaths.py
     stages: tuple = ()  # the area's own stages (## Stages), in file order: Stage
     every_kind: str = ""  # the Checks of '### Every kind': added to every kind's Checks
+    scan_deny: tuple = ()  # front matter scan_deny: words the push-pr scan holds on (lib/scan.py), as written
 
 
 def _check_chars(text):
@@ -408,6 +411,14 @@ def load(text):
     keeps = fm.get("keeps_working") or []
     if not isinstance(keeps, list):
         raise RecipeError("keeps_working: must be a list of commands ('- command' lines)")
+    scan_deny = fm.get("scan_deny") or []
+    if not isinstance(scan_deny, list):
+        raise RecipeError("scan_deny: must be a list of words ('- word' lines)")
+    if len(scan_deny) > MAX_DENY_WORDS:
+        raise RecipeError(f"scan_deny: at most {MAX_DENY_WORDS} words")
+    for w in scan_deny:
+        if not DENY_WORD.fullmatch(w) or w != w.strip():
+            raise RecipeError(f"scan_deny: {w!r}: 2 to 80 characters, starting with a letter or digit (letters, digits, space, . _ @ + -)")
     settings = fm.get("settings") or {}
     if not isinstance(settings, dict):
         raise RecipeError("settings: must be 'name: value' lines (e.g. '  send_backs: 2', '  models.builder: sonnet')")
@@ -442,4 +453,5 @@ def load(text):
         deny_paths=_deny(sections.get("Deny paths", [])),
         stages=_stages(o, sections, raw_stages),
         every_kind=every_kind,
+        scan_deny=tuple(scan_deny),
     )

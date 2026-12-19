@@ -36,6 +36,9 @@ REASONS = {
     "needs-review": "The checker is a person: they read the diff and run site-verdict pass or send-back with a reason.",
     "needs-person": "The builder is a person: they commit in their own clone (no agent can reach it), then run site-run.",
     "needs-stage": "The item reached one of the area's own person stages; the owner reads the change and approves that stage.",
+    "scan-finding": "Before a push, the scan found something that must not go public (a home path, a secret, a denied word); nothing was pushed.",
+    "pr-open": "The branch is pushed and its pull request is open; the owner merges it, and the next run marks the item done.",
+    "pr-closed": "The pull request was closed without a merge.",
 }
 LEVELS = {
     "green": "Just do it; it is written in the record.",
@@ -45,6 +48,7 @@ LEVELS = {
 ACTIONS = {
     "merge": "Join the item's branch into the area's own main.",
     "export": "Hand the branch to the owner's own repo.",
+    "push": "Push the branch to the area repo's origin and open a pull request; the owner merges it.",
     "site-file-change": "A new factory.md. The owner reads it and types its hash.",
     "plugin-change": "A new plugin copy in the area. The owner types its tree hash.",
 }

@@ -30,7 +30,7 @@ bad = [b for b in bins if f"`{b}`" not in text[root / "README.md"]]
 bad += [b for b in bins if not any(b in t for p, t in text.items() if p.name != "README.md")]
 ok("every bin/ script appears in the docs", bad)
 # 3. nothing describes GitHub issues, boards or pull requests as current
-later = ("Later", "No GitHub", "no GitHub", "not built", "like merging any pull request")
+later = ("Later", "No GitHub", "no GitHub", "not built", "like merging any pull request", "push-pr")  # push-pr: the one current use
 bad = [f"{p.name}:{n}: {l.strip()}" for p, t in text.items() for n, l in enumerate(t.splitlines(), 1)
        if re.search(r"GitHub|pull request|\bissues?\b|site-merge", l) and not any(k in l for k in later)]
 ok("no doc describes GitHub issues or pull requests as current", bad)
