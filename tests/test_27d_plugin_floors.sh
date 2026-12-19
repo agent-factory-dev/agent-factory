@@ -109,7 +109,7 @@ s = importlib.util.spec_from_file_location("pc", sys.argv[1] + "/lib/plugincopy.
 root = Path(sys.argv[3]) / "plugin"; cur = (root / "current").resolve(); new = root / "9.9.9-abcdef1"
 shutil.copytree(cur, new)
 pj = new / ".claude-plugin/plugin.json"; d = json.loads(pj.read_text()); d["version"] = "9.9.9"; pj.write_text(json.dumps(d))
-pc.write_lock(root / "9.9.9-abcdef1.lock", "9.9.9", "abcdef1234567", pc.tree_hash(new))
+pc.write_lock(root / "9.9.9-abcdef1.lock", "9.9.9", "abcdef1234567", pc.tree_hash(new, pc.PARTS))
 (root / ".cur").symlink_to("9.9.9-abcdef1"); os.replace(root / ".cur", root / "current")
 PY
 newtree="$(sed -n 's/^tree: //p' "$H/plugin/9.9.9-abcdef1.lock")"; oldlock="$(cat "$S/plugin.lock")"

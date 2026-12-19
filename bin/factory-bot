@@ -18,4 +18,4 @@ BOT = Path(__file__).resolve().parent.parent / "bot"
 uv = shutil.which("uv")
 if not uv:
     sys.exit("factory-bot: uv is not installed (https://docs.astral.sh/uv/)")
-os.execv(uv, [uv, "run", "--quiet", "--project", str(BOT), "python", str(BOT / "cli.py"), *sys.argv[1:]])
+os.execv(uv, [uv, "run", "--quiet", "--frozen", "--project", str(BOT), "python", str(BOT / "cli.py"), *sys.argv[1:]])

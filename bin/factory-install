@@ -6,7 +6,11 @@ Usage: factory-install [--dirty]
 
 factory-install copies the plugin to $AGENT_FACTORY_HOME/plugin/<version>-<short git sha>/, writes
 <version>-<short sha>.lock beside it (version, commit, tree hash) and points $AGENT_FACTORY_HOME/plugin/current at
-it. This machine-wide install is only the SOURCE of each area's copy: no session loads or reads it. The copy is made
+it. The install also holds the commands themselves (bin/, lib/, bot/, templates/, config/, finish/): run them from
+plugin/current/bin/ (<name> there), never from a checkout; the Discord bot's uv environment is made inside it. Only the
+plugin parts below are hashed in the lock and copied into an area. If ~/.local/bin exists and is on PATH, owner commands
+(factory-setup, factory-login, factory-bot, site-add, site-run, site-approve, factory-dashboard) are linked there (never made, no shell file edited; default home only).
+This machine-wide install is only the SOURCE of each area's copy: no session loads or reads it. The copy is made
 from the COMMITTED tree (`git archive HEAD` of .claude-plugin/, agents/, skills/ and core/, which holds the floors),
 never the working tree, so an untracked or edited file is never installed. It refuses if those folders have
 uncommitted changes (edited, staged or untracked files) unless --dirty is given (the install is still the commit,
@@ -32,7 +36,18 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PARTS = (".claude-plugin", "agents", "skills", "core")
+EXTRA = ("bin", "lib", "bot", "templates", "config", "finish")  # the commands themselves: installed beside the plugin parts
+OWNER_COMMANDS = (
+    "factory-setup",
+    "factory-login",
+    "factory-bot",
+    "site-add",
+    "site-run",
+    "site-approve",
+    "factory-dashboard",
+    "site-status",
+    "site-dashboard",
+)
 
 
 def _lib(name):
@@ -40,6 +55,43 @@ def _lib(name):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+PARTS = (
+    ".claude-plugin",
+    "agents",
+    "skills",
+    "core",
+)  # = lib/plugincopy.py PARTS (not loaded here: it must not write bytecode before the clean-tree check)
+
+
+def link_commands(home, env):
+    """Symlinks for the owner's commands in ~/.local/bin, when that folder exists and is on PATH (never made, no shell file
+    edited). Each points at <home>/plugin/current/bin/<name>, so an upgrade follows `current`. Only for the default home
+    (an AGENT_FACTORY_HOME is a test or a second install). A file there that is not already our own link is left and
+    warned about. Returns lines to print."""
+    if env.get("AGENT_FACTORY_HOME"):
+        return []
+    lb = Path.home() / ".local" / "bin"
+    cur = home / "plugin" / "current" / "bin"
+    on_path = any(p and Path(p).resolve() == lb.resolve() for p in env.get("PATH", "").split(os.pathsep)) if lb.is_dir() else False
+    out = []
+    if not on_path:
+        return [
+            f"commands: run them by path, e.g.  {cur / 'factory-setup'}  (or make ~/.local/bin and put it on PATH, then run factory-install again)"
+        ]
+    for name in OWNER_COMMANDS:
+        if not (ROOT / "bin" / name).is_file():
+            continue
+        link, target = lb / name, cur / name
+        if os.path.lexists(link):
+            if not (link.is_symlink() and Path(os.readlink(link)).parent == cur):
+                out.append(f"warning: {link} exists and is not a link into the plugin: left alone")
+                continue
+            link.unlink()
+        link.symlink_to(target)
+        out.append(f"command: {link} -> {target}")
+    return out
 
 
 def area_install(argv, home):
@@ -108,7 +160,7 @@ def main(argv):
     if changed:
         sha += "-dirty"
         full += "-dirty"
-    arch = subprocess.run([*git, "archive", "--format=tar", "HEAD", "--", *PARTS], capture_output=True, check=False)
+    arch = subprocess.run([*git, "archive", "--format=tar", "HEAD", "--", *PARTS, *EXTRA], capture_output=True, check=False)
     if arch.returncode != 0:
         print("factory-install: git archive failed: " + arch.stderr.decode().strip(), file=sys.stderr)
         return 1
@@ -130,7 +182,7 @@ def main(argv):
         tar.extractall(tmp, filter="data")
     plugincopy = _lib("plugincopy")
     try:
-        tree = plugincopy.tree_hash(tmp)
+        tree = plugincopy.tree_hash(tmp, PARTS)
     except plugincopy.PluginCopyError as e:
         print(f"factory-install: {e}", file=sys.stderr)
         return 1
@@ -143,6 +195,7 @@ def main(argv):
     newlink.symlink_to(name)  # relative: the folder can move with the home
     os.replace(newlink, link)
     print(f"installed {name} at {dest} (tree {tree})\ncurrent -> {name}\nPin it in an area with  factory-install --area <area>")
+    print("\n".join(link_commands(home, os.environ)) or f"commands: {root / 'current' / 'bin'}/<name>")
     return 0
 
 

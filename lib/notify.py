@@ -271,16 +271,53 @@ class DiscordNotifier:
 
 
 def bot_home(area=None):
-    """The Discord bot's home (item 29): bot.json, areas.json, asks/. For an area: the nearest .factory-bot/ folder walking
-    up from the area's path (not above, nor in, $HOME: one bot per account folder); else FACTORY_BOT_HOME; else <factory home>/bot."""
+    """The Discord bot's home (item 29): bot.json, areas.json, asks/. For an area (or a folder in it, or the site folder
+    above it): the nearest .factory-bot/ folder walking up from the path (not above, nor in, $HOME: one bot per account
+    folder), never one at or below the area's own top (the nearest folder holding .factory/id: a .factory-bot/ committed
+    in the area's repo is not a bot home). A site folder that is itself a git repo keeps its .factory-bot/.
+    Else FACTORY_BOT_HOME; else <factory home>/bot."""
     if area is not None:
         p, stop = Path(area).resolve(), Path.home().resolve()
+        top = next((d for d in (p, *p.parents) if (d / ".factory" / "id").is_file()), None)
         for d in (p, *p.parents):
             if d == stop:
                 break
+            if top is not None and (d == top or top in d.parents):
+                continue  # at or below the area's top: never a bot home
             if (d / ".factory-bot").is_dir():
                 return d / ".factory-bot"
     return Path(os.environ.get("FACTORY_BOT_HOME") or home() / "bot")
+
+
+def bot_lock(bot_home_dir):
+    """Take the bot home's run lock (<bot home>/bot.lock, an flock held until the process ends) and write the pid in
+    <bot home>/bot.pid. Returns the open file (keep it), or None when another bot already holds it: one bot per bot home."""
+    d = Path(bot_home_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    fh = open(d / "bot.lock", "a+")  # noqa: SIM115 - held for the life of the process
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    tmp = d / f".bot.pid.tmp{os.getpid()}"
+    tmp.write_text(f"{os.getpid()}\n", encoding="utf-8")
+    os.replace(tmp, d / "bot.pid")
+    return fh
+
+
+def bot_running(bot_home_dir):
+    """True when a bot holds this bot home's run lock (it is alive; any process that is not the bot never holds it)."""
+    lock = Path(bot_home_dir) / "bot.lock"
+    if not lock.is_file():
+        return False
+    with open(lock, "a+") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(fh, fcntl.LOCK_UN)
+    return False
 
 
 def bot_ready(area=None):
