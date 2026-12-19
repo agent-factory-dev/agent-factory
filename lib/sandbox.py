@@ -4,7 +4,8 @@ have written (a work clone, a checkout of its commits). Loaded by path from bin/
 
 The profile starts from allow-default (a full deny-default profile breaks git's xcrun shim) and
 then takes away what matters:
-  network*                no network
+  network*                no network (network=<port>, the prepare step only, lib/prepare.py: outbound TCP to that one
+                          port, the factory's own CONNECT proxy, lib/egress.py; no DNS, no unix socket)
   mach-lookup, appleevent-send, lsopen
                           nothing can ask the system to act for it (open, osascript, launchctl,
                           Apple events). No mach service had to be allowed: sh, git, python3,
@@ -148,9 +149,19 @@ def python_prefix():
     return sorted(set(out))
 
 
-def profile(write, read, hidden):
+def proxy_only(port):
+    """network=<port> (the prepare step only): outbound TCP only to that port, where lib/egress.py's proxy listens on
+    127.0.0.1. "*:" because sandbox-exec takes only * or localhost as a host, and on macOS 26 "localhost" does not match
+    TCP loopback (so it could neither allow the proxy nor deny loopback); the proxy picks every real destination."""
+    if not (isinstance(port, int) and not isinstance(port, bool) and 1024 <= port <= 65535):
+        raise ValueError(f"bad proxy port {port!r}")
+    return (f'(allow network-outbound (remote tcp "*:{port}"))',)
+
+
+def profile(write, read, hidden, network=False):
     """SBPL text. write/read: folders a command may write / read; hidden: folders it may not read
-    (read wins for the folders listed in it). Everything else outside READ_SYSTEM is unreadable."""
+    (read wins for the folders listed in it). Everything else outside READ_SYSTEM is unreadable. network=<port>: only
+    outbound TCP to that port (the prepare step's proxy, proxy_only); every other limit stays."""
     subs = lambda ps: " ".join(f"(subpath {_q(p)})" for p in ps)
     sysr = [p for p in READ_SYSTEM if os.path.exists(p)]
     lits = " ".join(f"(literal {_q(p)})" for p in LAUNCHERS)
@@ -161,7 +172,7 @@ def profile(write, read, hidden):
     ]
     return "\n".join([
         "(version 1)", "(allow default)",
-        "(deny network*)", "(deny mach-lookup)", "(deny appleevent-send)", "(deny lsopen)",
+        "(deny network*)", *(proxy_only(network) if network else ()), "(deny mach-lookup)", "(deny appleevent-send)", "(deny lsopen)",
         "(deny signal)", "(allow signal (target same-sandbox))",
         f"(deny process-exec {lits})",
         "(deny file-write*)", f'(allow file-write* {subs(write)} (literal "/dev/null"))',
@@ -372,7 +383,7 @@ def sweep(seen, dirs, since=0.0, left=None):
     return killed, readable, unmarked
 
 
-def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None, on_start=None):
+def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=None, left=None, on_start=None, network=False):
     """Run cmd (a list) in the sandbox with exactly env. Returns (exit code or None if it timed out,
     the last 64 KB of stdout+stderr as bytes). Everything it started is killed when it ends: its process
     group, then anything left over (see sweep), which is appended to the list swept if one is given;
@@ -383,7 +394,7 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
     work = Path(tempfile.mkdtemp(prefix="sbx-")) if own else Path(work)
     try:
         prof = work / "profile.sb"
-        prof.write_text(profile(write, read, hidden), encoding="utf-8")
+        prof.write_text(profile(write, read, hidden, network), encoding="utf-8")
         try:
             probe = subprocess.run([SANDBOX_EXEC, "-f", str(prof), "/usr/bin/true"],
                                    capture_output=True, timeout=30, check=False)  # fmt: skip
