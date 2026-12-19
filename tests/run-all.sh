@@ -49,11 +49,15 @@ while [ $# -gt 0 ]; do
 done
 # Machine limit (not an item cap): at most 2 full suites at once on one Mac. More starve each other;
 # seven at once stalled every PR for about 18 h (2026-12-18). Warn only; a third suite still runs.
-others=$(pgrep -f 'tests/run-all\.sh' 2>/dev/null | while read -r p; do
-  [ "$p" = $$ ] && continue; c=$(ps -o command= -p "$p" 2>/dev/null) || continue
-  pc=$(ps -o command= -p "$(ps -o ppid= -p "$p" | tr -d ' ')" 2>/dev/null)
-  case "$pc" in *"bash -c"*|*"zsh -c"*) ;; *run-all.sh*) continue;; esac  # a suite's own subshells and workers
-  case "$c" in *" --one"*|*"bash -c"*|*"zsh -c"*) ;; *run-all.sh*) echo "$p";; esac; done | wc -l | tr -d ' ')
+full_suites() {  # pids of other full run-all suites (a function: bash 3.2 can't parse case inside $(...))
+  pgrep -f 'tests/run-all\.sh' 2>/dev/null | while read -r p; do
+    [ "$p" = $$ ] && continue; c=$(ps -o command= -p "$p" 2>/dev/null) || continue
+    pc=$(ps -o command= -p "$(ps -o ppid= -p "$p" | tr -d ' ')" 2>/dev/null)
+    case "$pc" in *"bash -c"*|*"zsh -c"*) ;; *run-all.sh*) continue;; esac  # a suite's own subshells and workers
+    case "$c" in *" --one"*|*"bash -c"*|*"zsh -c"*) ;; *run-all.sh*) echo "$p";; esac
+  done
+}
+others=$(full_suites | wc -l | tr -d ' ')
 if [ -z "$PATTERN" ] && [ "${others:-0}" -ge 2 ]; then
   echo "run-all: WARNING: $others other full test suites are running on this machine; at most 2 at once (docs/working-rules.md). This one may be slow." >&2
 fi
