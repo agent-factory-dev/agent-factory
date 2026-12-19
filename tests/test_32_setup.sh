@@ -68,6 +68,7 @@ grep -q "Setup done; items wait for a site file with prepare:" "$H/out"; ok "no 
 grep -q "^20[0-9-]* [0-9:]* | step 1\." "$S/setup.log" && grep -q "step 3\." "$S/setup.log" && grep -q "factory.md sha256 $sha" "$S/setup.log"; ok "the timestamped step log is written" $?
 
 # ---- 5. a rerun skips what is done
+mkdir -p "$S/ideas/trails" && printf "I1 keep me\n" > "$S/ideas/queue.md" && printf "t\n" > "$S/ideas/trails/I1.md"  # the owner's hand-run idea queue
 ( cd "$A" && "$SETUP" --yes --no-discord ) >"$H/out" 2>"$H/err"; rc=$?
 [ $rc = 0 ] && grep -q "already approved: kept" "$H/out" && grep -q "plugin copy is pinned: kept" "$H/out" && grep -q "already logged in" "$H/out" && [ "$(grep -c '^auth login' "$H/calls")" = 1 ]; ok "rerun: every done step skipped, no second login" $?
 [ "$(grep -c 'factory-setup start' "$S/setup.log")" = 2 ]; ok "the log keeps both runs" $?
@@ -79,6 +80,7 @@ newsha="$(git -C "$A" show main:factory.md | shasum -a 256 | cut -c1-64)"
 ( cd "$A" && "$SETUP" --yes --no-discord ) >"$H/out" 2>"$H/err"; rc=$?
 [ $rc = 0 ] || cat "$H/out" "$H/err"
 [ $rc = 0 ] && grep -q "changed since approved" "$H/out" && grep -q "keep it small" "$H/out" && grep -q "$newsha" "$S/site-file.approved"; ok "factory.md changed after approval: change shown, approved by its new sha" $?
+[ "$(cat "$S/ideas/queue.md")" = "I1 keep me" ] && [ "$(cat "$S/ideas/trails/I1.md")" = t ]; ok ".factory/ideas/ is left alone by a rerun and a re-approval" $?
 
 # ---- 6. without --yes a no stops (nothing approved); --yes alone is refused outside tests
 mkrepo two; addfm two; B="$AR/two"
