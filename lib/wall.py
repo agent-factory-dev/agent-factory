@@ -118,12 +118,86 @@ def user_temp():
     return path_variants(t)
 
 
+# work/pyproject.toml, written by site-new: uv looks for a workspace root in every folder above a project, and above
+# work/<id> is the area, which the wall hides (uv would stop with "Operation not permitted"). This file is the root it
+# finds first: an empty workspace that excludes every folder, so each clone stands alone. Sessions cannot write it.
+STOP_FILE = '# Written by the factory (site-new): stops uv looking for a workspace above a clone. Do not edit.\n[tool.uv.workspace]\nmembers = []\nexclude = ["*"]\n'
+PYTHON_DIR_FILE = "python-dir"  # <area>/.factory/config/python-dir: uv's managed-Python folder, looked up once by site-new
+PYTHON_ENTRY = re.compile(r"(cpython|pypy|graalpy)-.+|\.(lock|temp|cache|gitignore)")  # what a uv Python folder holds
+
+
+def python_dir_problem(path, site_dir, installer=None):
+    """Why `path` may not be granted as uv's managed-Python folder ('' if it may). It must exist and look like one (every
+    entry cpython-*, pypy-*, graalpy-*, .lock, .temp, .cache or .gitignore); never a denied root (/Users, /Volumes ...),
+    HOME (either spelling), or a folder that holds or sits inside anything the wall hides (deny_read: the installer's
+    config, ~/Projects, credentials, the factory home, the area and its sources), the area or the factory home."""
+    import pwd
+
+    p = Path(path)
+    if not p.is_absolute() or not p.is_dir():
+        return f"{path} is not a folder"
+    p = p.resolve()
+    try:
+        bad = [e.name for e in p.iterdir() if not PYTHON_ENTRY.fullmatch(e.name)]
+    except OSError as e:
+        return f"{p} cannot be read: {e}"
+    if bad:
+        return f"{p} is not a uv Python folder (it holds {bad[0]!r})"
+    homes = {Path.home().resolve(), Path(os.environ.get("HOME") or Path.home()).resolve(), Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()}
+    broad = [Path(r).resolve() for r in DENY_ROOTS] + sorted(homes)
+    if p == Path("/") or any(p == b or _under(b, [p]) for b in broad):
+        return f"{p} is, or holds, a folder the wall closes ({', '.join(str(b) for b in broad if p == b or _under(b, [p]))})"
+    try:
+        closed = [x for x in deny_read(site_dir, installer or Path.home() / ".claude") if x not in DENY_ROOTS]
+    except SourceError as e:
+        return f"the area's sources cannot be read ({e})"
+    closed += [str(site_dir), str(Path(site_dir).parent), str(home_of(site_dir))]
+    for c in closed:
+        if _under(p, [c]) or _under(c, [p]):
+            return f"{p} equals, holds or sits inside {c}, which the wall closes"
+    return ""
+
+
+def python_dir(site_dir):
+    """The managed-Python folder saved by site-new (config/python-dir), if it still passes python_dir_problem, else ''.
+    No uv is run here: allow_read and the prepare step both read this saved value."""
+    try:
+        saved = (Path(site_dir) / "config" / PYTHON_DIR_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    if not saved or python_dir_problem(saved, site_dir):
+        return ""
+    return str(Path(saved).resolve())
+
+
+def save_python_dir(site_dir, installer=None):
+    """site-new: look up uv's managed-Python folder ONCE (outside every sandbox), check it, save it in the area's config/
+    (an empty file when there is none or it fails the checks). Returns (old saved value, new value, why not or '')."""
+    f = Path(site_dir) / "config" / PYTHON_DIR_FILE
+    try:
+        old = f.read_text(encoding="utf-8").strip()
+    except OSError:
+        old = ""
+    new, why = _sandbox().uv_python_dir(), ""
+    if new and (why := python_dir_problem(new, site_dir, installer)):
+        new = ""
+    f.parent.mkdir(parents=True, exist_ok=True)
+    if not f.exists() or f.read_text(encoding="utf-8").strip() != new:
+        tmp = f.with_name(f.name + ".tmp")
+        tmp.write_text(new + "\n", encoding="utf-8")
+        os.replace(tmp, f)
+    return old, new, why
+
+
 def allow_read(site_dir):
     """The only places inside the denied roots a session's shell may read: this area's work/ (the throwaway
     clones sessions run in) and shell/ (with shell/tmp), its gitconfig file (git in the builder's shell fails
     without it: GIT_CONFIG_GLOBAL points there), the area's plugin copy, the Bash tool's scratch folder and
-    the system folders plain tools read. Never the trusted repo/, config/ (the login) or the alert hook."""
+    the system folders plain tools read, and uv's managed-Python folder (read-only: the prepared .venv's python
+    links into it; only that folder, never ~/.local/share/uv or the uv cache; never in allow_write). Never the
+    trusted repo/, config/ (the login) or the alert hook."""
     site_dir = Path(site_dir)
+    managed = python_dir(site_dir)
     return [
         str(site_dir / "work"),
         str(site_dir / "shell"),
@@ -131,6 +205,7 @@ def allow_read(site_dir):
         str(area_plugin(site_dir)),
         *tool_scratch(),
         *TOOL_READ,
+        *([managed] if managed else []),
     ]
 
 
@@ -145,6 +220,10 @@ def allow_write(site_dir):
 SHELL_RC = (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout")
 
 
+def stop_file(site_dir):
+    return Path(site_dir) / "work" / "pyproject.toml"
+
+
 def deny_write(site_dir):
     """sandbox.filesystem.denyWrite (item 27c): the area's plugin copy (27d; every path spelling), each of the area's
     zsh start files, with the compiled .zwc copy zsh prefers when it is newer, and the per-user temp folder (a
@@ -154,7 +233,7 @@ def deny_write(site_dir):
     path (path_variants): the sandbox matches a deny only as spelled, never through a link or the /private alias, and
     reach() judges a deny the same way (_denied)."""
     rc = [Path(site_dir) / "shell" / f"{f}{z}" for f in SHELL_RC for z in ("", ".zwc")]
-    own = [v for p in [area_plugin(site_dir), *rc] for v in path_variants(p)]
+    own = [v for p in [area_plugin(site_dir), *rc, stop_file(site_dir)] for v in path_variants(p)]
     return list(dict.fromkeys([*own, *user_temp()]))
 
 
@@ -599,7 +678,10 @@ def wall_settings(site_dir, installer):
     for p in [*path_variants(installer), *path_variants(site_dir / "repo")]:
         deny += [f"Read({abs_rule(p)})", f"Edit({abs_rule(p)})"]
     for p in path_variants(area_plugin(site_dir)):  # the area's plugin copy: read, never written (27c, 27d)
-        deny.append(f"Edit({abs_rule(p)})")  # Edit covers every write tool; Claude Code warns a Write(...) rule never matches
+        deny.append(f"Edit({abs_rule(p)})")
+    deny += [
+        f"Edit(/{p})" for p in path_variants(stop_file(site_dir))
+    ]  # a file: '//abs/path' (no /**)  # Edit covers every write tool; Claude Code warns a Write(...) rule never matches
     return {
         "permissions": {
             "deny": list(dict.fromkeys(deny)),

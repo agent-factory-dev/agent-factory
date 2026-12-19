@@ -106,6 +106,20 @@ def merge_missing(have, want):
     return changed
 
 
+def write_stop_file(site, made):
+    """work/pyproject.toml (wall.STOP_FILE): factory-owned, read-only to sessions (the wall denies writes), kept in sync."""
+    f = site / "work" / "pyproject.toml"
+    if not f.is_symlink() and f.is_file() and f.read_text(encoding="utf-8") == wall.STOP_FILE:
+        if f.stat().st_mode & 0o222:
+            f.chmod(0o444)
+        return
+    tmp = f.with_name(".pyproject.toml.factory-tmp")
+    tmp.write_text(wall.STOP_FILE, encoding="utf-8")
+    tmp.chmod(0o444)
+    os.replace(tmp, f)
+    made.append("work/pyproject.toml")
+
+
 def write_if_missing(path, text, made):
     if not path.exists():
         path.write_text(text)
@@ -330,6 +344,11 @@ def setup(now, site, name, flag_src, rebinding, typed):
     if flag_src:  # before the settings: their denyRead holds the source
         write_if_missing(site / "source", flag_src + "\n", made)
     installer = Path.home() / ".claude"
+    old_py, new_py, why_py = wall.save_python_dir(site, installer)  # uv's managed-Python folder: looked up here, once
+    if why_py:
+        print(f"site-new: uv's managed-Python folder is not used: {why_py}", file=sys.stderr)
+    if new_py != old_py:
+        made.append("config/python-dir" + (f" ({new_py})" if new_py else " (none)"))
 
     # settings.json: write if absent; otherwise only add missing wall rules.
     sj = site / "config" / "settings.json"
@@ -365,6 +384,10 @@ def setup(now, site, name, flag_src, rebinding, typed):
         if isinstance(fs.get("allowRead"), list) and any(x in plug for x in fs["allowRead"]):
             fs["allowRead"] = [x for x in fs["allowRead"] if x not in plug]
             old.append("allowRead")
+        # and a managed-Python folder that is no longer the saved one is replaced (merge_missing only adds)
+        if old_py and old_py != new_py and isinstance(fs.get("allowRead"), list) and old_py in fs["allowRead"]:
+            fs["allowRead"] = [x for x in fs["allowRead"] if x != old_py]
+            old.append("allowRead")
         if merge_missing(have, want) or old:
             sj.write_text(json.dumps(have, indent=2) + "\n")
             made.append("config/settings.json (added missing rules)")
@@ -385,6 +408,8 @@ def setup(now, site, name, flag_src, rebinding, typed):
     for f in (site / "shell" / ".zshrc", site / "shell" / ".zshenv"):  # factory-owned: read-only (the wall denies writes too)
         if f.is_file() and not f.is_symlink() and f.stat().st_mode & 0o222:
             f.chmod(0o444)
+
+    write_stop_file(site, made)
 
     try:
         src = fc.source(site)

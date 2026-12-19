@@ -149,6 +149,37 @@ def python_prefix():
     return sorted(set(out))
 
 
+def find_uv():
+    """The real path of uv: the first `uv` on PATH (as the prepare step finds it), else a known install path, or ''."""
+    found = shutil.which("uv")
+    if not found:
+        home = Path(os.environ.get("HOME") or Path.home())
+        for c in ("/opt/homebrew/bin/uv", "/usr/local/bin/uv", home / ".local/bin/uv", home / ".cargo/bin/uv"):
+            if os.access(c, os.X_OK) and Path(c).is_file():
+                found = str(c)
+                break
+    return str(Path(found).resolve()) if found else ""
+
+
+def uv_python_dir(uv=None):
+    """What `uv python dir` says, resolved ('' if it cannot say). Run OUTSIDE every sandbox from cwd "/", with the owner's
+    real HOME and an env that keeps only HOME, PATH, UV_NO_CONFIG=1 and the owner's UV_PYTHON_INSTALL_DIR if set. Unchecked:
+    lib/wall.py (python_dir_problem) decides whether the folder may be granted."""
+    uv = uv or find_uv()
+    if not uv:
+        return ""
+    e = {"HOME": os.environ.get("HOME") or str(Path.home()), "PATH": os.environ.get("PATH", ""), "UV_NO_CONFIG": "1"}
+    if os.environ.get("UV_PYTHON_INSTALL_DIR"):
+        e["UV_PYTHON_INSTALL_DIR"] = os.environ["UV_PYTHON_INSTALL_DIR"]
+    try:
+        r = subprocess.run([uv, "python", "dir"], capture_output=True, text=True, env=e, cwd="/", timeout=30, check=False,
+                           stdin=subprocess.DEVNULL)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    out = r.stdout.strip()
+    return str(Path(out).resolve()) if r.returncode == 0 and out.startswith("/") else ""
+
+
 def proxy_only(port):
     """network=<port> (the prepare step only): outbound TCP only to that port, where lib/egress.py's proxy listens on
     127.0.0.1. "*:" because sandbox-exec takes only * or localhost as a host, and on macOS 26 "localhost" does not match

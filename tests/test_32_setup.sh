@@ -98,6 +98,25 @@ mkrepo body; addfm body "prepare: uv sync --frozen"
 ( cd "$AR/body" && "$SETUP" --yes --no-discord ) >"$H/out" 2>"$H/err"; rc=$?
 [ $rc = 0 ] && grep -q "items wait for a site file with prepare:" "$H/out"; ok "a prepare: line in the body is no prepare: the wait message" $?
 
+# ---- 7a. preflight: with prepare:, a Python for main's .python-version must be findable the way prepare finds it
+UVR="${FACTORY_TEST_UV:-$(ls /opt/homebrew/bin/uv /usr/local/bin/uv "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv" 2>/dev/null | head -1)}"
+if [ -z "$UVR" ]; then echo "note: no real uv installed: the Python preflight checks are not run"; else
+mkrepo pyneed; addfm pyneed "FM:prepare: uv sync --frozen"
+( cd "$AR/pyneed" && echo 3.99 > .python-version && git add .python-version && git commit -qm pin && git push -q origin main )
+( cd "$AR/pyneed" && PATH="$(dirname "$UVR"):$PATH" "$SETUP" --yes --no-discord ) >"$H/out" 2>"$H/err"; rc=$?
+[ $rc = 1 ] || cat "$H/out" "$H/err"
+[ $rc = 1 ] && grep -q "the repo needs Python 3.99 and none was found" "$H/err" && grep -q 'run `uv python install 3.99`' "$H/err" \
+  && ! grep -q "Setup done" "$H/out" "$H/err"; ok "prepare: and a .python-version no Python matches: stops with one line (the version, uv python install 3.99), no Setup done" $?
+mkrepo pyok; addfm pyok "FM:prepare: uv sync --frozen"; HAVE="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+( cd "$AR/pyok" && echo "$HAVE" > .python-version && git add .python-version && git commit -qm pin && git push -q origin main )
+( cd "$AR/pyok" && PATH="$(dirname "$UVR"):$PATH" "$SETUP" --yes --no-discord ) >"$H/out" 2>"$H/err"; rc=$?
+[ $rc = 0 ] || cat "$H/out" "$H/err"
+[ $rc = 0 ] && grep -q "Setup done. Add items" "$H/out"; ok "prepare: and a .python-version uv can find ($HAVE): Setup done" $?
+fi
+mkrepo pynone; addfm pynone; ( cd "$AR/pynone" && echo 3.99 > .python-version && git add .python-version && git commit -qm pin && git push -q origin main )
+( cd "$AR/pynone" && "$SETUP" --yes --no-discord ) >"$H/out" 2>"$H/err"; rc=$?
+[ $rc = 0 ] && grep -q "Setup done; items wait" "$H/out"; ok "no prepare:: the .python-version is not checked" $?
+
 # ---- 7b. what is shown is escaped; a file with an escape character is refused, never printed raw
 mkrepo esc; addfm esc; ( cd "$AR/esc" && printf '\n- Rule: hide\033[2J this\n' >> factory.md && git commit -qam esc && git push -q origin main )
 ( cd "$AR/esc" && "$SETUP" --yes --no-discord ) >"$H/out" 2>"$H/err"; rc=$?

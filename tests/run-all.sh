@@ -7,7 +7,9 @@
 #   -j N        parallel jobs (default: CPU count, at most 6).   pattern: only tests whose file name contains it.
 # Each run has its own temp folder (mktemp), so two run-alls at once share no path. Every test's full log is kept there.
 # Exit 0 only if every test ran, exited 0, printed no FAIL line and printed at least one ok line (or SKIP and nothing else).
-# A test that cannot run (no result, timeout, no ok lines) is a FAIL, never an ok. Per-test limit: RUNALL_TIMEOUT s (default 1200).
+# A test that cannot run (no result, timeout, no ok lines) is a FAIL, never an ok. Per-test limit: FACTORY_TEST_TIMEOUT s (RUNALL_TIMEOUT also works; default 1200, 1500 when CI=true): a test that hangs has its whole
+# process group killed, prints TIMEOUT and the last 60 lines of its log, and the summary still comes. With CI=true a test's progress lines
+# (HH:MM:SS test_NN: ...) are also printed to the job output as they happen.
 set -u
 SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd -P)"
@@ -15,14 +17,45 @@ ROOT="$(cd "$(dirname "$SELF")/.." && pwd -P)"
 if [ "${1:-}" = --one ]; then  # internal: run one test, write its result file
   name="$2"; RES="$RUN/res/$name"; log="$RUN/logs/$name.log"
   case "$name" in *.py) cmd=("$PYBIN" "$ROOT/tests/$name");; *) cmd=(bash "$ROOT/tests/$name");; esac
+  # Per-test limit: FACTORY_TEST_TIMEOUT s; else RUNALL_TIMEOUT; else 1500 on CI (a stuck test must leave time for the summary
+  # inside the 45-minute job), else 1200.
+  LIMIT="${FACTORY_TEST_TIMEOUT:-${RUNALL_TIMEOUT:-$([ "${CI:-}" = true ] && echo 1500 || echo 1200)}}"
   t0=$(date +%s)
-  ( cd "$ROOT" && exec "${cmd[@]}" ) >"$log" 2>&1 </dev/null &
+  # The test runs in its OWN session (macOS has no setsid command): pid = process group id, so on a timeout, or when the test
+  # ends, everything it started (python heredocs, sandbox-exec, uv, listeners) is killed with it, never left holding the log.
+  ( cd "$ROOT" && exec "$PYBIN" -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "${cmd[@]}" ) >"$log" 2>&1 </dev/null &
   pid=$!
-  ( sleep "${RUNALL_TIMEOUT:-1200}"; kill -0 "$pid" 2>/dev/null || exit 0; : > "$RES.timeout"; kill -TERM "$pid" 2>/dev/null; sleep 3; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+  ( sleep "$LIMIT"; [ -e "$RES.done" ] && exit 0; : > "$RES.timeout"; kill -TERM -- "-$pid" 2>/dev/null; sleep 5; kill -KILL -- "-$pid" 2>/dev/null ) >/dev/null 2>&1 &
   wd=$!
-  wait "$pid"; rc=$?
+  if [ "${CI:-}" = true ]; then  # CI: the test's progress lines (HH:MM:SS test_NN: ...) also go to the job output while it runs
+    "$PYBIN" -c '
+import os, re, sys, time
+log, name, done, limit = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]) + 30
+pat, pos, end = re.compile(r"^\d\d:\d\d:\d\d test_\w+:"), 0, time.time() + limit
+while True:
+    finished = os.path.exists(done)
+    try:
+        with open(log, "rb") as f:
+            f.seek(pos); data = f.read(); pos += len(data)
+    except OSError:
+        data = b""
+    for line in data.decode("utf-8", "replace").splitlines():
+        if pat.match(line):
+            print(f"{name}: {line}", flush=True)
+    if finished or time.time() > end:
+        break
+    time.sleep(1)
+' "$log" "$name" "$RES.done" "$LIMIT" &
+    streamer=$!
+  fi
+  { wait "$pid"; rc=$?; } 2>/dev/null
+  : > "$RES.done"  # before the watchdog is stopped: a stopped sleep must not look like the limit
   pkill -P "$wd" 2>/dev/null; kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
-  secs=$(( $(date +%s) - t0 ))
+  kill -TERM -- "-$pid" 2>/dev/null; sleep 0.2; kill -KILL -- "-$pid" 2>/dev/null  # anything the test left running
+  [ -z "${streamer:-}" ] || wait "$streamer" 2>/dev/null
+  if [ -e "$RES.timeout" ]; then
+    echo "TIMEOUT $name after $LIMIT s; the last 60 lines of its log:"; tail -n 60 "$log" | sed 's/^/  | /'
+  fi
   nok=$(grep -cE '^(ok|PASS) ' "$log"); nfail=$(grep -cE '^(FAIL|not ok)' "$log")
   status=PASS; note=""
   if [ -e "$RES.timeout" ]; then status=FAIL; note="timed out"
@@ -31,6 +64,7 @@ if [ "${1:-}" = --one ]; then  # internal: run one test, write its result file
   elif [ "$nok" = 0 ]; then
     if grep -q '^SKIP' "$log"; then status=SKIP; note="$(grep -m1 '^SKIP' "$log")"; else status=FAIL; note="no ok line (nothing was checked)"; fi
   fi
+  secs=$(( $(date +%s) - t0 ))
   printf '%s %s %s %s %s %s\n' "$status" "$nok" "$nfail" "$secs" "$name" "$note" > "$RES"
   printf '%-4s %-30s ok %3d  FAIL %2d  %4ds  %s\n' "$status" "$name" "$nok" "$nfail" "$secs" "$note"
   exit 0
@@ -71,6 +105,9 @@ case "$JOBS" in ''|*[!0-9]*|0) echo "run-all: -j needs a positive number" >&2; e
 RUN="$(mktemp -d "${TMPDIR:-/tmp}/factory-runall.XXXXXX")" && RUN="$(cd "$RUN" && pwd -P)" || { echo "run-all: cannot make a temp dir" >&2; exit 1; }
 mkdir -p "$RUN/res" "$RUN/logs" || exit 1
 PYBIN="$(command -v python3)" || { echo "run-all: no python3" >&2; exit 1; }
+# The real uv, found before --noclaude narrows PATH: tests that run real uv use $FACTORY_TEST_UV (else look in the usual places).
+if [ -z "${FACTORY_TEST_UV:-}" ] && command -v uv >/dev/null 2>&1; then FACTORY_TEST_UV="$(command -v uv)"; fi
+export FACTORY_TEST_UV="${FACTORY_TEST_UV:-}"
 if [ "$NOCLAUDE" = 1 ]; then
   mkdir -p "$RUN/nobin"; ln -s "$PYBIN" "$RUN/nobin/python3"
   CC="$(command -v cc)" && ln -s "$CC" "$RUN/nobin/cc"
@@ -88,7 +125,7 @@ done
 [ $(( ${#ALL[@]} + ${#LIVEL[@]} )) -gt 0 ] || { echo "run-all: no test matches '$PATTERN'"; exit 1; }
 [ "$LIVE" = 1 ] || [ ${#LIVEL[@]} = 0 ] || echo "skipped (live, use --live): ${LIVEL[*]}"
 # the known slow ones first, so the parallel run does not end waiting on one of them started last
-ORDER=(); for slow in test_18c test_11_ test_11c test_21 test_18b test_18_ test_10 test_06 test_09; do
+ORDER=(); for slow in test_31 test_18c test_11_ test_11c test_21 test_18b test_18_ test_10 test_06 test_09; do
   for n in ${ALL[@]+"${ALL[@]}"}; do case "$n" in "$slow"*) ORDER+=("$n");; esac; done; done
 for n in ${ALL[@]+"${ALL[@]}"}; do case " ${ORDER[*]+"${ORDER[*]}"} " in *" $n "*) ;; *) ORDER+=("$n");; esac; done
 ALL=(${ORDER[@]+"${ORDER[@]}"})
