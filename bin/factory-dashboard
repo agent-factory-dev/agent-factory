@@ -94,7 +94,9 @@ def areas_and_held(events, now):
         it = latest.setdefault((e["site"], e["item"]), {"since": e["_t"]})
         if it.get("stage") != e["stage"]:
             it["since"] = e["_t"]
-        it.update(stage=e["stage"], title=str(e.get("title") or ""), doing=str(e.get("doing", "")), reason=str(e.get("reason", "")), last=e["_t"])
+        it.update(
+            stage=e["stage"], title=str(e.get("title") or ""), doing=str(e.get("doing", "")), reason=str(e.get("reason", "")), last=e["_t"]
+        )
     rows = {}
     for (site, item), it in latest.items():
         r = rows.setdefault(site, {"site": site, "counts": {s: 0 for s in STAGES}, "oldest_held": None, "last": it["last"], "open": 0})
@@ -106,7 +108,14 @@ def areas_and_held(events, now):
         if it["stage"] != "held":
             continue
         reason = it["reason"] or "?"
-        row = {"site": site, "item": item, "reason": reason, "command": command_for(site, item, it["reason"], it["doing"]), "seconds_here": max(0, int((now - it["since"]).total_seconds())), "title": it["title"] or item}
+        row = {
+            "site": site,
+            "item": item,
+            "reason": reason,
+            "command": command_for(site, item, it["reason"], it["doing"]),
+            "seconds_here": max(0, int((now - it["since"]).total_seconds())),
+            "title": it["title"] or item,
+        }
         held.append(row)
         if rows[site]["oldest_held"] is None or row["seconds_here"] > rows[site]["oldest_held"]["seconds_here"]:
             rows[site]["oldest_held"] = row
@@ -114,8 +123,16 @@ def areas_and_held(events, now):
     areas = []
     for r in sorted(rows.values(), key=lambda r: (-r["open"], r["site"])):
         oh = r["oldest_held"]
-        areas.append({"site": r["site"], "counts": r["counts"], "open": r["open"], "last": r["last"].isoformat().replace("+00:00", "Z"),
-                      "oldest_held": oh and {"item": oh["item"], "title": oh["title"], "reason": oh["reason"], "seconds_here": oh["seconds_here"]}})
+        areas.append(
+            {
+                "site": r["site"],
+                "counts": r["counts"],
+                "open": r["open"],
+                "last": r["last"].isoformat().replace("+00:00", "Z"),
+                "oldest_held": oh
+                and {"item": oh["item"], "title": oh["title"], "reason": oh["reason"], "seconds_here": oh["seconds_here"]},
+            }
+        )
     return areas, held
 
 
