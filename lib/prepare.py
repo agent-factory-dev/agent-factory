@@ -62,13 +62,65 @@ def cache_dir(site_dir):
     return Path(site_dir) / "cache" / "uv"
 
 
-def env(shell, tmp, cache, venv, path_value):
+def python_env(python_dir):
+    """uv's Python settings for steps 1 and 2: never a download. With the owner's managed-Python folder (sandbox.
+    managed_python_dir, read-only here): managed first, then the system's; without it: the system's only (as before)."""
+    if python_dir:
+        return {"UV_PYTHON_INSTALL_DIR": str(python_dir), "UV_PYTHON_PREFERENCE": "managed", "UV_PYTHON_DOWNLOADS": "never"}
+    return {"UV_PYTHON_PREFERENCE": "only-system", "UV_PYTHON_DOWNLOADS": "never"}
+
+
+def env(shell, tmp, cache, venv, path_value, python_dir=""):
     """The prepare step's env: nothing from the caller. HOME is the area's shell (no user config, no keys)."""
     return {
         "PATH": path_value, "HOME": str(shell), "TMPDIR": str(tmp), "LC_ALL": "C",
         "UV_CACHE_DIR": str(cache), "UV_PROJECT_ENVIRONMENT": str(venv), "UV_NO_BUILD": "1",
-        "UV_PYTHON_DOWNLOADS": "never", "UV_PYTHON_PREFERENCE": "only-system", "UV_LINK_MODE": "copy", "UV_NO_PROGRESS": "1",
+        **python_env(python_dir), "UV_LINK_MODE": "copy", "UV_NO_PROGRESS": "1",
+        # uv 0.14+ verifies TLS with macOS's own verifier by default, which needs mach-lookup to trustd (denied here: the
+        # profile stays closed). The Mozilla roots bundled with uv work in the sandbox; older uv ignores the variable.
+        "UV_TLS_CA_STORE": "bundled",
     }  # fmt: skip
+
+
+PIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+*<>=!~-]*")  # a Python request we pass to uv (never a path or odd characters)
+
+
+def pinned_version(text):
+    """The first request in a .python-version file (blank lines and # lines skipped), or ''."""
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            return line
+    return ""
+
+
+def python_missing(version, sandbox, pydir=""):
+    """Preflight for factory-setup: '' if a Python for `version` (a .python-version request) is found the way the prepare
+    step finds it (uv python find --no-python-downloads, the same env: managed folder first, then the system's), else one
+    line saying which version is needed and the owner's step. `pydir`: the area's saved managed folder (wall.python_dir). Runs outside every sandbox in an empty temp folder."""
+    version = pinned_version(version)
+    if not version:
+        return ""
+    if not PIN.fullmatch(version):
+        return f"the repo's .python-version holds {version[:40]!r}, which is not a Python version: fix it on main"
+    uv = uv_binary()
+    if not uv:
+        return "no `uv` on PATH (install uv, e.g. brew install uv): prepare needs it"
+    tmp = Path(tempfile.mkdtemp(prefix="factory-pycheck-")).resolve()
+    try:
+        e = {"PATH": ":".join(dict.fromkeys([*sandbox.tool_dirs(), *sandbox.SYSTEM_PATH])), "HOME": str(tmp), "LC_ALL": "C",
+             "UV_CACHE_DIR": str(tmp / "cache"), "UV_NO_CONFIG": "1", **python_env(pydir)}  # fmt: skip
+        try:
+            r = subprocess.run([uv, "python", "find", "--no-python-downloads", version], capture_output=True, env=e, cwd=tmp,
+                               timeout=60, check=False, stdin=subprocess.DEVNULL)  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired):
+            return f"could not ask uv for Python {version}: run `uv python find {version}` yourself"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if r.returncode == 0:
+        return ""
+    do = f"uv python install {version}" if re.fullmatch(r"[0-9][0-9.]*", version) else f"uv python install <a version matching {version}>"
+    return f"the repo needs Python {version} and none was found (uv's managed folder, then the system's): as the owner run `{do}`, then run factory-setup again"
 
 
 def uv_binary():
@@ -95,25 +147,28 @@ def project_files_above(folder):
 OLD_ARCHIVE = re.compile(r"(?P<id>.+)-work(?:-\d+)?\.tar\.gz")  # an item's clone archive from before item 21 (lib/items.py)
 
 
-def factory_made(e, valid):
+def factory_made(e, valid, stop=""):
     """What the factory itself leaves in work/ (site-run, item-check, proposals and the wall check only make work/ and
     work/<id>/; sessions that start in work/ write nothing of their own there): an item's clone (a plain folder named
     by an item id), an old clone archive, Finder's .DS_Store (a person looking at the folder), and a .claude/ folder
-    (Claude Code may make one in a session's working folder; uv never reads it)."""
+    (Claude Code may make one in a session's working folder; uv never reads it), and the stop file site-new writes
+    (work/pyproject.toml, wall.STOP_FILE: `stop` is its exact text), nothing else of that name."""
     if e.is_symlink():
         return False
+    if e.name == "pyproject.toml":
+        return bool(stop) and e.is_file() and e.read_text(encoding="utf-8", errors="replace") == stop
     if e.is_dir():
         return e.name == ".claude" or valid(e.name)
     m = OLD_ARCHIVE.fullmatch(e.name)
     return e.is_file() and (e.name == ".DS_Store" or bool(m and valid(m.group("id"))))
 
 
-def stray(site_dir, valid):
+def stray(site_dir, valid, stop=""):
     """Entries of work/ the factory did not make (factory_made), and project files in .factory/ itself: a session may
     write work/ (never .factory/). Never removed here: the caller holds the item stuck."""
     work, out = Path(site_dir) / "work", []
     for e in sorted(work.iterdir()) if work.is_dir() else []:
-        if not factory_made(e, valid):
+        if not factory_made(e, valid, stop):
             out.append(str(e))
     out += [str(Path(site_dir) / n) for n in ABOVE if os.path.lexists(Path(site_dir) / n)]
     return out
@@ -160,7 +215,7 @@ def members(staging):
     return sorted(out), ""
 
 
-def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, timeout, swept=None, left=None, on_start=None):
+def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, timeout, swept=None, left=None, on_start=None, pydir=""):
     """Run the prepare argv in `staging` (a clone of the same commit), installing into clone/.venv; then build the repo's
     own packages (members()) editable from the clone, with no network and no build isolation. Output to `log`.
     Returns '' when it passed, else why not (one line). RuntimeError if the sandbox cannot start."""
@@ -179,7 +234,9 @@ def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, ti
         return f"not run: {why}"
     for d in (cache, tmp):
         Path(d).mkdir(parents=True, exist_ok=True)
-    e = env(shell, tmp, cache, venv, ":".join(dict.fromkeys([*sandbox.tool_dirs(), *sandbox.SYSTEM_PATH])))
+    # pydir: uv's managed-Python folder, as site-new saved it (wall.python_dir); '' = as before (the system's python3 only)
+    e = env(shell, tmp, cache, venv, ":".join(dict.fromkeys([*sandbox.tool_dirs(), *sandbox.SYSTEM_PATH])), pydir)
+    pyread = [pydir] if pydir else []  # read-only in both steps: never in a write list
     Path(log).parent.mkdir(parents=True, exist_ok=True)
     text = [b""]
 
@@ -190,7 +247,16 @@ def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, ti
         text[0] += f"$ {shown}\n(a clone of the trusted main, outside the wall, {where}; into {venv})\n\n".encode()
         text[0] += out + f"\n(exit {'timeout' if code is None else code})\n\n".encode()
         Path(log).write_bytes(text[0])
-        return "" if code == 0 else (f"timed out after {timeout} seconds" if code is None else f"exit {code}")
+        if code == 0:
+            return ""
+        if code is None:
+            return f"timed out after {timeout} seconds"
+        if m := re.search(rb"No interpreter found for Python ([<>=!~0-9][^\s,]*)", out):
+            v = m.group(1).decode()
+            at = f"uv's managed folder {pydir}" if pydir else "uv's managed folder (none found)"
+            do = f"uv python install {v}" if re.fullmatch(r"[0-9][0-9.]*", v) else f"uv python install <a version matching {v}>"
+            return f"exit {code}: no Python {v} in {at} or the system's; as the owner run `{do}` (the factory never downloads one)"
+        return f"exit {code}"
 
     shown = f"uv {' '.join(argv_of(argv))}"
     try:
@@ -200,12 +266,12 @@ def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, ti
     with egress.Proxy(hosts) as px:  # the only way out: lib/egress.py (CONNECT to 443, uv.lock hosts, public addresses)
         url = f"http://127.0.0.1:{px.port}"
         e1 = {**e, **{k: url for k in PROXY_VARS}, "NO_PROXY": "", "no_proxy": ""}
-        why = go([uv, *argv_of(argv)], [staging, venv, cache, tmp], [uv, staging], staging, e1, px.port, shown)
+        why = go([uv, *argv_of(argv)], [staging, venv, cache, tmp], [uv, staging, *pyread], staging, e1, px.port, shown)
     text[0] += "".join(f"proxy: {x}\n" for x in px.lines()).encode() + b"\n"
     Path(log).write_bytes(text[0])
     if why:
         return why
-    return build_own(own, clone, venv, Path(staging).parent / "build", uv, sandbox, go) if own else ""
+    return build_own(own, clone, venv, Path(staging).parent / "build", uv, sandbox, go, pydir) if own else ""
 
 
 # Runs in the venv's python with cwd = the package's folder: the PEP 660 hook of its own build backend (from the venv,
@@ -235,7 +301,7 @@ for name, src in zip(sys.argv[1::2], sys.argv[2::2]):
 """
 
 
-def build_own(own, clone, venv, build, uv, sandbox, go):
+def build_own(own, clone, venv, build, uv, sandbox, go, pydir=""):
     """Step 2: build the repo's own packages editable and install them into the venv. No network; reads only the system,
     python3, uv, the work clone and the venv; writes only the venv and `build` (its own HOME, temp folder and a throwaway
     uv cache: never the area's cache, so a build hook cannot poison what later items install). The backend runs with
@@ -247,15 +313,15 @@ def build_own(own, clone, venv, build, uv, sandbox, go):
     e = {
         "PATH": ":".join(dict.fromkeys([*sandbox.tool_dirs(), *sandbox.SYSTEM_PATH])), "HOME": str(build / "home"),
         "TMPDIR": str(build / "tmp"), "LC_ALL": "C", "PYTHONDONTWRITEBYTECODE": "1", "UV_CACHE_DIR": str(build / "cache"),
-        "UV_NO_BUILD": "1", "UV_PYTHON_DOWNLOADS": "never", "UV_PYTHON_PREFERENCE": "only-system", "UV_LINK_MODE": "copy",
-        "UV_NO_PROGRESS": "1", "UV_NO_CONFIG": "1",
+        "UV_NO_BUILD": "1", **python_env(pydir), "UV_LINK_MODE": "copy", "UV_NO_PROGRESS": "1", "UV_NO_CONFIG": "1",
     }  # fmt: skip
+    pyread = [pydir] if pydir else []  # the venv's python links into it: read-only
     py = str(Path(venv, "bin", "python"))  # the venv's python: every call below passes -I (or is uv's --python)
     built = []  # (dist-info folder name, the package's folder in the clone)
     for i, rel in enumerate(own):
         where, out = Path(clone) / rel, wheels / str(i)
         out.mkdir()
-        if why := go([py, "-I", "-c", PEP660, str(out)], [venv, build], [clone], where, e, False,
+        if why := go([py, "-I", "-c", PEP660, str(out)], [venv, build], [clone, *pyread], where, e, False,
                      f"build_editable of {rel} (its backend from the venv, cwd {where})"):  # fmt: skip
             return why
         whl = sorted(out.glob("*.whl"))
@@ -264,9 +330,9 @@ def build_own(own, clone, venv, build, uv, sandbox, go):
         built.append(("-".join(whl[0].name.split("-")[:2]) + ".dist-info", str(where)))
     cmd = [uv, "pip", "install", "--python", py, "--offline", "--no-index", "--no-deps", "--no-config",
            *(str(w) for w in sorted(wheels.glob("*/*.whl")))]  # fmt: skip
-    if why := go(cmd, [venv, build], [uv], build, e, False, " ".join(["uv", *cmd[1:]])):
+    if why := go(cmd, [venv, build], [uv, *pyread], build, e, False, " ".join(["uv", *cmd[1:]])):
         return why
-    return go([py, "-I", "-c", MARK, *(x for b in built for x in b)], [venv, build], [clone], build, e, False,
+    return go([py, "-I", "-c", MARK, *(x for b in built for x in b)], [venv, build], [clone, *pyread], build, e, False,
               "mark them as editable installs of the clone (PEP 610)")  # fmt: skip
 
 
@@ -289,7 +355,7 @@ def step(sr, run, repo, work):
     log = run.home / "runs" / f"{run.item}-prepare-{s.strftime(sr.records.STAMP)}.log"
     sr.event(run.site, run.item, "building", f"prepare: {cmd} in a fresh clone of main (outside the wall)", actor="finisher")
     why, head = _untouched(sr, run, repo, work)
-    if not why and (bad := stray(run.site_dir, sr.lock.valid)):
+    if not why and (bad := stray(run.site_dir, sr.lock.valid, sr.wall.STOP_FILE)):
         why = f"{bad[0]} is not an item's clone (a session may have left it): move it into .factory/archive/, then run again"
     root = staging_root() if not why else ""
     why = why or ("" if root else "no per-user temp folder (getconf DARWIN_USER_TEMP_DIR) for the staging clone")
@@ -314,7 +380,7 @@ def step(sr, run, repo, work):
 def _install(sr, run, work, src, log):
     return install(
         run.prepare, work, src, sandbox=sr.sandbox, shell=run.site_dir / "shell", cache=cache_dir(run.site_dir),
-        tmp=run.tmp / "prepare", log=log, hidden=sr.hidden(run.site_dir), timeout=int(sr.config(run.site, "prepare_seconds")),
+        tmp=run.tmp / "prepare", log=log, pydir=sr.wall.python_dir(run.site_dir), hidden=sr.hidden(run.site_dir), timeout=int(sr.config(run.site, "prepare_seconds")),
         swept=run.swept, left=run.left, on_start=sr.JOURNAL and sr.JOURNAL.child,
     )  # fmt: skip
 

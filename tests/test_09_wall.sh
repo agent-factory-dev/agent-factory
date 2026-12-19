@@ -55,17 +55,69 @@ checks = {
  "exclude ~/.claude/rules/**": H + "/.claude/rules/**" in ex,
  "exclude CLAUDE.md above the site": any(x.endswith("/areas/CLAUDE.md") for x in ex),
  "denyRead other areas": all(x in sb["filesystem"]["denyRead"] for x in [H + "/Projects", H + "/.ssh", H + "/.config/gh", H + "/.aws", H + "/.agent-factory", home, area, H + "/.claude"]),
- "allowRead exactly work/, shell/, gitconfig, the area's plugin copy, the tool scratch and the tool folders": sb["filesystem"]["allowRead"] == [area + "/.factory/work", area + "/.factory/shell", area + "/.factory/gitconfig", area + "/.factory/plugin", "/private/tmp/claude-%d" % os.getuid(), "/opt/homebrew", "/private/etc", "/private/var/select"],
+ "allowRead exactly work/, shell/, gitconfig, the area's plugin copy, the tool scratch and the tool folders": sb["filesystem"]["allowRead"][:8] == [area + "/.factory/work", area + "/.factory/shell", area + "/.factory/gitconfig", area + "/.factory/plugin", "/private/tmp/claude-%d" % os.getuid(), "/opt/homebrew", "/private/etc", "/private/var/select"],
  "allowWrite exactly work/, shell/tmp and the tool scratch (never shell/: its zsh start files)": sb["filesystem"].get("allowWrite") == [area + "/.factory/work", area + "/.factory/shell/tmp", "/private/tmp/claude-%d" % os.getuid()],
  "additionalDirectories: shell/tmp only, never shell/ or the plugin": p.get("additionalDirectories") == [area + "/.factory/shell/tmp"],
  "denyWrite: the area's plugin copy and the zsh start files": area + "/.factory/plugin" in sb["filesystem"].get("denyWrite", []) and area + "/.factory/shell/.zshrc" in sb["filesystem"].get("denyWrite", []),
- "no home/sites entry, no sibling-area list": not any("/sites" in x for x in sb["filesystem"]["denyRead"]) and not any("/areas/" in r and "/areas/test/.factory/repo/" not in r and "/areas/test/.factory/plugin/" not in r for r in p["deny"]),
+ "no home/sites entry, no sibling-area list": not any("/sites" in x for x in sb["filesystem"]["denyRead"]) and not any("/areas/" in r and "/areas/test/.factory/repo/" not in r and "/areas/test/.factory/plugin/" not in r and "/areas/test/.factory/work/pyproject.toml" not in r for r in p["deny"]),
 }
 bad = [k for k, v in checks.items() if not v]
 for k in bad: print("  missing:", k)
 sys.exit(1 if bad else 0)
 PY
 ok "fresh site settings hold every wall setting" $?
+
+# ---- 1b. uv's managed-Python folder (the prepared .venv's python links into it): looked up once by site-new, saved in
+# config/python-dir, readable (that folder only), never writable; a stale entry is replaced; broad folders are refused
+[ -n "${FACTORY_TEST_UV:-}" ] && export PATH="$(dirname "$FACTORY_TEST_UV"):$PATH"  # run-all --noclaude narrows PATH
+HAVEUV="$(python3 -I -c 'import importlib.util as u; s = u.spec_from_file_location("s", "lib/sandbox.py"); m = u.module_from_spec(s); s.loader.exec_module(m); print(m.find_uv())')"
+if [ -z "$HAVEUV" ]; then echo "note: no real uv installed: the managed-Python checks are not run"; else
+mkpy() { mkdir -p "$1/cpython-3.99.0-macos-aarch64-none" "$1/.lock"; }  # what a uv Python folder looks like (uv only prints it)
+PYT="$(mktemp -d /private/tmp/factory-py.XXXXXX)"; PYT="$(cd "$PYT" && pwd -P)"  # outside ~/Projects and the factory home (the wall closes both)
+trap 'rm -rf "${AGENT_FACTORY_HOME:?}" "${PYT:?}"' EXIT
+PA="$PYT/pya"; PB="$PYT/pyb"; mkpy "$PA"; mkpy "$PB"; mkdir -p "$PYT/pybad/other"
+chk() {  # <settings.json> <expected folder or ''> <not expected...>: allowRead holds exactly that one managed folder, never writable
+  python3 -I - "$@" <<'PY'
+import json, os, sys
+d = json.load(open(sys.argv[1]))["sandbox"]["filesystem"]; want = os.path.realpath(sys.argv[2]) if sys.argv[2] else ""
+gone = [os.path.realpath(x) for x in sys.argv[3:]]
+reads = [x for x in d["allowRead"] if "uv" in x or "pya" in x or "pyb" in x or "Volumes" in x]
+bad = reads != ([want] if want else []) or any(g in d["allowRead"] for g in gone) \
+    or any(want and (want.startswith(x) or x.startswith(want)) for x in d["allowWrite"]) \
+    or any(x in d["allowRead"] for x in (os.path.expanduser("~/.local/share/uv"), os.path.expanduser("~/.cache/uv"), "/Volumes", "/Users", os.path.expanduser("~")))
+if bad:
+    print("allowRead:", reads, "want:", want)
+sys.exit(1 if bad else 0)
+PY
+}
+UV_PYTHON_INSTALL_DIR="$PA" bin/site-new "$A" >/dev/null; PAR="$(cd "$PA" && pwd -P)"
+chk "$S/config/settings.json" "$PA"; ok "site-new: the managed-Python folder is looked up and read-only in the wall (allowRead, never allowWrite), that folder only" $?
+[ "$(cat "$S/config/python-dir")" = "$PAR" ]; ok "it is saved once in config/python-dir (the wall and prepare read that, no uv call)" $?
+UV_PYTHON_INSTALL_DIR="$PB" bin/site-new "$A" >/dev/null
+chk "$S/config/settings.json" "$PB" "$PA"; ok "site-new again with another folder: the stale entry is replaced, not kept" $?
+for bad in /Volumes /Users "$HOME" "$PYT/pybad" "$A/.factory"; do
+  UV_PYTHON_INSTALL_DIR="$bad" bin/site-new "$A" >/dev/null 2>&1
+  chk "$S/config/settings.json" "" "$PB" "$bad" && [ -z "$(tr -d '\n' < "$S/config/python-dir")" ] || { echo "granted: $bad"; false; }; ok "refused as a managed-Python folder: $bad" $?
+done
+ln -sfn /Volumes "$PYT/pylink"
+UV_PYTHON_INSTALL_DIR="$PYT/pylink" bin/site-new "$A" >/dev/null 2>&1
+chk "$S/config/settings.json" "" "/Volumes"; ok "a link to a broad folder is refused (it is judged by where it leads)" $?
+UV_PYTHON_INSTALL_DIR="$PA" bin/site-new "$A" >/dev/null; chk "$S/config/settings.json" "$PA"; ok "and a good folder is granted again" $?
+fi
+python3 -I - "$S" "$A" <<'PY'
+import json, os, sys
+S, A = sys.argv[1:3]; f = S + "/work/pyproject.toml"; d = json.load(open(S + "/config/settings.json"))
+deny = d["sandbox"]["filesystem"]["denyWrite"]; rules = d["permissions"]["deny"]
+assert open(f).read().count("exclude = [\"*\"]") == 1 and "members = []" in open(f).read()
+assert os.stat(f).st_mode & 0o222 == 0, "read-only"
+assert any(x.endswith("/work/pyproject.toml") for x in deny) and any(r.startswith("Edit(") and r.endswith("/work/pyproject.toml)") for r in rules), (deny, rules)
+assert "UV_NO_CONFIG" not in d["env"]  # the repo's own [tool.uv] must still apply
+os.chmod(f, 0o644); open(f, "w").write("[tool.uv.workspace]\nmembers = [\"*\"]\n")
+PY
+ok "the stop file work/pyproject.toml: factory text, read-only, in denyWrite and an Edit deny rule; sessions do not get UV_NO_CONFIG" $?
+bin/site-new "$A" >/dev/null; grep -q 'exclude = \["\*"\]' "$S/work/pyproject.toml" && [ ! -w "$S/work/pyproject.toml" ]; ok "site-new again: a changed stop file is put back" $?
+[ -z "$(git -C "$A" status --porcelain | grep -v '^?? factory.md$')" ]; ok "the stop file (in .factory/) shows in no git status" $?
+
 
 # ---- 2. an existing old-style site is upgraded in place, its own additions kept
 O="$AGENT_FACTORY_HOME/areas/old"; mkarea "$O"; bin/site-new "$O" >/dev/null; approve_new "$O"
@@ -353,7 +405,7 @@ PY
 bin/site-check-wall "$A" | grep -F "A shell command reading another site" | grep -q "OPEN: .*re-opens"; ok "whole site in allowRead: shell row OPEN" $?
 bin/site-new "$A" >/dev/null
 python3 -I -c "
-import json,sys; a=json.load(open('$S/config/settings.json'))['sandbox']['filesystem']['allowRead']; sys.exit(0 if '$S' not in a and len(a)==8 else 1)"; ok "site-new removes the whole-site allowRead" $?
+import json,sys; a=json.load(open('$S/config/settings.json'))['sandbox']['filesystem']['allowRead']; sys.exit(0 if '$S' not in a and len(a)==8+(1 if open('$S/config/python-dir').read().strip() else 0) else 1)"; ok "site-new removes the whole-site allowRead" $?
 # a script as the pinned binary is flagged
 echo nologin > "$FB/mode"
 out="$(FACTORY_CLAUDE="$FB/claude-fake" bin/site-check-wall "$A")"

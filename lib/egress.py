@@ -57,16 +57,13 @@ def lock_hosts(lock_text):
 
 
 def own_addresses():
-    """This machine's own addresses: every inet/inet6 address ifconfig lists, and what its host name resolves to."""
+    """This machine's own addresses: every inet/inet6 address ifconfig lists (interfaces only). The host name is never
+    looked up: its addresses are interface addresses already, and the lookup can stall ~30 s on a macOS runner (mDNS)."""
     out = set()
     try:
-        text = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=30, check=False).stdout
+        text = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=10, check=False).stdout
         out |= {a.split("%")[0] for a in re.findall(r"\binet6? ([0-9a-fA-F:.%a-z0-9]+)", text)}
     except (OSError, subprocess.TimeoutExpired):
-        pass
-    try:
-        out |= {a[4][0].split("%")[0] for a in socket.getaddrinfo(socket.gethostname(), None)}
-    except OSError:
         pass
     return {str(ipaddress.ip_address(a)) for a in out if _ip(a)}
 
@@ -120,7 +117,7 @@ class Proxy:
         self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler, bind_and_activate=True)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
 
     def __enter__(self):
         self.thread.start()

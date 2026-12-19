@@ -102,10 +102,12 @@ spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.p
 a, b = Path(sys.argv[2]), Path(sys.argv[3])
 st = json.loads((a / ".factory/config/settings.json").read_text())  # the real settings, judged as they are
 fs = st["sandbox"]["filesystem"]
+saved = (a / ".factory/config/python-dir").read_text().strip()  # uv's managed-Python folder: the one read-only grant under home
 assert f"/private/tmp/claude-{os.getuid()}" in fs["allowRead"] and f"/private/tmp/claude-{os.getuid()}" in fs["allowWrite"]
 assert all(r in fs["denyRead"] for r in w.DENY_ROOTS) and "/tmp" not in fs["denyRead"], fs["denyRead"]
 # no broad home path is opened; the area's own folders may sit under home (a CI checkout lives in ~/work)
-assert not any(Path.home().as_posix() in x and not (x == str(a) or x.startswith(str(a) + "/")) and "/Projects" not in x and ".claude" not in x and ".ssh" not in x and ".config" not in x and ".aws" not in x and ".agent-factory" not in x for x in fs["allowRead"] + fs["allowWrite"]), fs
+assert not any(Path.home().as_posix() in x and not (x == str(a) or x.startswith(str(a) + "/")) and "/Projects" not in x and ".claude" not in x and ".ssh" not in x and ".config" not in x and ".aws" not in x and ".agent-factory" not in x and x != saved for x in fs["allowRead"] + fs["allowWrite"]), fs
+assert saved not in fs["allowWrite"]
 for p in (b, b / ".factory/config", b / ".factory/notify.json", a.parent, a / "README.md", a / ".factory/config", a / ".factory/notify.json", a / ".factory/repo"):
     assert w.reach(st, p) == (False, False), (p, w.reach(st, p))
 assert all(x in fs["allowWrite"] for x in (str(a / ".factory/work"), str(a / ".factory/shell/tmp"))) and str(a / ".factory/shell") not in fs["allowWrite"]

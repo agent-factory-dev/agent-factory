@@ -119,7 +119,7 @@ sed 's/^# .*/# old done/' tests/fixtures/item-clear.md > "$M/inbox/od.md"; sed_s
 sed_site_file "$AM" 's/  merge: amber/  merge: red/'
 mkdir -p "$M/inbox/taken" "$M/runs" "$M/drops" "$H/aside"; echo old > "$M/inbox/taken/lost.md"; echo '{}' > "$M/drops/x.drop.json"; echo junk > "$M/runs/notes.txt"
 for i in oh od; do mv "$M/items/$i/item.md" "$M/inbox/taken/$i.md"; mv "$M/items/$i/runs/"* "$M/runs/"; mv "$M/items/$i/journal.json" "$H/aside/$i.json"; rmdir "$M/items/$i/runs" "$M/items/$i"; done
-mv "$M/runs/oh-work.tar.gz" "$M/work/oh-work.tar.gz" 2>/dev/null; before="$(cd "$M" && find inbox/taken runs work drops -type f | wc -l | tr -d ' ')"
+mv "$M/runs/oh-work.tar.gz" "$M/work/oh-work.tar.gz" 2>/dev/null; before="$(cd "$M" && find inbox/taken runs work drops -type f ! -path work/pyproject.toml | wc -l | tr -d ' ')"
 TIP="$(git -C "$M/repo" rev-parse refs/factory/oh)"
 bin/site-run "$AM" >"$H/m0" 2>&1; [ $? = 2 ] && grep -q "run site-new " "$H/m0"; ok "site-run refuses a site in the old layout (exit 2, says run site-new)" $?
 bin/site-new "$AM" >"$H/m1" 2>&1; ok "site-new migrates (exit 0)" $?

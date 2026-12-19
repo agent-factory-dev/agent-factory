@@ -20,7 +20,9 @@ Steps (each is safe to run again: it skips what is done, and asks y before it ch
      .factory/bot.log), and checks it is up. Any live bot of that home serves this area.
   4b. A one-time test ask in the area's Discord channel (up to 3 min for the channel, then up to 10 min for your tap; Ctrl+C is
      safe). A Yes is remembered in .factory/setup-test.ok.
-  5. (prepare: read with the recipe parser) Ends with "Setup done; items wait for a site file with prepare:" or, with a prepare: line, how to add and run items.
+  5. (prepare: read with the recipe parser) With a prepare: line and a .python-version on main, checks that a Python for it
+     can be found the way prepare finds it (uv's managed folder, then the system's; no download), else stops with the
+     version needed and `uv python install <version>` as your step. Ends with "Setup done; items wait for a site file with prepare:" or, with a prepare: line, how to add and run items.
 
 Every step is logged with its time to <repo>/.factory/setup.log; a failure prints one line and where the log is.
 --no-discord skips steps 4 and 4b (for tests). --yes (assume y to every question) works only with FACTORY_SETUP_TEST=1.
@@ -49,7 +51,10 @@ def _lib(name):
     return mod
 
 
-area, notify, wall, sitefile, source, recipe = (_lib(n) for n in ("area", "notify", "wall", "sitefile", "source", "recipe"))
+area, notify, wall, sitefile, source, recipe, sandbox = (
+    _lib(n) for n in ("area", "notify", "wall", "sitefile", "source", "recipe", "sandbox")
+)
+prepare_lib = _lib("prepare")
 GIT_ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # git never waits for a password here
 TAP_WAIT = 600  # seconds to wait for the owner's tap in Discord
 
@@ -341,6 +346,9 @@ class Setup:
         except (sitefile.SiteFileError, recipe.RecipeError) as e:
             raise Stop(f"factory.md cannot be read: {e}") from None
         if prepare:
+            pin = self.git("show", "refs/heads/main:.python-version")
+            if pin.returncode == 0 and (why := prepare_lib.python_missing(pin.stdout, sandbox, wall.python_dir(self.site))):
+                raise Stop(why)
             self.say("Setup done. Add items with site-add, run with site-run --all.")
         else:
             self.say("Setup done; items wait for a site file with prepare:")
