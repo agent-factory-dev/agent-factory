@@ -89,6 +89,18 @@
   {
    "name": "needs-stage",
    "meaning": "The item reached one of the area's own person stages; the owner reads the change and approves that stage."
+  },
+  {
+   "name": "scan-finding",
+   "meaning": "Before a push, the scan found something that must not go public (a home path, a secret, a denied word); nothing was pushed."
+  },
+  {
+   "name": "pr-open",
+   "meaning": "The branch is pushed and its pull request is open; the owner merges it, and the next run marks the item done."
+  },
+  {
+   "name": "pr-closed",
+   "meaning": "The pull request was closed without a merge."
   }
  ],
  "levels": [
@@ -115,6 +127,11 @@
    "name": "export",
    "level": "red",
    "meaning": "Hand the branch to the owner's own repo."
+  },
+  {
+   "name": "push",
+   "level": "red",
+   "meaning": "Push the branch to the area repo's origin and open a pull request; the owner merges it."
   },
   {
    "name": "site-file-change",

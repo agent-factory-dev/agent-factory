@@ -29,6 +29,7 @@ def _lib(name, rel):
 ontology, area, recipe_lib = _lib("ontology", "core/ontology.py"), _lib("area", "lib/area.py"), _lib("recipe", "lib/recipe.py")
 sitefile, plugincopy = _lib("sitefile", "lib/sitefile.py"), _lib("plugincopy", "lib/plugincopy.py")
 roles = _lib("roles", "lib/roles.py")  # roles.<role>: agent or person (item 25b)
+pushpr = _lib("pushpr", "lib/pushpr.py")  # branch: the push-pr branch template
 FLOORS = ontology.load()["floors"]
 STAGE_MINUTES, WAIT_HOURS = ontology.load()["stage_minutes"], ontology.load()["wait_hours"]  # core defaults
 ROLES = {"builder", "checker", "item_check"}
@@ -92,6 +93,8 @@ def check(cfg, floors=None):
             raise ConfigError(f"{key} is {v!r}: must be a number above 0 (minutes, or hours for wait_hours)")
     for why in roles.problems(cfg):
         raise ConfigError(why)
+    if why := pushpr.check_template(cfg.get("branch", "")):
+        raise ConfigError(why)
     check_source(cfg.get("source", ""))
     if cfg.get("source") and cfg.get("finish") != "export":
         raise ConfigError(
@@ -100,7 +103,7 @@ def check(cfg, floors=None):
     if cfg.get("finish") == "export" and not cfg.get("source"):
         raise ConfigError("`finish: export` needs a source (site-new <area> --source <path>)")
     known = (
-        {"send_backs", "finish", "source", "wait_hours", *roles.VALUES}
+        {"send_backs", "finish", "source", "wait_hours", "branch", *roles.VALUES}
         | {f"models.{r}" for r in ROLES}
         | {f"stage_minutes.{s}" for s in STAGE_MINUTES}
     )

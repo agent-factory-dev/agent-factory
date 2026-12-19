@@ -5,6 +5,8 @@ usage: site-approve [<area>] <item>      (no area: the one holding the current f
        site-approve [<area>] <item> --stage    (the item is held `needs-stage` at one of the area's person stages)
        site-approve [<area>] --site-file            (the area's factory.md changed: shows the change and its sha256)
        site-approve [<area>] --site-file <sha256>   (a person typed that hash: approves the change)
+       site-approve [<area>] <item> --red <sha>     (push-pr: a change to .github/** was shown; the typed commit approves it)
+       site-approve [<area>] <item> --scan [<sha>]  (push-pr: held scan-finding: shows the findings; the typed commit waives them)
 
 Writes <area>/.factory/items/<item>/approved, naming the exact commit (refs/factory/<item>) that the checker
 passed. Then `site-run <area> <item>` goes straight to finish. Refuses (exit 1, nothing written)
@@ -14,6 +16,16 @@ approval and refs/factory/<item> is still at that commit. Exit status: 0 approve
 --stage: the item is held `needs-stage` at a person stage of the area's factory.md (## Stages, lib/stages.py). Writes
 <area>/.factory/items/<item>/stage-approved naming that stage and the commit it is held on (refs/factory/<item>, which
 must still be the journal's tip); never over an existing one. Then `site-run <area> <item>` goes on from that stage.
+
+Forced red (lib/redpaths.py): in a push-pr area a change to `.github/**` is red whatever the level. The plain approval then
+shows that part of the diff first (every non-printable character escaped) and approves nothing; `--red <sha>` (the first
+12 or more hex digits of the checked commit, as shown) approves it.
+
+--scan: the item is held `scan-finding` (finish push-pr, lib/scan.py). Without a sha: shows every finding (kind and
+file:line; the matched text stays masked) and the commit; writes nothing. With the commit typed (12+ hex digits): writes
+items/<item>/scan-waived naming that exact commit and those findings. The next `site-run <area> <item>` pushes only if the
+commit and every finding are the waived ones (recorded in the run record and as an event); any other commit is scanned
+again from scratch and held. site-drop stays the other choice.
 
 --site-file: factory.md on the trusted main (lib/sitefile.py) is not the approved one, so every new item is held
 `site-file-changed`. Without a hash: shows the diff from the approved file to the current one (made here from the
@@ -26,11 +38,13 @@ here: site-new <area> --approve-site-file <sha256>.
 """
 
 import importlib.util
+import json
 import re
 import shlex
 import subprocess
 import sys
 from datetime import UTC, datetime
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,10 +63,17 @@ _aspec.loader.exec_module(area)
 _sfspec = importlib.util.spec_from_file_location("sitefile", ROOT / "lib" / "sitefile.py")
 sitefile = importlib.util.module_from_spec(_sfspec)
 _sfspec.loader.exec_module(sitefile)
+_rpspec = importlib.util.spec_from_file_location("redpaths", ROOT / "lib" / "redpaths.py")
+redpaths = importlib.util.module_from_spec(_rpspec)
+_rpspec.loader.exec_module(redpaths)
+_fcspec = importlib.util.spec_from_loader("factory_config", SourceFileLoader("factory_config", str(ROOT / "bin" / "factory-config")))
+factory_config = importlib.util.module_from_spec(_fcspec)
+_fcspec.loader.exec_module(factory_config)
 _stspec = importlib.util.spec_from_file_location("stages", ROOT / "lib" / "stages.py")
 stages = importlib.util.module_from_spec(_stspec)
 _stspec.loader.exec_module(stages)
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
+SHA = re.compile(r"[0-9a-f]{12,40}")
 
 
 def refuse(msg, code=1):
@@ -121,6 +142,81 @@ def approve_stage(where, item, item_home, state, tip):
     return 0
 
 
+def typed_flag(argv, flag):
+    """(argv without `flag` and its value, present, the hex value typed after it or None)."""
+    if flag not in argv:
+        return argv, False, None
+    k = argv.index(flag)
+    val = argv[k + 1].strip().lower() if k + 1 < len(argv) and re.fullmatch(r"[0-9a-fA-F]{7,40}", argv[k + 1].strip()) else None
+    return argv[:k] + argv[k + (2 if val else 1) :], True, val
+
+
+def finish_of(where):
+    """The area's finish step in force (factory-config), or None if it cannot be read (then every forced list applies)."""
+    try:
+        return factory_config.load(str(where))["finish"]
+    except Exception:  # noqa: BLE001  fail closed: the forced-red paths of every finish step
+        return None
+
+
+def ci_notice(site_dir, repo):
+    """push-pr: pushing runs the repo's CI. Lists the trusted main's .github/workflows files whose `on:` names push or
+    pull_request (lib/redpaths.py; a file it cannot read for sure is listed)."""
+    env, g = wall.git_env(site_dir), ["git", "-C", str(repo), *wall.GIT_SAFE]
+    tree = subprocess.run(
+        [*g, "ls-tree", "-z", "--name-only", "refs/heads/main:.github/workflows"], capture_output=True, env=env, check=False
+    )
+    files = [f for f in tree.stdout.decode("utf-8", "replace").split("\0") if f.endswith((".yml", ".yaml"))] if tree.returncode == 0 else []
+    run = [f for f in files if redpaths.runs_on_push(subprocess.run([*g, "cat-file", "blob", f"refs/heads/main:.github/workflows/{f}"],
+                                                                     capture_output=True, env=env, check=False).stdout.decode("utf-8", "replace"))]  # fmt: skip
+    print("Pushing runs this repo's CI with the repo's secrets. Workflows on main that run on push or pull_request: "
+          + (", ".join(sitefile.shown(f".github/workflows/{f}") for f in run) or "none found"))  # fmt: skip
+
+
+def forced_red(where, site_dir, repo, item, tip, typed):
+    """lib/redpaths.py: (why nothing was approved, or '' to approve; True if forced-red paths were approved by `typed`).
+    A change to a forced-red path is shown first, and only `--red <the checked commit>` approves it."""
+    env, g = wall.git_env(site_dir), ["git", "--literal-pathspecs", "-C", str(repo), *wall.GIT_SAFE]
+    base = subprocess.run([*g, "merge-base", "refs/heads/main", tip], capture_output=True, text=True, check=True, env=env).stdout.strip()
+    names = subprocess.run([*g, "diff", "--name-only", "-z", "--no-renames", base, tip], capture_output=True, check=True, env=env).stdout
+    paths = redpaths.forced([p for p in names.decode("utf-8", "replace").split("\0") if p], finish_of(where))
+    if not paths:
+        return "", False
+    if typed and SHA.fullmatch(typed) and tip.startswith(typed):
+        return "", True
+    diff = subprocess.run([*g, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", base, tip, "--", *paths],
+                          capture_output=True, check=True, env=env).stdout.decode("utf-8", "replace")  # fmt: skip
+    print(f"{item} changes {len(paths)} path(s) that make this approval red (push-pr: pushing runs the repo's CI with its secrets). "
+          f"Shown first:\n{sitefile.shown(diff)}")  # fmt: skip
+    print(f"Read it, then approve with:  site-approve {shlex.quote(str(where))} {item} --red {tip[:12]}")
+    return "nothing approved yet: the change touches " + ", ".join(paths[:5]), False
+
+
+def waive_scan(where, item, item_home, state, tip, typed):
+    """--scan: show the findings of an item held scan-finding (typed None), or write the waiver for the typed commit."""
+    found = state.get("scan_findings") or []
+    if (state.get("state"), state.get("held_reason")) != ("held", "scan-finding") or state.get("scan_sha") != tip or not found:
+        return refuse(f"{item} is not held scan-finding on its current commit: nothing to waive")
+    if typed is None:
+        print(f"The public-repo scan found {len(found)} thing(s) in what {item} would push (commit {tip}); the matched text stays masked:")
+        print("\n".join(f"  {f}" for f in found))
+        if state.get("scan_count", len(found)) > len(found):
+            return refuse(f"... and {state['scan_count'] - len(found)} more not listed: too many to waive; fix the change or site-drop")
+        print(
+            f"If each one is a false positive, waive them for this commit only:  site-approve {shlex.quote(str(where))} {item} --scan {tip[:12]}"
+        )
+        return 0
+    if state.get("scan_count", len(found)) > len(found) or not state.get("scan_digest"):
+        return refuse(f"{item}: not every finding can be shown, so they cannot be waived; fix the change or site-drop")
+    if not (SHA.fullmatch(typed) and tip.startswith(typed)):
+        return refuse(f"{typed!r} is not the commit {item} is held on ({tip[:12]}): nothing waived")
+    data = {"sha": tip, "digest": state["scan_digest"], "findings": found, "waived at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    with (item_home / "scan-waived").open("x", encoding="utf-8") as fh:  # never over an earlier waiver
+        json.dump(data, fh, indent=1)
+    print(f"Waived {len(found)} finding(s) for {tip[:10]} only. Now run:  site-run {where} {item}")
+    return 0
+
+
 def not_held(item, item_home):
     """One plain line for an item with no checked commit (refs/factory/<item>): what it is, and what to do about it."""
     try:
@@ -148,6 +244,8 @@ def main(argv):
         return site_file(where, typed[0].strip().lower() if typed else None)
     stage = "--stage" in argv
     argv = [a for a in argv if a != "--stage"]
+    argv, waiving, scan_sha = typed_flag(argv, "--scan")
+    argv, _red, red_sha = typed_flag(argv, "--red")
     if len(argv) not in (1, 2) or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv and argv[0] in ("-h", "--help") else 2
@@ -174,11 +272,21 @@ def main(argv):
             return refuse(f"{item} has no item home with a journal ({item_home}): not approvable")
         if stage:
             return approve_stage(where, item, item_home, state, tip)
+        if waiving:
+            return waive_scan(where, item, item_home, state, tip, scan_sha)
         if not records.held_for_approval(state, tip) or state.get("state") != "held":
             return refuse(f"{item} is not held for approval on its current commit (see its records in {item_home / 'runs'})")
+        if finish_of(where) == "push-pr":
+            ci_notice(site_dir, repo)
+        why, red = forced_red(where, site_dir, repo, item, tip, red_sha)
+        if why:
+            return refuse(why)
+        red_line = f"red approved: {tip}\n" if red else ""  # lib/pushpr.py checks it again before the push
         (item_home / "approved").write_text(
-            f"approved sha: {tip}\napproved at: {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n", encoding="utf-8"
+            f"approved sha: {tip}\n{red_line}approved at: {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n", encoding="utf-8"
         )
+    except FileExistsError:
+        return refuse(f"{item} already has a scan waiver waiting: run  site-run {where} {item}")
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         return refuse(f"cannot approve {item}: {e}")
     print(f"Approved {item} at {tip[:10]}. Now run:  site-run {where} {item}")

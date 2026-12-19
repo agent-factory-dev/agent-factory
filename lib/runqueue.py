@@ -2,9 +2,9 @@
 
 --all takes the area's queue lock (lib/area.py run_lock) before it changes anything, then each pass: sends again
 the alerts left "sending" (lib/notify.py retry_pending), lets held usage-limit items whose reset has passed and
-needs-login items run again (release_due), and runs ONE item as its own `site-run <area>` (that run picks an
-unfinished item whose lock is free, else the oldest inbox file: item 21's rules skip held, dropped and locked
-items). It stops with the child's exit status on anything but done (0) or held (1), and exits 0 when nothing
+needs-login items run again (release_due), and runs ONE item as its own `site-run <area>` (that run picks an item
+held pr-open whose pull request merged or closed, else an unfinished item whose lock is free, else the oldest inbox
+file: item 21's rules skip held, dropped and locked items). It stops with the child's exit status on anything but done (0) or held (1), and exits 0 when nothing
 runnable is left (or a run changed nothing). An area waiting out a usage limit runs nothing and exits 5. A site file changed since it
 was approved (item 27b): a plain run holds the next item `site-file-changed` (and tells the owner); once one item is
 held so, --all takes nothing more and exits 1 (the inbox waits for the approval). --all never releases such an item:
@@ -170,8 +170,9 @@ def waiting_site_file(site_dir, journal, site_changed):
     return None
 
 
-def run_all(where, site_dir, child, *, area, notify, journal, lock, items, unstamp, site_changed):
-    """`site-run <area> --all`. child: the argv of one plain run of this area. Returns the exit status."""
+def run_all(where, site_dir, child, *, area, notify, journal, lock, items, unstamp, site_changed, settled=None):
+    """`site-run <area> --all`. child: the argv of one plain run of this area. settled(): ids of items held pr-open whose
+    pull request merged or closed (lib/pushpr.py; a plain run settles them first). Returns the exit status."""
     try:
         held_lock = area.run_lock(where)
     except area.Busy as e:
@@ -191,7 +192,7 @@ def run_all(where, site_dir, child, *, area, notify, journal, lock, items, unsta
                 print(f"site-run --all: {held} is held site-file-changed: nothing more is taken until a person approves the "
                       f"site file (site-approve {where} --site-file), then runs it:  site-run {where} {held}", file=sys.stderr)  # fmt: skip
                 return 1
-            todo = runnable(site_dir, items, journal, lock)
+            todo = [f"items/{i}" for i in (settled() if settled else [])] + runnable(site_dir, items, journal, lock)
             if not todo or todo == before:
                 print(f"site-run --all: nothing runnable left in {where} ({n} run(s))")
                 return 0

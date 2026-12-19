@@ -23,7 +23,7 @@ flowchart TB
 | run | One try at an item, from start to done or held |
 | verdict | The checker's answer: PASS or SEND BACK, with reasons |
 | record | The written account of one run (a `.md` for people, a `.json` the factory trusts). It names the recipe version and its sha256 |
-| action | Something that has a level: `merge` and `export` (site-run's finish steps), `site-file-change` and `plugin-change` (always red: a person types the hash) |
+| action | Something that has a level: `merge`, `export` and `push` (site-run's finish steps), `site-file-change` and `plugin-change` (always red: a person types the hash) |
 
 ## Other words
 
@@ -43,8 +43,12 @@ flowchart TB
 | Site file | `factory.md`, committed in the area: the recipe plus a `settings:` block, in plain ASCII (printable ASCII and tab only, so what you approve is what the parser reads). The factory reads it only as committed on the trusted repo's main |
 | Site-file approval | The owner types the file's sha256 (`site-new <area> --approve-site-file <sha256>` the first time). A later change holds every item `site-file-changed` until the owner sees it with `site-approve <area> --site-file` and types its hash: `site-approve <area> --site-file <sha256>`. A file `recipe-check --stdin <area>` refuses (any character that is not printable ASCII or a tab: so no invisible or lookalike characters, whatever the language; a BOM, a recipe that does not load, a value out of range) is never approved |
 | Export | Handing a checked commit to the source as branch `factory/<item>`. Never main, never a push |
+| Push-pr | `finish: push-pr`: after the owner's approval, the public-repo scan, then the item's branch pushed to the area repo's `origin` and a pull request opened (push-pr). Held `pr-open` until the owner merges it; never merged by the factory |
+| Public-repo scan | `lib/scan.py`: the push-pr check of every commit to be pushed (patches, new file names, messages, author and committer) and the PR text for home paths, secret-shaped strings and `scan_deny:` words. A finding holds `scan-finding`; nothing is pushed |
+| Scan waiver | push-pr: `site-approve <area> <item> --scan <sha>` (red): the owner saw every finding and waives them for that exact commit only (`items/<id>/scan-waived`); a new commit is scanned again. Recorded in the run record and as an event |
+| Forced red | `lib/redpaths.py`: path globs that make an approval red whatever the level; push-pr: `.github/**`. `site-approve` shows that part of the diff first and needs `--red <sha>` (written as `red approved: <sha>` in the approval file; `site-run` checks it again before a push) |
 | Stage | Where an item is: `queued`, `checking-item`, `building`, `checking-work`, `done`, or the side stages `sent-back`, `held`, `dropped` (terminal) |
-| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `stuck`, `usage-limit`, `needs-login`, `site-file-changed`, `needs-review`, `needs-person` or `needs-stage` |
+| Held | A run stopped for a reason: `unclear`, `sent-back-limit`, `needs-approval`, `stuck`, `usage-limit`, `needs-login`, `site-file-changed`, `needs-review`, `needs-person`, `needs-stage`, `scan-finding`, `pr-open` or `pr-closed` |
 | Role | Who does a job: `settings:` `roles.builder`, `roles.checker`, `roles.merger`, each `agent` (default) or `person`; `roles.requester` is always `person`. Any other value is refused by `recipe-check` and `site-run` alike |
 | Needs review | Held `needs-review`: the checker is a person. The diff is in `items/<id>/review/`; the person runs `site-verdict <area> <id> pass` or `site-verdict <area> <id> send-back "<why>"`, then `site-run <area> <id>`. A send-back counts toward `send_backs`; its why goes to the builder as data |
 | Needs person | Held `needs-person`: the builder is a person. They commit on branch `item-<id>` in their own clone `<area>/.factory/person/<id>` (made by the factory, outside every session's reach: never `work/`, which sessions can write), leave the folder, then run `site-run <area> <id>`; the commits come out through the same bundle check as an agent's |

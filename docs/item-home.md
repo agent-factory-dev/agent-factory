@@ -48,10 +48,13 @@ Now a taken item has one home folder, and the factory writes where it is before 
 `items/<id>/journal.json`, written whole to a temp file and renamed over (a reader sees old or new).
 ```
 {"item": id, "state": "running|stopped|held|done|migrated", "stage": "queued|checking-item|building|
- checking-work|finish-merge|finish-export", "started": time, "attempt": builder attempt, "tries": times
+ checking-work|finish-merge|finish-export|finish-pr", "started": time, "attempt": builder attempt, "tries": times
  this stage was started, "pid": site-run's pid, "child": {"pid", "started"} of a running session or null,
  "base": main the clone was made from, "tip": last checked bundle,
- "passed_sha", "kind", "held_reason", "taken": time, "from": "inbox/<file>", "ended": time}
+ "passed_sha", "kind", "held_reason", "taken": time, "from": "inbox/<file>", "ended": time,
+ "pr_branch": push-pr, once pushed, "pr_url": push-pr, once its pull request is open,
+ "scan_findings", "scan_sha", "scan_digest", "scan_count": push-pr, held scan-finding: the findings (at most 200),
+ the commit, the hash and count of the full list (a waiver names the hash)}
 ```
 Written before each stage starts, and at the end of a run. `running` and `stopped` are unfinished.
 
@@ -77,6 +80,7 @@ Then it redoes the last unfinished stage:
 | `<core stage>/<name>` (an area's stage) | a fresh clone at `tip`, that stage and the steps after it (lib/stages.py); one after checking-work only if the journal's `checked` is `tip` (the checker passed it), else held `stuck`. A stage the site file no longer has, or an attempt started under another site file (the journal's `site_sha`): everything after building again, on the same commit. A held `needs-stage` item whose stage was removed is not waited for; an approval left unused is kept as `stage-approved-unused-<time>` at done |
 | finish-merge | if main already contains `passed_sha`: done, nothing merged again; else the merge |
 | finish-export | if the source's `factory/<id>` is already at `passed_sha`: done; else the export |
+| finish-pr (push-pr) | if the journal has `pr_url`: held `pr-open` again; else the checks, the scan, the push (a branch already at `passed_sha` is up to date) and the pull request (an open one for the branch is reused if it is not a fork's and its head is `passed_sha`). Held `stuck` or `scan-finding` here with an unused approval for `passed_sha`: `site-run <area> <item>` tries again on that approval |
 
 A stage started 3 times without ending (killed or stopped each time) is held `stuck` with a record. Before
 holding for this or a time limit, the runner checks whether the checked commit is already merged (main contains

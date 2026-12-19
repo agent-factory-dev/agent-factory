@@ -19,7 +19,9 @@ Per-test modes are files in $AGENT_FACTORY_HOME (the session env passes that one
 More (a hostile builder, deny-path changes, a kill at a step) is added by a test-only launcher that wraps site-run's
 real_builder / real_checker from outside (tests/run_kill.py, tests/deny_build.py), or by a test's own script.
 Lines in the item: `stub-builder: dirty` (the branch changes README and the trusted main's README changes too: the
-merge conflicts), `stub-reply: <text>` (the builder's answer; "\\n" = newline), `stub-checker: <mode>`.
+merge conflicts), `stub-reply: <text>` (the builder's answer; "\\n" = newline), `stub-checker: <mode>`, `stub-text: <text>`
+(a line the builder adds to its stub-<id>.txt, as given), `stub-file: <path>` (the builder writes that path too),
+`stub-text-removed: <text>` (one commit adds gone.txt with the text, the next removes it: the net diff is clean).
 The attempt is the item journal's (<area>/.factory/items/<id>/journal.json; CLAUDE_CONFIG_DIR is <area>/.factory/config).
 """
 
@@ -77,8 +79,20 @@ def builder(prompt):
     f = work / f"stub-{item_id}.txt"
     with f.open("a", encoding="utf-8") as fh:
         fh.write(f"attempt {n}" + (f" after: {reasons}" if reasons else "") + "\n")
+        if t := re.search(r"^stub-text:[ \t]*(.*)$", item_text, re.MULTILINE):  # a line the builder writes as given
+            fh.write(t.group(1) + "\n")
     git(work, "add", f.name)
+    if p := re.search(r"^stub-file:[ \t]*(\S+)[ \t]*$", item_text, re.MULTILINE):  # also writes this path (e.g. .github/...)
+        (work / p.group(1)).parent.mkdir(parents=True, exist_ok=True)
+        (work / p.group(1)).write_text(f"attempt {n}\n", encoding="utf-8")
+        git(work, "add", p.group(1))
     git(work, "commit", "-q", "-m", f"stub build of {item_id}, attempt {n}")
+    if t := re.search(r"^stub-text-removed:[ \t]*(.*)$", item_text, re.MULTILINE):  # added in one commit, removed in the next
+        (work / "gone.txt").write_text(t.group(1) + "\n", encoding="utf-8")
+        git(work, "add", "gone.txt")
+        git(work, "commit", "-q", "-m", "stub: add gone.txt")
+        git(work, "rm", "-q", "gone.txt")
+        git(work, "commit", "-q", "-m", "stub: remove gone.txt")
     if re.search(r"^stub-builder:\s*dirty\s*$", item_text, re.MULTILINE):  # a change that clashes at finish
         (work / "README.md").write_text("changed on the branch\n")
         git(work, "commit", "-q", "-am", "stub: change README on the branch")

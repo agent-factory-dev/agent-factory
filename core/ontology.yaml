@@ -39,6 +39,9 @@ held_reasons:
   - needs-review
   - needs-person
   - needs-stage
+  - scan-finding
+  - pr-open
+  - pr-closed
 
 # The person's next command for a held reason that has one ({area}, {item} are filled in). The notifier and the
 # dashboard show it. A reason not listed here has no single command (look at the item's record).
@@ -48,6 +51,9 @@ next_commands:
   needs-review: site-verdict {area} {item} pass|send-back "<why>"
   needs-person: site-run {area} {item}
   needs-stage: site-approve {area} {item} --stage
+  scan-finding: site-drop {area} {item}
+  pr-open: site-run {area} {item}
+  pr-closed: site-drop {area} {item}
 
 # Levels from lowest to highest.
 levels:
@@ -55,12 +61,14 @@ levels:
   - amber
   - red
 
-# Actions, with the lowest level a recipe may give them. merge and export are site-run's finish steps;
+# Actions, with the lowest level a recipe may give them. merge, export and push (finish push-pr: push the item's
+# branch to the area repo's origin and open a pull request) are site-run's finish steps;
 # site-file-change (a new factory.md) and plugin-change (a new plugin copy in the area) are always a person's
 # typed approval (site-approve --site-file, factory-install --area --approve): red, and a recipe can only say so.
 actions:
   merge: amber
   export: red
+  push: red
   site-file-change: red
   plugin-change: red
 
@@ -93,7 +101,7 @@ deny_paths:
   - .gitattributes
   - "**/.gitattributes"
 
-# Time limits, in minutes, per stage (finish = the merge or export). A stage that runs longer is stopped
+# Time limits, in minutes, per stage (finish = the merge, export or push). A stage that runs longer is stopped
 # and the item held `stuck`. A site's factory.md may set its own (under settings:, e.g. stage_minutes.building: 30).
 stage_minutes:
   checking-item: 20
