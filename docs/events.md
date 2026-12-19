@@ -88,3 +88,7 @@ one after checking-work sends `checking-work` events after step 7 (only after PA
 stage sends `held` with reason `needs-stage`, and a `building` or `checking-work` event "approved by a person" once approved.
 Minutes and tokens sit only on the "finished" events, so the dashboard adds them up without double counting.
 A site that is not logged in is held `needs-login`; a used-up plan is held `usage-limit` (lib/claude_result.py reads the session's result).
+
+## One folder for every area, including the factory's own build
+
+`factory-dashboard` reads every `$AGENT_FACTORY_HOME/events/*.jsonl` (default `~/.agent-factory/events/`). The factory's own build and the v1 project write there too, as area `agent-factory` (`design/tools/lead.py`, `claim.py`). The page shows an all-areas strip (per area: items per stage, oldest held item) and "Waiting on you" from each area's newest `held` events (reason, and the command from `core/ontology.yaml` `next_commands`; for a reason without one, the event's `doing`). With no `?site=` it opens on the area with the newest event that is not `done`.

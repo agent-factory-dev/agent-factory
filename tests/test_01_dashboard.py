@@ -105,7 +105,7 @@ try:
     )
     state = json.loads(get("/api/state"))
     check(
-        "default site is pseudo, picker lists both sites",
+        "default site is the one with the newest open event, picker lists both sites",
         state["site"] == "pseudo" and state["sites"] == ["other", "pseudo"],
     )
     stage_of = {i["item"]: i["stage"] for i in state["items"]}
@@ -199,6 +199,89 @@ try:
         r.returncode == 1 and "Traceback" not in r.stderr and "--port" in r.stderr,
     )
     check("listens on 127.0.0.1 only", '("127.0.0.1", port)' in src)
+
+    # D05: one board for every area, from events alone, started from a folder that is not an area
+    h2 = tmp / "home2"
+    (h2 / "events").mkdir(parents=True)
+    ev = lambda t, site, item, stage, **kw: json.dumps(
+        {"time": t, "site": site, "item": item, "stage": stage, "title": f"T {item}", "doing": "x", **kw}
+    )
+    (h2 / "events" / "alpha.jsonl").write_text(
+        "\n".join(
+            [
+                ev("2026-12-19T10:00:00Z", "alpha", "a1", "done"),
+                ev("2026-12-19T10:05:00Z", "alpha", "a2", "held", reason="needs-approval"),
+                ev("2026-12-19T10:06:00Z", "alpha", "a3", "queued"),
+            ]
+        )
+        + "\n"
+    )
+    (h2 / "events" / "beta.jsonl").write_text(
+        "\n".join(
+            [
+                ev("2026-12-19T09:00:00Z", "beta", "b1", "held", reason="stuck", doing="which branch?"),
+                ev("2026-12-19T09:30:00Z", "beta", "b2", "building"),
+                ev("2026-12-19T11:00:00Z", "beta", "b3", "done"),
+            ]
+        )
+        + "\n"
+    )
+    (h2 / "events" / "gamma.jsonl").write_text(
+        ev("2026-12-19T08:00:00Z", "gamma", "g1", "held", reason="needs-login")
+        + "\n"
+        + ev("2026-12-19T12:00:00Z", "gamma", "g2", "done")
+        + "\n"
+    )
+    port2 = _free_port()
+    env2 = dict(os.environ, AGENT_FACTORY_HOME=str(h2), FACTORY_PORT=port2)
+    server2 = subprocess.Popen([str(ROOT / "bin" / "factory-dashboard")], env=env2, cwd="/", stdout=subprocess.PIPE, text=True)
+    try:
+        for _ in range(50):
+            try:
+                st2 = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port2}/api/state", timeout=5).read().decode())
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            st2 = {}
+        areas = {a["site"]: a for a in st2.get("areas", [])}
+        check("all-areas strip lists every area", sorted(areas) == ["alpha", "beta", "gamma"], str(sorted(areas)))
+        check(
+            "strip: per-stage counts",
+            areas.get("alpha", {}).get("counts", {}).get("done") == 1
+            and areas.get("alpha", {}).get("counts", {}).get("held") == 1
+            and areas.get("beta", {}).get("counts", {}).get("building") == 1
+            and areas.get("gamma", {}).get("counts", {}).get("done") == 1,
+        )
+        oh = lambda n: (areas.get(n, {}).get("oldest_held") or {}).get("item")
+        check(
+            "strip: oldest held item per area",
+            (oh("alpha"), oh("beta"), oh("gamma")) == ("a2", "b1", "g1"),
+            str((oh("alpha"), oh("beta"), oh("gamma"))),
+        )
+        page2 = urllib.request.urlopen(f"http://127.0.0.1:{port2}/", timeout=5).read().decode()
+        check("page has the all-areas table and a row per area", 'id="areas"' in page2 and "arearow" in page2)
+        wait = {(w["site"], w["item"]): w for w in st2.get("waiting", [])}
+        check(
+            "waiting on you: a held event of every area, from cwd=/",
+            sorted(wait) == [("alpha", "a2"), ("beta", "b1"), ("gamma", "g1")],
+            str(sorted(wait)),
+        )
+        check(
+            "waiting rows carry reason and next command",
+            wait.get(("alpha", "a2"), {}).get("reason") == "needs-approval"
+            and wait.get(("alpha", "a2"), {}).get("command") == "site-approve alpha a2"
+            and "which branch?" in wait.get(("beta", "b1"), {}).get("command", ""),
+            str(wait),
+        )
+        check(
+            "default area: the newest non-done event (alpha a3 queued at 10:06 vs beta b2 at 09:30)",
+            st2.get("site") == "alpha",
+            str(st2.get("site")),
+        )
+    finally:
+        server2.terminate()
+        server2.wait(timeout=5)
 finally:
     if server:
         server.terminate()
