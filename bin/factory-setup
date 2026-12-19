@@ -263,7 +263,7 @@ class Setup:
         except (OSError, ValueError):
             return
         cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, check=False).stdout
-        if re.search(r"python|\buv\b", cmd):
+        if re.search(r"python|\buv\b", cmd, re.IGNORECASE):  # a framework build runs as .../Python.app/.../Python
             raise Stop(f"a bot without the lock may be running (pid {pid}): stop it, then rerun")
 
     def pending_test_ask(self, asks):

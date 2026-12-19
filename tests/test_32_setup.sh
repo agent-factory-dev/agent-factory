@@ -193,6 +193,7 @@ echo $P4 > "$AR/wb/.factory-bot/bot.pid"; rm -f "$AR/wb/.factory-bot/bot.lock"
 ( for _ in $(seq 60); do [ -d "$E/.factory" ] && [ ! -e "$E/.factory/discord.json" ] && echo '{}' > "$E/.factory/discord.json"; sleep 0.5; done ) & P5=$!
 ( cd "$E" && FACTORY_BOT_CMD="$H/fake-factory-bot" "$IP/bin/factory-setup" --yes ) >"$H/out" 2>"$H/err"; rc=$?
 kill $P5 2>/dev/null
+grep -q "a bot without the lock" "$H/err" || { echo "rc=$rc ps: $(ps -o command= -p $P4)"; cat "$H/err"; }
 [ $rc = 1 ] && grep -q "a bot without the lock may be running (pid $P4): stop it, then rerun" "$H/err" && [ "$(running "$AR/wb/.factory-bot")" = False ] && kill -0 $P4; ok "bot.pid names a live python process, no lock: stops, starts no second bot, kills nothing" $?
 kill $P4 2>/dev/null
 
