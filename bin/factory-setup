@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Set a repo up for the factory, step by step, from inside the repo: one command.
+
+usage: cd <repo> && factory-setup [--yes] [--no-discord]
+
+The area is the git repo holding the current folder. Run this from inside it, never from the factory's own checkout:
+the command uses the installed plugin's own bin/ and lib/ (found beside this file) and touches only this repo's
+folders, its `.factory/` and the nearest `.factory-bot/` above it. Nothing here reads or writes another site's folders.
+
+Steps (each is safe to run again: it skips what is done, and asks y before it changes anything):
+  1. factory.md must be on the repo's main (the repo's own process adds it; this command makes no pull request).
+     Fetches origin; fast-forwards main when the checkout is on main and clean, else warns.
+  2. site-new (the area's `.factory/`), shows factory.md from main with its sha256 (and any `prepare:` line), asks y/N,
+     approves it by that sha, then factory-install --area (the area's own pinned plugin copy).
+  3. factory-login (browser login, then the wall check).
+  4. The bot: the nearest .factory-bot/ above the repo (FACTORY_BOT_HOME is ignored). No bot.json there: says to run
+     `factory-bot setup` and stops. If this area's bot is not alive (the pid in .factory/bot.pid is a `factory-bot run`
+     whose folder is this repo) it starts it in its own session, output in .factory/bot.log, and checks it after 3 s.
+  4b. A one-time test ask in the area's Discord channel (up to 3 min for the channel, then waits for your tap; Ctrl+C is
+     safe). A Yes is remembered in .factory/setup-test.ok.
+  5. Ends with "Setup done; items wait for a site file with prepare:" or, with a prepare: line, how to add and run items.
+
+Every step is logged with its time to <repo>/.factory/setup.log; a failure prints one line and where the log is.
+--yes assumes y to every question (for tests). --no-discord skips steps 4 and 4b (for tests).
+
+Exit status: 0 done, 1 a step failed or you answered no (run again to resume), 2 cannot start (bad use, not inside a git
+repo, no factory.md on main).
+"""
+
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _lib(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "lib" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+area, notify, wall = _lib("area"), _lib("notify"), _lib("wall")
+
+
+class Stop(Exception):
+    """A step ended the run: `code` is the exit status."""
+
+    def __init__(self, msg, code=1):
+        super().__init__(msg)
+        self.code = code
+
+
+class Setup:
+    def __init__(self, repo, yes=False, discord=True):
+        self.repo, self.yes, self.discord = repo, yes, discord
+        self.site = area.state(repo)
+        self.pending = []  # log lines written before .factory/ exists
+        self.t0 = time.time()
+
+    # ---- the log and the talking
+    def log(self, line):
+        row = f"{datetime.now().astimezone().strftime('%Y-%m-%d %H:%M:%S')} | {line}\n"
+        self.pending.append(row)
+        if self.site.is_dir():
+            with open(self.site / "setup.log", "a", encoding="utf-8") as f:
+                f.writelines(self.pending)
+            self.pending = []
+
+    def step(self, title):
+        self.log(f"step {title}")
+        print(f"\n== {title}", flush=True)
+
+    def say(self, msg):
+        self.log(msg)
+        print(msg, flush=True)
+
+    def ask(self, question):
+        if self.yes:
+            self.log(f"asked: {question} -> y (--yes)")
+            return True
+        try:
+            r = input(f"{question} [y/N] ").strip().lower()
+        except EOFError:
+            r = ""
+        self.log(f"asked: {question} -> {r or 'n'}")
+        return r in ("y", "yes")
+
+    def need(self, question, why):
+        if not self.ask(question):
+            raise Stop(f"stopped: {why}")
+
+    # ---- running the other commands
+    def git(self, *args, check=False):
+        return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, check=check, stdin=subprocess.DEVNULL)
+
+    def run(self, name, *args, show=False):
+        """One of this plugin's own commands (from ROOT/bin). Output goes to the log; shown only when it fails
+        (or with show=True, live, for a step that needs the owner's eyes: the login)."""
+        cmd = [sys.executable, "-I", str(ROOT / "bin" / name), *args]
+        if show:
+            r = subprocess.run(cmd, check=False)
+            self.log(f"{name} {' '.join(args)} -> exit {r.returncode}")
+            return r.returncode
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
+        self.log(f"{name} {' '.join(args)} -> exit {r.returncode}\n{r.stdout}{r.stderr}".rstrip())
+        if r.returncode:
+            sys.stderr.write(r.stdout + r.stderr)
+        return r.returncode
+
+    # ---- steps
+    def main_has_factory_md(self):
+        return self.git("cat-file", "-e", "main:factory.md").returncode == 0
+
+    def step1(self):
+        self.step("1. factory.md on main")
+        f = self.git("fetch", "-q", "origin")
+        if f.returncode:
+            self.log(f"fetch: {f.stderr.strip()}")
+            self.say("warning: could not fetch origin (offline, or no origin): using what main holds here")
+        has_remote = self.git("cat-file", "-e", "origin/main:factory.md").returncode == 0
+        if not has_remote and not self.main_has_factory_md():
+            raise Stop(
+                "there is no factory.md on main. The repo's own process adds it (a pull request); run factory-setup again once it is merged.",
+                2,
+            )
+        branch = self.git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        dirty = bool(self.git("status", "--porcelain").stdout.strip())
+        if branch == "main" and not dirty and f.returncode == 0:
+            p = self.git("pull", "-q", "--ff-only", "origin", "main")
+            if p.returncode:
+                raise Stop(f"could not fast-forward main from origin ({p.stderr.strip()})")
+            self.say("main is up to date")
+        else:
+            self.say(
+                f"warning: the checkout is on {branch}{' with changes' if dirty else ''}: main was not updated. Switch to a clean main and run again to pick up newer changes."
+            )
+        if not self.main_has_factory_md():
+            raise Stop("the local main has no factory.md yet: update main (git switch main && git pull --ff-only), then run again")
+
+    def approved_sha(self):
+        try:
+            return (self.site / "site-file.approved").read_text(encoding="utf-8")
+        except OSError:
+            return ""
+
+    def step2(self):
+        self.step("2. Make the area and approve factory.md")
+        q = str(self.repo)
+        if not area.is_area(self.repo):
+            self.need(f"Make the factory area (.factory/) in {q}?", "area not made")
+        if self.run("site-new", q):
+            raise Stop("site-new failed")
+        raw = subprocess.run(["git", "-C", q, "show", "main:factory.md"], capture_output=True, check=False).stdout
+        shown = raw.decode("utf-8", "backslashreplace")
+        digest = hashlib.sha256(raw).hexdigest()  # of the exact bytes on main
+        if digest in self.approved_sha():
+            self.say("factory.md already approved: kept")
+        else:
+            print(f"---- factory.md on main (sha256 {digest}) ----\n{shown}\n----", flush=True)
+            self.log(f"factory.md sha256 {digest}")
+            self.need("Approve this factory.md?", "factory.md not approved")
+            if self.run("site-new", q, "--approve-site-file", digest):
+                raise Stop("could not approve factory.md")
+            self.say("factory.md approved")
+        if (self.site / "plugin.lock").is_file() and (self.site / "plugin").is_dir():
+            self.say("the area's plugin copy is pinned: kept")
+        else:
+            self.need("Pin the plugin in this area (factory-install --area)?", "plugin not pinned")
+            if self.run("factory-install", "--area", q):
+                raise Stop("factory-install --area failed")
+            self.say("plugin pinned")
+        self.say("area ready")
+
+    def logged_in(self):
+        try:
+            binary = wall.claude_binary()
+            env = wall.session_env(self.site, binary)
+            return subprocess.run([binary, "auth", "status"], env=env, cwd=self.site, capture_output=True, check=False).returncode == 0
+        except (wall.NoClaude, OSError):
+            return False
+
+    def step3(self):
+        self.step("3. Log in and check the wall")
+        marker = self.site / "setup-login.ok"
+        if marker.exists() and self.logged_in():
+            self.say("already logged in and the wall was checked: kept")
+            return
+        self.need("Log in (a browser opens) and check the wall (about 40 s)?", "login skipped")
+        if self.run("factory-login", str(self.repo), show=True):
+            raise Stop("login or wall check failed")
+        marker.write_text(datetime.now().astimezone().isoformat() + "\n", encoding="utf-8")
+        self.say("logged in, wall checked")
+
+    # ---- the bot
+    def bot_home(self):
+        return notify.bot_home(self.repo)
+
+    def step4(self):
+        self.step("4. Discord: this area's bot")
+        home = self.bot_home()
+        if not (home / "bot.json").is_file():
+            raise Stop(
+                f"no Discord bot is set up above this repo (looked for {home}/bot.json): run  factory-bot setup  (see docs/how-to/set-up-a-site.md, Discord), then run factory-setup again"
+            )
+        if bot_alive(self.repo):
+            self.say(f"this area's bot is running (pid {(self.site / 'bot.pid').read_text().strip()})")
+        else:
+            self.need("Start this area's bot (it keeps running after this window closes)?", "bot not started")
+            pid = start_bot(self.repo)
+            self.log(f"bot started, pid {pid}")
+            time.sleep(3)
+            if not bot_alive(self.repo):
+                raise Stop(f"the bot did not stay up (see {self.site / 'bot.log'})")
+            self.say(f"bot started (pid {pid})")
+        self.say("the channel is already made" if (self.site / "discord.json").is_file() else "the channel appears within a minute")
+
+    def step4b(self):
+        self.step("4b. Test message in the area's channel")
+        if (self.site / "setup-test.ok").exists():
+            self.say("test message already answered Yes: kept")
+            return
+        self.need("Send one test message to this area's Discord channel?", "test message not sent")
+        for _ in range(36):
+            if (self.site / "discord.json").is_file():
+                break
+            time.sleep(5)
+        else:
+            raise Stop(f"no channel after 3 min (see {self.site / 'bot.log'})")
+        asks = self.bot_home() / "asks"
+        asks.mkdir(parents=True, exist_ok=True)
+        tid = f"setup-test-{int(time.time())}"
+        ask = {
+            "id": tid,
+            "kind": "yes-no",
+            "options": ["Yes", "No"],
+            "area": str(self.repo),
+            "text": "Factory set up in this channel. Do you see this? Tap Yes.",
+        }
+        tmp = asks / f"{tid}.json.tmp"
+        tmp.write_text(json.dumps(ask), encoding="utf-8")
+        os.replace(tmp, asks / f"{tid}.json")
+        print("Waiting for your tap in the area's Discord channel (Ctrl+C stops; run again to resume)...", flush=True)
+        answer = asks / f"{tid}.answer.json"
+        while not answer.exists():
+            time.sleep(3)
+        try:
+            choice = json.loads(answer.read_text(encoding="utf-8")).get("choice", "")
+        except (OSError, ValueError):
+            choice = ""
+        self.log(f"test ask {tid}: {choice}")
+        if choice != "Yes":
+            raise Stop(f"the test message was answered: {choice or 'nothing'}")
+        (self.site / "setup-test.ok").write_text(datetime.now().astimezone().isoformat() + "\n", encoding="utf-8")
+        self.say("Yes received: Discord works for this area")
+
+    def step5(self):
+        self.step("5. Done")
+        text = self.git("show", "main:factory.md").stdout
+        if re.search(r"^prepare:", text, re.MULTILINE):
+            self.say("Setup done. Add items with site-add, run with site-run --all.")
+        else:
+            self.say("Setup done; items wait for a site file with prepare:")
+
+    def go(self):
+        self.log(f"factory-setup start: {self.repo}")
+        self.step1()
+        self.step2()
+        self.step3()
+        if self.discord:
+            self.step4()
+            self.step4b()
+        self.step5()
+
+
+def _cwd_of(pid):
+    r = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True, check=False)
+    for ln in r.stdout.splitlines():
+        if ln.startswith("n"):
+            return ln[1:]
+    try:
+        return os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        return None
+
+
+def bot_alive(repo):
+    """True only when .factory/bot.pid names a live `factory-bot run` process whose folder is this repo: any other
+    process (a reused pid, another area's bot) is never mistaken for it."""
+    repo = Path(repo).resolve()
+    try:
+        pid = int((area.state(repo) / "bot.pid").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    if pid <= 1:
+        return False
+    cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, check=False).stdout
+    if "factory-bot run" not in cmd:
+        return False
+    cwd = _cwd_of(pid)
+    return cwd is not None and Path(cwd).resolve() == repo
+
+
+def start_bot(repo):
+    """`factory-bot run` from inside the repo, in its own session (closing the terminal never stops it); the area's own
+    .factory-bot/ serves it (FACTORY_BOT_HOME is dropped). Returns the pid, also written to .factory/bot.pid."""
+    site = area.state(repo)
+    env = {k: v for k, v in os.environ.items() if k != "FACTORY_BOT_HOME"}
+    with open(site / "bot.log", "ab") as out:
+        p = subprocess.Popen(
+            [sys.executable, str(ROOT / "bin" / "factory-bot"), "run"],
+            cwd=repo,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    (site / "bot.pid").write_text(f"{p.pid}\n", encoding="utf-8")
+    return p.pid
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    if any(a not in ("--yes", "--no-discord") for a in args):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
+    if r.returncode or not r.stdout.strip():
+        print("factory-setup: this folder is not inside a git repo: cd into the repo, then run it again", file=sys.stderr)
+        return 2
+    repo = Path(r.stdout.strip()).resolve()
+    os.environ.pop("FACTORY_BOT_HOME", None)  # the area's own .factory-bot/ (nearest above the repo), never another's
+    s = Setup(repo, yes="--yes" in args, discord="--no-discord" not in args)
+    try:
+        s.go()
+    except Stop as e:
+        s.log(f"STOPPED: {e}")
+        where = f" Log: {s.site / 'setup.log'}" if (s.site / "setup.log").exists() else ""
+        print(f"\nfactory-setup: {e}.{where}".replace("..", "."), file=sys.stderr)
+        return e.code
+    except KeyboardInterrupt:
+        s.log("interrupted (Ctrl+C)")
+        print(f"\nfactory-setup: stopped (Ctrl+C). Run it again to resume. Log: {s.site / 'setup.log'}", file=sys.stderr)
+        return 1
+    s.log(f"finished in {int(time.time() - s.t0)}s")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

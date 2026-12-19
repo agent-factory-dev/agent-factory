@@ -2,6 +2,16 @@
 
 About 10 minutes. You need: a Mac with Claude Code installed and git. No GitHub account or token.
 
+## The one-command path
+
+Run it from inside the repo, never from the factory's own checkout. The factory is a user-level install (`factory-install`); each site's setup, runner and bot run from the site's own folder, and nothing in one site's checkout reads or writes another site's folders.
+
+```sh
+cd ~/code/my-project && factory-setup
+```
+
+It does steps 2 to 5 below and the Discord part, asking `y/N` before each change and skipping what is done, so it is safe to run again. Needs `factory.md` already on the repo's `main` (the repo's own process adds it; `factory-setup` only reads it). It shows `factory.md` with its sha256 and approves it by that sha when you say y; logs in; then starts this repo's bot (the nearest `.factory-bot/` above the repo; if there is none it says to run `factory-bot setup`) and sends one test message to the area's Discord channel. Each step is logged with its time to `.factory/setup.log`. The steps, one at a time, are below.
+
 ```mermaid
 flowchart LR
   s1["1. Get the plugin"] --> s2["2. site-new &lt;area&gt;"] --> s3["3. Edit and approve factory.md"] --> s4["4. Log Claude in"] --> s5["5. Check the wall"]

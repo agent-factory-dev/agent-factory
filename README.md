@@ -175,6 +175,7 @@ Every command takes the area's path, or runs from inside the area.
 | `site-verdict` | A person checker's verdict on an item held `needs-review` |
 | `site-drop` | Drops an item: everything about it is archived, nothing deleted |
 | `site-proposals` | Lists the friction proposals; `<id> done` or `<id> no` archives one |
+| `factory-setup` | `cd <repo> && factory-setup`: the whole setup from inside the repo, step by step (area, approval, plugin pin, login and wall check, bot, a Discord test); safe to rerun; log in `.factory/setup.log`. `--yes`, `--no-discord` are for tests |
 | `factory-login` | Logs the area into its own Claude account (`claude auth login`), confirms it, then runs the wall check |
 | `site-check-wall` | Tests the wall around an area, row by row |
 | `recipe-check` | Checks a site file against the core rules |
