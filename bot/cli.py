@@ -93,9 +93,14 @@ def cmd_run(_):
         cfg = core.load_config()
     except core.ConfigError as e:
         return str(e)
+    notify = core.lib("notify")
+    held = notify.bot_lock(core.bot_home())  # one bot per bot home, held (flock) until this process ends
+    if held is None:
+        return f"a bot is already running for {core.bot_home()} (one per bot home): not starting a second"
     import discordio
 
     discordio.run(cfg)
+    held.close()
 
 
 def main(argv=None, start=None):

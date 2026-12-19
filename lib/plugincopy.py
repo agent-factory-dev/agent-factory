@@ -38,6 +38,7 @@ _VALUE = {
     "installed at": re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"),
 }
 MAX_FILES = 5000
+PARTS = (".claude-plugin", "agents", "skills", "core")  # what an area's copy holds, and what every lock's tree hash covers
 
 _ospec = importlib.util.spec_from_file_location("ontology_pc", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_ospec)
@@ -60,8 +61,9 @@ def _area(site_dir):
     return shlex.quote(str(Path(site_dir).parent))
 
 
-def tree_hash(folder):
-    """sha256 (hex) over every entry of `folder`: 'd <path>' for a folder, 'f <x|-> <path> <sha256>' for a file.
+def tree_hash(folder, only=None):
+    """With `only` (top-level names), only those entries are hashed and the rest of the folder (the install's bin/, lib/,
+    bot/ and a bot .venv) is ignored. sha256 (hex) over every entry of `folder`: 'd <path>' for a folder, 'f <x|-> <path> <sha256>' for a file.
     Paths are relative, '/'-separated, sorted. A link, device, socket or fifo anywhere (or the folder itself a link)
     raises PluginCopyError: nothing is followed."""
     folder = Path(folder)
@@ -73,6 +75,9 @@ def tree_hash(folder):
         raise PluginCopyError(f"{folder} is not a plain folder")
     lines, count = [], 0
     for top, dirs, files in os.walk(folder, onerror=_raise):
+        if only is not None and Path(top) == folder:
+            dirs[:] = [d for d in dirs if d in only]
+            files = []
         dirs.sort()
         for name in sorted(dirs + files):
             p = Path(top) / name
@@ -236,7 +241,7 @@ def source(home):
     lock = read_lock(root / f"{real.name}.lock")
     if lock is None:
         raise PluginCopyError(f"the machine-wide install {real.name} has no lock (made before item 27d): run  factory-install  again")
-    have = tree_hash(real)
+    have = tree_hash(real, PARTS)
     if have != lock["tree"]:
         raise PluginCopyError(f"the machine-wide install {real} is not what its lock pins (changed by hand?): run  factory-install  again")
     return real, lock
@@ -296,7 +301,7 @@ def install(site_dir, home, approve=None):
                 + (f"\n  (--approve {approve} is not that tree: nothing changed)" if approve else "")
             )
         tmp = site_dir / f".plugin-new-{secrets.token_hex(4)}"
-        shutil.copytree(src, tmp, symlinks=True)
+        shutil.copytree(src, tmp, symlinks=True, ignore=lambda d, names: [n for n in names if Path(d) == src and n not in PARTS])
         if tree_hash(tmp) != new:
             _archive(site_dir, tmp, "plugin-bad-copy")
             raise PluginCopyError(

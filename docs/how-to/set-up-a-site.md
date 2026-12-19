@@ -4,13 +4,15 @@ About 10 minutes. You need: a Mac with Claude Code installed and git. No GitHub 
 
 ## The one-command path
 
-Run it from inside the repo, never from the factory's own checkout. The factory is a user-level install (`factory-install`); each site's setup, runner and bot run from the site's own folder, and nothing in one site's checkout reads or writes another site's folders.
+Install the factory once (from a checkout: `bin/factory-install`). It puts the commands in `~/.agent-factory/plugin/current/bin/` (the Discord bot's uv environment is made there too, never in the checkout). If `~/.local/bin` exists and is on your PATH, `factory-install` links `factory-setup`, `factory-login`, `factory-bot`, `site-add`, `site-run`, `site-approve` and `factory-dashboard` there; it never makes that folder or edits a shell file. Otherwise run `~/.agent-factory/plugin/current/bin/factory-setup`, or add `alias factory-setup=~/.agent-factory/plugin/current/bin/factory-setup` to your shell file yourself.
+
+Then run setup from inside the repo, never from the factory's own checkout: each site's setup, runner and bot run from the site's own folder, and nothing in one site's checkout reads or writes another site's folders.
 
 ```sh
 cd ~/code/my-project && factory-setup
 ```
 
-It does steps 2 to 5 below and the Discord part, asking `y/N` before each change and skipping what is done, so it is safe to run again. Needs `factory.md` already on the repo's `main` (the repo's own process adds it; `factory-setup` only reads it). It shows `factory.md` with its sha256 and approves it by that sha when you say y; logs in; then starts this repo's bot (the nearest `.factory-bot/` above the repo; if there is none it says to run `factory-bot setup`) and sends one test message to the area's Discord channel. Each step is logged with its time to `.factory/setup.log`. The steps, one at a time, are below.
+It does steps 2 to 4 below and the Discord part, asking `y/N` before each change and skipping what is done, so it is safe to run again. Needs `factory.md` already on the repo's `main` (the repo's own process adds it; `factory-setup` only reads it). It shows `factory.md` as the trusted repo holds it (odd characters escaped) with its sha256 and `prepare:` line, and approves it by that sha when you say y; if it changed after you approved it, it shows the change and asks again. It pins the plugin, logs in and checks the wall, then starts the bot for the nearest `.factory-bot/` above the repo (one bot per bot home; none there: it says to `mkdir <site folder>/.factory-bot` and run `factory-bot setup` from that folder) and sends one test message to the area's Discord channel. Each step is logged with its time to `.factory/setup.log`. The steps, one at a time, are below.
 
 ```mermaid
 flowchart LR
@@ -24,8 +26,7 @@ The orange step needs you at a login screen. The rest are one command each.
 ## 1. Get the plugin
 
 ```sh
-export PATH="<your checkout>/bin:$PATH"   # your checkout's bin/
-factory-install
+<your checkout>/bin/factory-install       # once; the installed commands are then the way (see above)
 ```
 
 `factory-install` copies the committed plugin to `~/.agent-factory/plugin/`. That is only the source for each area's
@@ -111,7 +112,7 @@ Every row should say `blocked`. A row that says `OPEN` names what leaks: don't r
 The bot makes each area's channel, board and alerts. You do this once for the account, not per area.
 
 1. Make a Discord server (one per account).
-2. In a folder above your areas, make the bot home: `mkdir ~/Projects/<account>/.factory-bot`. Without one, `~/.agent-factory/bot/` is used.
+2. In a folder above your areas, make the bot home: `mkdir ~/Projects/<account>/.factory-bot`, and run the next command from that folder. `factory-setup` needs this folder (a `.factory-bot/` inside a repo never counts).
 3. Run `factory-bot setup`. It prints these clicks, then asks for the token (hidden). `--guild` and `--owner` are optional: the bot finds the one server it joins, and uses the server's owner.
 
    1. Open discord.com/developers/applications
@@ -123,7 +124,7 @@ The bot makes each area's channel, board and alerts. You do this once for the ac
    7. Open the invite link it prints, pick the server, Authorize
 
 4. If the link did not print, run `factory-bot invite` and open it.
-5. Run `factory-bot run`. Leave it open (a background service comes later).
+5. `factory-setup` starts the bot for you (one per bot home, kept in `.factory-bot/bot.lock` and `bot.pid`). By hand: `factory-bot run`, left open; a second one on the same home refuses.
 
 After that, every area is automatic: `site-new` registers the area and prints `Discord: the bot will make #<name> within a minute`. For an area you already made, run `factory-bot add <area>`. A channel you made by hand with the area's name is reused. Details: [bot/README.md](../../bot/README.md).
 

@@ -196,7 +196,7 @@ bin/site-run "$A" >/dev/null 2>&1; ok "wall restored: site-run goes" $?
 
 # ---- 8. factory-install installs the commit, never the working tree
 T="$AGENT_FACTORY_HOME/repo-copy"; mkdir -p "$T"
-cp -R .claude-plugin agents skills bin core lib finish "$T"/
+cp -R .claude-plugin agents skills bin core lib finish bot templates config "$T"/
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 git -C "$T" init -q -b main && git -C "$T" add -A && git -C "$T" commit -qm base; ok "temp repo for the installer" $?
 H2="$AGENT_FACTORY_HOME/home2"
