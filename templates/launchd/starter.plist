@@ -5,9 +5,7 @@
   <key>Label</key><string>{{LABEL}}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>{{PYTHON}}</string>
-    <string>{{COMMAND}}</string>
-    <string>start</string>
+    {{ARGUMENTS}}
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

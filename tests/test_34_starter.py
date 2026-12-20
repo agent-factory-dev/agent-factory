@@ -245,6 +245,7 @@ try:
         and pl.get("RunAtLoad") is True
         and pl.get("KeepAlive") is True
         and pl.get("ProgramArguments", [None])[-1] == "start"
+        and "-I" in pl["ProgramArguments"]
         and pl["ProgramArguments"][-2].endswith("bin/factory-project"),
         r.stderr + str(pl),
     )

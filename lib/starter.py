@@ -244,15 +244,16 @@ def render_plist():
     path = os.pathsep.join(os.path.expanduser(p) for p in EXTRA_PATH)
     values = {
         "LABEL": LABEL,
-        "PYTHON": sys.executable,
-        "COMMAND": str(ROOT / "bin" / "factory-project"),
+        "ARGUMENTS": [sys.executable, "-I", str(ROOT / "bin" / "factory-project"), "start"],
         "HOME_DIR": str(home()),
         "USER_HOME": str(Path.home()),
         "PATH": path,
         "LOG": str(logs_dir().parent / "starter-service.log"),
     }
-    for k, v in values.items():
-        text = text.replace("{{" + k + "}}", v.replace("&", "&amp;").replace("<", "&lt;"))
+    values = {k: [v] if isinstance(v, str) else v for k, v in values.items()}
+    for k, items in values.items():
+        xml = "\n    ".join(f"<string>{x.replace('&', '&amp;').replace('<', '&lt;')}</string>" for x in items)
+        text = text.replace("{{" + k + "}}", xml if k == "ARGUMENTS" else xml[len("<string>") : -len("</string>")])
     return text
 
 
