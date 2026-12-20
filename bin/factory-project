@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Read a project folder (project.md plus Dnn-*.md deliverables) and claim, hold, prove and finish its deliverables.
+See docs/projects.md. The code is lib/projects.py."""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location("projects", Path(__file__).resolve().parent.parent / "lib" / "projects.py")
+projects = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(projects)
+
+if __name__ == "__main__":
+    projects.run(sys.argv[1:])
