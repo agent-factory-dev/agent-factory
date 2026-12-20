@@ -64,10 +64,9 @@ the branch to origin, opens a PR and holds `pr-open`; each plain run first settl
 Governance (core/ontology.yaml, the recipe): the script's own action (merge) runs at the core's level or the recipe's if higher: green
 do, amber do and list under "Told the owner" (record and summary), red hold `needs-approval` until a person runs `site-approve <site>
 <item>`; then `site-run <site> <item>` goes straight to finish (refs/factory/<id> must still be the commit the checker passed, and the
-approval names it). Each `keeps_working:` command runs after every builder turn in a fresh checkout of
-refs/factory/<id> made inside sandbox-exec (with `prepare:` it is prepared first, lib/prepare.py keeps_step; a change to
-the prepare set holds the item `needs-approval` before that until `site-approve --red`; no network, no mach-lookup so open/osascript/launchctl fail, writes only to the checkout
-and a temp dir, reads only the system folders plain tools need, the checkout and the site's shell; a command can signal only its own
+approval names it). Each `keeps_working:` command runs after every builder turn in a fresh checkout of refs/factory/<id>
+(prepared first with `prepare:`, lib/prepare.py keeps_args; a prepare-set change waits for `site-approve --red`) made inside
+sandbox-exec (no network, no mach-lookup so open/osascript/launchctl fail, writes only to the checkout and a temp dir, reads only the system folders plain tools need, the checkout and the site's shell; a command can signal only its own
 sandbox; anything it leaves running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a
 5-minute timeout; any failure is a SEND BACK naming the command and its last 20 lines.
 
@@ -373,26 +372,9 @@ def verify(run, repo, item_id, marker=None):
 
 
 def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None, run=None):  # lib/keeps.py: SEND BACK text or ''
-    """run: with the area's `prepare:` set, keeps_working's checkout is prepared first (lib/prepare.py keeps_step)."""
-    prep = run and run.prepare and commands and partial(prepare.keeps_step, sys.modules[__name__], run, repo, ref)
-    root = prepare.staging_root() if prep else None
-    if prep and not root:
-        raise RuntimeError("no per-user temp folder (getconf DARWIN_USER_TEMP_DIR) for keeps_working's prepared checkout")
-    pydir = wall.python_dir(Path(shell).parent) if prep else ""
     return keeps.failure(repo, shell, ref, commands, sandbox=sandbox, wall=wall, env_of=sandbox_env, hidden=hidden, timeout=timeout,
-                         swept=swept, left=left, on_start=JOURNAL and JOURNAL.child, prepare=prep or None, root=root,
-                         extra_read=[pydir] if pydir else [])  # fmt: skip
-
-
-def prepare_red(run, repo, item_id):
-    """The prepare-set paths (lib/redpaths.py) the item's change touches, when keeps_working would prepare its checkout from
-    the item's own lock; [] otherwise. Such a change waits for a person's approval first (decision 2026-12-20 amendment)."""
-    if not (run.prepare and run.pol and run.pol[2]):
-        return []
-    out, ref = (lambda *a: git(repo, *a).stdout), f"refs/factory/{item_id}"
-    base = out("merge-base", "refs/heads/main", ref).decode().strip()
-    paths = [c[0] for c in denypaths.changes(out, base, ref)]
-    return dict(redpaths.groups(paths, run.finish, run.prepare, out, base, ref)).get("prepare", [])
+                         swept=swept, left=left, on_start=JOURNAL and JOURNAL.child,
+                         **prepare.keeps_args(sys.modules[__name__], run, repo, ref, shell, commands))  # fmt: skip
 
 
 # ---------------------------------------------------------------- the run
@@ -524,28 +506,6 @@ def print_session(site_dir, site):
     print(json.dumps(out, indent=2))
 
 
-def sandboxed():
-    """Why this process is inside another sandbox (a Claude session's Bash), else []: there a run cannot list its processes or
-    write the events, and the item gets stuck part way (the pilot's #299 run). Checked before anything is touched."""
-    why = []
-    try:
-        r = subprocess.run(["/bin/ps", "-p", str(os.getpid()), "-o", "pid="], capture_output=True, timeout=10, check=False,
-                           stdin=subprocess.DEVNULL)  # fmt: skip
-        seen = r.returncode == 0 and r.stdout.strip() == str(os.getpid()).encode()
-    except (OSError, subprocess.TimeoutExpired):
-        seen = False
-    if not seen:
-        why.append("it cannot list processes (ps)")
-    events = wall.home_of(None) / "events"
-    where = next((d for d in (events, *events.parents) if d.is_dir()), None)  # nothing is made: a test file, removed at once
-    try:
-        with tempfile.NamedTemporaryFile(dir=where, prefix=".write-check-", suffix=".tmp"):
-            pass
-    except OSError:
-        why.append(f"it cannot write {events}")
-    return why
-
-
 def main(argv):
     global JOURNAL, SWEEP, SITE_TEXT
     show = "--print-session" in argv
@@ -553,9 +513,8 @@ def main(argv):
     if len(argv) > 2 or argv[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
         return 0 if argv[:1] in (["-h"], ["--help"]) else 2
-    if not show and (why := sandboxed()):
-        die("run site-run in a plain terminal, not inside a sandbox such as a Claude session's Bash: " + "; ".join(why)
-            + ". Nothing was run; every item is as it was.")  # fmt: skip
+    if not show and (why := wall.outer_sandbox(wall.home_of(None))):  # a Claude session's Bash: refuse before touching anything
+        die(why)
     try:
         where, argv = area.split(argv, (0, 1))
     except area.NotArea as e:
@@ -617,14 +576,8 @@ def main(argv):
         roles.approval_check(
             pushpr.approvable(j), item_id, marker, partial(gout, repo, "rev-parse", "--verify", f"refs/factory/{item_id}^{{commit}}"), die
         )
-    elif j.get("state") == "held" and j.get("held_reason") == "needs-approval" and j.get("prepare_wait"):
-        if not roles.prepare_approved(h, j.get("prepare_wait")):  # held before keeps_working: the change touches the prepare set
-            die(f"{item_id} is held needs-approval (its change touches the prepare set): a person approves it first with  "
-                f"site-approve {site} {item_id}")  # fmt: skip
-        runqueue.unhold(j, journal.now())  # approved: checking-work is redone, and keeps_working prepares from the item's lock
-        j.set(prepare_wait="")  # a later hold (the red merge) is site-approve's usual one
-    elif j.get("state") == "held" and j.get("held_reason") == "needs-approval":
-        die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
+    elif j.get("state") == "held" and j.get("held_reason") == "needs-approval":  # dies unless it waits on an approved prepare
+        prepare.resume_held(sys.modules[__name__], j, h, site, item_id)
     elif stages.waiting(j, h, recipe):  # an approval not written yet, for a stage the site file still has
         die(f"{item_id} is held needs-stage at {j.get('stage')}: a person approves it first with  site-approve {site} {item_id} --stage")
     elif j.get("state") == "held" and j.get("held_reason") in roles.HOLDS:  # a person did the role's work (lib/roles.py)
@@ -909,23 +862,10 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             j.begin("checking-work", attempt, site_sha=site_sha)
             with run.limit("checking-work"):
                 failed = denied(run, repo, recipe) if tip else ""
-                if tip and not failed and (red := prepare_red(run, repo, item_id)) and not roles.prepare_approved(run.home, tip):
-                    j.set(prepare_wait=tip)  # site-approve --red on this commit lets keeps_working prepare from its lock
-                    clear = f"site-approve {site} {item_id}"
-                    run.waiting = f"keeps_working (red; touches the prepare set: {', '.join(red[:5])}): run `{clear}`, then `site-run {site} {item_id}`"
-                    print(f"Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
-                    return run.hold(
-                        "needs-approval",
-                        f"the change touches the prepare set ({', '.join(red[:5])}): keeps_working prepares from its lock only "
-                        f"after a person approves it; waiting for `{clear}`",
-                        f"needs approval: {item_id} changes the prepare set, so its checks wait. Clear it with: {clear}",
-                    )
-                failed = failed or (
-                    keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[2], swept=run.swept, left=run.left,
-                                  run=run)
-                    if tip
-                    else ""
-                )  # fmt: skip
+                if not failed and (held := prepare.lock_hold(sys.modules[__name__], run, j, repo, site, item_id, tip)):
+                    return held  # the change touches the prepare set: keeps_working prepares from its lock only once approved
+                failed = failed or (tip and keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[2],
+                                                          swept=run.swept, left=run.left, run=run)) or ""  # fmt: skip
                 diff = diff_of(repo, item_id) if tip else ""
                 event(site, item_id, "checking-work", f"checker judging the diff ({label})", actor="checker")
                 if not diff.strip():

@@ -11,6 +11,8 @@ import importlib.machinery
 import importlib.util
 import os
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 
 # env a session may inherit from the caller: nothing else (no tokens, no SSH agent, no AWS_*)
@@ -49,6 +51,29 @@ def home_of(site_dir):
     """The factory home (the installed plugin and, until item 27e, the events). It holds no area's state:
     an area's state is <area>/.factory (lib/area.py)."""
     return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+
+
+def outer_sandbox(home):
+    """site-run's refusal text when it runs inside another sandbox (a Claude session's Bash), else '': there it cannot list its
+    processes or write the events, and an item gets stuck part way (the pilot's #299 run). Nothing is made: a test file in
+    home/events, or its nearest existing parent, removed at once."""
+    why = []
+    try:
+        r = subprocess.run(["/bin/ps", "-p", str(os.getpid()), "-o", "pid="], capture_output=True, timeout=10, check=False,
+                           stdin=subprocess.DEVNULL)  # fmt: skip
+        seen = r.returncode == 0 and r.stdout.strip() == str(os.getpid()).encode()
+    except (OSError, subprocess.TimeoutExpired):
+        seen = False
+    if not seen:
+        why.append("it cannot list processes (ps)")
+    events = Path(home) / "events"
+    try:
+        with tempfile.NamedTemporaryFile(dir=next((d for d in (events, *events.parents) if d.is_dir()), None), prefix=".write-check-"):
+            pass
+    except OSError:
+        why.append(f"it cannot write {events}")
+    return why and ("run site-run in a plain terminal, not inside a sandbox such as a Claude session's Bash: " + "; ".join(why)
+                    + ". Nothing was run; every item is as it was.")  # fmt: skip
 
 
 # names the wall check proves are absent from a session's env

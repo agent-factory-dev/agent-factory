@@ -32,7 +32,7 @@ Guard rails (each has a test in tests/test_31_prepare.sh):
   .venv (no links into the cache, so nothing a session writes there reaches the cache).
 - Its output goes to a log file in the item's runs/ folder, never to a session. A failure (exit code, the time limit:
   setting prepare_seconds, default 600) holds the item `stuck` with the log's path; nothing retries it.
-- keeps_working's checkout (amended 2026-12-20, option A, keeps_step): prepared the same way from a staging clone of the
+- keeps_working's checkout (amended 2026-12-20, option A, keeps_args/keeps_step/lock_hold): prepared the same way from a staging clone of the
   checked commit, so the site's checks run there; a change to the prepare set waits for a person's approval first.
 - The prepare set (PREPARE_NAMES, plus files a pyproject.toml or hatch.toml names as build hooks or backend path; names
   compared ignoring case): with `prepare:` set, an
@@ -48,6 +48,7 @@ import tempfile
 import time
 import tomllib
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 _spec = importlib.util.spec_from_file_location("egress", Path(__file__).resolve().parent / "egress.py")
@@ -401,6 +402,54 @@ def keeps_step(sr, run, repo, ref, checkout, scratch):
     sr.finish_row(run, "prepare (keeps_working)", t0, s, f"failed: {why}" if why else "ok")
     if why:
         raise RuntimeError(f"prepare `{cmd}` for keeps_working failed: {why}" + (f"; its log: {log}" if log.is_file() else ""))
+
+
+def keeps_args(sr, run, repo, ref, shell, commands):
+    """keeps.failure's extra arguments: with the area's `prepare:` set (and commands to run), keeps_working's checkout is
+    prepared first (keeps_step) in a folder under staging_root(), and the commands may read the factory's python; {} else."""
+    if not (run and run.prepare and commands):
+        return {}
+    root = staging_root()
+    if not root:
+        raise RuntimeError("no per-user temp folder (getconf DARWIN_USER_TEMP_DIR) for keeps_working's prepared checkout")
+    return {"prepare": partial(keeps_step, sr, run, repo, ref), "root": root, "extra_read": [sr.wall.python_dir(Path(shell).parent)]}
+
+
+def lock_hold(sr, run, j, repo, site, item_id, tip):
+    """Before keeps_working (amended 2026-12-20): when it would prepare `tip` from the item's own lock (the change touches the
+    prepare set) and no person approved that commit (site-approve --red writes items/<id>/prepare-approved), the item is held
+    needs-approval with prepare_wait=tip; returns run.hold's result. Else None."""
+    if not (tip and run.prepare and run.pol and run.pol[2]) or sr.roles.prepare_approved(run.home, tip):
+        return None
+    out, ref = (lambda *a: sr.git(repo, *a).stdout), f"refs/factory/{item_id}"
+    base = out("merge-base", "refs/heads/main", ref).decode().strip()
+    paths = [c[0] for c in sr.denypaths.changes(out, base, ref)]
+    red = dict(sr.redpaths.groups(paths, run.finish, run.prepare, out, base, ref)).get("prepare", [])
+    if not red:
+        return None
+    j.set(prepare_wait=tip)
+    clear, shown = f"site-approve {site} {item_id}", ", ".join(red[:5])
+    run.waiting = f"keeps_working (red; touches the prepare set: {shown}): run `{clear}`, then `site-run {site} {item_id}`"
+    print(f"Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
+    return run.hold(
+        "needs-approval",
+        f"the change touches the prepare set ({shown}): keeps_working prepares from its lock only after a person approves it; "
+        f"waiting for `{clear}`",
+        f"needs approval: {item_id} changes the prepare set, so its checks wait. Clear it with: {clear}",
+    )
+
+
+def resume_held(sr, j, home, site, item_id):
+    """A site-run of an item held needs-approval: only one held by lock_hold (prepare_wait) whose commit a person approved
+    resumes (checking-work is redone, keeps_working prepares from the item's lock); every other one dies (site-approve)."""
+    wait = j.get("prepare_wait")
+    if not wait:
+        sr.die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
+    if not sr.roles.prepare_approved(home, wait):
+        sr.die(f"{item_id} is held needs-approval (its change touches the prepare set): a person approves it first with  "
+               f"site-approve {site} {item_id}")  # fmt: skip
+    sr.runqueue.unhold(j, sr.journal.now())
+    j.set(prepare_wait="")  # a later hold (the red merge) is site-approve's usual one
 
 
 def _install(sr, run, work, src, log):
