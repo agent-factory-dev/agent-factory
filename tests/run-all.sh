@@ -120,10 +120,10 @@ if [ "$NOCLAUDE" = 1 ]; then
 fi
 export RUN ROOT PYBIN
 
-# Shards (CI): seconds a test takes on the Mac (code audit 2026-12-19); any test not listed counts SHARD_DEFAULT. Longest first,
+# Shards (CI): seconds a test took on a GitHub macOS runner (CI run 2026-12-20, 5 shards); any test not listed counts SHARD_DEFAULT. Longest first,
 # each into the lightest share, so a new test lands in a share by itself and none can be forgotten.
-SHARD_DEFAULT=45
-SHARD_WEIGHTS="test_31b_prepare_real_uv.sh=280 test_18c_drop.sh=284 test_22_queue.sh=276 test_21_kill_safe.sh=245 test_17b_one_parser.sh=223 test_31_prepare.sh=250"
+SHARD_DEFAULT=60
+SHARD_WEIGHTS="test_18c_drop.sh=408 test_22_queue.sh=308 test_11_governance.sh=262 test_24b_stages_every_kind.sh=229 test_25b_roles.sh=218 test_20_notifier.sh=205 test_21_kill_safe.sh=158 test_31_prepare.sh=153 test_17b_one_parser.sh=149 test_11c_clone.sh=145 test_24a_conventions_deny.sh=122 test_30_push_pr.sh=106 test_27b_site_file.sh=104 test_27a_area.sh=101 test_21c_kill_edges.sh=92 test_18_drop.sh=74 test_10_ontology.sh=72 test_01_dashboard.py=72 test_18b_lock.sh=64 test_27e_migrate.sh=56 test_15_source.sh=55 test_09_wall.sh=55 test_06_run_driver.sh=47 test_23d_board.sh=46 test_32_setup.sh=45 test_25_friction.sh=41 test_23_review_queue.sh=38 test_31b_prepare_real_uv.sh=36 test_27d_plugin_floors.sh=21 test_17_kinds.sh=21 test_13_two_sites.sh=17 test_33_projects.py=10 test_02_config.sh=9 test_04_sites.sh=8 test_16_polish.sh=7 test_29_bot.sh=6 test_28_login.sh=6 test_05_item_check.sh=5 test_14_docs.sh=2 test_26m_explainer.sh=1"
 shard_plan() {  # <N> <tests...>: prints "<share> <test>" lines
   "$PYBIN" -I -c '
 import os, sys
