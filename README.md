@@ -2,7 +2,7 @@
 
 Let Claude agents work through a queue of small coding jobs while you do something else. A builder agent does each job in a throwaway copy of your repo, a separate checker agent reviews it, and only a PASS is merged, or held for you to approve. Each project folder is sandboxed, so its agents can't see your other projects, your home folder or your logins.
 
-Status: v0.1.0, early, macOS only. Runs on your Mac; no GitHub board, pull requests or pushes.
+Status: v1.0.0, macOS only. Runs on your Mac. With `finish: push-pr`, it pushes an item's branch and opens a pull request after your approval; it never merges it.
 
 ![The dashboard of a demo area: two items done, one held for a person, the "Waiting on you" list with the next command for each](docs/img/dashboard.png)
 

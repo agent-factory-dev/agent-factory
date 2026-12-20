@@ -1,8 +1,22 @@
 # Changelog
 
-## v0.1.0 (unreleased)
+## v1.0.0
 
-First version. Everything runs on one Mac (macOS only). No GitHub board, issues, pull requests or pushes.
+The factory now runs real work end to end, runs its own v1 project from files and starts its own sessions. Still macOS only.
+
+- D01: the prepare fix (PR #20) is merged and installed, with the CI time cap raised so the slow prepare test is no longer killed.
+- D02: CI finishes in under 10 minutes, runs once per commit, and uses the same `uv` version as the Mac; every test still runs.
+- D03: the release scan takes its secret patterns and home-path rule from `lib/scan.py` (one, stronger list), and a test proves every secret kind is caught.
+- D04: standing rules and process files without an owner quote are archived; the rest keep their source.
+- D05: `factory-dashboard` is the one board: an all-areas strip, and "Waiting on you" built from every area's held items, from any folder.
+- D06: projects and deliverables are plain files, handled by `factory-project` (`list`, `next`, `take`, `renew`, `release`, `hold`, `done`, `check`) with a registry of project folders.
+- D07: the dashboard has a Projects section: goal, done count, and one row per deliverable with status, holder, lease and readiness.
+- D08: `factory-project start` is a loop (code, not a Claude session) that starts one fresh Claude Code session per ready deliverable while the Mac has room, and keeps no state of its own.
+- D09: an item in a pilot area went through the factory end to end with `push-pr`: prepare, build, check, owner approval, push, pull request, green checks, merged, done.
+
+## v0.1.0
+
+First version. Everything ran on one Mac (macOS only). The first release did not push or open pull requests; `push-pr` came after it.
 
 ### What it does
 
