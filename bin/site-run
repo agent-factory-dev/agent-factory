@@ -65,7 +65,8 @@ Governance (core/ontology.yaml, the recipe): the script's own action (merge) run
 do, amber do and list under "Told the owner" (record and summary), red hold `needs-approval` until a person runs `site-approve <site>
 <item>`; then `site-run <site> <item>` goes straight to finish (refs/factory/<id> must still be the commit the checker passed, and the
 approval names it). Each `keeps_working:` command runs after every builder turn in a fresh checkout of
-refs/factory/<id> made inside sandbox-exec (no network, no mach-lookup so open/osascript/launchctl fail, writes only to the checkout
+refs/factory/<id> made inside sandbox-exec (with `prepare:` it is prepared first, lib/prepare.py keeps_step; a change to
+the prepare set holds the item `needs-approval` before that until `site-approve --red`; no network, no mach-lookup so open/osascript/launchctl fail, writes only to the checkout
 and a temp dir, reads only the system folders plain tools need, the checkout and the site's shell; a command can signal only its own
 sandbox; anything it leaves running is killed and noted in the record), with a clean env (PATH, HOME = the site's shell) and a
 5-minute timeout; any failure is a SEND BACK naming the command and its last 20 lines.

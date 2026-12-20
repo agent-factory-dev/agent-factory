@@ -32,6 +32,8 @@ Guard rails (each has a test in tests/test_31_prepare.sh):
   .venv (no links into the cache, so nothing a session writes there reaches the cache).
 - Its output goes to a log file in the item's runs/ folder, never to a session. A failure (exit code, the time limit:
   setting prepare_seconds, default 600) holds the item `stuck` with the log's path; nothing retries it.
+- keeps_working's checkout (amended 2026-12-20, option A, keeps_step): prepared the same way from a staging clone of the
+  checked commit, so the site's checks run there; a change to the prepare set waits for a person's approval first.
 - The prepare set (PREPARE_NAMES, plus files a pyproject.toml or hatch.toml names as build hooks or backend path; names
   compared ignoring case): with `prepare:` set, an
   item whose diff touches it is a RED merge (red_paths, asked through lib/redpaths.py); site-approve shows that part of the diff first.
