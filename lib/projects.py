@@ -158,12 +158,12 @@ class Lock:
 
 
 def event(folder, did, meta, stage, doing, who, reason=None):
-    fe = ROOT / "bin" / "factory-event"
+    fe = ROOT / "bin" / "factory-event"  # run with "-I" below
     if not fe.is_file():
         print("  (no factory-event found: no event written; the file is the record)")
         return
     name, area = project_name(folder)
-    args = [str(fe), area, f"{name}-{did}", stage, doing, f"actor={who}", f"title={meta.get('title', did)}"]
+    args = [sys.executable, "-I", str(fe), area, f"{name}-{did}", stage, doing, f"actor={who}", f"title={meta.get('title', did)}"]
     if reason:
         args.append(f"reason={reason}")
     r = subprocess.run(args, check=False, capture_output=True, text=True)
