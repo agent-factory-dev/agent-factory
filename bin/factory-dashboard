@@ -75,12 +75,75 @@ def num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
 
 
+def base_name(site):
+    return site.split(" (")[0]
+
+
+def command_for(site, item, reason, doing):
+    """The next command for a held event: ontology next_commands when the reason has one, else what the event says."""
+    template = ontology.load().get("next_commands", {}).get(reason)
+    if template:
+        return template.replace("{area}", base_name(site)).replace("{item}", item)
+    return f"see: {doing}"[:160] if doing else "see the item"
+
+
+def areas_and_held(events, now):
+    """(one row per area: count per stage, oldest held item; a 'waiting' row per held item of every area)."""
+    latest = {}
+    for e in events:  # oldest first, so the last event of an item wins
+        it = latest.setdefault((e["site"], e["item"]), {"since": e["_t"]})
+        if it.get("stage") != e["stage"]:
+            it["since"] = e["_t"]
+        it.update(
+            stage=e["stage"], title=str(e.get("title") or ""), doing=str(e.get("doing", "")), reason=str(e.get("reason", "")), last=e["_t"]
+        )
+    rows = {}
+    for (site, item), it in latest.items():
+        r = rows.setdefault(site, {"site": site, "counts": {s: 0 for s in STAGES}, "oldest_held": None, "last": it["last"], "open": 0})
+        r["counts"][it["stage"]] += 1
+        r["last"] = max(r["last"], it["last"])
+        r["open"] += it["stage"] != "done"
+    held = []
+    for (site, item), it in latest.items():
+        if it["stage"] != "held":
+            continue
+        reason = it["reason"] or "?"
+        row = {
+            "site": site,
+            "item": item,
+            "reason": reason,
+            "command": command_for(site, item, it["reason"], it["doing"]),
+            "seconds_here": max(0, int((now - it["since"]).total_seconds())),
+            "title": it["title"] or item,
+        }
+        held.append(row)
+        if rows[site]["oldest_held"] is None or row["seconds_here"] > rows[site]["oldest_held"]["seconds_here"]:
+            rows[site]["oldest_held"] = row
+    held.sort(key=lambda w: -w["seconds_here"])
+    areas = []
+    for r in sorted(rows.values(), key=lambda r: (-r["open"], r["site"])):
+        oh = r["oldest_held"]
+        areas.append(
+            {
+                "site": r["site"],
+                "counts": r["counts"],
+                "open": r["open"],
+                "last": r["last"].isoformat().replace("+00:00", "Z"),
+                "oldest_held": oh
+                and {"item": oh["item"], "title": oh["title"], "reason": oh["reason"], "seconds_here": oh["seconds_here"]},
+            }
+        )
+    return areas, held
+
+
 def build_state(site=None, now=None):
     now = now or datetime.now(UTC)
     events = load_events()
     sites = sorted({e["site"] for e in events})
+    areas, held_rows = areas_and_held(events, now)
     if site not in sites:
-        site = "pseudo" if "pseudo" in sites else (sites[0] if sites else None)
+        live = [e for e in events if e["stage"] != "done"]  # open on the area with the newest open work
+        site = (live or events or [{"site": None}])[-1]["site"]
     events = [e for e in events if e["site"] == site]
 
     items = {}
@@ -171,13 +234,16 @@ def build_state(site=None, now=None):
         "send_backs": sum(i["send_backs"] for i in out_items),
     }
     queue = review_queue.read_all(now)
+    folder = {(base_name(w["site"]), w["item"]) for w in queue["waiting"]}  # the area folder's own rows carry more detail
+    waiting = queue["waiting"] + [w for w in held_rows if (base_name(w["site"]), w["item"]) not in folder]
     shown = next((e["area"] for e in events if isinstance(e.get("area"), str)), None)  # the shown area's id (its events')
     item_word = queue["words"].get(shown, {}).get("item") or "item"  # that area's own word, never another's (display only, 24a)
     label = lambda s: LABELS[s].replace("item", item_word)
     added = queue.get("stages", {}).get(shown, {})  # that area's own stages, under the core stage they refine (24b)
     return {
         "item_word": item_word,
-        "waiting": queue["waiting"],
+        "waiting": waiting,
+        "areas": areas,
         "scores": queue["scores"],
         "unreadable": queue["unreadable"],
         "notify_problems": queue["notify_problems"],
@@ -235,6 +301,7 @@ li{padding:5px 8px;border-bottom:1px solid var(--line);font-size:13px}li:last-ch
 </style></head><body><main>
 <header><h1>Agent Factory</h1><span id="picker"></span>
 <span class="mute" id="stamp">loading...</span></header>
+<h2>All areas</h2><div class="wrap"><table id="areas"></table></div>
 <h2 id="waith">Waiting on you</h2><div class="wrap"><table id="wait"></table></div>
 <div class="wrap"><table id="nprob"></table></div>
 <h2>Scores, last 7 days</h2><div class="wrap"><table id="scores"></table></div>
@@ -262,6 +329,12 @@ function render(d){
     'Area: <select id="sel">'+d.sites.map(function(s){return '<option'+(s===d.site?' selected':'')+'>'+esc(s)+'</option>';}).join("")+'</select>':
     (d.site?'Area: <b>'+esc(d.site)+'</b>':'');
   var sel=document.getElementById("sel");if(sel)sel.onchange=function(){site=sel.value;tick();};
+  var order0=d.lanes.concat(d.side).map(function(l){return l.stage;});
+  var ar=(d.areas||[]).map(function(a){var oh=a.oldest_held;
+    return '<tr class="arearow"><td><b>'+esc(a.site)+'</b></td>'+order0.map(function(s){return '<td class="n">'+(a.counts[s]||0)+'</td>';}).join("")+
+      '<td>'+(oh?esc(oh.item)+' '+esc(oh.title)+' ('+esc(oh.reason)+', '+ago(oh.seconds_here)+')':'-')+'</td></tr>';}).join("");
+  document.getElementById("areas").innerHTML=ar?'<tr><th>Area</th>'+d.lanes.concat(d.side).map(function(l){return '<th>'+esc(l.label)+'</th>';}).join("")+
+    '<th>Oldest held</th></tr>'+ar:'<tr><td class="mute">No areas yet.</td></tr>';
   var wr=(d.waiting||[]).map(function(w){
     return '<tr><td>'+esc(w.site)+'</td><td>'+esc(w.item)+'</td><td>'+esc(w.reason)+'</td><td><code>'+esc(w.command)+'</code></td></tr>';}).join("");
   document.getElementById("wait").innerHTML=wr?
@@ -348,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
 USAGE = """usage: factory-dashboard [--port N]
 
 Serves the read-only dashboard on http://127.0.0.1:N (default 7419; FACTORY_PORT also sets it,
---port wins). Reads $AGENT_FACTORY_HOME/events (default ~/.agent-factory/events) and, run from inside an
+--port wins). Shows every area at once. Reads $AGENT_FACTORY_HOME/events (default ~/.agent-factory/events) and, run from inside an
 area, that area's waiting items and scores (<area>/.factory). Never writes.
 """
 
