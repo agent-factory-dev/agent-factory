@@ -374,7 +374,7 @@ def verify(run, repo, item_id, marker=None):
 def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None, run=None):  # lib/keeps.py: SEND BACK text or ''
     return keeps.failure(repo, shell, ref, commands, sandbox=sandbox, wall=wall, env_of=sandbox_env, hidden=hidden, timeout=timeout,
                          swept=swept, left=left, on_start=JOURNAL and JOURNAL.child,
-                         **prepare.keeps_args(sys.modules[__name__], run, repo, ref, shell, commands))  # fmt: skip
+                         **(run and run.prepare and prepare.keeps_args(sys.modules[__name__], run, repo, ref, shell, commands) or {}))  # fmt: skip
 
 
 # ---------------------------------------------------------------- the run
@@ -577,7 +577,7 @@ def main(argv):
             pushpr.approvable(j), item_id, marker, partial(gout, repo, "rev-parse", "--verify", f"refs/factory/{item_id}^{{commit}}"), die
         )
     elif j.get("state") == "held" and j.get("held_reason") == "needs-approval":  # dies unless it waits on an approved prepare
-        prepare.resume_held(sys.modules[__name__], j, h, site, item_id)
+        prepare.resume_held(j, h, site, item_id, die, roles.prepare_approved, lambda: runqueue.unhold(j, journal.now()))
     elif stages.waiting(j, h, recipe):  # an approval not written yet, for a stage the site file still has
         die(f"{item_id} is held needs-stage at {j.get('stage')}: a person approves it first with  site-approve {site} {item_id} --stage")
     elif j.get("state") == "held" and j.get("held_reason") in roles.HOLDS:  # a person did the role's work (lib/roles.py)
@@ -862,7 +862,7 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
             j.begin("checking-work", attempt, site_sha=site_sha)
             with run.limit("checking-work"):
                 failed = denied(run, repo, recipe) if tip else ""
-                if not failed and (held := prepare.lock_hold(sys.modules[__name__], run, j, repo, site, item_id, tip)):
+                if not failed and run.prepare and (held := prepare.lock_hold(sys.modules[__name__], run, j, repo, site, item_id, tip)):
                     return held  # the change touches the prepare set: keeps_working prepares from its lock only once approved
                 failed = failed or (tip and keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[2],
                                                           swept=run.swept, left=run.left, run=run)) or ""  # fmt: skip

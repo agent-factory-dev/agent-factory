@@ -439,16 +439,16 @@ def lock_hold(sr, run, j, repo, site, item_id, tip):
     )
 
 
-def resume_held(sr, j, home, site, item_id):
+def resume_held(j, home, site, item_id, die, approved, unhold):
     """A site-run of an item held needs-approval: only one held by lock_hold (prepare_wait) whose commit a person approved
     resumes (checking-work is redone, keeps_working prepares from the item's lock); every other one dies (site-approve)."""
     wait = j.get("prepare_wait")
     if not wait:
-        sr.die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
-    if not sr.roles.prepare_approved(home, wait):
-        sr.die(f"{item_id} is held needs-approval (its change touches the prepare set): a person approves it first with  "
-               f"site-approve {site} {item_id}")  # fmt: skip
-    sr.runqueue.unhold(j, sr.journal.now())
+        die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
+    if not approved(home, wait):
+        die(f"{item_id} is held needs-approval (its change touches the prepare set): a person approves it first with  "
+            f"site-approve {site} {item_id}")  # fmt: skip
+    unhold()
     j.set(prepare_wait="")  # a later hold (the red merge) is site-approve's usual one
 
 
