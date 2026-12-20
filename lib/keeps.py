@@ -30,10 +30,10 @@ def failure(repo, shell, ref, commands, *, sandbox, wall, env_of, hidden, timeou
         kw.mkdir()
         tmp.mkdir()
         genv, hide = env_of(shell, tmp), hidden(Path(shell).parent)
-        for step, read in ((["init", "-q", "."], ()), (["fetch", "-q", "--no-tags", str(repo), ref], (repo,)),
+        for step, step_read in ((["init", "-q", "."], ()), (["fetch", "-q", "--no-tags", str(repo), ref], (repo,)),
                            (["checkout", "-q", "FETCH_HEAD"], ())):  # fmt: skip
             code, out = sandbox.run(
-                [sandbox.git_binary(), *wall.GIT_SAFE, *step], write=[kw], read=[shell, *extra_read], hidden=hide,
+                [sandbox.git_binary(), *wall.GIT_SAFE, *step], write=[kw], read=[shell, *step_read], hidden=hide,
                 cwd=kw, env=genv, timeout=timeout, work=scratch, swept=swept, left=left,
             )  # fmt: skip
             if code != 0:
