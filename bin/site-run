@@ -621,6 +621,7 @@ def main(argv):
             die(f"{item_id} is held needs-approval (its change touches the prepare set): a person approves it first with  "
                 f"site-approve {site} {item_id}")  # fmt: skip
         runqueue.unhold(j, journal.now())  # approved: checking-work is redone, and keeps_working prepares from the item's lock
+        j.set(prepare_wait="")  # a later hold (the red merge) is site-approve's usual one
     elif j.get("state") == "held" and j.get("held_reason") == "needs-approval":
         die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
     elif stages.waiting(j, h, recipe):  # an approval not written yet, for a stage the site file still has
