@@ -1,0 +1,292 @@
+"""The session starter: reads the registered projects and starts one fresh Claude Code session per ready deliverable.
+
+Code, not a Claude session. It keeps no state of its own; everything it needs is in files:
+  - what is ready: `lib/projects.py` (the deliverable files; a claim is the only lock between sessions);
+  - one start per deliverable at a time: an OS file lock `<home>/starter/locks/<project>-<Dnn>.lock`, inherited by the
+    session it starts, so a restarted starter sees a session still running (the OS frees it when the session ends);
+  - the usage limit: the newest session log in `<home>/logs/starter/`, read with lib/claude_result.py;
+  - room on the Mac: the 1-minute load average against the core count, and free memory against a floor.
+No count of sessions appears anywhere. Loaded by path; stdlib only. See docs/projects.md.
+"""
+
+import importlib.util
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MIN_FREE_MB = 2048  # free memory floor: below this no session is started
+INTERVAL = 120  # seconds between passes
+SETTLE = 30  # seconds after a start before the room is measured again (a new session's load shows up slowly)
+LABEL = "com.agent-factory.starter"
+EXTRA_PATH = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "lib" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+projects = _load("projects")
+claude_result = _load("claude_result")
+lock = _load("lock")
+
+
+def home():
+    return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
+
+
+def site():
+    """The starter's own folder (lock files only); made on first use."""
+    d = home() / "starter"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def log(msg):
+    print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} starter: {msg}", flush=True)
+
+
+# ---- room on the Mac --------------------------------------------------------------------------------------------
+
+
+def free_mb():
+    """Free memory in MB (free + inactive + speculative pages from vm_stat). FACTORY_FAKE_FREE_MB fakes it (tests)."""
+    fake = os.environ.get("FACTORY_FAKE_FREE_MB")
+    if fake:
+        return float(fake)
+    try:
+        out = subprocess.run(["vm_stat"], check=False, capture_output=True, text=True, timeout=10).stdout
+        size = int(re.search(r"page size of (\d+) bytes", out).group(1))
+        pages = sum(
+            int(m.group(1)) for k in ("Pages free", "Pages inactive", "Pages speculative") if (m := re.search(rf"{k}:\s+(\d+)", out))
+        )
+        return pages * size / 1048576
+    except (OSError, AttributeError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def load1():
+    """1-minute load average. FACTORY_FAKE_LOAD1 fakes it (tests)."""
+    fake = os.environ.get("FACTORY_FAKE_LOAD1")
+    return float(fake) if fake else os.getloadavg()[0]
+
+
+def room():
+    """(True, "") when there is room for one more session, else (False, why). An unreadable measure is no room."""
+    cores, load, free = os.cpu_count() or 1, load1(), free_mb()
+    if load > cores:
+        return False, f"load average {load:.1f} is over the {cores} cores"
+    if free is None or free < MIN_FREE_MB:
+        return False, f"free memory {free if free is None else round(free)} MB is under the {MIN_FREE_MB} MB floor"
+    return True, ""
+
+
+# ---- usage limit --------------------------------------------------------------------------------------------------
+
+
+def logs_dir():
+    return home() / "logs" / "starter"
+
+
+def paused_until(now):
+    """Epoch seconds until which nothing starts, from the newest session log (a usage limit), else None."""
+    try:
+        logs = sorted(logs_dir().glob("*.log"), key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return None
+    if not logs:
+        return None
+    newest = logs[-1]
+    try:
+        res = claude_result.parse(newest.read_text(errors="replace"), "", 0, now=newest.stat().st_mtime)
+    except OSError:
+        return None
+    if res.kind != "usage-limit":
+        return None
+    until = res.reset or newest.stat().st_mtime + claude_result.BACKOFF_MINUTES * 60
+    return until if until > now else None
+
+
+# ---- starting a session ---------------------------------------------------------------------------------------------
+
+
+def claude_binary():
+    env = dict(os.environ)
+    env["PATH"] = os.pathsep.join([*(os.path.expanduser(p) for p in EXTRA_PATH), env.get("PATH", "")])
+    return os.environ.get("FACTORY_CLAUDE") or shutil.which("claude", path=env["PATH"]) or "claude", env
+
+
+def main_checkout(folder):
+    """The main checkout of the repository the project folder is in (the parent of the shared .git directory)."""
+    common = projects.git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    return Path(common).parent
+
+
+def brief(folder, did, who):
+    return (
+        f"You are a fresh, disposable session with one job: deliverable {did} of the project in {folder}. "
+        f"Read {folder}/HOW-TO-PICK-UP.md, then that folder's {did}-*.md file, and follow them exactly. "
+        f"Your name is {who}: claim with `take {did} {who}`; if the take is refused, stop at once."
+    )
+
+
+def start_session(folder, name, did, held_lock, children):
+    """Make the worktree, start `claude -p` in it (the lock file is inherited), return the Popen."""
+    repo = main_checkout(folder)
+    stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 1000000:06d}"
+    work = repo / ".claude" / "worktrees" / f"start-{did}-{stamp}-{os.getpid()}"
+    projects.git(repo, "worktree", "add", "--detach", str(work), "main")
+    who = f"starter:{socket.gethostname().split('.')[0]}-{os.getpid()}-{did}"
+    binary, env = claude_binary()
+    mode = os.environ.get("FACTORY_STARTER_PERMISSION_MODE", "auto")
+    cmd = [binary, "-p", brief(folder, did, who), "--model", os.environ.get("FACTORY_STARTER_MODEL", "sonnet"), "--output-format", "json"]
+    if mode:
+        cmd += ["--permission-mode", mode]
+    logs_dir().mkdir(parents=True, exist_ok=True)
+    base = logs_dir() / f"{name}-{stamp}-{os.getpid()}"
+    out, err = open(f"{base}.log", "w"), open(f"{base}.err", "w")  # noqa: SIM115 (the child owns them)
+    os.set_inheritable(held_lock.fileno(), True)
+    proc = subprocess.Popen(
+        cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err, pass_fds=(held_lock.fileno(),), start_new_session=True
+    )
+    out.close()
+    err.close()
+    children.append(proc)
+    log(f"started {who} (pid {proc.pid}) in {work}; log {base}.log")
+    return proc
+
+
+def ready_ids(folder):
+    items, t = projects.all_items(folder), projects.now()
+    return [did for did in items if projects.why_not(did, items, t) is None]
+
+
+def one_pass(children, now=None, settle=None):
+    """One pass over every registered project. Returns the number of sessions started (for the log and tests)."""
+    now = time.time() if now is None else now
+    settle = SETTLE if settle is None else settle
+    children[:] = [c for c in children if c.poll() is None]  # reap the ones that ended
+    until = paused_until(now)
+    if until:
+        log(f"usage limit: nothing starts until {claude_result.stamp(until)}")
+        return 0
+    started = 0
+    for folder in projects.registered():
+        if not (Path(folder) / "project.md").is_file():
+            log(f"skip {folder}: no project.md")
+            continue
+        name = projects.project_name(folder)[0]
+        for did in ready_ids(folder):
+            ok, why = room()
+            if not ok:
+                log(f"no room ({why}): waiting")
+                return started
+            item = f"{name}-{did}"
+            try:
+                held = lock.acquire(site(), item)
+            except lock.Locked:
+                continue  # a session of an earlier pass (or starter) is still running it
+            try:
+                start_session(folder, item, did, held, children)
+                started += 1
+            except (projects.Fail, OSError) as e:
+                log(f"could not start {item}: {str(e)[:300]}")
+            finally:
+                held.close()  # the session holds its own copy of the lock
+            if settle:
+                time.sleep(settle)
+    return started
+
+
+def start(argv):
+    once = "--once" in argv
+    interval = float(os.environ.get("FACTORY_STARTER_INTERVAL") or INTERVAL)
+    settle = float(os.environ["FACTORY_STARTER_SETTLE"]) if os.environ.get("FACTORY_STARTER_SETTLE") else SETTLE
+    try:
+        me = lock.acquire(site(), "starter")
+    except lock.Locked:
+        log("another starter is running")
+        return 1
+    children = []
+    while True:
+        try:
+            one_pass(children, settle=settle)
+        except Exception as e:  # noqa: BLE001 (a bad pass must not end the service)
+            log(f"pass failed: {type(e).__name__}: {str(e)[:300]}")
+        if once:
+            break
+        time.sleep(interval)
+    me.close()
+    return 0
+
+
+# ---- launchd service ----------------------------------------------------------------------------------------------
+
+
+def agents_dir():
+    return Path(os.environ.get("FACTORY_LAUNCHAGENTS_DIR") or Path.home() / "Library" / "LaunchAgents")
+
+
+def plist_path():
+    return agents_dir() / f"{LABEL}.plist"
+
+
+def render_plist():
+    text = (ROOT / "templates" / "launchd" / "starter.plist").read_text()
+    path = os.pathsep.join(os.path.expanduser(p) for p in EXTRA_PATH)
+    values = {
+        "LABEL": LABEL,
+        "PYTHON": sys.executable,
+        "COMMAND": str(ROOT / "bin" / "factory-project"),
+        "HOME_DIR": str(home()),
+        "USER_HOME": str(Path.home()),
+        "PATH": path,
+        "LOG": str(logs_dir().parent / "starter-service.log"),
+    }
+    for k, v in values.items():
+        text = text.replace("{{" + k + "}}", v.replace("&", "&amp;").replace("<", "&lt;"))
+    return text
+
+
+def launchctl(*args):
+    return subprocess.run(["launchctl", *args], check=False, capture_output=True, text=True)
+
+
+def service(argv):
+    sub = argv[0] if argv else ""
+    target = f"gui/{os.getuid()}/{LABEL}"
+    if sub == "install":
+        agents_dir().mkdir(parents=True, exist_ok=True)
+        logs_dir().parent.mkdir(parents=True, exist_ok=True)
+        plist_path().write_text(render_plist())
+        print(f"wrote {plist_path()}")
+        if "--no-load" in argv:
+            return 0
+        launchctl("bootout", target)
+        r = launchctl("bootstrap", f"gui/{os.getuid()}", str(plist_path()))
+        if r.returncode != 0:
+            raise projects.Fail(f"launchctl bootstrap failed: {r.stderr.strip()}")
+        print(f"loaded {LABEL}")
+        return 0
+    if sub == "status":
+        print(f"plist: {plist_path()} ({'present' if plist_path().is_file() else 'missing'})")
+        r = launchctl("print", target)
+        if r.returncode != 0:
+            print("launchd: not loaded")
+            return 1
+        shown = [x.strip() for x in r.stdout.splitlines() if re.match(r"\s*(state|pid|last exit code|runs) =", x)]
+        print("launchd: loaded\n  " + "\n  ".join(shown))
+        return 0 if any(x.startswith("state = running") for x in shown) else 1
+    if sub == "stop":
+        r = launchctl("bootout", target)
+        print("stopped (the plist stays; `service install` loads it again)" if r.returncode == 0 else "not loaded")
+        return 0
+    raise projects.Fail("usage: factory-project service install [--no-load] | status | stop")
