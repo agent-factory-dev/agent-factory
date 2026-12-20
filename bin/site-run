@@ -536,9 +536,9 @@ def sandboxed():
     if not seen:
         why.append("it cannot list processes (ps)")
     events = wall.home_of(None) / "events"
+    where = next((d for d in (events, *events.parents) if d.is_dir()), None)  # nothing is made: a test file, removed at once
     try:
-        events.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=events, prefix=".write-check-", suffix=".tmp"):
+        with tempfile.NamedTemporaryFile(dir=where, prefix=".write-check-", suffix=".tmp"):
             pass
     except OSError:
         why.append(f"it cannot write {events}")
