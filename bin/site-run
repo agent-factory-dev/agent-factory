@@ -505,6 +505,28 @@ def print_session(site_dir, site):
     print(json.dumps(out, indent=2))
 
 
+def sandboxed():
+    """Why this process is inside another sandbox (a Claude session's Bash), else []: there a run cannot list its processes or
+    write the events, and the item gets stuck part way (the pilot's #299 run). Checked before anything is touched."""
+    why = []
+    try:
+        r = subprocess.run(["/bin/ps", "-p", str(os.getpid()), "-o", "pid="], capture_output=True, timeout=10, check=False,
+                           stdin=subprocess.DEVNULL)  # fmt: skip
+        seen = r.returncode == 0 and r.stdout.strip() == str(os.getpid()).encode()
+    except (OSError, subprocess.TimeoutExpired):
+        seen = False
+    if not seen:
+        why.append("it cannot list processes (ps)")
+    events = wall.home_of(None) / "events"
+    try:
+        events.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=events, prefix=".write-check-", suffix=".tmp"):
+            pass
+    except OSError:
+        why.append(f"it cannot write {events}")
+    return why
+
+
 def main(argv):
     global JOURNAL, SWEEP, SITE_TEXT
     show = "--print-session" in argv
@@ -512,6 +534,9 @@ def main(argv):
     if len(argv) > 2 or argv[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
         return 0 if argv[:1] in (["-h"], ["--help"]) else 2
+    if not show and (why := sandboxed()):
+        die("run site-run in a plain terminal, not inside a sandbox such as a Claude session's Bash: " + "; ".join(why)
+            + ". Nothing was run; every item is as it was.")  # fmt: skip
     try:
         where, argv = area.split(argv, (0, 1))
     except area.NotArea as e:

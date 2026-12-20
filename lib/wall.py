@@ -726,6 +726,8 @@ def wall_settings(site_dir, installer):
             "GH_CONFIG_DIR": str(site_dir / "gh"),
             "TMPDIR": str(site_dir / "shell" / "tmp"),
             "CLAUDE_CODE_TMPDIR": str(site_dir / "shell" / "tmp"),
+            # uv opens its cache even for `uv run --frozen --no-sync`; its default (~/.cache/uv) is behind the wall
+            "UV_CACHE_DIR": str(site_dir / "shell" / "tmp" / "uv-cache"),
         },
     }
 

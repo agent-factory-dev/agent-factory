@@ -62,6 +62,25 @@ assert [r for r, _ in seen] == ["builder", "checker"] and all("ZEBRA-CHECK" in p
 assert "QUOKKA-RULE" in seen[1][1]
 PY
 
+# ---- the checker never passes a command's line without proof (pilot #299 -r3: "the finisher should confirm", then PASS)
+python3 -I - "$ROOT" "$RF" <<'PY'; ok "the checker's prompt says what the factory ran (keeps_working) and that a command's line without proof is a SEND BACK" $?
+import importlib.util, sys, types
+root, rpath = sys.argv[1:]
+k = importlib.util.module_from_spec(s := importlib.util.spec_from_file_location("k", root + "/lib/kinds.py")); s.loader.exec_module(k)
+r = importlib.util.module_from_spec(s := importlib.util.spec_from_file_location("r", root + "/lib/recipe.py")); s.loader.exec_module(r)
+recipe = r.load(open(rpath).read())
+c = k.checker_prompt("x", "item text", recipe, "Small text change", "DIFFTEXT")
+assert "=== PROOF ===" in c and c.index("=== PROOF ===") < c.index("DIFFTEXT") and "You cannot run commands" in c, c
+assert "NOT met" in c and "SEND BACK and name the command" in c and "Never pass a line on the hope" in c, c
+ran = ["uv run --frozen --no-sync pytest", "uv run --frozen --no-sync ruff check ."]
+kept = k.proof_block(types.SimpleNamespace(keeps_working=ran))
+assert all(f"  - `{x}`" in kept for x in ran) and "every one passed" in kept, kept
+none = k.proof_block(types.SimpleNamespace(keeps_working=[]))
+assert "ran no command on this commit" in none and "  - `" not in none, none
+assert "=== PROOF ===" in k.stage_prompt("x", "i", recipe, "Small text change", types.SimpleNamespace(name="s", after="checking-work", checks="c"), "D")
+PY
+grep -q "Never pass a line on the hope" agents/checker.md; ok "agents/checker.md: no command's line passes without proof" $?
+
 # ---- item check: strict kind
 IC() { bin/item-check "$A" "$1" >"$H/o" 2>&1; echo $?; }
 side() { python3 -I -c "import json,re,sys; m=re.search(r'Record: (\\S+)\.md', open('$H/o').read()); print(json.load(open(m.group(1)+'.json'))['kind'])"; }
