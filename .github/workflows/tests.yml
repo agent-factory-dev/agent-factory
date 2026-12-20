@@ -14,8 +14,9 @@ concurrency:
 
 jobs:
   lint:
-    # Ruff and the bot's pytest need no sandbox-exec, so they run beside the test shards, not in front of them.
-    runs-on: macos-latest
+    # Ruff and the bot's pytest need no sandbox-exec, so they run on Linux beside the shards: GitHub's free plan runs
+    # 5 macOS jobs at once, and a sixth would make a shard wait for a runner.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
