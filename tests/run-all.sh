@@ -120,21 +120,6 @@ if [ "$NOCLAUDE" = 1 ]; then
 fi
 export RUN ROOT PYBIN
 
-ALL=(); LIVEL=()
-for f in "$ROOT"/tests/test_*.sh "$ROOT"/tests/test_*.py; do
-  [ -e "$f" ] || continue; n="$(basename "$f")"
-  case "$n" in *"$PATTERN"*) ;; *) continue;; esac
-  if grep -q '^# LIVE-TEST' "$f"; then LIVEL+=("$n"); else ALL+=("$n"); fi
-done
-if [ -n "$SHARD" ]; then  # keep only this share of the tests (live tests are never part of a share)
-  case "$SHARD" in [0-9]*/[0-9]*) ;; *) echo "run-all: --shard needs I/N" >&2; exit 2;; esac
-  SI="${SHARD%/*}"; SN="${SHARD#*/}"; [ "$SI" -ge 1 ] && [ "$SI" -le "$SN" ] || { echo "run-all: --shard I/N needs 1 <= I <= N" >&2; exit 2; }
-  MINE=" $(shard_plan "$SN" ${ALL[@]+"${ALL[@]}"} ${LIVEL[@]+"${LIVEL[@]}"} | awk -v i="$SI" '$1 == i {print $2}' | tr '\n' ' ')"
-  KEEP=(); for n in ${ALL[@]+"${ALL[@]}"}; do case "$MINE" in *" $n "*) KEEP+=("$n");; esac; done
-  ALL=(${KEEP[@]+"${KEEP[@]}"}); LIVEL=()
-fi
-[ $(( ${#ALL[@]} + ${#LIVEL[@]} )) -gt 0 ] || { echo "run-all: no test matches '$PATTERN'"; exit 1; }
-[ -n "$LISTSH" ] || [ "$LIVE" = 1 ] || [ ${#LIVEL[@]} = 0 ] || echo "skipped (live, use --live): ${LIVEL[*]}"
 # Shards (CI): seconds a test takes on the Mac (code audit 2026-12-19); any test not listed counts SHARD_DEFAULT. Longest first,
 # each into the lightest share, so a new test lands in a share by itself and none can be forgotten.
 SHARD_DEFAULT=45
@@ -160,6 +145,21 @@ if [ -n "$LISTSH" ]; then
   ALLT=(); for f in "$ROOT"/tests/test_*.sh "$ROOT"/tests/test_*.py; do [ -e "$f" ] && ALLT+=("$(basename "$f")"); done
   shard_plan "$LISTSH" "${ALLT[@]}"; exit 0
 fi
+ALL=(); LIVEL=()
+for f in "$ROOT"/tests/test_*.sh "$ROOT"/tests/test_*.py; do
+  [ -e "$f" ] || continue; n="$(basename "$f")"
+  case "$n" in *"$PATTERN"*) ;; *) continue;; esac
+  if grep -q '^# LIVE-TEST' "$f"; then LIVEL+=("$n"); else ALL+=("$n"); fi
+done
+if [ -n "$SHARD" ]; then  # keep only this share of the tests (live tests are never part of a share)
+  case "$SHARD" in [0-9]*/[0-9]*) ;; *) echo "run-all: --shard needs I/N" >&2; exit 2;; esac
+  SI="${SHARD%/*}"; SN="${SHARD#*/}"; [ "$SI" -ge 1 ] && [ "$SI" -le "$SN" ] || { echo "run-all: --shard I/N needs 1 <= I <= N" >&2; exit 2; }
+  MINE=" $(shard_plan "$SN" ${ALL[@]+"${ALL[@]}"} ${LIVEL[@]+"${LIVEL[@]}"} | awk -v i="$SI" '$1 == i {print $2}' | tr '\n' ' ')"
+  KEEP=(); for n in ${ALL[@]+"${ALL[@]}"}; do case "$MINE" in *" $n "*) KEEP+=("$n");; esac; done
+  ALL=(${KEEP[@]+"${KEEP[@]}"}); LIVEL=()
+fi
+[ $(( ${#ALL[@]} + ${#LIVEL[@]} )) -gt 0 ] || { echo "run-all: no test matches '$PATTERN'"; exit 1; }
+[ -n "$LISTSH" ] || [ "$LIVE" = 1 ] || [ ${#LIVEL[@]} = 0 ] || echo "skipped (live, use --live): ${LIVEL[*]}"
 # the known slow ones first, so the parallel run does not end waiting on one of them started last
 ORDER=(); for slow in test_31 test_18c test_11_ test_11c test_21 test_18b test_18_ test_10 test_06 test_09; do
   for n in ${ALL[@]+"${ALL[@]}"}; do case "$n" in "$slow"*) ORDER+=("$n");; esac; done; done
