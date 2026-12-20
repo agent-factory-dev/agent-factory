@@ -311,7 +311,9 @@ def main(argv):
         "       factory-project take|renew|release|done <folder> <Dnn> <who>\n"
         '       factory-project hold <folder> <Dnn> <who> "<why>"\n'
         "       factory-project check <folder>        exit 0 when well formed\n"
-        "       factory-project add <folder>          register a project folder in $AGENT_FACTORY_HOME/projects.json"
+        "       factory-project add <folder>          register a project folder in $AGENT_FACTORY_HOME/projects.json\n"
+        "       factory-project start [--once]        start a fresh session per ready deliverable (loop; --once = one pass)\n"
+        "       factory-project service install [--no-load] | status | stop   the launchd job that runs `start` at login"
     )
     if not argv:
         raise Fail(usage)

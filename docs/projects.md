@@ -59,3 +59,28 @@ If git cannot write inside Claude's sandbox (`.git/worktrees` is read-only there
 ## Registry
 
 `$AGENT_FACTORY_HOME/projects.json` (default `~/.agent-factory/projects.json`, mode 600) holds only `{"projects": ["<absolute folder>", ...]}`. The dashboard and the session starter read it, so no project path is in the code.
+
+## The session starter
+
+`factory-project start` is a loop, not a Claude session. Every 2 minutes it reads the registered projects and, for each ready deliverable, starts one fresh `claude -p --model sonnet` in its own git worktree (`.claude/worktrees/start-<Dnn>-<time>`, detached from `main`). The brief is short: the project folder, the id, the name `starter:<host>-<pid>-<Dnn>`; the session reads `HOW-TO-PICK-UP.md` and claims, builds, proves and releases like any other.
+
+| Rule | How |
+|---|---|
+| No state of its own | The deliverable files are the plan. A lock file per deliverable (`$AGENT_FACTORY_HOME/starter/locks/`) is inherited by the session, so a restarted starter sees one still running; the claim is the real lock. |
+| Room is measured | A session starts only while the 1-minute load average is at most the core count and free memory is above 2 GB. After each start it waits 30 s and measures again. No count of sessions anywhere. |
+| Usage limit | The newest session log is read with `lib/claude_result.py`; on a usage limit nothing starts until the reset time it gives (an hour if it gives none). |
+| A session that dies | Its claim lapses after 3 hours and the next pass starts a new one. The starter never kills a session. |
+| One starter | A second `start` exits at once. |
+
+Commands:
+
+| Command | Does |
+|---|---|
+| `factory-project start [--once]` | run the loop (`--once`: one pass, then exit) |
+| `factory-project service install` | write `~/Library/LaunchAgents/com.agent-factory.starter.plist` and load it: `start` runs at login and is restarted on exit |
+| `factory-project service status` | the launchd state (`state = running`, pid) |
+| `factory-project service stop` | unload the job (the plist stays; `install` loads it again) |
+
+Read the log: `$AGENT_FACTORY_HOME/logs/starter-service.log` (the starter's own lines: what it started, why it waited) and `$AGENT_FACTORY_HOME/logs/starter/<project>-<Dnn>-<time>.log` / `.err` (each session's output). Default home: `~/.agent-factory`.
+
+Settings (environment, all optional): `FACTORY_CLAUDE` (the claude binary), `FACTORY_STARTER_MODEL` (default `sonnet`), `FACTORY_STARTER_PERMISSION_MODE` (default `auto`; empty for none), `FACTORY_STARTER_INTERVAL` (seconds between passes).
