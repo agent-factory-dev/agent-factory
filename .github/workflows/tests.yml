@@ -1,17 +1,22 @@
 name: tests
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  tests:
-    # macOS only: the wall runs sessions under sandbox-exec, which Linux does not have.
+  lint:
+    # Ruff and the bot's pytest need no sandbox-exec, so they run beside the test shards, not in front of them.
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -20,6 +25,8 @@ jobs:
           python-version: "3.12" # the lock file says >=3.12; the code uses datetime.UTC (3.11+)
 
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.7" # the same uv as the Mac (CLAUDE.md, "Run")
 
       - name: Ruff (lint and format), including the extensionless python scripts in bin/
         run: |
@@ -30,5 +37,38 @@ jobs:
       - name: Bot tests (fake Discord, no network to Discord)
         run: uv run --project bot pytest -q bot
 
-      - name: Tests (no claude on PATH; the live test is skipped)
-        run: tests/run-all.sh --noclaude -j 3
+  shard:
+    # macOS only: the wall runs sessions under sandbox-exec, which Linux does not have.
+    # Five shards of tests/run-all.sh (balanced by its time table); every test file is in exactly one.
+    name: tests (shard ${{ matrix.shard }}/5)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.7" # the same uv as the Mac (CLAUDE.md, "Run")
+
+      - name: Tests, shard ${{ matrix.shard }} of 5 (no claude on PATH; the live test is skipped)
+        run: tests/run-all.sh --noclaude -j 3 --shard ${{ matrix.shard }}/5
+
+  tests:
+    # The one check main's branch protection asks for: green only if lint and every shard are green.
+    needs: [lint, shard]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Lint and all five shards passed
+        run: |
+          echo "lint: ${{ needs.lint.result }}, shards: ${{ needs.shard.result }}"
+          [ "${{ needs.lint.result }}" = success ] && [ "${{ needs.shard.result }}" = success ]
