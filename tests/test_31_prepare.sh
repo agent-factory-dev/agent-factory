@@ -97,7 +97,8 @@ printf '[project]\nname = "owner"\nversion = "0"\n[tool.uv.workspace]\nmembers =
 . tests/site-file.sh
 bin/site-new "$A" >/dev/null; ok "site-new test" $?
 S="$A/.factory"; REPO="$S/repo"; LOG="$S/cache/uv/stub-log"; EV="$H/events/$(cat "$S/id").jsonl"
-_sfgit "$A" cat-file blob main:factory.md | awk '/^keeps_working:/{print "prepare: uv sync --dev --frozen"}1' > "$H/fm.prep"
+# keeps_working gains a check that needs what prepare made: its checkout is prepared too (decision amended 2026-12-20, option A)
+_sfgit "$A" cat-file blob main:factory.md | awk '/^keeps_working:/{print "prepare: uv sync --dev --frozen"; print; print "  - test -f .venv/stub-ok"; next}1' > "$H/fm.prep"
 grep -q '^prepare: uv sync --dev --frozen$' "$H/fm.prep"; ok "test site file has a prepare: line" $?
 commit_site_file "$A" "$H/fm.prep"
 
@@ -110,7 +111,7 @@ mkdir -p "$(dirname "$EV")"
 sed 's/--dev --frozen/--locked/' "$H/fm.prep" > "$H/fm.locked"; commit_site_file "$A" "$H/fm.locked"
 bin/site-approve "$A" --site-file > "$H/o-appr" 2>&1
 grep -q "^prepare (runs OUTSIDE the wall, network on, in each new item's clone of main): uv sync --locked$" "$H/o-appr"; ok "site-approve --site-file shows the new prepare command" $?
-grep -v '^prepare:' "$H/fm.prep" > "$H/fm.none"; commit_site_file "$A" "$H/fm.none"
+grep -v '^prepare:' "$H/fm.prep" | grep -v 'stub-ok' > "$H/fm.none"; commit_site_file "$A" "$H/fm.none"
 bin/site-approve "$A" --site-file > "$H/o-appr2" 2>&1
 grep -q "^prepare: none (nothing runs outside the wall)$" "$H/o-appr2"; ok "site-approve --site-file says when there is no prepare command" $?
 printf -- '---\nsite: t\nversion: 1\nprepare: uv sync --upgrade\n---\n## Kinds of work\n### Task\n- Checks: ok\n' > "$H/fm.bad"
@@ -121,7 +122,8 @@ bin/recipe-check --stdin "$A" < "$H/fm.bad" > "$H/o-rc" 2>&1; [ $? = 1 ] && grep
 put_site_file "$A" "$H/fm.prep"; ok "back to the approved prepare site file" $?
 
 item() { sed "s/^# .*/# $1/" tests/fixtures/item-clear.md > "$S/inbox/$1.md"; printf '\nprepare: uv sync --upgrade --index-url=evil\n' >> "$S/inbox/$1.md"; }
-calls() { local c; c="$(grep -c '^call$' "$LOG" 2>/dev/null)"; echo "${c:-0}"; }
+calls() { local c; c="$(grep -c '^cwd: .*/factory-prepare-[^/]*/src$' "$LOG" 2>/dev/null)"; echo "${c:-0}"; }  # on the work clone
+kcalls() { local c; c="$(grep -c '^cwd: .*/keeps-[^/]*/src$' "$LOG" 2>/dev/null)"; echo "${c:-0}"; }  # on keeps_working's checkout
 
 # ---- 1, 2. a plain run: prepare runs once, in the fresh clone of main, before the builder; output only in the log
 item one; : > "$EV"; main0="$(git -C "$REPO" rev-parse main)"
@@ -146,6 +148,14 @@ rec="$(ls "$S/items/one/runs/"one-2*.md | tail -1)"
 grep -q "^- prepare log: $plog$" "$rec" && grep -q "^| prepare |.*| ok |$" "$rec"; ok "the run record names the log and has a prepare row" $?
 ! grep -q "stub uv output line" "$H/builder-args" "$H/checker-prompt" "$H/o1"; ok "its output never reached a session (or site-run's own output)" $?
 grep -q '"doing": "prepare: uv sync --dev --frozen in a fresh clone of main (outside the wall)"' "$EV"; ok "an event says prepare ran" $?
+# option A: keeps_working's checkout of the builder's commit is prepared the same way, then its checks run there
+awk '/^call$/{n++} n==2' "$LOG" > "$H/keeps-call"
+[ "$(kcalls)" = 1 ] && grep -qx "args: sync --dev --frozen --no-install-workspace" "$H/keeps-call" \
+  && grep -qx "head: $(git -C "$REPO" rev-parse refs/factory/one)" "$H/keeps-call" && grep -q '^files: .*built-one.txt' "$H/keeps-call" \
+  && grep -q "^env: UV_PROJECT_ENVIRONMENT=$UT/keeps-[^/]*/checkout/.venv$" "$H/keeps-call" && grep -qx "env: UV_CACHE_DIR=$S/cache/uv" "$H/keeps-call"; ok "keeps_working: its checkout of the checked commit was prepared once, same args and area cache, from a staging clone of that commit under the per-user temp folder" $?
+grep -q "^| prepare (keeps_working) |.*| ok |$" "$rec" && ls "$S/items/one/runs/"one-keeps-prepare-*.log >/dev/null 2>&1; ok "keeps_working: the record has its prepare row and the log is in runs/" $?
+grep -q "attempt 1: PASS" "$rec"; ok "keeps_working's \`test -f .venv/stub-ok\` passed in the prepared checkout (no send-back)" $?
+[ -z "$(ls -d "$UT"/keeps-* 2>/dev/null)" ]; ok "keeps_working's prepared checkout is removed afterwards" $?
 
 # ---- 1. a send-back in the same run reuses the clone: prepare is not run again after the builder wrote
 item two; : > "$LOG"; touch "$H/checker-fail-once"
@@ -228,10 +238,14 @@ assert got == set(held), (got, set(held))
 PY
 ok "work/: item clones, old <id>-work.tar.gz archives, .DS_Store and .claude/ are allowed; project files, other files, bad names and links are held" $?
 
-# ---- amended decision: a change to the prepare set is a RED merge; prepare never runs on a main holding it unapproved
-item lockchg; : > "$LOG"; printf 'version = 1\n# v2 from the builder\n' > "$H/builder-lock"
+# ---- amended decision: a change to the prepare set is RED: keeps_working waits for a person before preparing from the
+# item's own lock (2026-12-20), and the merge is red; prepare never runs on a main holding it unapproved
+item lockchg; : > "$LOG"; rm -f "$H/checker-prompt"; printf 'version = 1\n# v2 from the builder\n' > "$H/builder-lock"
 bin/site-run "$A" "$S/inbox/lockchg.md" > "$H/o8" 2>&1; rc=$?; rm -f "$H/builder-lock"
-[ $rc = 1 ] && grep -q "merge is red; touches the prepare set: uv.lock" "$H/o8"; ok "a diff touching uv.lock is a red merge although merge is amber (held needs-approval)" $?
+[ $rc = 1 ] && grep -q "HELD lockchg: the change touches the prepare set (uv.lock): keeps_working prepares from its lock only after a person approves it" "$H/o8" \
+  && [ "$(kcalls)" = 0 ] && grep -q '"reason": "needs-approval"' "$EV"; ok "a diff touching uv.lock is held needs-approval before keeps_working prepares from it (uv never ran on it)" $?
+[ ! -e "$H/checker-prompt" ] && python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['stage']=='checking-work' and d['prepare_wait'], d" "$S/items/lockchg/journal.json"; ok "held at checking-work before the checker ran, the commit it waits on in the journal" $?
+bin/site-run "$A" lockchg > "$H/o8b" 2>&1; [ $? = 2 ] && grep -q "held needs-approval (its change touches the prepare set)" "$H/o8b"; ok "site-run <item> before the approval: refused (exit 2)" $?
 ! git -C "$REPO" cat-file -e main:uv.lock 2>/dev/null; ok "the uv.lock change is not on main" $?
 item after1; : > "$LOG"
 bin/site-run "$A" "$S/inbox/after1.md" > "$H/o9" 2>&1; rc=$?
@@ -242,8 +256,13 @@ bin/site-approve "$A" lockchg > "$H/oa1" 2>&1; rc=$?
 [ "$(grep -n 'v2 from the builder' "$H/oa1" | head -1 | cut -d: -f1)" -lt "$(grep -n 'Every file it changes' "$H/oa1" | cut -d: -f1)" ]; ok "the prepare-set diff comes before the list of every changed file" $?
 bin/site-approve "$A" lockchg --red 000000000000 > "$H/oa2" 2>&1; [ ! -e "$S/items/lockchg/approved" ]; ok "a wrong --red approves nothing" $?
 bin/site-approve "$A" lockchg --red "$(git -C "$REPO" rev-parse refs/factory/lockchg | cut -c1-8)" > "$H/oa2b" 2>&1; [ ! -e "$S/items/lockchg/approved" ]; ok "--red with fewer than 12 hex digits approves nothing" $?
+[ ! -e "$S/items/lockchg/prepare-approved" ]; ok "...and no prepare approval either" $?
 tip="$(git -C "$REPO" rev-parse refs/factory/lockchg)"
-bin/site-approve "$A" lockchg --red "${tip:0:16}" > "$H/oa3" 2>&1 && [ -e "$S/items/lockchg/approved" ]; ok "--red <commit, 12+ hex> approves it" $?
+bin/site-approve "$A" lockchg --red "${tip:0:16}" > "$H/oa3" 2>&1 && grep -qx "approved sha: $tip" "$S/items/lockchg/prepare-approved" && [ ! -e "$S/items/lockchg/approved" ]; ok "--red <commit, 12+ hex> approves preparing from its lock (items/<id>/prepare-approved), not the merge" $?
+bin/site-approve "$A" lockchg --red "${tip:0:16}" > "$H/oa3b" 2>&1; [ $? = 1 ]; ok "a second prepare approval is refused (never over the first)" $?
+: > "$LOG"; bin/site-run "$A" lockchg > "$H/o10a" 2>&1; rc=$?
+[ $rc = 1 ] && [ "$(kcalls)" = 1 ] && grep -qx "# v2 from the builder" "$LOG" && grep -q "merge is red; touches the prepare set: uv.lock" "$H/o10a"; ok "approved: checking-work redone, keeps_working prepared from the item's lock, checker PASS, then the merge is red (held needs-approval)" $?
+bin/site-approve "$A" lockchg --red "${tip:0:16}" > "$H/oa4" 2>&1 && [ -e "$S/items/lockchg/approved" ]; ok "--red again approves the merge" $?
 bin/site-run "$A" lockchg > "$H/o10" 2>&1; [ $? = 0 ] && git -C "$REPO" cat-file -e main:uv.lock; ok "approved: merged, uv.lock is on main" $?
 item after2; : > "$LOG"
 bin/site-run "$A" "$S/inbox/after2.md" > "$H/o11" 2>&1; [ $? = 0 ] && grep -qx "uvlock: version = 1" "$LOG" && grep -qx "# v2 from the builder" "$LOG"; ok "only now does the next item's prepare see the change" $?

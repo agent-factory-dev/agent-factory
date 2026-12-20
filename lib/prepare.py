@@ -215,7 +215,8 @@ def members(staging):
     return sorted(out), ""
 
 
-def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, timeout, swept=None, left=None, on_start=None, pydir=""):
+def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, timeout, swept=None, left=None, on_start=None, pydir="",
+            what="a clone of the trusted main"):  # fmt: skip
     """Run the prepare argv in `staging` (a clone of the same commit), installing into clone/.venv; then build the repo's
     own packages (members()) editable from the clone, with no network and no build isolation. Output to `log`.
     Returns '' when it passed, else why not (one line). RuntimeError if the sandbox cannot start."""
@@ -244,7 +245,7 @@ def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, ti
         code, out = sandbox.run(cmd, write=write, read=read, hidden=hidden, cwd=cwd, env=env_, timeout=timeout,
                                 swept=swept, left=left, on_start=on_start, network=net)  # fmt: skip
         where = "network: only through the factory's proxy (port 443, hosts in uv.lock)" if net else "no network"
-        text[0] += f"$ {shown}\n(a clone of the trusted main, outside the wall, {where}; into {venv})\n\n".encode()
+        text[0] += f"$ {shown}\n({what}, outside the wall, {where}; into {venv})\n\n".encode()
         text[0] += out + f"\n(exit {'timeout' if code is None else code})\n\n".encode()
         Path(log).write_bytes(text[0])
         if code == 0:
@@ -375,6 +376,29 @@ def step(sr, run, repo, work):
     sr.finish_row(run, "prepare", t0, s, f"failed: {why}" if why else "ok")
     if why:
         raise RuntimeError(f"prepare `{cmd}` failed: {why}" + (f"; its log: {log}" if run.prepare_log else ""))
+
+
+def keeps_step(sr, run, repo, ref, checkout, scratch):
+    """The prepare step on keeps_working's checkout of `ref` (decision 2026-12-18-prepare-step, amended 2026-12-20, option A):
+    the same sandbox, proxy and area cache as on the work clone, from a staging clone of the same commit in `scratch` (made
+    under staging_root()), into checkout/.venv; then keeps_working runs there with no network. The caller (site-run) first
+    holds an item whose change touches the prepare set until a person approves that commit (site-approve --red): only then
+    is it prepared from the item's own lock. A failure is a RuntimeError (held stuck, the log named)."""
+    t0, s, cmd = time.monotonic(), datetime.now(UTC), " ".join(run.prepare)
+    log = run.home / "runs" / f"{run.item}-keeps-prepare-{s.strftime(sr.records.STAMP)}.log"
+    src = Path(scratch) / "src"
+    src.mkdir()
+    for step_ in (["init", "-q", "."], ["fetch", "-q", "--no-tags", str(repo), ref], ["checkout", "-q", "FETCH_HEAD"]):
+        sr.sgit(run, src, *step_, write=[src], read=[repo])
+    why = install(
+        run.prepare, checkout, src, sandbox=sr.sandbox, shell=run.site_dir / "shell", cache=cache_dir(run.site_dir),
+        tmp=Path(scratch) / "prepare-tmp", log=log, pydir=sr.wall.python_dir(run.site_dir), hidden=sr.hidden(run.site_dir),
+        timeout=int(sr.config(run.site, "prepare_seconds")), swept=run.swept, left=run.left, on_start=sr.JOURNAL and sr.JOURNAL.child,
+        what=f"a checkout of {ref} for keeps_working",
+    )  # fmt: skip
+    sr.finish_row(run, "prepare (keeps_working)", t0, s, f"failed: {why}" if why else "ok")
+    if why:
+        raise RuntimeError(f"prepare `{cmd}` for keeps_working failed: {why}" + (f"; its log: {log}" if log.is_file() else ""))
 
 
 def _install(sr, run, work, src, log):

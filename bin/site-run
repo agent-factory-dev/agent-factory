@@ -371,9 +371,27 @@ def verify(run, repo, item_id, marker=None):
             raise RuntimeError(f"the approval names {approved[:10]}, not {tip[:10]}")
 
 
-def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None):  # lib/keeps.py: SEND BACK text or ''
+def keeps_failure(repo, shell, ref, commands, timeout=300, swept=None, left=None, run=None):  # lib/keeps.py: SEND BACK text or ''
+    """run: with the area's `prepare:` set, keeps_working's checkout is prepared first (lib/prepare.py keeps_step)."""
+    prep = run and run.prepare and commands and partial(prepare.keeps_step, sys.modules[__name__], run, repo, ref)
+    root = prepare.staging_root() if prep else None
+    if prep and not root:
+        raise RuntimeError("no per-user temp folder (getconf DARWIN_USER_TEMP_DIR) for keeps_working's prepared checkout")
+    pydir = wall.python_dir(Path(shell).parent) if prep else ""
     return keeps.failure(repo, shell, ref, commands, sandbox=sandbox, wall=wall, env_of=sandbox_env, hidden=hidden, timeout=timeout,
-                         swept=swept, left=left, on_start=JOURNAL and JOURNAL.child)  # fmt: skip
+                         swept=swept, left=left, on_start=JOURNAL and JOURNAL.child, prepare=prep or None, root=root,
+                         extra_read=[pydir] if pydir else [])  # fmt: skip
+
+
+def prepare_red(run, repo, item_id):
+    """The prepare-set paths (lib/redpaths.py) the item's change touches, when keeps_working would prepare its checkout from
+    the item's own lock; [] otherwise. Such a change waits for a person's approval first (decision 2026-12-20 amendment)."""
+    if not (run.prepare and run.pol and run.pol[2]):
+        return []
+    out, ref = (lambda *a: git(repo, *a).stdout), f"refs/factory/{item_id}"
+    base = out("merge-base", "refs/heads/main", ref).decode().strip()
+    paths = [c[0] for c in denypaths.changes(out, base, ref)]
+    return dict(redpaths.groups(paths, run.finish, run.prepare, out, base, ref)).get("prepare", [])
 
 
 # ---------------------------------------------------------------- the run
@@ -598,6 +616,11 @@ def main(argv):
         roles.approval_check(
             pushpr.approvable(j), item_id, marker, partial(gout, repo, "rev-parse", "--verify", f"refs/factory/{item_id}^{{commit}}"), die
         )
+    elif j.get("state") == "held" and j.get("held_reason") == "needs-approval" and j.get("prepare_wait"):
+        if not roles.prepare_approved(h, j.get("prepare_wait")):  # held before keeps_working: the change touches the prepare set
+            die(f"{item_id} is held needs-approval (its change touches the prepare set): a person approves it first with  "
+                f"site-approve {site} {item_id}")  # fmt: skip
+        runqueue.unhold(j, journal.now())  # approved: checking-work is redone, and keeps_working prepares from the item's lock
     elif j.get("state") == "held" and j.get("held_reason") == "needs-approval":
         die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
     elif stages.waiting(j, h, recipe):  # an approval not written yet, for a stage the site file still has
@@ -883,12 +906,24 @@ def drive(run, site, site_dir, repo, item_path, item_id, item_text, recipe, bran
                 continue
             j.begin("checking-work", attempt, site_sha=site_sha)
             with run.limit("checking-work"):
-                failed = (
-                    denied(run, repo, recipe)
-                    or keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[2], swept=run.swept, left=run.left)
+                failed = denied(run, repo, recipe) if tip else ""
+                if tip and not failed and (red := prepare_red(run, repo, item_id)) and not roles.prepare_approved(run.home, tip):
+                    j.set(prepare_wait=tip)  # site-approve --red on this commit lets keeps_working prepare from its lock
+                    clear = f"site-approve {site} {item_id}"
+                    run.waiting = f"keeps_working (red; touches the prepare set: {', '.join(red[:5])}): run `{clear}`, then `site-run {site} {item_id}`"
+                    print(f"Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
+                    return run.hold(
+                        "needs-approval",
+                        f"the change touches the prepare set ({', '.join(red[:5])}): keeps_working prepares from its lock only "
+                        f"after a person approves it; waiting for `{clear}`",
+                        f"needs approval: {item_id} changes the prepare set, so its checks wait. Clear it with: {clear}",
+                    )
+                failed = failed or (
+                    keeps_failure(repo, site_dir / "shell", f"refs/factory/{item_id}", run.pol[2], swept=run.swept, left=run.left,
+                                  run=run)
                     if tip
                     else ""
-                )
+                )  # fmt: skip
                 diff = diff_of(repo, item_id) if tip else ""
                 event(site, item_id, "checking-work", f"checker judging the diff ({label})", actor="checker")
                 if not diff.strip():
