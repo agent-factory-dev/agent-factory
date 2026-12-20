@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Run every tests/test_*.sh (and test_01_dashboard.py) in parallel, one line per test, one summary.
-# usage: tests/run-all.sh [--noclaude] [--live] [-j N] [pattern]
+# usage: tests/run-all.sh [--noclaude] [--live] [-j N] [--shard I/N | --list-shards N] [pattern]
 #   --noclaude  PATH = a folder this script builds (python3 + cc symlinks only) + /usr/bin:/bin:/usr/sbin:/sbin,
 #               so there is no `claude` on PATH (tests that need the stub build their own).
 #   --live      also run the live tests (marked "# LIVE-TEST"; they touch the real factory home), serially, after the rest.
+#   --shard I/N run only share I of N (1-based): every test lands in exactly one share, balanced by the time table SHARD_WEIGHTS
+#               below (CI runs one share per job). --list-shards N prints each share's tests and exits (nothing is run).
 #   -j N        parallel jobs (default: CPU count, at most 6).   pattern: only tests whose file name contains it.
 # Each run has its own temp folder (mktemp), so two run-alls at once share no path. Every test's full log is kept there.
 # Exit 0 only if every test ran, exited 0, printed no FAIL line and printed at least one ok line (or SKIP and nothing else).
@@ -70,13 +72,15 @@ while True:
   exit 0
 fi
 
-JOBS=""; NOCLAUDE=0; LIVE=0; PATTERN=""
+JOBS=""; NOCLAUDE=0; LIVE=0; PATTERN=""; SHARD=""; LISTSH=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --noclaude) NOCLAUDE=1;; --live) LIVE=1;;
+    --shard) SHARD="${2:-}"; shift;;
+    --list-shards) LISTSH="${2:-}"; shift;;
     -j) JOBS="${2:-}"; shift;;
     -j*) JOBS="${1#-j}";;
-    -h|--help) sed -n 2,9p "$SELF"; exit 0;;
+    -h|--help) sed -n 2,11p "$SELF"; exit 0;;
     -*) echo "run-all: unknown option $1" >&2; exit 2;;
     *) PATTERN="$1";;
   esac; shift
@@ -122,8 +126,40 @@ for f in "$ROOT"/tests/test_*.sh "$ROOT"/tests/test_*.py; do
   case "$n" in *"$PATTERN"*) ;; *) continue;; esac
   if grep -q '^# LIVE-TEST' "$f"; then LIVEL+=("$n"); else ALL+=("$n"); fi
 done
+if [ -n "$SHARD" ]; then  # keep only this share of the tests (live tests are never part of a share)
+  case "$SHARD" in [0-9]*/[0-9]*) ;; *) echo "run-all: --shard needs I/N" >&2; exit 2;; esac
+  SI="${SHARD%/*}"; SN="${SHARD#*/}"; [ "$SI" -ge 1 ] && [ "$SI" -le "$SN" ] || { echo "run-all: --shard I/N needs 1 <= I <= N" >&2; exit 2; }
+  MINE=" $(shard_plan "$SN" ${ALL[@]+"${ALL[@]}"} ${LIVEL[@]+"${LIVEL[@]}"} | awk -v i="$SI" '$1 == i {print $2}' | tr '\n' ' ')"
+  KEEP=(); for n in ${ALL[@]+"${ALL[@]}"}; do case "$MINE" in *" $n "*) KEEP+=("$n");; esac; done
+  ALL=(${KEEP[@]+"${KEEP[@]}"}); LIVEL=()
+fi
 [ $(( ${#ALL[@]} + ${#LIVEL[@]} )) -gt 0 ] || { echo "run-all: no test matches '$PATTERN'"; exit 1; }
-[ "$LIVE" = 1 ] || [ ${#LIVEL[@]} = 0 ] || echo "skipped (live, use --live): ${LIVEL[*]}"
+[ -n "$LISTSH" ] || [ "$LIVE" = 1 ] || [ ${#LIVEL[@]} = 0 ] || echo "skipped (live, use --live): ${LIVEL[*]}"
+# Shards (CI): seconds a test takes on the Mac (code audit 2026-12-19); any test not listed counts SHARD_DEFAULT. Longest first,
+# each into the lightest share, so a new test lands in a share by itself and none can be forgotten.
+SHARD_DEFAULT=45
+SHARD_WEIGHTS="test_31b_prepare_real_uv.sh=280 test_18c_drop.sh=284 test_22_queue.sh=276 test_21_kill_safe.sh=245 test_17b_one_parser.sh=223 test_31_prepare.sh=250"
+shard_plan() {  # <N> <tests...>: prints "<share> <test>" lines
+  "$PYBIN" -I -c '
+import os, sys
+n, tests = int(sys.argv[1]), sys.argv[2:]
+w = dict(x.split("=") for x in os.environ["SW"].split())
+cost = lambda t: int(w.get(t, os.environ["SD"]))
+load, out = [0] * n, []
+for t in sorted(tests, key=lambda t: (-cost(t), t)):
+    i = load.index(min(load)); load[i] += cost(t); out.append((i + 1, t))
+for i, t in sorted(out):
+    print(i, t)
+' "$@"
+}
+export SW="$SHARD_WEIGHTS" SD="$SHARD_DEFAULT"
+if [ -n "$LISTSH" ] || [ -n "$SHARD" ]; then
+  case "${LISTSH:-${SHARD#*/}}" in ''|*[!0-9]*|0) echo "run-all: --shard I/N and --list-shards N need positive numbers" >&2; exit 2;; esac
+fi
+if [ -n "$LISTSH" ]; then
+  ALLT=(); for f in "$ROOT"/tests/test_*.sh "$ROOT"/tests/test_*.py; do [ -e "$f" ] && ALLT+=("$(basename "$f")"); done
+  shard_plan "$LISTSH" "${ALLT[@]}"; exit 0
+fi
 # the known slow ones first, so the parallel run does not end waiting on one of them started last
 ORDER=(); for slow in test_31 test_18c test_11_ test_11c test_21 test_18b test_18_ test_10 test_06 test_09; do
   for n in ${ALL[@]+"${ALL[@]}"}; do case "$n" in "$slow"*) ORDER+=("$n");; esac; done; done

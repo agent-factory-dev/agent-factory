@@ -14,6 +14,7 @@ Never a bare "account". Say the full name: GitHub account, AWS account, Discord 
 ## Run
 - Test: `tests/run-all.sh --noclaude -j 3` (macOS only; runs outside Claude's sandbox). Builders run their touched tests freely: `tests/run-all.sh --noclaude <pattern>`.
 - A builder or suite silent for over an hour gets checked for real (what is running, what is stuck), not waited on.
+- uv: 0.10.7 on the Mac and in CI (`.github/workflows/tests.yml` pins it; change both together). CI runs 5 shards (`tests/run-all.sh --shard I/5`).
 - Lint: `uvx ruff@0.17.8 check .` and `format --check`, plus the Python scripts in `bin/`.
 
 ## Rules (each from Eoin's words or a safety rule; sources in `design/gospel/standards.md`)
