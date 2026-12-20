@@ -282,6 +282,76 @@ try:
     finally:
         server2.terminate()
         server2.wait(timeout=5)
+    # Projects section: a fixture project (done, claimed, claimed with a lapsed lease, held) in a registry in a temp home
+    h3 = tmp / "h3"
+    pdir = tmp / "fixproj"
+    (h3).mkdir()
+    pdir.mkdir()
+    (pdir / "project.md").write_text(
+        "---\nproject: fix\nfence: [D01, D02, D03, D04]\n---\n\n# Fix\n\n## Goal (one sentence)\nShip the fixture.\n\n## Next\nx\n"
+    )
+
+    def deliverable(n, status, by="none", exp="none", needs="[]", held="none"):
+        (pdir / f"D0{n}-x.md").write_text(
+            f"---\nid: D0{n}\ntitle: Thing {n}\nstatus: {status}\nclaimed-by: {by}\nclaimed-at: none\nexpires: {exp}\n"
+            f"held-reason: {held}\nneeds: {needs}\ntouches: [f{n}]\nbranch: b{n}\n---\n\n## Log\n"
+        )
+
+    deliverable(1, "done")
+    deliverable(2, "claimed", "who-live", "2099-01-01T00:00Z")
+    deliverable(3, "claimed", "who-gone", "2020-01-01T00:00Z")
+    deliverable(4, "held", "who-held", "none", "[D01]", "Which colour for the bar?")
+    (h3 / "projects.json").write_text(json.dumps({"projects": [str(pdir), str(tmp / "nowhere")]}))
+    port3 = _free_port()
+    server3 = subprocess.Popen(
+        [str(ROOT / "bin" / "factory-dashboard")],
+        env=dict(os.environ, AGENT_FACTORY_HOME=str(h3), FACTORY_PORT=port3),
+        cwd="/",
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        st3 = {}
+        for _ in range(50):
+            try:
+                st3 = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port3}/api/state", timeout=5).read().decode())
+                break
+            except OSError:
+                time.sleep(0.1)
+        pj = {p["project"]: p for p in st3.get("projects", [])}
+        fx = pj.get("fix", {})
+        rows = {d["id"]: d for d in fx.get("deliverables", [])}
+        check(
+            "projects: the four fixture rows with status",
+            {k: v["status"] for k, v in rows.items()} == {"D01": "done", "D02": "claimed", "D03": "claimed", "D04": "held"},
+            str(rows),
+        )
+        check(
+            "projects: goal and done out of the fence",
+            fx.get("goal") == "Ship the fixture." and (fx.get("done"), fx.get("total")) == (1, 4),
+            str((fx.get("goal"), fx.get("done"))),
+        )
+        check(
+            "projects: ready flags (only the lapsed claim is ready)",
+            {k: v["ready"] for k, v in rows.items()} == {"D01": False, "D02": False, "D03": True, "D04": False},
+            str({k: v["ready"] for k, v in rows.items()}),
+        )
+        check("projects: lapsed flag only on the lapsed lease", [k for k, v in rows.items() if v["lapsed"]] == ["D03"])
+        check(
+            "projects: an unreadable folder is one line, not a crash",
+            any(p.get("unreadable") for p in st3.get("projects", [])) and "fix" in pj,
+        )
+        w3 = [w for w in st3.get("waiting", []) if w["item"] == "fix-D04"]
+        check(
+            "waiting on you: the held deliverable with its question",
+            len(w3) == 1 and w3[0]["reason"] == "Which colour for the bar?",
+            str(w3),
+        )
+        page3 = urllib.request.urlopen(f"http://127.0.0.1:{port3}/", timeout=5).read().decode()
+        check("page has the Projects section and marks a lapsed lease", 'id="projects"' in page3 and "lapsed" in page3 and "drow" in page3)
+    finally:
+        server3.terminate()
+        server3.wait(timeout=5)
 finally:
     if server:
         server.terminate()

@@ -84,3 +84,7 @@ Commands:
 Read the log: `$AGENT_FACTORY_HOME/logs/starter-service.log` (the starter's own lines: what it started, why it waited) and `$AGENT_FACTORY_HOME/logs/starter/<project>-<Dnn>-<time>.log` / `.err` (each session's output). Default home: `~/.agent-factory`.
 
 Settings (environment, all optional): `FACTORY_CLAUDE` (the claude binary), `FACTORY_STARTER_MODEL` (default `sonnet`), `FACTORY_STARTER_PERMISSION_MODE` (default `auto`; empty for none), `FACTORY_STARTER_INTERVAL` (seconds between passes).
+
+## On the dashboard
+
+The page at http://127.0.0.1:7419 has a **Projects** section, read on every refresh from the registry with the same parser as `factory-project` (`lib/projects.py`). For each registered project: its goal (the first paragraph under `## Goal` in `project.md`), how many deliverables of its `fence` are done, and one row per deliverable: status, holder, lease end (red with "lapsed" once past), what it waits on, and whether it is ready now (the same answer as `factory-project next`). A held deliverable also appears under **Waiting on you** with its question. `/api/state` carries the same data as `projects`. A folder that cannot be read shows one "unreadable" line. The page never writes.
