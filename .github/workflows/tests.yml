@@ -37,7 +37,7 @@ jobs:
       - name: Bot tests (fake Discord, no network to Discord)
         run: uv run --project bot pytest -q bot
 
-  tests:
+  shard:
     # macOS only: the wall runs sessions under sandbox-exec, which Linux does not have.
     # Five shards of tests/run-all.sh (balanced by its time table); every test file is in exactly one.
     name: tests (shard ${{ matrix.shard }}/5)
@@ -60,3 +60,15 @@ jobs:
 
       - name: Tests, shard ${{ matrix.shard }} of 5 (no claude on PATH; the live test is skipped)
         run: tests/run-all.sh --noclaude -j 3 --shard ${{ matrix.shard }}/5
+
+  tests:
+    # The one check main's branch protection asks for: green only if lint and every shard are green.
+    needs: [lint, shard]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Lint and all five shards passed
+        run: |
+          echo "lint: ${{ needs.lint.result }}, shards: ${{ needs.shard.result }}"
+          [ "${{ needs.lint.result }}" = success ] && [ "${{ needs.shard.result }}" = success ]
