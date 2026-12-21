@@ -3,6 +3,13 @@
 MAX_TYPES = 25
 
 
+def page(rows, query):
+    """What GitHub does with ?per_page=&page= (default 30 per page)."""
+    q = dict(kv.split("=") for kv in query.split("&") if kv)
+    per, n = int(q.get("per_page", 30)), int(q.get("page", 1))
+    return rows[(n - 1) * per : n * per]
+
+
 def install(server):
     server.issue_types = {}  # org -> [type dicts]
     server.sub_links = []  # (repo, parent number, child issue id), in order
@@ -12,7 +19,7 @@ def install(server):
     REPO = r"/repos/([\w.-]+/[\w.-]+)"
 
     def types(srv, m, body, query, headers):
-        return 200, srv.issue_types.get(m[1], [])
+        return 200, page(srv.issue_types.get(m[1], []), query)
 
     def new_type(srv, m, body, query, headers):
         have = srv.issue_types.setdefault(m[1], [])
@@ -50,7 +57,7 @@ def install(server):
     def list_sub(srv, m, body, query, headers):
         if not issue(srv, m[1], m[2]):
             return 404, {"message": "Not Found"}
-        return 200, [by_id(srv, c) for r, n, c in srv.sub_links if r == m[1] and n == int(m[2])]
+        return 200, page([by_id(srv, c) for r, n, c in srv.sub_links if r == m[1] and n == int(m[2])], query)
 
     def rm_sub(srv, m, body, query, headers):
         link = next((x for x in srv.sub_links if x[0] == m[1] and x[1] == int(m[2]) and x[2] == body["sub_issue_id"]), None)
@@ -71,13 +78,13 @@ def install(server):
     def blocked_by(srv, m, body, query, headers):
         if not issue(srv, m[1], m[2]):
             return 404, {"message": "Not Found"}
-        return 200, [by_id(srv, b) for r, n, b in srv.dependencies if r == m[1] and n == int(m[2])]
+        return 200, page([by_id(srv, b) for r, n, b in srv.dependencies if r == m[1] and n == int(m[2])], query)
 
     def blocking(srv, m, body, query, headers):
         me = issue(srv, m[1], m[2])
         if not me:
             return 404, {"message": "Not Found"}
-        return 200, [i for (r, n, b) in srv.dependencies if b == me["id"] for i in [srv.issues[(r, n)]]]
+        return 200, page([srv.issues[(r, n)] for (r, n, b) in srv.dependencies if b == me["id"]], query)
 
     def rm_dep(srv, m, body, query, headers):
         dep = (m[1], int(m[2]), int(m[3]))

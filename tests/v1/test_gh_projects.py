@@ -48,7 +48,9 @@ def test_items_added_once_and_listed_with_paging():
 
 def test_project_fields_keep_values_of_every_type():
     c, _, p = setup()
-    status = fields.create_project_field(c, p["id"], "Status", "SINGLE_SELECT", ["Inbox", "Ready"])
+    status = next(f for f in fields.list_project_fields(c, p["id"]) if f["name"] == "Status")  # every new project has one
+    assert [o["name"] for o in status["options"]] == ["Todo", "In Progress", "Done"]
+    status = fields.set_options(c, p["id"], status["id"], ["Inbox", "Ready"])
     fields.create_project_field(c, p["id"], "Rounds", "NUMBER")
     fields.create_project_field(c, p["id"], "Since", "DATE")
     fields.create_project_field(c, p["id"], "Worker", "TEXT")
@@ -72,18 +74,37 @@ def test_project_fields_keep_values_of_every_type():
 
 def test_add_options_keeps_existing_options_and_item_values():
     c, server, p = setup()
-    status = fields.create_project_field(c, p["id"], "Status", "SINGLE_SELECT", ["Inbox"])
+    status = fields.create_project_field(c, p["id"], "Stage", "SINGLE_SELECT", ["Inbox"])
     item = projects.add_item(c, p["id"], issues.create(c, REPO, "t", "b")["node_id"])
     fields.set_item_value(c, p["id"], item, status, "Inbox")
     after = fields.add_options(c, p["id"], status["id"], ["Ready", "Inbox", "Ready", "Done"])
     assert [o["name"] for o in after["options"]] == ["Inbox", "Ready", "Done"]
     assert after["options"][0]["id"] == status["options"][0]["id"]
-    assert projects.items(c, p["id"])[0]["values"]["Status"] == "Inbox"
+    assert projects.items(c, p["id"])[0]["values"]["Stage"] == "Inbox"
     n = len(server.requests)
     fields.add_options(c, p["id"], status["id"], ["Done"])  # nothing new: no write
-    assert all(m != "POST" or path == "/graphql" for m, path, _ in server.requests[n:]) and len(server.requests) == n + 1
+    assert len(server.requests) == n + 2  # two reads (one per call into the field list), no update
     text = fields.create_project_field(c, p["id"], "Worker", "TEXT")
     raises(ValueError, fields.add_options, c, p["id"], text["id"], ["x"])
+
+
+def test_set_options_replaces_the_list_and_paging_covers_lists():
+    c, server, p = setup()
+    status = next(f for f in fields.list_project_fields(c, p["id"]) if f["name"] == "Status")
+    done = next(o for o in status["options"] if o["name"] == "Done")
+    after = fields.set_options(c, p["id"], status["id"], ["Ready", "Done"])
+    assert [o["name"] for o in after["options"]] == ["Ready", "Done"] and after["options"][1]["id"] == done["id"]
+    server.page_size = 2
+    for i in range(4):
+        projects.create(c, "lab", f"P{i}")
+    assert [x["title"] for x in projects.list_projects(c, "lab")] == ["Factory", "P0", "P1", "P2", "P3"]
+    parent = issues.create(c, REPO, "p", "b")
+    kids = [issues.create(c, REPO, f"k{i}", "b") for i in range(105)]
+    for k in kids:
+        hierarchy.add_sub_issue(c, REPO, parent["number"], k["id"])
+        hierarchy.add_blocked_by(c, REPO, parent["number"], k["id"])
+    assert len(hierarchy.sub_issues(c, REPO, parent["number"])) == 105  # more than one page of 100
+    assert len(hierarchy.blocked_by(c, REPO, parent["number"])) == 105
 
 
 def test_views_created_and_listed():

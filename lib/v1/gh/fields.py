@@ -1,6 +1,8 @@
 """Project fields (GraphQL) and issue fields (REST). Status, Since, Rounds, Worker are project fields; Priority, Size, Block reason,
 Source, Impact, Confidence, Value are issue fields (SPEC 'Board')."""
 
+from lib.v1.gh.hierarchy import paged
+
 DATA_TYPES = ("TEXT", "NUMBER", "DATE", "SINGLE_SELECT")
 _FIELD = "id name dataType options { id name color description }"
 
@@ -8,9 +10,10 @@ _FIELD = "id name dataType options { id name color description }"
 def list_project_fields(core, project_id):
     q = (
         "query ProjectFields($id: ID!) { node(id: $id) { ... on ProjectV2 { fields(first: 100) { nodes { "
-        "... on ProjectV2Field { id name dataType } ... on ProjectV2SingleSelectField { @@ } } } } } }".replace("@@", _FIELD)
+        "... on ProjectV2Field { id name dataType } ... on ProjectV2IterationField { id name dataType } "
+        "... on ProjectV2SingleSelectField { @@ } } } } } }".replace("@@", _FIELD)
     )
-    return core.graphql(q, {"id": project_id})["node"]["fields"]["nodes"]
+    return [f for f in core.graphql(q, {"id": project_id})["node"]["fields"]["nodes"] if f.get("id")]
 
 
 def create_project_field(core, project_id, name, data_type, options=None):
@@ -28,20 +31,32 @@ def create_project_field(core, project_id, name, data_type, options=None):
     return core.graphql(q, {"input": inp})["createProjectV2Field"]["projectV2Field"]
 
 
-def add_options(core, project_id, field_id, names):
-    """Add single-select options, keeping the existing ones (updateProjectV2Field replaces the whole list). Names already there are skipped."""
+def set_options(core, project_id, field_id, names):
+    """Make a single-select field's options exactly `names`, in order (a new project's Status starts as Todo/In Progress/Done).
+    Options kept by name keep their colour and description; whether GitHub keeps their ids is unproven (docs/v1/github-limits.md)."""
     field = next((f for f in list_project_fields(core, project_id) if f["id"] == field_id), None)
     if not field or field.get("dataType") != "SINGLE_SELECT":
         raise ValueError(f"{field_id} is not a single-select field of {project_id}")
-    keep = [{"name": o["name"], "color": o["color"], "description": o["description"]} for o in field["options"]]
-    have = {o["name"] for o in keep}
-    new = [{"name": n, "color": "GRAY", "description": ""} for n in dict.fromkeys(names) if n not in have]
-    if not new:
+    old = {o["name"]: o for o in field["options"]}
+    want = [
+        {"name": n, "color": old[n]["color"], "description": old[n]["description"]}
+        if n in old
+        else {"name": n, "color": "GRAY", "description": ""}
+        for n in dict.fromkeys(names)
+    ]
+    if [o["name"] for o in field["options"]] == [o["name"] for o in want]:
         return field
     q = "mutation UpdateField($input: UpdateProjectV2FieldInput!) { updateProjectV2Field(input: $input) { projectV2Field { ... on ProjectV2SingleSelectField { @@ } } } }".replace(
         "@@", _FIELD
     )
-    return core.graphql(q, {"input": {"fieldId": field_id, "singleSelectOptions": keep + new}})["updateProjectV2Field"]["projectV2Field"]
+    return core.graphql(q, {"input": {"fieldId": field_id, "singleSelectOptions": want}})["updateProjectV2Field"]["projectV2Field"]
+
+
+def add_options(core, project_id, field_id, names):
+    """Add options, keeping the existing ones and their order. Names already there are skipped."""
+    field = next((f for f in list_project_fields(core, project_id) if f["id"] == field_id), None)
+    have = [o["name"] for o in field["options"]] if field and field.get("dataType") == "SINGLE_SELECT" else []
+    return set_options(core, project_id, field_id, have + list(names))
 
 
 def set_item_value(core, project_id, item_id, field, value):
@@ -70,7 +85,7 @@ def set_item_value(core, project_id, item_id, field, value):
 
 
 def list_issue_fields(core, org):
-    return core.rest("GET", f"/orgs/{org}/issue-fields")
+    return paged(core, f"/orgs/{org}/issue-fields")
 
 
 def create_issue_field(core, org, name, data_type, options=None):

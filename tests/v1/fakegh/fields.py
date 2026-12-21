@@ -2,6 +2,8 @@
 
 import re
 
+from tests.v1.fakegh.hierarchy import page
+
 TYPES = ("TEXT", "NUMBER", "DATE", "SINGLE_SELECT")
 
 
@@ -80,7 +82,7 @@ def install(server):
     REPO = r"/repos/([\w.-]+/[\w.-]+)"
 
     def list_issue_fields(srv, m, body, query, headers):
-        return 200, srv.issue_fields.get(m[1], [])
+        return 200, page(srv.issue_fields.get(m[1], []), query)
 
     def create_issue_field(srv, m, body, query, headers):
         if body["data_type"] not in ("text", "number", "date", "single_select"):

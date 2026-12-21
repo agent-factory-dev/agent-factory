@@ -30,11 +30,20 @@ def install(server):
             "id": pid, "number": number, "title": inp["title"], "owner": inp["ownerId"], "closed": False,
             "url": f"https://github.com/orgs/x/projects/{number}", "fields": {}, "items": {}, "views": [],
         }  # fmt: skip
+        # a new project already has a Status field, as on GitHub; D12 reshapes it
+        status = {"id": nid("PVTF"), "name": "Status", "dataType": "SINGLE_SELECT", "options": []}
+        for name in ("Todo", "In Progress", "Done"):
+            status["options"].append({"id": nid("OPT"), "name": name, "color": "GRAY", "description": ""})
+        srv.projects[pid]["fields"][status["id"]] = status
         return {"createProjectV2": {"projectV2": card(srv.projects[pid])}}
 
     def list_projects(srv, v):
         owner = srv.orgs[v["login"]]
-        return {"organization": {"projectsV2": {"nodes": [card(p) for p in srv.projects.values() if p["owner"] == owner]}}}
+        rows = [card(p) for p in srv.projects.values() if p["owner"] == owner]
+        start = int(v["after"]) if v.get("after") else 0
+        more = start + srv.page_size < len(rows)
+        page = {"nodes": rows[start : start + srv.page_size], "pageInfo": {"hasNextPage": more, "endCursor": str(start + srv.page_size)}}
+        return {"organization": {"projectsV2": page}}
 
     def project(srv, pid):
         if pid not in srv.projects:

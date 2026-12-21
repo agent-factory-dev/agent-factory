@@ -17,10 +17,17 @@ def create(core, org, title):
 
 
 def list_projects(core, org):
-    q = "query OrgProjects($login: String!) { organization(login: $login) { projectsV2(first: 100) { nodes { @@ } } } }".replace(
-        "@@", PROJECT
-    )
-    return core.graphql(q, {"login": org})["organization"]["projectsV2"]["nodes"]
+    q = (
+        "query OrgProjects($login: String!, $after: String) { organization(login: $login) { projectsV2(first: 100, after: $after) { "
+        "nodes { @@ } pageInfo { hasNextPage endCursor } } } }"
+    ).replace("@@", PROJECT)
+    out, after = [], None
+    while True:
+        page = core.graphql(q, {"login": org, "after": after})["organization"]["projectsV2"]
+        out += page["nodes"]
+        if not page["pageInfo"]["hasNextPage"]:
+            return out
+        after = page["pageInfo"]["endCursor"]
 
 
 def find(core, org, title):
@@ -39,7 +46,11 @@ def items(core, project_id):
     q = (
         "query ProjectItems($id: ID!, $after: String) { node(id: $id) { ... on ProjectV2 { items(first: 100, after: $after) { "
         "nodes { id content { ... on Issue { id number repository { nameWithOwner } } } "
-        "fieldValues(first: 50) { nodes { name text number date field { name } } } } "
+        "fieldValues(first: 50) { nodes { "
+        "... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } } "
+        "... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } } "
+        "... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } } "
+        "... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { name } } } } } } "
         "pageInfo { hasNextPage endCursor } } } } }"
     )
     out, after = [], None
