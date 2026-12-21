@@ -6,6 +6,7 @@ usage: site-approve [<area>] <item>      (no area: the one holding the current f
        site-approve [<area>] --site-file            (the area's factory.md changed: shows the change and its sha256)
        site-approve [<area>] --site-file <sha256>   (a person typed that hash: approves the change)
        site-approve [<area>] <item> --red <sha>     (a forced-red change was shown: .github/** in push-pr, the prepare set; the typed commit approves it)
+                                                    (also an item held before keeps_working because it changes the prepare set)
        site-approve [<area>] <item> --scan [<sha>]  (push-pr: held scan-finding: shows the findings; the typed commit waives them)
 
 Writes <area>/.factory/items/<item>/approved, naming the exact commit (refs/factory/<item>) that the checker
@@ -24,6 +25,12 @@ hooks those name: lib/prepare.py). Either is red whatever the level. The plain a
 first (every non-printable character escaped), then every changed file, and approves nothing; `--red <sha>` (the first
 12 or more hex digits of the checked commit, as shown) approves it. So the next item's prepare runs on a main holding a
 prepare-set change only after this approval (local-merge merges only then).
+
+Held before keeps_working (decision 2026-12-18-prepare-step, amended 2026-12-20): with `prepare:` and keeps_working set,
+keeps_working's checkout is prepared like the work clone. If the item's change touches the prepare set, site-run holds it
+`needs-approval` before that. The plain approval shows the change as above; `--red <sha>` writes
+items/<item>/prepare-approved naming that commit, then `site-run <area> <item>` redoes checking-work, preparing from the
+item's own lock. The merge or push after a PASS still asks as above.
 
 --scan: the item is held `scan-finding` (finish push-pr, lib/scan.py). Without a sha: shows every finding (kind and
 file:line; the matched text stays masked) and the commit; writes nothing. With the commit typed (12+ hex digits): writes
@@ -203,6 +210,28 @@ def forced_red(where, site_dir, repo, item, tip, typed):
     return "nothing approved yet: the change touches " + ", ".join(paths[:5]), False
 
 
+def approve_prepare(where, site_dir, repo, item, item_home, state, tip, typed):
+    """The item is held before keeps_working (site-run): its change touches the prepare set, and keeps_working's checkout
+    would be prepared from its own lock (outside the wall, network on). Shown as a forced-red change; `--red <the commit>`
+    writes items/<item>/prepare-approved naming it (never over an existing one). It approves only that preparing: the
+    merge or push after the checker still asks as before."""
+    if state.get("prepare_wait") != tip:
+        return refuse(f"{item} was held on {str(state.get('prepare_wait'))[:10]}, but refs/factory/{item} is at {tip[:10]}: not approvable")
+    why, red = forced_red(where, site_dir, repo, item, tip, typed)
+    if why:
+        return refuse(why)
+    if not red:
+        return refuse(f"{item}'s change no longer touches the prepare set: run  site-run {where} {item}")
+    mark = item_home / "prepare-approved"
+    # an approval of another (older) commit is stale (the builder was sent back and changed the lock again): replaced; the same commit's is never overwritten
+    stale = mark.exists() and f"approved sha: {tip}\n" not in mark.read_text(encoding="utf-8", errors="replace")
+    with open(mark, "w" if stale else "x", encoding="utf-8") as f:  # FileExistsError: refused below
+        f.write(f"approved sha: {tip}\nfor: keeps_working's prepare from the item's own lock\n"
+                f"approved at: {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n")  # fmt: skip
+    print(f"Approved preparing {item} from its own lock at {tip[:10]}. Now run:  site-run {where} {item}")
+    return 0
+
+
 def waive_scan(where, item, item_home, state, tip, typed):
     """--scan: show the findings of an item held scan-finding (typed None), or write the waiver for the typed commit."""
     found = state.get("scan_findings") or []
@@ -285,6 +314,8 @@ def main(argv):
             return approve_stage(where, item, item_home, state, tip)
         if waiving:
             return waive_scan(where, item, item_home, state, tip, scan_sha)
+        if state.get("state") == "held" and state.get("held_reason") == "needs-approval" and state.get("prepare_wait"):
+            return approve_prepare(where, site_dir, repo, item, item_home, state, tip, red_sha)
         if not records.held_for_approval(state, tip) or state.get("state") != "held":
             return refuse(f"{item} is not held for approval on its current commit (see its records in {item_home / 'runs'})")
         if finish_of(where) == "push-pr":
@@ -297,7 +328,7 @@ def main(argv):
             f"approved sha: {tip}\n{red_line}approved at: {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n", encoding="utf-8"
         )
     except FileExistsError:
-        return refuse(f"{item} already has a scan waiver waiting: run  site-run {where} {item}")
+        return refuse(f"{item} already has a scan waiver or a prepare approval waiting: run  site-run {where} {item}")
     except (OSError, ValueError, subprocess.CalledProcessError, sitefile.SiteFileError) as e:
         return refuse(f"cannot approve {item}: {e}")
     print(f"Approved {item} at {tip[:10]}. Now run:  site-run {where} {item}")

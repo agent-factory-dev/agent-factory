@@ -1,0 +1,50 @@
+# Where each timer sends an item (SPEC "Round: diagram gaps" item 3). `limit` names a config key (D08); the value is not here.
+# No numbers here. Where two timers apply to Building, the budget wins over the lease (project.md gap 58).
+timeouts:
+  - state: Taken
+    limit: taken
+    to: Ready
+    transition: 26
+  - state: Building
+    limit: lease
+    to: Ready
+    transition: 46
+    note: no heartbeat; branch kept; item retaken
+  - state: Building
+    limit: building-budget
+    to: Blocked
+    reason: keeps-failing
+    transition: 38
+    wins-over: lease
+  - state: Checking
+    limit: checking
+    to: Blocked
+    reason: keeps-failing
+    transition: 39
+    note: re-run once first
+  - state: Sent back
+    limit: restart-window
+    to: Blocked
+    reason: keeps-failing
+    transition: 42
+  - state: CI
+    limit: ci
+    to: Blocked
+    reason: outside-down
+    transition: 40
+    note: code auto-clears at most N times (max-auto-clears), then keeps-failing
+  - state: Merging
+    limit: merging
+    to: Blocked
+    reason: keeps-failing
+    transition: 41
+  - state: Shaping
+    limit: shaping
+    to: Rethink
+    transition: 20
+    note: one retry first, then Rethink
+  - state: Parked
+    limit: parked-archive
+    to: Dropped
+    transition: 12
+    note: untouched for the limit

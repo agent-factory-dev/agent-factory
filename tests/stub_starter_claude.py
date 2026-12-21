@@ -7,6 +7,7 @@ $AGENT_FACTORY_HOME/stub-runs.txt and its arguments (JSON) to stub-args.txt, and
   done       claim it, tick its boxes, write Proof, run done
   limit      print a usage-limit result with a reset 2 hours ahead and exit (claims nothing)
   hang       wait until $AGENT_FACTORY_HOME/release exists, then behave like take
+It also appends `<id> token-set=<True|False>` to $AGENT_FACTORY_HOME/stub-env.txt (whether CLAUDE_CODE_OAUTH_TOKEN reached it; never the value).
 It prints the real `claude -p --output-format json` result shape."""
 
 import json
@@ -28,6 +29,8 @@ with open(HOME / "stub-runs.txt", "a") as f:
     f.write(f"{did} {who} {mode} {os.getcwd()}\n")
 with open(HOME / "stub-args.txt", "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\n")
+with open(HOME / "stub-env.txt", "a") as f:
+    f.write(f"{did} token-set={'CLAUDE_CODE_OAUTH_TOKEN' in os.environ}\n")
 
 
 def cmd(*a):

@@ -1,0 +1,93 @@
+# Object types (Foundry style): name, meaning, properties, links. Short names; full names are repo.type.id in logs and events.
+objects:
+  dump:
+    meaning: Raw braindump text saved as one issue in the work repo. Off the board.
+    where: work repo issue
+    properties:
+      text: the raw text
+      source: where it came from (sources.yaml)
+    links:
+      ideas: has many idea (each Idea is a sub-issue of its Dump)
+  idea:
+    meaning: One atomic idea split from a Dump, or filed by an agent or research job. Triaged on entry.
+    where: work repo issue, issue type Idea, on the board
+    properties:
+      title: short name
+      status: one Status option (states.yaml); project field
+      since: when Status last changed; project field
+      source: where it came from (sources.yaml); issue field
+      impact: score from triage; issue field
+      confidence: score from triage; issue field
+      size: effort size; issue field
+      value: Impact x Confidence / Effort(Size), a code-written cache; issue field
+      priority: p0 to p3; issue field
+    links:
+      dump: parent dump (sub-issue of)
+  ticket:
+    meaning: A shaped, checkable unit of work. Only shaping makes a Ready ticket, from a triaged Idea.
+    where: work repo issue, issue type = a job type, on the board
+    properties:
+      status: one Status option (states.yaml); project field
+      since: when Status last changed; project field
+      rounds: checker FAILs plus CI fixes so far; project field
+      repo: target repo the PR lands in; project field
+      job-type: one job type (jobtypes.yaml); the issue type
+      priority: p0 to p3; issue field
+      size: effort size; issue field
+      impact: score from triage; issue field
+      confidence: score from triage; issue field
+      value: code-written cache of Impact x Confidence / Effort(Size); issue field
+      block-reason: one block reason, only while Blocked (blocks.yaml); issue field
+      source: where it came from (sources.yaml); issue field
+      worker: the worker holding it; Worker project field
+      assignee: the owner while claimed, when the identity can be assigned
+      lease: one claim comment edited in place
+    links:
+      blocked-by: ticket (native blocked-by; an item with an open blocker is never claimed)
+      split-children: tickets a split parent waits on (via blocked-by); the parent closes Done when they are
+      runs: has many run
+  job-type:
+    meaning: A kind of work with its shape, steps, DONE, checker criteria and allowed actions (jobtypes.yaml).
+    where: issue type
+    properties:
+      required-sections: sections the issue body must have
+      steps: ordered steps
+      done: what DONE means
+      checker-criteria: what the checker looks at
+      allowed-actions: what the worker may do
+  worker:
+    meaning: The process that claims a Ready ticket and drives it. v1 runs one.
+    where: Worker project field and the claim comment
+    properties:
+      name: worker name
+      identity: app or machine-user
+  run:
+    meaning: One attempt of a worker on a ticket (builder session, checker session, CI wait, merge).
+    where: events, local
+    properties:
+      ticket: the ticket worked
+      worker: the worker
+      round: which round
+      result: the session's result JSON
+    links:
+      ticket: ticket
+      pr: pr
+  pr:
+    meaning: A pull request in the target repo, opened by code, closing the ticket with Closes org/work#N.
+    where: target repo
+    properties:
+      repo: target repo
+      number: PR number
+    links:
+      closes: ticket
+  block:
+    meaning: A reason an item is stopped, with the owner's one step (blocks.yaml).
+    where: Block reason issue field
+    properties:
+      reason: one of the 4 reasons
+  event:
+    meaning: One append-only record per transition (events.yaml).
+    where: local event log
+    properties:
+      who: code, human or a worker name
+      what: what happened

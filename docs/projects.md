@@ -100,6 +100,17 @@ Settings (environment, all optional): `FACTORY_CLAUDE` (the claude binary), `FAC
 
 An empty value leaves the flag out. `service install` writes these three into the plist as they are set in the environment it runs in; one that is not set there is left out, and the service then uses the default. So set them on the install command: `FACTORY_STARTER_MODEL=claude-opus-5-6 factory-project service install`.
 
+### A long-lived Claude token (owner step, once)
+
+The owner's interactive Claude login expires (`claude auth status` shows `loginExpiresAt`); sessions started on it then stop. To avoid that:
+
+1. Run `claude setup-token` in a terminal and sign in; it prints a long-lived token.
+2. Store it: `security add-generic-password -s agent-factory-claude-token -a claude -w` and paste the token at the prompt (never into a file or chat).
+
+At each launch the starter runs `security find-generic-password -s agent-factory-claude-token -w` and, if it finds a token, passes it to that session as `CLAUDE_CODE_OAUTH_TOKEN`. It never logs or writes the token. With no such item it behaves as before (the interactive login).
+
+Check it is used: the starter's log (`logs/starter-service.log`) has `long-lived Claude token from the keychain` for each session started (or `no long-lived Claude token` if none is stored, or `could not read the keychain item` if the read failed). The proof that it works is a session that keeps running after `loginExpiresAt` in `claude auth status`.
+
 ## On the dashboard
 
 The page at http://127.0.0.1:7419 has a **Projects** section, read on every refresh from the registry with the same parser as `factory-project` (`lib/projects.py`). For each registered project: its goal (the first paragraph under `## Goal` in `project.md`), how many deliverables of its `fence` are done, and one row per deliverable: status, holder, lease end (red with "lapsed" once past), what it waits on, and whether it is ready now (the same answer as `factory-project next`). A held deliverable also appears under **Waiting on you** with its question. `/api/state` carries the same data as `projects`. A folder that cannot be read shows one "unreadable" line. The page never writes.

@@ -1,0 +1,18 @@
+# Ontology v1
+
+One YAML file per topic. Together they are the single source of every v1 name and meaning (SPEC.md, "Stance").
+Load and validate them with `lib/v1/ontology.py`. An unknown name is an error that lists the known names, never a guess.
+The prototype's `core/ontology.yaml` is a separate thing and stays untouched (D33 archives it).
+Values (limits, bars, counts) are config, not ontology (D08): these files hold names and meanings; `limit:` keys name a config value.
+
+| File | Holds |
+|---|---|
+| objects.yaml | object types, their properties, links |
+| states.yaml | the one Status field's options |
+| transitions.yaml | every allowed Status change (diagram 2's table) |
+| timeouts.yaml | where each timer sends an item |
+| blocks.yaml | the 4 block reasons and the owner's one step each |
+| jobtypes.yaml | Dump, Idea, Research, Fix, Feature |
+| human-moves.yaml | what a human may do on the board |
+| sources.yaml | where an Idea comes from |
+| events.yaml | the fields of an event |

@@ -1,0 +1,18 @@
+# One append-only event per transition. Names, full names are repo.type.id.
+fields:
+  who:
+    meaning: code, human, or the worker name
+  what:
+    meaning: what happened (a transition id or a named action)
+  from:
+    meaning: Status before
+  to:
+    meaning: Status after
+  why:
+    meaning: the trigger and condition that applied
+  tokens:
+    meaning: model tokens used
+  cost:
+    meaning: cost in dollars, 0 on the subscription
+  duration:
+    meaning: seconds spent in the state left

@@ -112,7 +112,27 @@ def checker_prompt(item_id, item_text, recipe, kind, diff):
         + (f"=== KIND OF WORK ===\n{block}" if block else "")
         + (f"=== SITE'S EXTRA RULES ===\n{extra}\n" if extra else "")
         + conventions_block(recipe)
+        + proof_block(recipe)
         + f"=== DIFF (git diff from the merge base of main and refs/factory/{item_id}) ===\n{diff}\n"
+    )
+
+
+def proof_block(recipe):
+    """What the checker may count as a command's proof (the pilot's #299 -r3 run: the checker said it had not run the four
+    checks, "the finisher should confirm", and passed). It has no shell; the only commands run on the commit it judges are
+    the area's keeps_working, which site-run runs first and which all passed (one failing is a SEND BACK before the checker)."""
+    ran = list(getattr(recipe, "keeps_working", ()) or ())
+    said = (
+        "The factory ran these commands on this exact commit, and every one passed (the area's keeps_working):\n"
+        + "".join(f"  - `{c}`\n" for c in ran)
+        if ran
+        else "The factory ran no command on this commit (the area lists no keeps_working).\n"
+    )
+    return (
+        "=== PROOF ===\nYou cannot run commands. " + said + "A line that needs a command's result (tests, lint, type or format "
+        "checks, a build) is met only if one of the commands above proves it or the diff itself holds that proof. If neither "
+        "does, the line is NOT met, however right the change looks: SEND BACK and name the command that has no proof. Never "
+        "pass a line on the hope that a later step (the finisher, a person, CI) will check it.\n"
     )
 
 

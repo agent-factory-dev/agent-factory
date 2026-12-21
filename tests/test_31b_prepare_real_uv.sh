@@ -319,11 +319,14 @@ def prepared(name):
     return clone
 say("pilot: prepare a workspace with pytest, ruff, ty"); pilot = prepared("pilot")
 say("solo: prepare a single project"); solo = prepared("solo")
-tmp = Path(tempfile.mkdtemp(prefix="factory-wallrun-", dir=pr.staging_root())).resolve()
-def wall_run(clone, cmd):  # as a session's shell: the area root and HOME hidden, writes only in work/ and its own temp, no network
+tmp = site / "shell" / "tmp"; tmp.mkdir(parents=True)  # the sessions' TMPDIR
+senv = {k: v for k, v in wl.wall_settings(site, h / "fh")["env"].items() if k.startswith(("UV_", "TMPDIR"))}
+assert senv.get("UV_CACHE_DIR", "").startswith(str(tmp) + "/"), senv  # sessions' uv cache: in their own TMPDIR, never ~/.cache/uv
+def wall_run(clone, cmd):  # as a session's shell: the real HOME (hidden, as in a session) and the area root hidden, writes only in
+    # work/ and shell/tmp, no network; uv's env is exactly what the area's settings give a session (the pilot's -r3 run: uv opened
+    # ~/.cache/uv and stopped with "Operation not permitted" because the session env named no cache)
     return sb.run(cmd, write=[work, tmp], read=[work, uvr], hidden=[ra, Path.home()], cwd=clone, timeout=120, env={
-        "PATH": ":".join([*sb.tool_dirs(), *sb.SYSTEM_PATH]), "HOME": str(site / "shell"), "TMPDIR": str(tmp), "UV_CACHE_DIR": str(tmp / "c"),
-        "UV_PYTHON_DOWNLOADS": "never", "UV_PYTHON_PREFERENCE": "only-system"})
+        "PATH": ":".join([*sb.tool_dirs(), *sb.SYSTEM_PATH]), "HOME": str(Path.home()), **senv})
 def cmds(clone):
     return {"uv run pytest": [uvr, "run", "--frozen", "--no-sync", "pytest", "-q"], ".venv python -m pytest": [str(clone / ".venv/bin/python"), "-m", "pytest", "-q"],
             "uv run ruff check": [uvr, "run", "--frozen", "--no-sync", "ruff", "check", "."], "uv run ty check": [uvr, "run", "--frozen", "--no-sync", "ty", "check"]}

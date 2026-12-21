@@ -1,0 +1,63 @@
+# The one Status field. `side` = which board view shows it: funnel, factory, or shared (both).
+field: Status
+states:
+  Inbox:
+    side: funnel
+    meaning: Every new Idea lands here to be triaged.
+  Backlog:
+    side: funnel
+    meaning: Scored between the bars; waits until rescored or the owner promotes it.
+  Parked:
+    side: funnel
+    meaning: Scored below the park bar; listed in Monday's digest.
+  Shaping:
+    side: funnel
+    meaning: Value at or above the shape bar; waiting for a shaping session, or being shaped.
+  Ready:
+    side: shared
+    meaning: A shaped ticket that passed the Ready gate; the factory claims the top one.
+  Rethink:
+    side: shared
+    meaning: Needs the owner's grilling session; every entry sends the Rethink alert.
+  Dropped:
+    side: shared
+    terminal: true
+    meaning: Closed as not planned.
+  Merged:
+    side: shared
+    terminal: true
+    meaning: Closed as a duplicate or folded into a Chores ticket.
+  Taken:
+    side: factory
+    meaning: A worker claimed it (assignee, claim comment, then Status); the sandbox build has not started.
+  Building:
+    side: factory
+    meaning: The builder session is working in its throwaway clone.
+  Checking:
+    side: factory
+    meaning: The read-only checker is reviewing the result.
+  CI:
+    side: factory
+    meaning: Waiting for the required checks on the PR.
+  Merging:
+    side: factory
+    meaning: Code is rebasing and squash-merging the PR.
+  Sent back:
+    side: factory
+    meaning: Checker FAIL, red CI or a merge conflict; the builder fixes it (Rounds + 1).
+  Blocked:
+    side: factory
+    meaning: Stopped for one of the 4 block reasons; sends the Blocked alert.
+  Your merge:
+    side: factory
+    meaning: Readiness level 0, or the PR touches .github/, denied paths or the rules file; the owner merges.
+  Done:
+    side: factory
+    terminal: true
+    meaning: Merged and the issue closed as completed.
+# Not Status options: endpoints that appear in transitions.
+steps:
+  New:
+    meaning: A new Idea before it is filed (entry point).
+  Gate:
+    meaning: The Ready gate, run by code while the item is in Shaping. Checks only, no model.

@@ -1,0 +1,12 @@
+# Block reasons: fixed; agents cannot invent others. idea-invalid is not a Block reason: it goes straight to Rethink.
+reasons:
+  needs-access:
+    owner-step: Give the factory the access it asked for (named in the alert), then drag the ticket to Ready.
+  needs-decision:
+    owner-step: Answer the question in the alert in a comment, then drag the ticket to Ready.
+  keeps-failing:
+    owner-step: Read the last failure linked in the alert, fix the cause or close the ticket, then drag it to Ready.
+  outside-down:
+    owner-step: Nothing, unless it stays; code retries and clears it itself at most N times, then it becomes keeps-failing.
+    code-may-clear: true
+rethink-reason: idea-invalid
