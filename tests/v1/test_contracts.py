@@ -174,7 +174,7 @@ def test_a_running_session_stops_no_hook():
         # the 4 h budget and the lease are both over: the budget wins, because timeouts runs before claim
         w.advance(w.cfg["limits_seconds"][LIMIT.BUILDING_BUDGET])
         ticks(w, 1, found)
-        assert w.status(item) == STATE.BLOCKED and w.gh.items[item][BLOCK_REASON] == REASON.KEEPS_FAILING and w.runner.stopped
+        assert w.status(item) == STATE.BLOCKED and w.fields(item)[BLOCK_REASON] == REASON.KEEPS_FAILING and w.runner.stopped
 
 
 def test_timers_put_the_budget_before_the_lease():
@@ -290,6 +290,20 @@ def test_only_move_writes_the_status_fields():
         raises(status.IllegalTransition, ctx.move, item, STATE.DONE, "skip")
 
 
+def test_fields_go_to_the_project_or_the_issue():
+    with World() as w:
+        item = w.put(STATE.READY)
+        w.ctx().write_fields(item, {ROUNDS: 2, BLOCK_REASON: REASON.NEEDS_ACCESS, contracts.PRIORITY: "p1"})
+        got = w.fields(item)
+        assert (got[ROUNDS], got[BLOCK_REASON], got[contracts.PRIORITY], got["Status"]) == (2, "needs-access", "p1", "Ready")
+        assert w.gh.writes == [(item, {ROUNDS: 2})]  # the project client never sees an issue field
+        for _ in range(2):  # clearing an empty field is fine
+            w.ctx().write_fields(item, {ROUNDS: None, BLOCK_REASON: None})
+        assert not {ROUNDS, BLOCK_REASON} & set(w.fields(item)) and w.fields(item)[contracts.PRIORITY] == "p1"
+        w.server.issue_fields.clear()
+        raises(ContractError, w.ctx().write_fields, item, {BLOCK_REASON: REASON.NEEDS_ACCESS})
+
+
 def test_time_in_state():
     with World() as w:
         item = w.put(STATE.READY)
@@ -298,6 +312,9 @@ def test_time_in_state():
         w.gh.items[item]["Since"] = "2020-01-01"  # the board has only the day; the event knows better
         assert w.ctx().entered(item, STATE.TAKEN) == moved
         assert w.ctx().entered(item.replace("ticket", "idea"), STATE.TAKEN) == moved  # the same issue before it was shaped
+        w.advance(60)
+        events.write(item, "code", contracts.REVERT, STATE.DONE, STATE.TAKEN, "not a move a human may make")
+        assert w.ctx().entered(item, STATE.TAKEN) == moved  # an undone drag does not restart the timer
         events.path().unlink()  # another machine: no events
         assert w.ctx().entered(item, STATE.TAKEN).isoformat() == "2020-01-02T00:00:00+00:00"
         w.gh.items[item]["Since"] = contracts.utcnow().date().isoformat()  # today: no timer runs early
@@ -327,7 +344,7 @@ def test_block_sets_the_reason_and_lets_go():
         reset = GOOD["claim"]["lease_until"]
         contracts.block(w.ctx(), item, REASON.OUTSIDE_DOWN, "usage limit", error="usage-limit", retry_at=reset)
         claim = w.claim(item)
-        assert w.gh.items[item][BLOCK_REASON] == REASON.OUTSIDE_DOWN and w.gh.items[item][WORKER] is None
+        assert w.fields(item)[BLOCK_REASON] == REASON.OUTSIDE_DOWN and w.gh.items[item][WORKER] is None
         assert (
             (claim["error"], claim["retry_at"], claim["session"]) == ("usage-limit", reset, None) and claim["outcome"] and claim["branch"]
         )
@@ -423,7 +440,7 @@ def test_too_many_rounds_block():
         item = w.put(STATE.READY)
         w.runner.script("checker", failed_check(), failed_check("Still no test."))
         ticks(w, 12)
-        assert w.status(item) == STATE.BLOCKED and w.gh.items[item][BLOCK_REASON] == REASON.KEEPS_FAILING
+        assert w.status(item) == STATE.BLOCKED and w.fields(item)[BLOCK_REASON] == REASON.KEEPS_FAILING
 
 
 if __name__ == "__main__":

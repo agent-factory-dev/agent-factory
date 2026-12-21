@@ -60,15 +60,15 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | weekly | on_tick | the weekly results PR | |
 | alerts | on_event, on_tick (when_paused) | one alert per event into Blocked or Rethink; the daily digest | |
 
-`on_event(ctx, event)` gets each event of the log once, in order. If it raises, it gets the same event again next tick, so return normally for an event you do not care about. A new module starts at the end of the log.
+`on_event(ctx, event)` gets each event of the log once, in order. If it raises, it gets the same event again next tick, so return normally for an event you do not care about, such as one whose `what` is `contracts.REVERT` (an undone drag; the item never left its state). A new module starts at the end of the log.
 
 ## What a stage uses
 
 | To | Call |
 |---|---|
 | name a state, reason, source, job type or timer | `STATE.SENT_BACK`, `REASON.KEEPS_FAILING`, `SOURCE.YOU`, `JOB.FIX`, `LIMIT.LEASE` (a quoted name fails the lint) |
-| read an item | `ctx.fields(item)`; `issues.get(ctx.core, *ctx.issue(item))`; all cards: `ctx.board()` |
-| move an item | `ctx.move(item, STATE.X, why, **result.usage)`: the only way |
+| read an item | `ctx.fields(item)` (all fields); `issues.get(ctx.core, *ctx.issue(item))`; all cards: `ctx.board()` (project fields only, so no Priority) |
+| move an item | `ctx.move(item, STATE.X, why, **result.usage)`: the only way; it passes other arguments on to `status.set_status`. Human moves: the other calls in `lib/v1/status.py` (D51) |
 | write another field | `ctx.write_fields(item, {ROUNDS: 2})`; None clears it |
 | record something that is not a move | `ctx.event(item, what, why)` |
 | know how long it has been in its state | `ctx.now() - ctx.entered(item, state)`; limits: `timers(ctx, state)` |

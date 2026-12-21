@@ -124,7 +124,7 @@ def test_issue_fields_keep_values_per_issue():
     a, b = (issues.create(c, REPO, t, "b")["number"] for t in "ab")
     fields.set_issue_field_values(c, REPO, a, {prio["id"]: "p0", impact["id"]: 3})
     fields.set_issue_field_values(c, REPO, a, {prio["id"]: "p1"})  # changes one, keeps the other
-    assert {v["field_id"]: v["value"] for v in fields.get_issue_field_values(c, REPO, a)} == {prio["id"]: "p1", impact["id"]: 3}
+    assert {v["issue_field_id"]: v["value"] for v in fields.get_issue_field_values(c, REPO, a)} == {prio["id"]: "p1", impact["id"]: 3}
     assert fields.get_issue_field_values(c, REPO, b) == []
     assert raises(ghcore.GHError, fields.set_issue_field_values, c, REPO, a, {prio["id"]: "p9"}).status == 422
     assert raises(ghcore.GHError, fields.set_issue_field_values, c, REPO, a, {"IF_none": 1}).status == 422

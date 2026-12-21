@@ -7,7 +7,7 @@
         assert w.status(item) == STATE.SENT_BACK
 
 `w.ctx()` is a ctx for calling a stage or a contracts function directly. Issues, comments and PRs are in `w.server`
-(tests/v1/fakegh), fields in `w.gh.items`. `w.advance(seconds)` moves the clock; `w.runner.hold = True` keeps sessions running.
+(tests/v1/fakegh); `w.fields(item)` has all fields. `w.advance(seconds)` moves the clock; `w.runner.hold = True` keeps sessions running.
 """
 
 import copy
@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 from lib.v1 import config, contracts, events, gh, ontology, runner, stages
 from lib.v1.contracts import CONFIDENCE, IMPACT, JOB, PRIORITY, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO, VALUE, WORKER
+from lib.v1.gh import fields as gh_fields
 from lib.v1.gh import issues, pulls
 from lib.v1.runner import SessionResult
 from tests.v1.fakegh import FakeGH
@@ -162,6 +163,12 @@ CLAIMED = (STATE.TAKEN, STATE.BUILDING, STATE.SENT_BACK, STATE.CHECKING, STATE.C
 WITH_PR = (STATE.SENT_BACK, STATE.CHECKING, STATE.CI, STATE.YOUR_MERGE, STATE.MERGING, STATE.DONE)
 
 
+OPTIONS = {
+    PRIORITY: ["p0", "p1", "p2", "p3"], SIZE: list(contracts.SIZES), CONFIDENCE: list(contracts.CONFIDENCES),
+    SOURCE_FIELD: list(ontology.default().sources), contracts.BLOCK_REASON: list(ontology.default().block_reasons),
+}  # fmt: skip
+
+
 class World:
     """A site in memory: org lab, its work repo, one target repo at readiness level 1. Values: the template config, plus `cfg`."""
 
@@ -169,6 +176,9 @@ class World:
         self.cfg = config.parse(TEMPLATE.read_text(encoding="utf-8")) | {"enabled_repos": [TARGET]} | cfg
         self.core, self.server, *_ = make_core()
         self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(), {TARGET: 1}, timedelta(0)
+        for name in contracts.ISSUE_FIELDS:
+            options = OPTIONS.get(name)
+            gh_fields.create_issue_field(self.core, ORG, name, "single_select" if options else "number", options)
         self.filed = []  # (idea, source, parent) given to file_idea
 
     def __enter__(self):
@@ -205,6 +215,9 @@ class World:
     def status(self, item):
         return self.gh.items[item]["Status"]
 
+    def fields(self, item):
+        return self.ctx().fields(item)
+
     def events(self):
         return contracts.read_events(events.path())[0]
 
@@ -235,7 +248,9 @@ class World:
             have |= {PRIORITY: "p2", TARGET_REPO: TARGET}
         if state in CLAIMED:
             have |= {WORKER: ctx.worker}
-        self.gh.items[item] = have | fields
+        have |= fields
+        self.gh.items[item] = {f: v for f, v in have.items() if f not in contracts.ISSUE_FIELDS}
+        ctx.write_fields(item, {f: v for f, v in have.items() if f in contracts.ISSUE_FIELDS})
         if state in (*CLAIMED, STATE.BLOCKED, STATE.DONE):
             self._claimed(ctx, item, state, title, body)
         if state in (STATE.DONE, STATE.MERGED, STATE.DROPPED):
@@ -261,7 +276,7 @@ class World:
             contracts.add_note(ctx, item, "send-back", GOOD["send-back"], "Sent back")
             self.gh.items[item][contracts.ROUNDS] = 1
         if state == STATE.BLOCKED:
-            self.gh.items[item][contracts.BLOCK_REASON] = REASON.NEEDS_DECISION
+            ctx.write_fields(item, {contracts.BLOCK_REASON: REASON.NEEDS_DECISION})
             contracts.release(ctx, item, f"blocked, {REASON.NEEDS_DECISION}")
         if state == STATE.DONE:
             pulls.squash_merge(self.core, *contracts.parse_ref(claim["pr"]))

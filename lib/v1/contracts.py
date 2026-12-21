@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from lib.v1 import events, gh, ontology, status
+from lib.v1.gh import fields as gh_fields
 from lib.v1.gh import issues
 
 log = logging.getLogger("factory.contracts")
@@ -60,8 +61,11 @@ IDEA_INVALID = _ont.data["blocks"]["rethink-reason"]
 # fields, as they are called on the board (Status, Since and Code status belong to lib/v1/status.py)
 ROUNDS, WORKER, TARGET_REPO, BLOCK_REASON = "Rounds", "Worker", "Target repo", "Block reason"
 PRIORITY, SIZE, IMPACT, CONFIDENCE, VALUE, SOURCE_FIELD = "Priority", "Size", "Impact", "Confidence", "Value", "Source"
+ISSUE_FIELDS = (PRIORITY, SIZE, IMPACT, CONFIDENCE, VALUE, SOURCE_FIELD, BLOCK_REASON)  # on the issue; the others are on the project
 STATUS_FIELDS = (status.STATUS, status.SINCE, status.CODE_STATUS)
 
+
+REVERT = "revert"  # the event of an undone human move (lib/v1/status.py): the item never left its state
 
 # ---- ctx ----
 
@@ -126,18 +130,19 @@ class Ctx:
     levels: Callable = None  # (repo, cfg) -> readiness level; None: lib/v1/readiness.py (D14)
     onto: ontology.Ontology = field(default_factory=ontology.default)
     _board: list = None
+    _issue_fields: dict = None
     _entered: dict = None
 
     @property
     def gh(self):
-        """The field client (`get_fields`): the same one lib/v1/status.py writes through."""
+        """The project field client: the same one lib/v1/status.py writes through."""
         return gh.client()
 
     def now(self):
         return self.clock()
 
     def board(self):
-        """The cards, read once and kept until `forget_board()`. `move` and `write_fields` keep it up to date."""
+        """The cards with their project fields, read once and kept until `forget_board()`; `move` and `write_fields` keep it up to date."""
         if self._board is None:
             self._board = self.read_board()
         return self._board
@@ -146,8 +151,18 @@ class Ctx:
         self._board = None
 
     def fields(self, item):
-        """The item's fields as GitHub has them now (project fields and issue fields)."""
-        return self.gh.get_fields(item)
+        """The item's fields as GitHub has them now: project fields and issue fields, by name. One that is not set is absent."""
+        names = {f["id"]: name for name, f in self._issue_field_defs().items()}
+        out = {k: v for k, v in self.gh.get_fields(item).items() if v is not None and k not in ISSUE_FIELDS}
+        for v in gh_fields.get_issue_field_values(self.core, *self.issue(item)):
+            option = v.get("single_select_option")
+            out[names.get(v["issue_field_id"])] = option["name"] if option else v["value"]
+        return out
+
+    def _issue_field_defs(self):
+        if self._issue_fields is None:
+            self._issue_fields = {f["name"]: f for f in gh_fields.list_issue_fields(self.core, self.org)}
+        return self._issue_fields
 
     def issue(self, item):
         """("org/repo", number), what the functions in lib/v1/gh/ take."""
@@ -168,12 +183,31 @@ class Ctx:
         return event
 
     def write_fields(self, item, fields):
-        """Write any other field (Rounds, Worker, Block reason, Value, ...); None clears one."""
+        """Write any other field, on the project (Rounds, Worker, Target repo) or on the issue (ISSUE_FIELDS); None clears one."""
         taken = [f for f in fields if f in STATUS_FIELDS]
         if taken:
             raise ContractError(f"{taken[0]} is written by ctx.move only")
-        self.gh.set_fields(item, fields)
-        self._on_card(item, fields)
+        on_issue = {f: v for f, v in fields.items() if f in ISSUE_FIELDS}
+        on_project = {f: v for f, v in fields.items() if f not in ISSUE_FIELDS}
+        if on_issue:
+            self._write_issue_fields(item, on_issue)
+        if on_project:
+            self.gh.set_fields(item, on_project)
+            self._on_card(item, on_project)
+
+    def _write_issue_fields(self, item, fields):
+        known, (repo, number) = self._issue_field_defs(), self.issue(item)
+        missing = [f for f in fields if f not in known]
+        if missing:
+            raise ContractError(f"{self.org} has no issue field {missing[0]!r} (`factory board build` makes it)")
+        values = {known[f]["id"]: v for f, v in fields.items() if v is not None}
+        if values:
+            gh_fields.set_issue_field_values(self.core, repo, number, values)
+        clear = {known[f]["id"] for f, v in fields.items() if v is None}
+        if clear:
+            for v in gh_fields.get_issue_field_values(self.core, repo, number):
+                if v["issue_field_id"] in clear:  # clearing an empty one is a 404
+                    gh_fields.clear_issue_field_value(self.core, repo, number, v["issue_field_id"])
 
     def event(self, item, what, why, frm="", to="", **usage):
         """One event for something that is not a Status change (those write their own)."""
@@ -185,12 +219,12 @@ class Ctx:
         if self._entered is None:
             self._entered = {}
             for e in read_events(events.path())[0]:
-                if e["to"] in self.onto.states and e["from"] != e["to"]:
+                if e["to"] in self.onto.states and e["from"] != e["to"] and e.get("what") != REVERT:
                     self._entered[key(e["item"])] = (e["to"], when(e["ts"]))
         last = self._entered.get(key(item))
         if last and last[0] == state:
             return last[1]
-        since = self.fields(item).get(status.SINCE)
+        since = self.gh.get_fields(item).get(status.SINCE)
         if not since:
             return self.now()
         if "T" in since:
