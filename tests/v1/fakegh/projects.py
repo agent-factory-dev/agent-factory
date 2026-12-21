@@ -62,6 +62,29 @@ def install(server):
             p["items"][existing["id"]] = existing
         return {"addProjectV2ItemById": {"item": {"id": existing["id"]}}}
 
+    def field_values(p, it):
+        fvs = []
+        for fid, val in it["values"].items():
+            f = p["fields"][fid]
+            key = {"SINGLE_SELECT": "name", "TEXT": "text", "NUMBER": "number", "DATE": "date"}[f["dataType"]]
+            shown = next(o["name"] for o in f["options"] if o["id"] == val) if key == "name" else val
+            fvs.append({key: shown, "field": {"name": f["name"]}})
+        return fvs
+
+    def issue_item(srv, v):
+        issue = srv.issues.get((f"{v['owner']}/{v['name']}", v["number"]))
+        if not issue:
+            raise LookupError(f"Could not resolve to an Issue with the number of {v['number']}.")
+        rows = [(p, it) for p in srv.projects.values() for it in p["items"].values() if it["content"] == issue["node_id"]]
+        start = int(v["after"]) if v.get("after") else 0
+        nodes = [
+            {"id": it["id"], "project": {"id": p["id"]}, "fieldValues": {"nodes": field_values(p, it)}}
+            for p, it in rows[start : start + srv.page_size]
+        ]
+        more = start + srv.page_size < len(rows)
+        page = {"nodes": nodes, "pageInfo": {"hasNextPage": more, "endCursor": str(start + srv.page_size)}}
+        return {"repository": {"issue": {"id": issue["node_id"], "projectItems": page}}}
+
     def items(srv, v):
         p = project(srv, v["id"])
         rows = list(p["items"].values())
@@ -70,16 +93,10 @@ def install(server):
         nodes = []
         for it in page:
             repo, issue = next(((r, i) for (r, _), i in srv.issues.items() if i["node_id"] == it["content"]))
-            fvs = []
-            for fid, val in it["values"].items():
-                f = p["fields"][fid]
-                key = {"SINGLE_SELECT": "name", "TEXT": "text", "NUMBER": "number", "DATE": "date"}[f["dataType"]]
-                shown = next(o["name"] for o in f["options"] if o["id"] == val) if key == "name" else val
-                fvs.append({key: shown, "field": {"name": f["name"]}})
             nodes.append({
                 "id": it["id"],
                 "content": {"id": issue["node_id"], "number": issue["number"], "repository": {"nameWithOwner": repo}},
-                "fieldValues": {"nodes": fvs},
+                "fieldValues": {"nodes": field_values(p, it)},
             })  # fmt: skip
         more = start + srv.page_size < len(rows)
         return {"node": {"items": {"nodes": nodes, "pageInfo": {"hasNextPage": more, "endCursor": str(start + srv.page_size)}}}}
@@ -104,6 +121,7 @@ def install(server):
         ("OrgProjects", list_projects),
         ("AddItem", add_item),
         ("ProjectItems", items),
+        ("IssueItem", issue_item),
         ("CreateView", create_view),
         ("ProjectViews", views),
     ]  # fmt: skip

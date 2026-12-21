@@ -132,26 +132,51 @@ def test_events_append_one_line_per_call():
         assert len(rows) == 2 and all(set(ontology.EVENT_FIELDS) <= set(r) for r in rows)
 
 
+GUARDED = {"Status", "Since", "Code status"}
+
+
 def writes_status(root):
-    """Files under root, other than status.py and gh/, that call a field writer (reads of Status are fine)."""
+    """Lines under root that could write Status outside status.py. In gh/ (the generic writers) only the field's name is an offence;
+    elsewhere any writer call is, unless its fields are a literal dict that names no guarded field (a stage may write Rounds or Worker)."""
     bad = []
     for f in sorted(Path(root).rglob("*.py")):
         rel = f.relative_to(root)
-        if rel.name == "status.py" or rel.parts[0] == "gh":
+        if str(rel) == "status.py":
             continue
         for node in ast.walk(ast.parse(f.read_text())):
-            if isinstance(node, ast.Attribute) and node.attr in ("set_fields", "set_field"):
-                bad.append(f"{rel}:{node.lineno} calls {node.attr}")
+            if rel.parts[0] == "gh":
+                if isinstance(node, ast.Constant) and node.value in ("Status", "Code status"):
+                    bad.append(f"{rel}:{node.lineno} names {node.value}")
+            elif isinstance(node, ast.Attribute) and node.attr in ("set_fields", "set_field", "set_item_value", "clear_item_value"):
+                bad.append(f"{rel}:{node.lineno} uses {node.attr}")
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "set_fields":
+                arg = node.args[1] if len(node.args) == 2 else None
+                keys = [getattr(k, "value", None) for k in arg.keys] if isinstance(arg, ast.Dict) else [None]
+                if all(isinstance(k, str) and k not in GUARDED for k in keys):
+                    node.func.attr = "ok"  # ast.walk goes outside in: the attribute inside this call comes later
     return bad
 
 
 def test_only_status_py_writes_status():
     assert writes_status(ROOT / "lib" / "v1") == []
+    offenders = {
+        "sneaky.py": "def f(c):\n    c.set_fields('i', {'Status': 'Done'})\n",
+        "marker.py": "def f(c):\n    c.set_fields('i', {'Rounds': 1, 'Code status': 'Done'})\n",
+        "hidden.py": "def f(c, x):\n    c.set_fields('i', x)\n",
+        "alias.py": "def f(c):\n    w = c.set_fields\n    w('i', {'Status': 'Done'})\n",
+        "direct.py": "def f(fields, c):\n    fields.set_item_value(c, 'p', 'i', {}, 'Done')\n",
+        "stages/status.py": "def f(c):\n    c.set_fields('i', {'Status': 'Done'})\n",
+        "gh/bad.py": "X = 'Status'\n",
+    }
+    fine = {
+        "gh/ok.py": "def f(c, x):\n    c.set_fields('i', x)\n",
+        "rounds.py": "def f(c):\n    c.set_fields('i', {'Rounds': 2})\n    return c.get_fields('i')['Status']\n",
+    }
     with tempfile.TemporaryDirectory() as d:  # the scan does catch an offender
-        (Path(d) / "gh").mkdir()
-        (Path(d) / "gh" / "ok.py").write_text("X = 'Status'\n")
-        (Path(d) / "sneaky.py").write_text("def f(c):\n    c.set_fields('i', {'Status': 'Done'})\n")
-        assert len(writes_status(d)) == 1
+        for name, text in {**offenders, **fine}.items():
+            (Path(d) / name).parent.mkdir(exist_ok=True)
+            (Path(d) / name).write_text(text)
+        assert sorted(line.split(":")[0] for line in writes_status(d)) == sorted(offenders)
 
 
 def test_stage_discovery_and_dispatch():

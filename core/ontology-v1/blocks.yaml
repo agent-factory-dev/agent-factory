@@ -10,3 +10,24 @@ reasons:
     owner-step: Nothing, unless it stays; code retries and clears it itself at most N times, then it becomes keeps-failing.
     code-may-clear: true
 rethink-reason: idea-invalid
+# What a Claude usage limit does to an item, by the state whose session hit it. No other state runs a session.
+# block = Blocked with this reason; code clears it after the reset (it does not count toward the N clears).
+# wait = Status stays as it is: Blocked is a factory state, and Blocked to Ready would skip triage and the Ready gate. Code releases the
+#   claim and starts no session until the reset; the try does not count as Shaping's one retry, and the Shaping timer starts at the next claim.
+usage-limit:
+  - state: Inbox
+    outcome: wait
+  - state: Shaping
+    outcome: wait
+  - state: Building
+    outcome: block
+    reason: outside-down
+    transition: 38
+  - state: Checking
+    outcome: block
+    reason: outside-down
+    transition: 39
+  - state: Sent back
+    outcome: block
+    reason: outside-down
+    transition: 42
