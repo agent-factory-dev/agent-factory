@@ -217,6 +217,77 @@ def change(folder, did, who, new_status, extra, note, reason=None):
         event(folder, did, meta, EVENT_STAGE[new_status], f"{new_status}: {note}"[:200], who, reason)
 
 
+def amend(folder, did, who, note, transform):
+    """Edit a deliverable you hold (Log line, tick, Proof) under the lock; commit only that file."""
+    folder = Path(folder).resolve()
+    with Lock(folder):
+        items = all_items(folder)
+        if did not in items:
+            raise Fail(f"no deliverable {did} here")
+        path, meta = items[did]
+        if not (meta.get("claimed-by") == who and meta.get("status") == "claimed"):
+            raise Fail(f"{did} is not claimed by {who} (status {meta.get('status')}, by {meta.get('claimed-by')})")
+        text = transform(read(path)[1])
+        write(path, text, {}, f"- {stamp(now())} {who}: {note}".replace("\n", " "))
+        git(folder, "add", "--", path.name)
+        git(folder, "commit", "-q", "-m", f"{folder.name} {did}: {note[:60]} ({who})", "--", path.name)
+        print(f"{did}: {note[:60]}; committed {git(folder, 'rev-parse', '--short', 'HEAD').strip()}")
+
+
+def tick(text, n):
+    boxes = list(re.finditer(r"^- \[[ xX]\]", text, re.MULTILINE))
+    if not 1 <= n <= len(boxes):
+        raise Fail(f"box {n} does not exist ({len(boxes)} boxes)")
+    b = boxes[n - 1]
+    return text[: b.start()] + "- [x]" + text[b.end() :]
+
+
+def add_proof(text, proof):
+    m = re.search(r"\n## Proof\n(.*?)(?=\n## |\Z)", text, re.DOTALL)
+    if not m:
+        raise Fail("no '## Proof' section")
+    return text[: m.end(1)].rstrip("\n") + "\n\n" + proof.strip("\n") + "\n" + text[m.end(1) :]
+
+
+def releases_without_progress(path):
+    """Releases in the Log since the last tick, proof or owner line (the starter keeps no state: the Log is the count)."""
+    n = 0
+    for line in meta_log(path).splitlines():
+        if re.match(r"- \S+ (?:\S+?: )?owner:", line):
+            n = 0
+            continue
+        m = re.match(r"- \S+ \S+?: (\w+)", line)
+        kind = m.group(1) if m else ""
+        if kind == "release" or (kind == "take" and "(lease of " in line):  # a lapsed claim retaken counts as a release
+            n += 1
+        elif kind in ("tick", "proof"):
+            n = 0
+    return n
+
+
+def hold_if_stalled(folder, did, limit):
+    """Hold a ready deliverable released `limit` times with no progress; True when it was held."""
+    folder = Path(folder).resolve()
+    with Lock(folder):
+        items = all_items(folder)
+        if did not in items or why_not(did, items, now()) is not None:
+            return False
+        path, meta = items[did]
+        if releases_without_progress(path) < limit:
+            return False
+        why = f"no progress after {limit} releases"
+        write(
+            path,
+            read(path)[1],
+            {"status": "held", "held-reason": why, "claimed-by": "none", "expires": "none"},
+            f"- {stamp(now())} starter: hold: {why}",
+        )
+        git(folder, "add", "--", path.name)
+        git(folder, "commit", "-q", "-m", f"{folder.name} {did}: hold: {why} (starter)", "--", path.name)
+        event(folder, did, meta, "held", f"held: {why}", "starter", "stuck")
+        return True
+
+
 def show(folder, only_ready):
     items, t = all_items(folder), now()
     rows = []
@@ -310,6 +381,8 @@ def main(argv):
         "       factory-project next [<folder>]       ids any session may take now\n"
         "       factory-project take|renew|release|done <folder> <Dnn> <who>\n"
         '       factory-project hold <folder> <Dnn> <who> "<why>"\n'
+        '       factory-project log|proof <folder> <Dnn> <who> "<text>"   a Log line / Proof text, under the lock\n'
+        "       factory-project tick <folder> <Dnn> <who> <n>            tick Done-when box n (1-based)\n"
         "       factory-project check <folder>        exit 0 when well formed\n"
         "       factory-project add <folder>          register a project folder in $AGENT_FACTORY_HOME/projects.json\n"
         "       factory-project start [--once]        start a fresh session per ready deliverable (loop; --once = one pass)\n"
@@ -343,6 +416,18 @@ def main(argv):
             "done": ("done", {"expires": "none"}, "done"),
         }[cmd]
         change(folder, did, who, spec[0], spec[1], spec[2])
+        return 0
+    if cmd == "log" and len(rest) == 4:
+        folder, did, who, text = rest
+        amend(folder, did, who, f"log: {text}", lambda t: t)
+        return 0
+    if cmd == "tick" and len(rest) == 4 and rest[3].isascii() and rest[3].isdigit():
+        folder, did, who, n = rest
+        amend(folder, did, who, f"tick {n}", lambda t: tick(t, int(n)))
+        return 0
+    if cmd == "proof" and len(rest) == 4:
+        folder, did, who, text = rest
+        amend(folder, did, who, "proof", lambda t: add_proof(t, text))
         return 0
     if cmd == "hold" and len(rest) == 4:
         folder, did, who, why = rest

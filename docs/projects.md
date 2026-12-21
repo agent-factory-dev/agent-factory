@@ -40,6 +40,9 @@ Sections: Promise, Done when (a `- [ ]` box per check, each with the command tha
 | `renew <folder> <Dnn> <who>` | your claim: 3 more hours from now |
 | `release <folder> <Dnn> <who>` | your claim back to `open` |
 | `hold <folder> <Dnn> <who> "<why>"` | your claim to `held`, only for the file's "Ask the owner only if" list |
+| `log <folder> <Dnn> <who> "<text>"` | add one Log line (`- <time> <who>: log: <text>`); you must hold the claim |
+| `tick <folder> <Dnn> <who> <n>` | tick Done-when box `n` (1 = the first box in the file); you must hold the claim |
+| `proof <folder> <Dnn> <who> "<text>"` | append the text under `## Proof`; you must hold the claim |
 | `done <folder> <Dnn> <who>` | to `done`; refused while a box is unticked or Proof is empty |
 | `check <folder>` | exit 0 when well formed; exit 1 with the problems: a missing `needs:` id, a cycle, an unknown status, no "Done when" or "Proof" |
 | `add <folder>` | writes the folder's absolute path into the registry |
@@ -51,6 +54,8 @@ Ready now means: `open`, or `claimed` with a lease that has ended; every id in `
 Each change edits one file, adds one Log line, makes one commit of that file only (`git commit -- <file>`, so other staged work is never swept in) and writes one event (area from `project.md`, item `<project>-<Dnn>`: open is `queued`, claimed `building`, held `held` with reason `stuck`, done `done`). A `mkdir` lock at the repository root makes two changes at once safe on one Mac: of ten parallel `take` calls on one id, one wins.
 
 If git cannot write inside Claude's sandbox (`.git/worktrees` is read-only there), the error says so: rerun that one command with the sandbox off.
+
+`log`, `tick` and `proof` edit the file under the same lock and commit only that file, so ten sessions writing at once lose nothing and never collide on `index.lock`. A session uses them instead of editing the file by hand.
 
 ## Lease
 
@@ -70,6 +75,8 @@ If git cannot write inside Claude's sandbox (`.git/worktrees` is read-only there
 | Room is measured | A session starts only while the 1-minute load average is at most the core count and free memory is above 2 GB. After each start it waits 30 s and measures again. No count of sessions anywhere. |
 | Usage limit | The newest session log is read with `lib/claude_result.py`; on a usage limit nothing starts until the reset time it gives (an hour if it gives none). |
 | A session that dies | Its claim lapses after 3 hours and the next pass starts a new one. The starter never kills a session. |
+| Release limit | A deliverable released `FACTORY_STARTER_MAX_RELEASES` times (default 3) with no `tick`, `proof` or `owner:` line between them is held with reason `no progress after N releases` and nothing is started for it. The count comes from the Log's `release` lines (and `take` lines that retook a lapsed claim); the starter keeps no state. The owner's `owner:` line starts the count again. |
+| Worktree | The brief names the worktree the starter made and tells the session to create its branch there (`git switch -c <branch>`), not a second worktree. |
 | One starter | A second `start` exits at once. |
 
 Commands:
@@ -83,7 +90,7 @@ Commands:
 
 Read the log: `$AGENT_FACTORY_HOME/logs/starter-service.log` (the starter's own lines: what it started, why it waited) and `$AGENT_FACTORY_HOME/logs/starter/<project>-<Dnn>-<time>.log` / `.err` (each session's output). Default home: `~/.agent-factory`.
 
-Settings (environment, all optional): `FACTORY_CLAUDE` (the claude binary), `FACTORY_STARTER_MODEL` (default `sonnet`), `FACTORY_STARTER_PERMISSION_MODE` (default `auto`; empty for none), `FACTORY_STARTER_INTERVAL` (seconds between passes).
+Settings (environment, all optional): `FACTORY_CLAUDE` (the claude binary), `FACTORY_STARTER_MODEL` (default `sonnet`), `FACTORY_STARTER_PERMISSION_MODE` (default `auto`; empty for none), `FACTORY_STARTER_INTERVAL` (seconds between passes), `FACTORY_STARTER_MAX_RELEASES` (default 3).
 
 ## On the dashboard
 
