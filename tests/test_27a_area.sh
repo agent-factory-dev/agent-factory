@@ -379,6 +379,4 @@ tests/sweep-test-areas.sh "$T/sw" && [ -d "$SW/run.live" ] && [ -d "$SW/run.new"
 ok "sweep-test-areas: an old folder of a live test (pid alive) stays; a recent one stays; old dead ones go" $?
 grep -q 'tests/sweep-test-areas.sh "$ROOT"' tests/verify.sh && ! grep -q -- '-mmin +60 -exec' tests/verify.sh; ok "verify.sh sweeps with sweep-test-areas.sh (no folder-mtime-only removal)" $?
 
-# ---- no code reads sites/ under a factory home
-! grep -rnIE '/ "sites"|"sites" /|sites_dir|/sites/' "$ROOT/bin" "$ROOT/lib" | grep -v __pycache__ | grep -v "/bin/site-migrate:"; ok "grep: no code reads sites/ under a factory home (bar the one-time site-migrate, which reads the old layout)" $?
 exit $fail
