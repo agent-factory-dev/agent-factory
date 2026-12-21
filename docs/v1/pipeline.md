@@ -27,18 +27,18 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 
 | State | Module | Reads | Writes | May set |
 |---|---|---|---|---|
-| Inbox | triage | the Idea, near items, triage-result | Impact, Confidence, Size, Value, Related line | Merged, Shaping, Backlog, Parked |
+| Inbox | triage | the Idea, near items, triage-result | Impact, Confidence, Size, Value, Related line, claim (its session) | Merged, Shaping, Backlog, Parked |
 | Backlog | triage | the scores | Value | Parked, Shaping |
 | Parked | triage | the scores, time in state | Value | Backlog, Dropped |
-| Shaping | shaping | the Idea, related items, shaper-result | body, issue type, Priority, Size, Target repo, blocked-by, children | Ready, Rethink |
+| Shaping | shaping | the Idea, related items, shaper-result | body, issue type, Priority, Size, Target repo, blocked-by, children, split note, claim (its session) | Ready, Rethink |
 | Rethink | dropfolder | a rethink drop-file (an `on_tick` hook; nothing happens until the owner acts) | body | Shaping, Dropped |
-| Ready | claim | Priority, age, open blocked-by, `workers` | Worker, assignee, claim | Taken |
+| Ready | claim | Priority, age, open blocked-by, `workers`, `is_split_parent`, `limited_until` | Worker, assignee, claim | Taken |
 | Taken | build | ticket, claim (branch) | claim.session | Building, Ready |
 | Building | build | claim.session, builder-result, bundle | branch, PR, claim.pr, drop-file (follow-ups) | Checking, Blocked, Rethink |
 | Sent back | build | `feedback(ctx, item)`, claim (branch) | claim.session | Building, Blocked |
-| Checking | check | the PR's diff, ticket, checker-verdict | checker-verdict note, send-back note, Rounds | CI, Sent back, Blocked |
-| CI | ci | claim.pr, its checks, changed paths, `level(ctx, repo)` | send-back note, Rounds | Merging, Your merge, Sent back |
-| Merging | merge | claim.pr | rebase, squash-merge, issue closed, send-back note, Rounds | Done, Sent back |
+| Checking | check | the PR's diff, ticket, checker-verdict | claim.session, checker-verdict note, send-back note, Rounds | CI, Sent back, Blocked |
+| CI | ci | claim.pr, its checks, changed paths, `level(ctx, repo)` | send-back note, Rounds | Merging, Your merge, Sent back, Blocked |
+| Merging | merge | claim.pr | rebase, squash-merge, issue closed, send-back note, Rounds | Done, Sent back, Blocked |
 | Your merge | merge | claim.pr: did a human merge it? | issue closed | Done |
 | Blocked | timeouts | claim (`error`, `retry_at`, `counts`), Block reason | counts, Block reason cleared | Ready |
 
@@ -51,8 +51,8 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | Module | Hook | Does | Moves |
 |---|---|---|---|
 | readiness | on_start, on_tick | measures each target repo at start and once a day | |
-| moves | on_tick | accepts or undoes human moves; mirrors a human close | Inbox -> Dropped, Rethink -> Dropped |
-| timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
+| moves | on_tick | accepts or undoes human moves; mirrors a human close, after stopping the item's session and releasing its claim | Inbox -> Dropped, Rethink -> Dropped |
+| timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. An item whose session has a good result waiting is left to its stage. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
 | claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused) | Taken -> Ready, Building -> Ready |
 | shaping | on_tick | the Shaping timer; closes a split parent when its children are done | Shaping -> Rethink, Ready -> Done |
 | bot | on_start, on_tick (when_paused) | Discord buttons; its own thread, never a wait in the tick | |
@@ -73,9 +73,11 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | record something that is not a move | `ctx.event(item, what, why)` |
 | know how long it has been in its state | `ctx.now() - ctx.entered(item, state)`; limits: `timers(ctx, state)` |
 | read or change the claim | `read_claim`, `update_claim(ctx, item, session=...)`, `release` |
-| send it back to the builder | `send_back(ctx, item, "checker", reasons)`: note, Status, Rounds, and Blocked when over `max_rounds` |
-| block it | `block(ctx, item, REASON.X, why)`: Block reason, Status, claim released |
-| file an Idea | code: `file_idea(ctx, idea, source, parent)`; for a session's follow-ups: `drop(ctx.home, run_id, drop_file)` |
+| send it back to the builder | `send_back(ctx, item, "checker", reasons)`: note, Status and Rounds, or Blocked when over `max_rounds` |
+| block it | `block(ctx, item, REASON.X, why)`: claim released, Block reason, Status |
+| end the work (Done, Rethink, Ready) | `release(ctx, item, how)` first, then `ctx.move` |
+| start something new (a claim, a session) | not while `limited_until(ctx)` gives a time: the Claude login is at its limit |
+| file an Idea | code: `file_idea(ctx, idea, source, parent)`; for a session's follow-ups: `drop(ctx.home, <the session's workdir name>, drop_file)` |
 | know if code may merge | `level(ctx, repo) == 1`, and no protected path in the PR (`config.is_protected`) |
 
 An Idea that is shaped keeps its issue but its name changes from `work.idea.7` to `work.ticket.7`. Compare items by `contracts.key(item)`.
@@ -93,7 +95,7 @@ if result is None:
     return  # still running
 ```
 
-- One workdir is one session. Starting again in the same workdir returns the session already there, so a crash between the start and `update_claim` starts nothing twice. For a retry use another `n`: `f"{rounds}-1"`.
+- One workdir is one session. Starting again in the same workdir returns the session already there, so a crash between the start and `update_claim` starts nothing twice. For a retry use another `n`: `f"{rounds}-1"`, and keep the number of retries in the claim's `counts`.
 - A session never holds a token. It gets files and a clone; it gives back a result JSON and, for builder and researcher, a git bundle. `poll_session` has checked the JSON against the role's shape.
 - After a restart the handle in the claim comment is all the loop needs. There is no local state file.
 - Shaping and triage sessions use a claim comment too, so they are found again the same way.
@@ -101,22 +103,23 @@ if result is None:
 | `result.error` | Means | What the stage does |
 |---|---|---|
 | lost | the process is gone and left no result | Building: nothing; the heartbeat has stopped, the lease runs out and the item is taken again. Other states: start once more with a new `n`, then as for timeout |
-| usage-limit | the Claude login is at its limit; `retry_at` when known | `block(..., REASON.OUTSIDE_DOWN, why, error=..., retry_at=...)`; cleared after the reset, and not counted as an auto-clear. Inbox and Shaping: see `transitions.yaml` (D51) |
-| api-error | Claude is down | `block` with outside-down |
-| needs-login | the Claude login has ended | `block` with needs-access |
+| usage-limit | the Claude login is at its limit; `retry_at` when known | `block(..., REASON.OUTSIDE_DOWN, why, error=..., retry_at=...)`; cleared after the reset, and not counted as an auto-clear. Inbox and Shaping cannot be Blocked: release the claim with `error` and `retry_at` and stay (`blocks.yaml`, D51) |
+| api-error | Claude is down | `block` with outside-down; Inbox and Shaping: as for usage-limit |
+| needs-login | the Claude login has ended | `block` with needs-access; Inbox and Shaping: as for usage-limit |
 | timeout | the runner ended it after `seconds` | `block` with keeps-failing; Shaping: Rethink |
 | bad-result | no valid result JSON | one retry, then as for timeout; triage: stays in Inbox, with an event |
 
 ## Data the stages leave
 
-`contracts.validate(kind, data)` checks each one and returns a clean copy. `tests/v1/stubs.py` has a good and a bad sample of each (`GOOD`, `BAD`).
+`contracts.validate(kind, data)` checks each JSON shape and returns a clean copy; `check_pr_body` and `level` check the last two rows. `tests/v1/stubs.py` has a good and a bad sample of each (`GOOD`, `BAD`).
 
 | Shape | From -> to | Where it is |
 |---|---|---|
-| claim | claim -> every factory stage | one comment on the issue, edited in place |
+| claim | claim -> every factory stage | one comment per claim, edited while it lasts |
 | builder-result | session -> build (also Research) | the session's result JSON |
 | checker-verdict | session -> check | result JSON, then a comment on the issue |
 | send-back | check, ci, merge -> build | a comment on the issue |
+| split | shaping -> claim | a comment on the parent: never claim it |
 | shaper-result | session -> shaping | result JSON |
 | triage-result | session -> triage | result JSON |
 | drop-file | a session or build -> dropfolder | `$AGENT_FACTORY_HOME/drop/<name>.json` |

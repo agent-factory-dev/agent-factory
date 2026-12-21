@@ -101,15 +101,21 @@ def _cursor(name):
     return events.path().with_name(f"{events.path().stem}.{name}.cursor")
 
 
+def _save(cursor, at):
+    cursor.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cursor.with_suffix(".tmp")
+    tmp.write_text(str(at))
+    tmp.replace(cursor)  # whole or not at all: an empty cursor would send every old alert again
+
+
 def _deliver(ctx, name, fn, report):
     """Give a module the events it has not had yet. Its place in the log is a file beside the log (both are local, and are lost
     together). It moves on after each event that worked: a call that raises gets the same event next tick, so none is lost."""
     cursor = _cursor(name)
     if not cursor.exists():  # a module's first tick: old events are not news
-        cursor.parent.mkdir(parents=True, exist_ok=True)
-        cursor.write_text(str(read_events(events.path())[1]))
+        _save(cursor, read_events(events.path())[1])
         return
-    at, end = int(cursor.read_text() or 0), 0
+    at, end = int(cursor.read_text()), 0
     while True:
         batch, end = read_events(events.path(), at, limit=1)
         if batch and not report.attempt(f"{name}.on_event {batch[0]['item']}", fn, ctx, batch[0]):
@@ -117,7 +123,7 @@ def _deliver(ctx, name, fn, report):
         if end == at:
             return
         at = end
-        cursor.write_text(str(at))
+        _save(cursor, at)
 
 
 def start(ctx, stages):

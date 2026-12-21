@@ -46,7 +46,7 @@ def install(server):
             return 404, {"message": "Not Found"}
         if body.get("state_reason") not in (None, "completed", "not_planned", "duplicate"):
             return 422, {"message": "Validation Failed"}
-        issue.update(body)
+        issue.update(body | ({"type": {"name": body["type"]}} if body.get("type") else {}))
         return 200, issue
 
     def comment(srv, m, body, query, headers):

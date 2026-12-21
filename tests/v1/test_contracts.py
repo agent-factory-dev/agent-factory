@@ -245,6 +245,7 @@ def test_pr_body_closes_only_its_ticket():
         ctx = w.ctx()
         body = contracts.pr_body(ctx, "work.ticket.7", "Fix #3 again", "It fixes #4 and closes: lab/other#5.", "Resolved #6.")
         assert contracts.check_pr_body(body) == "lab/work#7" and "fixes issue #4" in body
+        contracts.pr_body(ctx, "work.ticket.7", "x", "fixes GH-4", "closes:#5")
         for bad in ("", "Fixes it\n", body.replace("Closes lab/work#7", "See lab/work#7"), body + "\nfixes #9\n", "Closes lab/work#7\n"):
             raises(ContractError, contracts.check_pr_body, bad)
 
@@ -286,6 +287,10 @@ def test_only_move_writes_the_status_fields():
         ctx.board()
         ctx.write_fields(item, {ROUNDS: 1})
         ctx.move(item, STATE.TAKEN, "claimed")
+        w.advance(120)
+        ctx.move(item, STATE.READY, "setup failed")
+        assert w.events()[-1]["duration"] >= 120  # the time in the state it left
+        ctx.move(item, STATE.TAKEN, "claimed")
         assert (ctx.board()[0].status, ctx.board()[0].fields[ROUNDS], ctx.board()[0].human_moved) == (STATE.TAKEN, 1, False)
         raises(status.IllegalTransition, ctx.move, item, STATE.DONE, "skip")
 
@@ -309,6 +314,8 @@ def test_time_in_state():
         item = w.put(STATE.READY)
         w.ctx().move(item, STATE.TAKEN, "claimed")
         moved = contracts.when(w.events()[-1]["ts"])
+        w.advance(90)
+        assert 80 < (w.ctx().now() - w.ctx().entered(item, STATE.TAKEN)).total_seconds() < 100
         w.gh.items[item]["Since"] = "2020-01-01"  # the board has only the day; the event knows better
         assert w.ctx().entered(item, STATE.TAKEN) == moved
         assert w.ctx().entered(item.replace("ticket", "idea"), STATE.TAKEN) == moved  # the same issue before it was shaped
@@ -350,6 +357,95 @@ def test_block_sets_the_reason_and_lets_go():
         )
         assert not runner.beating(w.ctx(), claim)
         raises(ontology.UnknownName, contracts.block, w.ctx(), item, "bored", "x")
+
+
+def dies(*a, **k):
+    raise KeyboardInterrupt
+
+
+def test_block_writes_nothing_it_cannot_finish_and_survives_a_kill():
+    with World() as w:
+        for state in (STATE.INBOX, STATE.SHAPING):
+            item = w.put(state)
+            raises(status.IllegalTransition, contracts.block, w.ctx(), item, REASON.NEEDS_ACCESS, "x")
+            assert BLOCK_REASON not in w.fields(item)
+        item, ctx, reset = w.put(STATE.BUILDING), w.ctx(), GOOD["claim"]["lease_until"]
+        ctx.move = dies
+        raises(KeyboardInterrupt, contracts.block, ctx, item, REASON.OUTSIDE_DOWN, "limit", error="usage-limit", retry_at=reset)
+        claim = w.claim(item)
+        assert claim["retry_at"] == reset and not runner.beating(w.ctx(), claim) and w.status(item) == STATE.BUILDING
+        ticks(w, 1)  # the stage finds the same session again and goes on
+        assert len(w.runner.started) == 1
+
+
+def test_over_the_maximum_never_builds_again_after_a_kill():
+    with World(max_rounds=1) as w:
+        item = w.put(STATE.CHECKING)
+        w.gh.items[item][ROUNDS] = 1
+        ctx = w.ctx()
+        ctx.move = dies
+        raises(KeyboardInterrupt, contracts.send_back, ctx, item, "checker", ["no test"])
+        assert w.status(item) == STATE.CHECKING
+        contracts.send_back(w.ctx(), item, "checker", ["no test"])
+        assert w.status(item) == STATE.BLOCKED
+
+
+def test_two_loops_claim_an_item_again():
+    with World() as w:
+        item = w.put(STATE.BLOCKED)  # it has a claim that is over
+        old = w.claim(item)
+        one, two = w.ctx(worker="one"), w.ctx(worker="two")
+        for c in (one, two):
+            contracts.save_claim(c, item, contracts.new_claim(c, item, "claimed", old))
+        assert w.claim(item)["worker"] == "one" and w.claim(item)["branch"] == old["branch"]
+        mine = contracts.notes(two, item, "claim")[-1]
+        contracts.save_claim(two, item, mine[1] | {"outcome": contracts.LOST_RACE}, mine[0])
+        contracts.update_claim(one, item, pr="lab/linkcheck#9")
+        contracts.release(one, item, "blocked")
+        assert w.claim(item)["pr"] == "lab/linkcheck#9"  # the last real claim, not the loser's
+
+
+def test_a_split_parent_is_not_claimed():
+    with World() as w:
+        item = w.put(STATE.READY)
+        contracts.add_note(w.ctx(), item, "split", GOOD["split"], "Split into #8 and #9")
+        ticks(w, 2)
+        assert contracts.is_split_parent(w.ctx(), item) and w.status(item) == STATE.READY
+
+
+def test_a_usage_limit_holds_every_new_start():
+    with World() as w:
+        reset = contracts.iso(contracts.utcnow() + contracts.timedelta(hours=1))
+        w.runner.script("builder", failure("usage-limit", reset))
+        busy, waiting = w.put(STATE.BUILDING), w.put(STATE.READY)
+        for _ in range(3):  # asked again and again: one event
+            assert runner.poll_session(w.ctx(), w.claim(busy)["session"]).error == "usage-limit"
+        assert contracts.iso(contracts.limited_until(w.ctx())) == reset and len(w.events()) == 1
+        ticks(w, 1)
+        assert w.status(waiting) == STATE.READY
+        w.advance(3700)
+        assert contracts.limited_until(w.ctx()) is None
+
+
+def test_only_the_owners_scores_count():
+    scored = {**GOOD["idea"], "scores": {"impact": 5}}
+    with World() as w:
+        contracts.file_idea(w.ctx(), scored, SOURCE.YOU)
+        contracts.file_idea(w.ctx(), scored, SOURCE.AGENT_IN_WORK)
+        assert [i["scores"]["impact"] for i, *_ in w.filed] == [5, None]
+    drop = {**GOOD["drop-file"], "ideas": [scored]}
+    assert contracts.validate("drop-file", drop)["ideas"][0]["scores"]["impact"] == 5
+    assert contracts.validate("drop-file", {**drop, "source": SOURCE.AGENT_IN_WORK})["ideas"][0]["scores"]["impact"] is None
+
+
+def test_the_machine_keeps_its_name():
+    with World() as w:
+        first = w.ctx(host=None).host
+        real, contracts.socket = contracts.socket, SimpleNamespace(gethostname=lambda: "renamed")
+        try:
+            assert w.ctx(host=None).host == first
+        finally:
+            contracts.socket = real
 
 
 # ---- the ownership table ----

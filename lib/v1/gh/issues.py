@@ -23,6 +23,10 @@ def edit_body(core, repo, number, body):
     return core.rest("PATCH", f"/repos/{repo}/issues/{number}", {"body": body})
 
 
+def set_type(core, repo, number, issue_type):
+    return core.rest("PATCH", f"/repos/{repo}/issues/{number}", {"type": issue_type})
+
+
 def comment(core, repo, number, body):
     """Add a comment; returns it (its `id` is what edit_comment needs)."""
     return core.rest("POST", f"/repos/{repo}/issues/{number}/comments", {"body": body})

@@ -165,7 +165,7 @@ def test_stage_discovery_and_dispatch():
         seen = []
         found["a"].run, found["b"].run = (lambda c, i: seen.append(("a", i))), (lambda c, i: seen.append(("b", i)))
         cards = [contracts.BoardItem(n, {"Status": s, "Code status": s}) for n, s in (("x", "Ready"), ("y", "CI"), ("z", "Done"))]
-        ctx = contracts.Ctx(org="lab", cfg={}, core=None, read_board=lambda: cards)
+        ctx = contracts.Ctx(org="lab", cfg={}, core=None, read_board=lambda: cards, host="mac")
         assert stages.dispatch(ctx, found).called == [("a", "x"), ("b", "y")] == seen
         (Path(d) / "c.py").write_text("handles = ['Ready']\ndef run(ctx, item):\n    pass\n")
         raises(ontology.OntologyError, stages.discover, d)

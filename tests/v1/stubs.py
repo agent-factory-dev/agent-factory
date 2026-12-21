@@ -49,6 +49,7 @@ GOOD = {
     "session": _SESSION,
     "session-inputs": {"files": {"ticket.md": "the ticket"}, "repo": TARGET, "branch": "factory/7", "seconds": 60},
     "send-back": {"round": 1, "by": "checker", "reasons": ["No test covers the bug."]},
+    "split": {"children": [8, 9]},
     "builder-result": {"verdict": "done", "summary": "Added line numbers and a test.", "follow_ups": [_IDEA]},
     "checker-verdict": {
         "verdict": "PASS", "summary": "All met.", "lines": [{"line": "The output names the line", "met": True, "why": "test_lines.py"}],
@@ -72,6 +73,7 @@ BAD = {
     "session": [_but("session", pid="123")],
     "session-inputs": [_but("session-inputs", repo="linkcheck")],
     "send-back": [_but("send-back", reasons=[]), _but("send-back", by="somebody")],
+    "split": [{"children": []}],
     "builder-result": [
         _but("builder-result", verdict="blocked"),  # no reason
         _but("builder-result", verdict="blocked", block_reason="bored"),
@@ -105,7 +107,7 @@ BAD = {
 def answer(role, **changes):
     """A session that ended well, with the role's good sample (changed)."""
     result = _but(runner.RESULT_SHAPE[role], **changes)
-    return SessionResult(ok=True, result=result, usage={"tokens": 100, "cost": 0, "duration": 60})
+    return SessionResult(ok=True, result=result, usage={"tokens": 100, "cost": 0})
 
 
 def failed_check(reason="No test covers the bug."):
@@ -296,10 +298,12 @@ class World:
 
 
 def _claim(ctx, item):
-    comment_id, last = contracts.read_claim(ctx, item)
+    if contracts.is_split_parent(ctx, item) or contracts.limited_until(ctx):
+        return
+    last = contracts.read_claim(ctx, item)[1]
     ctx.write_fields(item, {WORKER: ctx.worker})
     claim = contracts.new_claim(ctx, item, "claimed", last)
-    contracts.save_claim(ctx, item, claim | {"branch": claim["branch"] or f"factory/{contracts.key(item)[1]}"}, comment_id)
+    contracts.save_claim(ctx, item, claim | {"branch": claim["branch"] or f"factory/{contracts.key(item)[1]}"})
     ctx.move(item, STATE.TAKEN, "top Ready item")
 
 
@@ -363,8 +367,8 @@ def _merge(ctx, item):
     elif not pulls.get(ctx.core, repo, number)["merged"]:
         return
     issues.close(ctx.core, *ctx.issue(item), "completed")
-    ctx.move(item, STATE.DONE, "merged")
     contracts.release(ctx, item, "done")
+    ctx.move(item, STATE.DONE, "merged")
 
 
 STAGES = {

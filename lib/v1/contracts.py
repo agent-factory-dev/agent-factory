@@ -96,6 +96,19 @@ def factory_home():
     return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
 
 
+def machine_id(home):
+    """This machine's name in a claim, made once and kept in a file: a Mac's network name can change while a session runs.
+    Losing the file is like moving to a new machine: running sessions are left to their lease."""
+    path = Path(home) / "v1" / "machine"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as f:
+            f.write(f"{socket.gethostname()}-{secrets.token_hex(2)}")
+    except FileExistsError:
+        pass
+    return path.read_text(encoding="utf-8")
+
+
 @dataclass
 class BoardItem:
     """One card: its full name and its project fields, as the board said when it was read."""
@@ -122,7 +135,7 @@ class Ctx:
     core: object  # lib/v1/gh/core.Core: issues, comments, PRs (`issues.comment(ctx.core, ...)`)
     read_board: Callable  # () -> [BoardItem], from GitHub
     worker: str = "factory"  # the name in the Worker field and the claim
-    host: str = field(default_factory=socket.gethostname)
+    host: str = None  # this machine; None: machine_id(home)
     home: Path = field(default_factory=factory_home)
     clock: Callable = utcnow
     sessions: object = None  # the session runner; None: lib/v1/session.py (D19). See lib/v1/runner.py
@@ -132,6 +145,9 @@ class Ctx:
     _board: list = None
     _issue_fields: dict = None
     _entered: dict = None
+
+    def __post_init__(self):
+        self.host = self.host or machine_id(self.home)
 
     @property
     def gh(self):
@@ -175,7 +191,11 @@ class Ctx:
                 card.fields.update(fields)
 
     def move(self, item, to, why, **usage):
-        """Set the Status. The one way a stage does it: checked against the ontology, one event. usage: tokens, cost, duration."""
+        """Set the Status. The one way a stage does it: checked against the ontology, one event. usage: tokens and cost of the
+        session that led to it. The event's duration is the time spent in the state it leaves."""
+        frm = self.gh.get_fields(item).get(status.STATUS)
+        if frm:
+            usage["duration"] = max(0, int((self.now() - self.entered(item, frm)).total_seconds()))
         event = status.set_status(item, to, why, **usage)
         self._on_card(item, {status.STATUS: to, status.CODE_STATUS: to})
         if self._entered is not None:
@@ -400,6 +420,9 @@ def _shaper_rule(r):
 
 def _drop_rule(d):
     if d["kind"] == "ideas":
+        if d["source"] != SOURCE.YOU:
+            for idea in d["ideas"]:
+                idea["scores"] = _scores({}, "scores")  # only the owner's scores count; an agent does not rate its own Idea
         if (d["dump"] is None) == (d["parent"] is None):
             return "ideas need a dump or a parent, not both"
         if d["source"] is None or not (d["ideas"] or d["dump"]):
@@ -426,6 +449,7 @@ SHAPES = {
     "claim": _claim,
     "session": _session,
     "send-back": _shape(round=_number, by=_one_of(*SEND_BACK_BY), reasons=_many(_text, 1)),
+    "split": _shape(children=_many(_number, 1)),  # on a split parent: its children's issue numbers
     "builder-result": _shape(
         _builder_rule,
         verdict=_one_of("done", "blocked", IDEA_INVALID),
@@ -485,7 +509,9 @@ def validate(kind, data):
 
 # ---- the PR body ----
 
-_CLOSING = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\s*:?\s+)(?=(?:[\w.-]+/[\w.-]+)?#\d|https://github\.com/)", re.IGNORECASE)
+_CLOSING = re.compile(
+    r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\s*:\s*|\s+)(?=(?:[\w.-]+/[\w.-]+)?#\d|GH-\d|https://github\.com/)", re.IGNORECASE
+)
 _FIRST = re.compile(r"Closes ([\w.-]+/[\w.-]+#\d+)")
 
 
@@ -560,8 +586,8 @@ def add_note(ctx, item, kind, data, text):
 
 
 def new_claim(ctx, item, step, last=None):
-    """A claim for this worker, not saved yet. Each one has a new run id. `last`: the item's claim that is over, whose branch, PR
-    and counts go on (save the new one into the same comment)."""
+    """A claim for this worker, not saved yet. Each one has a new run id and gets a new comment. `last`: the item's claim that is
+    over, whose branch, PR and counts go on."""
     now = ctx.now()
     return {
         **{k: (last or {}).get(k) for k in ("branch", "pr", "counts")},
@@ -578,11 +604,16 @@ def lease_end(ctx):
     return iso(ctx.now() + timedelta(seconds=ctx.cfg["limits_seconds"][LIMIT.LEASE]))
 
 
+LOST_RACE = "another loop had it first"
+
+
 def read_claim(ctx, item):
-    """(comment id, claim), or (None, None). An item has one claim comment; when two loops race there are two and the oldest wins.
-    A claim with an `outcome` is over: nobody holds the item, but its branch and counts still count."""
-    found = notes(ctx, item, "claim")
-    return found[0] if found else (None, None)
+    """(comment id, claim), or (None, None). Each claim is one comment, edited while it lasts. The one without an `outcome` holds
+    the item; when two loops race there are two, and the oldest wins (the loser ends its own with outcome LOST_RACE).
+    When every claim is over, this is the last one: nobody holds the item, but its branch, PR and counts still count."""
+    found = [(i, c) for i, c in notes(ctx, item, "claim") if c["outcome"] != LOST_RACE]
+    held = [(i, c) for i, c in found if not c["outcome"]]
+    return held[0] if held else found[-1] if found else (None, None)
 
 
 def save_claim(ctx, item, claim, comment_id=None):
@@ -610,7 +641,8 @@ def update_claim(ctx, item, **changes):
 
 
 def release(ctx, item, outcome, **changes):
-    """Nobody holds the item any more. Branch, PR and counts stay in the claim for the next run."""
+    """Nobody holds the item any more. Branch, PR and counts stay in the claim for the next run. Call it before the move that
+    ends the work (Done, Rethink, Ready), so a crash between the two leaves an item its stage picks up again, not a dead claim."""
     if read_claim(ctx, item)[1] is not None:
         update_claim(ctx, item, outcome=outcome, session=None, **changes)
     ctx.write_fields(item, {WORKER: None})
@@ -620,22 +652,24 @@ def release(ctx, item, outcome, **changes):
 
 
 def send_back(ctx, item, by, reasons, **usage):
-    """The builder has to fix something: Sent back, Rounds + 1. Over max_rounds it goes on to Blocked (keeps-failing).
+    """The builder has to fix something: Sent back, Rounds + 1. Past max_rounds: Blocked (keeps-failing) instead.
 
     The reasons are saved first and Rounds last. Killed after the note: the next try finds it one ahead of Rounds and uses it.
     Killed after the move: `feedback`, which the builder reads, puts Rounds right."""
-    rounds = ctx.fields(item).get(ROUNDS) or 0
+    rounds = int(ctx.fields(item).get(ROUNDS) or 0)
     last = feedback(ctx, item, heal=False)
     if last and last["round"] > rounds:
         n = last["round"]
     else:
-        n = int(rounds) + 1
+        n = rounds + 1
         note = {"round": n, "by": by, "reasons": list(reasons)}
         add_note(ctx, item, "send-back", note, f"Sent back by {by}, round {n}:\n" + "\n".join(f"- {r}" for r in reasons))
+    if n > ctx.cfg["max_rounds"]:
+        ctx.write_fields(item, {ROUNDS: n})
+        block(ctx, item, REASON.KEEPS_FAILING, f"round {n} of at most {ctx.cfg['max_rounds']}: {reasons[0]}", **usage)
+        return
     ctx.move(item, STATE.SENT_BACK, f"{by}: {reasons[0]}", **usage)
     ctx.write_fields(item, {ROUNDS: n})
-    if n > ctx.cfg["max_rounds"]:
-        block(ctx, item, REASON.KEEPS_FAILING, f"round {n} of at most {ctx.cfg['max_rounds']}: {reasons[0]}")
 
 
 def feedback(ctx, item, heal=True):
@@ -651,12 +685,28 @@ def feedback(ctx, item, heal=True):
 
 def block(ctx, item, reason, why, error=None, retry_at=None, **usage):
     """Stop the item for one of the ontology's reasons. The event's `why` starts with the reason, for the alert.
-    A usage limit is `REASON.OUTSIDE_DOWN` with error="usage-limit" and retry_at (its reset, when known)."""
+    A usage limit is `REASON.OUTSIDE_DOWN` with error="usage-limit" and retry_at (its reset, when known).
+    Nothing is written from a state that code may not block (Inbox, Shaping): that raises. The Status is written last."""
     ctx.onto.block_reason(reason)
-    ctx.write_fields(item, {BLOCK_REASON: reason})
-    event = ctx.move(item, STATE.BLOCKED, f"{reason}: {why}", **usage)
+    frm = ctx.gh.get_fields(item).get(status.STATUS)
+    if not ctx.onto.allowed(frm, STATE.BLOCKED, "code"):
+        raise status.IllegalTransition(f"{item}: code may not block an item in {frm}")
     release(ctx, item, f"blocked, {reason}", error=error, retry_at=retry_at)
-    return event
+    ctx.write_fields(item, {BLOCK_REASON: reason})
+    return ctx.move(item, STATE.BLOCKED, f"{reason}: {why}", **usage)
+
+
+def is_split_parent(ctx, item):
+    """Shaping split this ticket: it waits in Ready for its children and is never claimed. Shaping leaves the "split" note
+    before it moves the parent to Ready."""
+    return bool(notes(ctx, item, "split"))
+
+
+def limited_until(ctx):
+    """When the Claude login's usage limit ends, or None. Until then nothing new may start: check it before a claim or a session.
+    lib/v1/runner.py writes the event when a session reports the limit; a new machine learns it from its own first session."""
+    ends = [when(e["why"]) for e in read_events(events.path())[0] if e.get("what") == ERRORS[0]]
+    return max(ends) if ends and max(ends) > ctx.now() else None
 
 
 # ---- what other modules provide ----
@@ -671,7 +721,10 @@ def file_idea(ctx, idea, source, parent=None):
     """File one Idea into Inbox and return its full name. For code only: a session writes a drop file instead.
     lib/v1/filing.py (D16) provides `file_idea(ctx, idea, source, parent)`."""
     ctx.onto.source(source)
-    return backend(ctx.filing, "filing").file_idea(ctx, validate("idea", idea), source, parent)
+    idea = validate("idea", idea)
+    if source != SOURCE.YOU:
+        idea["scores"] = _scores({}, "scores")  # only the owner's scores count
+    return backend(ctx.filing, "filing").file_idea(ctx, idea, source, parent)
 
 
 def level(ctx, repo):
@@ -684,7 +737,7 @@ def level(ctx, repo):
 
 def drop(home, name, data):
     """Put one file in the drop folder, whole or not at all, and return its path. The next tick files it.
-    Use a name that is the same on a second try (the run id): a file already waiting is replaced, one already taken is not filed twice."""
+    Use a name that is the same on a second try and new for the next session (the session's workdir name): a file already waiting is replaced, one already taken is not filed twice."""
     if not re.fullmatch(r"[\w.-]+", name) or name.startswith("."):
         raise ContractError(f"drop file name {name!r}: letters, digits, dots and dashes only")
     folder = Path(home) / "drop"

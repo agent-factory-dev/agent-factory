@@ -22,10 +22,11 @@ returns the handle of the one already there. That is why workdir comes from the 
 """
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 
 from lib.v1 import ontology
-from lib.v1.contracts import ERRORS, ContractError, backend, validate
+from lib.v1.contracts import ERRORS, LIMIT, ContractError, backend, iso, limited_until, validate
 
 RESULT_SHAPE = {  # role (the config's `models` has the same names) -> the shape of its result JSON
     "builder": "builder-result",
@@ -41,7 +42,7 @@ class SessionResult:
     ok: bool  # the session ended well and `result` has its role's shape
     result: dict = None  # the result JSON, validated; None unless ok
     bundle: Path = None  # a git bundle of the commits it made, already verified; builder and researcher only
-    usage: dict = field(default_factory=dict)  # tokens, cost, duration: pass on as `ctx.move(..., **result.usage)`
+    usage: dict = field(default_factory=dict)  # tokens, cost: pass on as `ctx.move(..., **result.usage)`
     error: str = None  # one of contracts.ERRORS, unless ok
     why: str = ""  # one line for a person
     retry_at: str = None  # usage-limit only: the reset, ISO, when it is known
@@ -87,6 +88,9 @@ def poll_session(ctx, handle):
     if not got.ok:
         if got.error not in ERRORS:
             raise ontology.UnknownName("session error", got.error, ERRORS)
+        if got.error == ERRORS[0] and not limited_until(ctx):  # the whole login is at its limit, not only this item
+            back_off = iso(ctx.now() + timedelta(seconds=ctx.cfg["limits_seconds"][LIMIT.LEASE]))  # when the reset is not known
+            ctx.event("site.login.claude", got.error, got.retry_at or back_off)
         return got
     try:
         got.result = validate(RESULT_SHAPE[handle["role"]], got.result)
