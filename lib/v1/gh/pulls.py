@@ -1,6 +1,6 @@
 """Pull requests and checks. Every function takes a `Core` first and a repo as "owner/name"."""
 
-PAGE = 100  # GitHub's largest page for check runs (an API limit, not a setting)
+PAGE = 100  # GitHub's largest page for check runs (an API limit, not a setting)  # lint: ok
 
 DIFF = "application/vnd.github.diff"
 
