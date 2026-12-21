@@ -133,7 +133,8 @@ def keychain_token():
         r = subprocess.run(
             ["security", "find-generic-password", "-s", KEYCHAIN_ITEM, "-w"], check=False, capture_output=True, text=True, timeout=20
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"could not read the keychain item {KEYCHAIN_ITEM}: {type(e).__name__}")
         return ""
     return r.stdout.strip() if r.returncode == 0 else ""
 

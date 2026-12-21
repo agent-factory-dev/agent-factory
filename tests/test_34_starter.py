@@ -38,6 +38,7 @@ os.environ.update(
     FACTORY_FAKE_FREE_MB="16000",
     FACTORY_STARTER_SETTLE="0",
 )
+os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)  # the "no token" case must start from a clean env
 spec = importlib.util.spec_from_file_location("starter", ROOT / "lib" / "starter.py")
 starter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(starter)

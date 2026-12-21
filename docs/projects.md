@@ -101,7 +101,7 @@ The owner's interactive Claude login expires (`claude auth status` shows `loginE
 
 At each launch the starter runs `security find-generic-password -s agent-factory-claude-token -w` and, if it finds a token, passes it to that session as `CLAUDE_CODE_OAUTH_TOKEN`. It never logs or writes the token. With no such item it behaves as before (the interactive login).
 
-Check it is used: the starter's log has `long-lived Claude token from the keychain` for the session (or `no long-lived Claude token` if not stored), and the session's first log lines show an `authMethod` that is not the expiring claude.ai login.
+Check it is used: the starter's log (`logs/starter-service.log`) has `long-lived Claude token from the keychain` for each session started (or `no long-lived Claude token` if none is stored, or `could not read the keychain item` if the read failed). The proof that it works is a session that keeps running after `loginExpiresAt` in `claude auth status`.
 
 ## On the dashboard
 
