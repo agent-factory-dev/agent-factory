@@ -206,8 +206,9 @@ def one_pass(children, now=None, settle=None):
                 if projects.hold_if_stalled(folder, did, max_releases()):
                     log(f"held {name}-{did}: no progress after {max_releases()} releases")
                     continue
-            except projects.Fail as e:
+            except (projects.Fail, OSError) as e:
                 log(f"could not check {name}-{did} for progress: {str(e)[:300]}")
+                continue
             ok, why = room()
             if not ok:
                 log(f"no room ({why}): waiting")

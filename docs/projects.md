@@ -75,7 +75,7 @@ If git cannot write inside Claude's sandbox (`.git/worktrees` is read-only there
 | Room is measured | A session starts only while the 1-minute load average is at most the core count and free memory is above 2 GB. After each start it waits 30 s and measures again. No count of sessions anywhere. |
 | Usage limit | The newest session log is read with `lib/claude_result.py`; on a usage limit nothing starts until the reset time it gives (an hour if it gives none). |
 | A session that dies | Its claim lapses after 3 hours and the next pass starts a new one. The starter never kills a session. |
-| Release limit | A deliverable released `FACTORY_STARTER_MAX_RELEASES` times (default 3) with no `tick`, `proof` or `owner:` line between them is held with reason `no progress after N releases` and nothing is started for it. The count comes from the Log's `release` lines; the starter keeps no state. The owner's `owner:` line starts the count again. |
+| Release limit | A deliverable released `FACTORY_STARTER_MAX_RELEASES` times (default 3) with no `tick`, `proof` or `owner:` line between them is held with reason `no progress after N releases` and nothing is started for it. The count comes from the Log's `release` lines (and `take` lines that retook a lapsed claim); the starter keeps no state. The owner's `owner:` line starts the count again. |
 | Worktree | The brief names the worktree the starter made and tells the session to create its branch there (`git switch -c <branch>`), not a second worktree. |
 | One starter | A second `start` exits at once. |
 

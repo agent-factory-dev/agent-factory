@@ -280,6 +280,21 @@ try:
     check("(limit) FACTORY_STARTER_MAX_RELEASES=1 holds after one release", pass_() == 0 and meta(folder, "D01")["status"] == "held")
     del os.environ["FACTORY_STARTER_MAX_RELEASES"]
 
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    for _ in range(3):
+        fp("take", str(folder), "D01", "w")
+        fp("release", str(folder), "D01", "w")
+    p = next(Path(folder).glob("D01-*.md"))
+    check("(limit) stalled: held", pass_() == 0 and meta(folder, "D01")["status"] == "held")
+    p.write_text(p.read_text().rstrip("\n") + "\n- 2026-12-21T10:00Z owner: go ahead\n")
+    git(repo, "commit", "-q", "-am", "owner answer")
+    check("(limit) an owner: line starts the count again", projects.releases_without_progress(p) == 0)
+    fp("take", str(folder), "D01", "w")
+    fp("release", str(folder), "D01", "w")
+    fp("take", str(folder), "D01", "w")
+    fp("proof", str(folder), "D01", "w", "x")
+    check("(limit) a proof line resets the count", projects.releases_without_progress(p) == 0)
+
     # 12. the brief names the worktree and the branch command
     b = starter.brief("/p/folder", "D04", "starter:h-1-D04", "/r/.claude/worktrees/start-D04-x")
     check(

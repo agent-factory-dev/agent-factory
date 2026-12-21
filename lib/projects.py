@@ -253,11 +253,14 @@ def releases_without_progress(path):
     """Releases in the Log since the last tick, proof or owner line (the starter keeps no state: the Log is the count)."""
     n = 0
     for line in meta_log(path).splitlines():
+        if re.match(r"- \S+ (?:\S+?: )?owner:", line):
+            n = 0
+            continue
         m = re.match(r"- \S+ \S+?: (\w+)", line)
         kind = m.group(1) if m else ""
-        if kind == "release":
+        if kind == "release" or (kind == "take" and "(lease of " in line):  # a lapsed claim retaken counts as a release
             n += 1
-        elif kind in ("tick", "proof", "owner"):
+        elif kind in ("tick", "proof"):
             n = 0
     return n
 
@@ -418,7 +421,7 @@ def main(argv):
         folder, did, who, text = rest
         amend(folder, did, who, f"log: {text}", lambda t: t)
         return 0
-    if cmd == "tick" and len(rest) == 4 and rest[3].isdigit():
+    if cmd == "tick" and len(rest) == 4 and rest[3].isascii() and rest[3].isdigit():
         folder, did, who, n = rest
         amend(folder, did, who, f"tick {n}", lambda t: tick(t, int(n)))
         return 0
