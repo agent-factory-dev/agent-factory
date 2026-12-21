@@ -302,6 +302,36 @@ try:
         "/r/.claude/worktrees/start-D04-x" in b and "git switch -c" in b and "no second worktree" in b,
         b,
     )
+    # 13. the long-lived Claude token: passed to the session when the keychain has one, never logged
+    FAKE_VALUE = "not-a-real-value-7f3a9c"
+    env_file = home / "stub-env.txt"
+    real_reader = starter.keychain_token
+    mode("take")
+    for label, reader, want in (("with a keychain token", lambda: FAKE_VALUE, "True"), ("without one", lambda: "", "False")):
+        starter.keychain_token = reader
+        env_file.unlink(missing_ok=True)
+        repo, folder = project({"D01-a.md": deliverable("D01")})
+        pass_()
+        runs(1)
+        got = env_file.read_text().split() if env_file.exists() else []
+        check(f"(token) {label}: session env has CLAUDE_CODE_OAUTH_TOKEN = {want}", got == ["D01", f"token-set={want}"], got)
+    starter.keychain_token = lambda: FAKE_VALUE
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    import contextlib
+    import io
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        pass_()
+    runs(1)
+    leaks = [str(f) for f in (home / "logs").rglob("*") if f.is_file() and FAKE_VALUE in f.read_text()]
+    check("(token) the starter's log and the session's logs never contain the token", FAKE_VALUE not in buf.getvalue() and not leaks, leaks)
+    check("(token) the starter's log says a token was used", "long-lived Claude token from the keychain" in buf.getvalue(), buf.getvalue())
+    starter.keychain_token = real_reader
+    old_run = starter.subprocess.run
+    starter.subprocess.run = lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("security"))
+    check("(token) a missing `security` command gives no token", starter.keychain_token() == "")
+    starter.subprocess.run = old_run
 finally:
     for _ in range(3):
         (home / "release").write_text("x")

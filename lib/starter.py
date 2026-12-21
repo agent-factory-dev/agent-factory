@@ -124,6 +124,20 @@ def claude_binary():
     return os.environ.get("FACTORY_CLAUDE") or shutil.which("claude", path=env["PATH"]) or "claude", env
 
 
+KEYCHAIN_ITEM = "agent-factory-claude-token"
+
+
+def keychain_token():
+    """The long-lived token made by `claude setup-token`, read from the keychain now; "" when there is none."""
+    try:
+        r = subprocess.run(
+            ["security", "find-generic-password", "-s", KEYCHAIN_ITEM, "-w"], check=False, capture_output=True, text=True, timeout=20
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
 def main_checkout(folder):
     """The main checkout of the repository the project folder is in (the parent of the shared .git directory)."""
     common = projects.git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
@@ -155,6 +169,12 @@ def start_session(folder, name, did, held_lock, children):
     projects.git(repo, "worktree", "add", "--detach", str(work), "main")
     who = f"starter:{socket.gethostname().split('.')[0]}-{os.getpid()}-{did}"
     binary, env = claude_binary()
+    token = keychain_token()
+    if token:
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = token  # never logged, never written to a file
+    log(
+        f"{who}: " + ("long-lived Claude token from the keychain" if token else "no long-lived Claude token; the interactive login is used")
+    )
     mode = os.environ.get("FACTORY_STARTER_PERMISSION_MODE", "auto")
     cmd = [
         binary,
