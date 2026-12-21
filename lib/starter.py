@@ -11,6 +11,7 @@ No count of sessions appears anywhere. Loaded by path; stdlib only. See docs/pro
 
 import importlib.util
 import os
+import plistlib
 import re
 import shutil
 import socket
@@ -295,6 +296,13 @@ def xml_text(s):
     return s.replace("&", "&amp;").replace("<", "&lt;")
 
 
+def kept_settings():
+    """The session settings for the plist: from the environment, else from the plist already there, else left out."""
+    old = plistlib.loads(plist_path().read_bytes()).get("EnvironmentVariables", {}) if plist_path().is_file() else {}
+    now = {**old, **os.environ}
+    return {k: now[k] for k in SESSION_SETTINGS if k in now}
+
+
 def render_plist():
     text = (ROOT / "templates" / "launchd" / "starter.plist").read_text()
     path = os.pathsep.join(os.path.expanduser(p) for p in EXTRA_PATH)
@@ -310,7 +318,7 @@ def render_plist():
     for k, items in values.items():
         xml = "\n    ".join(f"<string>{xml_text(x)}</string>" for x in items)
         text = text.replace("{{" + k + "}}", xml if k == "ARGUMENTS" else xml[len("<string>") : -len("</string>")])
-    kept = [f"\n    <key>{k}</key><string>{xml_text(os.environ[k])}</string>" for k in SESSION_SETTINGS if k in os.environ]
+    kept = [f"\n    <key>{k}</key><string>{xml_text(v)}</string>" for k, v in kept_settings().items()]
     return text.replace("{{SETTINGS}}", "".join(kept))
 
 

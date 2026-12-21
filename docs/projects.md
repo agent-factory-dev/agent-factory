@@ -98,7 +98,7 @@ Settings (environment, all optional): `FACTORY_CLAUDE` (the claude binary), `FAC
 | `FACTORY_STARTER_EFFORT` | `high` | `--effort` |
 | `FACTORY_STARTER_FALLBACK_MODEL` | `claude-sonnet-5-6` | `--fallback-model` (used when the main model is busy) |
 
-An empty value leaves the flag out. `service install` writes these three into the plist as they are set in the environment it runs in; one that is not set there is left out, and the service then uses the default. So set them on the install command: `FACTORY_STARTER_MODEL=claude-opus-5-6 factory-project service install`.
+An empty value leaves the flag out. `service install` writes these three into the plist from the environment it runs in. One that is not set there keeps the value of the plist already installed; with no earlier value it is left out and the default applies. To change one: `FACTORY_STARTER_MODEL=claude-opus-5-6 ~/.agent-factory/plugin/current/bin/factory-project service install`. The plist names the installed version's folder, so run `service install` after every `factory-install` too; a restart alone runs the old version.
 
 ### A long-lived Claude token (owner step, once)
 

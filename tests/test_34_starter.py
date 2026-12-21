@@ -268,6 +268,18 @@ try:
         {k: pl["EnvironmentVariables"].get(k) for k in SETTINGS} == given,
         str(pl),
     )
+    subprocess.run(
+        [sys.executable, "-I", BIN, "service", "install", "--no-load"],
+        check=True,
+        env=dict(ENV, FACTORY_LAUNCHAGENTS_DIR=str(agents), FACTORY_STARTER_EFFORT="max"),
+        capture_output=True,
+    )
+    pl = plistlib.loads((agents / "com.agent-factory.starter.plist").read_bytes())
+    check(
+        "a reinstall changes the setting that is set and keeps the others",
+        {k: pl["EnvironmentVariables"].get(k) for k in SETTINGS} == {**given, "FACTORY_STARTER_EFFORT": "max"},
+        str(pl),
+    )
 
     # 11. release limit: 3 releases with no tick/proof -> held, nothing started
     def fp(*a):
