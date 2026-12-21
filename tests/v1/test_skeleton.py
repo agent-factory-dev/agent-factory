@@ -114,6 +114,11 @@ def test_failed_write_undoes_the_status_change():
             f.set_fields = half
             raises(RuntimeError, status.set_status, ITEM, "Shaping", "why")
             assert f.get_fields(ITEM) == old and not ev.exists()
+            # stopped between the two writes (Ctrl-C): undone as well
+            events.path = lambda: (_ for _ in ()).throw(KeyboardInterrupt())
+            f = fake({ITEM: old})
+            raises(KeyboardInterrupt, status.set_status, ITEM, "Shaping", "why")
+            assert len(f.writes) == 2 and f.get_fields(ITEM) == old
         finally:
             events.path = orig
 

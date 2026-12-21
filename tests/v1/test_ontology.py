@@ -115,10 +115,10 @@ def test_yaml_subset_reader():
 
 
 def test_prototype_ontology_untouched():
-    # sha256 of core/ontology.yaml at tag v1.0.0, the prototype. Pinned, not read from git: CI clones have no tags or main.
+    # sha256 of core/ontology.yaml at commit 33bdbea, the prototype's release. Pinned, not read from git: CI clones have no tags or main.
     want = "2cce9ca7b8b0521737fd6ff351446acc11fa830c98b73d2a1a171f1f85eba70b"
     got = hashlib.sha256((ROOT / "core" / "ontology.yaml").read_bytes()).hexdigest()
-    assert got == want, f"core/ontology.yaml is not the prototype's (tag v1.0.0): sha256 {got}, want {want}"
+    assert got == want, f"core/ontology.yaml is not the prototype's (commit 33bdbea): sha256 {got}, want {want}"
 
 
 if __name__ == "__main__":

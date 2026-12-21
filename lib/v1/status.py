@@ -33,7 +33,7 @@ def set_status(item, to, why, who="code", what=None, tokens=0, cost=0, duration=
     try:
         client.set_fields(item, fields)
         return events.write(item, who, what, frm, to, why, tokens, cost, duration)
-    except Exception as e:
+    except BaseException as e:  # Ctrl-C and SystemExit too
         try:
             client.set_fields(item, {f: before.get(f) for f in fields})  # None clears a field that was not set
         except Exception as undo:  # noqa: BLE001 the first failure is the one to raise
