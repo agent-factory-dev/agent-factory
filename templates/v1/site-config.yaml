@@ -22,11 +22,31 @@ max_rounds: 3
 max_auto_clears: 3          # outside-down clears by code before keeps-failing (builder's call)
 shape_bar: 1.5
 park_bar: 0.75
-models:
-  triage: haiku
-  shape: sonnet
-  build: sonnet
-  check: sonnet
+models:                     # per role; fallback = used while the model is overloaded (null, or the same model: none)
+  builder:
+    model: claude-opus-5-6
+    effort: high
+    fallback: claude-sonnet-5-6
+  reviewer:
+    model: claude-sonnet-5-6
+    effort: high
+    fallback: claude-sonnet-5-6
+  checker:
+    model: claude-sonnet-5-6
+    effort: high
+    fallback: claude-sonnet-5-6
+  shaper:
+    model: claude-opus-5-6
+    effort: high
+    fallback: claude-sonnet-5-6
+  triager:
+    model: haiku
+    effort: low
+    fallback: null
+  researcher:
+    model: claude-opus-5-6
+    effort: high
+    fallback: claude-sonnet-5-6
 digest_weekday: monday
 digest_time: "08:00"
 enabled_repos:
