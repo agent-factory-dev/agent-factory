@@ -1,0 +1,283 @@
+# Every allowed Status change (diagram 2's table). Nothing else is allowed.
+# mover = who writes Status: code or human. Haiku, Claude sessions, CI and timers are triggers; only code (set_status) or a human drag writes it.
+# from/to are Status options (states.yaml) or the steps New and Gate.
+transitions:
+  - id: 1
+    from: New
+    to: Inbox
+    mover: code
+    trigger: owner, agent, or research factory
+    condition: file_idea via code (sessions never write to GitHub)
+  - id: 2
+    from: Inbox
+    to: Merged
+    mover: code
+    trigger: Haiku verdict duplicate
+    condition: code closes as duplicate; survivor gains Confidence
+  - id: 3
+    from: Inbox
+    to: Merged
+    mover: code
+    trigger: code rule nitpick
+    condition: nitpick folded into the repo's Chores ticket
+  - id: 4
+    from: Inbox
+    to: Shaping
+    mover: code
+    trigger: scores (Haiku) and Value rule
+    condition: Value at or above the shape bar
+  - id: 5
+    from: Inbox
+    to: Backlog
+    mover: code
+    trigger: scores (Haiku) and Value rule
+    condition: between the bars; Backlog until rescored or promoted
+  - id: 6
+    from: Inbox
+    to: Parked
+    mover: code
+    trigger: scores (Haiku) and Value rule
+    condition: Value below the park bar
+  - id: 7
+    from: Inbox
+    to: Dropped
+    mover: code
+    trigger: human closes the issue
+    condition: code mirrors the close as Dropped
+  - id: 8
+    from: Backlog
+    to: Parked
+    mover: human
+    trigger: human drag in GitHub UI
+    condition: human parks it; loop validates on next poll
+  - id: 9
+    from: Backlog
+    to: Parked
+    mover: code
+    trigger: rescore fell
+    condition: code re-routes on Value change
+  - id: 10
+    from: Parked
+    to: Backlog
+    mover: human
+    trigger: human drag
+    condition: human promotes it (allowed move)
+  - id: 11
+    from: Parked
+    to: Backlog
+    mover: code
+    trigger: Value rose
+    condition: duplicates merged or chores sum rose; code re-routes
+  - id: 12
+    from: Parked
+    to: Dropped
+    mover: code
+    trigger: timer untouched limit
+    condition: close as not planned and archive
+  - id: 13
+    from: Backlog
+    to: Shaping
+    mover: code
+    trigger: rescored above the shape bar
+    condition: Shaping queue; code claims the highest Value with a lease comment
+  - id: 14
+    from: Backlog
+    to: Shaping
+    mover: human
+    trigger: human drag in GitHub UI
+    condition: owner promotes it; loop validates on next poll
+  - id: 15
+    from: Shaping
+    to: Gate
+    mover: code
+    trigger: Sonnet shaping session returns its result
+    condition: code applies the rewrite, then runs the Ready gate; a split parent and each child pass the gate
+  - id: 16
+    from: Gate
+    to: Ready
+    mover: code
+    trigger: gate checks pass
+    condition: code checks only, no model
+  - id: 17
+    from: Gate
+    to: Shaping
+    mover: code
+    trigger: gate failed once
+    condition: one more shaping attempt
+  - id: 18
+    from: Gate
+    to: Rethink
+    mover: code
+    trigger: gate failed twice
+    condition: Rethink alert
+  - id: 19
+    from: Shaping
+    to: Rethink
+    mover: code
+    trigger: session verdict idea invalid
+    condition: session returns the verdict; code sets Rethink (Rethink alert)
+  - id: 20
+    from: Shaping
+    to: Rethink
+    mover: code
+    trigger: timer Shaping lease or budget, one retry used
+    condition: Shaping gets one retry, then Rethink
+  - id: 21
+    from: Ready
+    to: Done
+    mover: code
+    trigger: all children Done
+    condition: a split parent sits in Ready with blocked-by links to its children, never claimed; closes Done
+  - id: 22
+    from: Ready
+    to: Backlog
+    mover: human
+    trigger: human drag
+    condition: unqueue
+  - id: 22b
+    from: Ready
+    to: Parked
+    mover: human
+    trigger: human drag
+    condition: unqueue to Parked; same route as 22 (its note), not drawn separately
+  - id: 23
+    from: Rethink
+    to: Shaping
+    mover: code
+    trigger: grilling session result written back
+    condition: owner runs /rethink; the loop moves it
+  - id: 24
+    from: Rethink
+    to: Dropped
+    mover: code
+    trigger: grilling session or human close
+    condition: code sets Dropped
+  - id: 25
+    from: Ready
+    to: Taken
+    mover: code
+    trigger: top Ready item and a free worker
+    condition: claim is assignee, then claim comment, then Status (p0 first, oldest, no open blocked-by)
+  - id: 26
+    from: Taken
+    to: Ready
+    mover: code
+    trigger: timer Taken limit, setup fails, or lease expired
+    condition: branch kept
+  - id: 27
+    from: Taken
+    to: Building
+    mover: code
+    trigger: sandbox session started
+  - id: 28
+    from: Building
+    to: Checking
+    mover: code
+    trigger: builder session returns its result
+    condition: PR opened by code
+  - id: 29
+    from: Checking
+    to: CI
+    mover: code
+    trigger: checker verdict PASS
+  - id: 30
+    from: CI
+    to: Merging
+    mover: code
+    trigger: CI result required checks green
+    condition: readiness level 1
+  - id: 31
+    from: Merging
+    to: Sent back
+    mover: code
+    trigger: rebase attempt hits a conflict
+    condition: code tries a rebase; on conflict Sent back, Rounds + 1
+  - id: 32
+    from: Merging
+    to: Done
+    mover: code
+    trigger: merge succeeded
+    condition: squash-merge, issue closed as completed
+  - id: 33
+    from: Checking
+    to: Sent back
+    mover: code
+    trigger: checker verdict FAIL
+    condition: Rounds + 1
+  - id: 34
+    from: CI
+    to: Sent back
+    mover: code
+    trigger: CI result required checks red
+    condition: Rounds + 1
+  - id: 35
+    from: Sent back
+    to: Building
+    mover: code
+    trigger: builder restarted
+    condition: builder resumes and fixes (conflict, FAIL or red CI)
+  - id: 36
+    from: CI
+    to: Your merge
+    mover: code
+    trigger: CI green and level 0, or a PR touching .github/, denied paths or the rules file
+  - id: 37
+    from: Your merge
+    to: Done
+    mover: code
+    trigger: human merges the PR
+    condition: human acts on the PR; code sets Done and closes the issue
+  - id: 38
+    from: Building
+    to: Blocked
+    mover: code
+    trigger: session verdict picks a Block reason, or timer Building budget
+    condition: needs-access, needs-decision, keeps-failing or outside-down (budget gives keeps-failing)
+  - id: 39
+    from: Checking
+    to: Blocked
+    mover: code
+    trigger: timer Checking limit, re-run once
+    condition: keeps-failing
+  - id: 40
+    from: CI
+    to: Blocked
+    mover: code
+    trigger: timer CI limit, no result
+    condition: outside-down, auto-cleared at most N times, then keeps-failing
+  - id: 41
+    from: Merging
+    to: Blocked
+    mover: code
+    trigger: timer Merging limit
+    condition: keeps-failing
+  - id: 42
+    from: Sent back
+    to: Blocked
+    mover: code
+    trigger: Rounds above the max, or timer restart window missed
+    condition: keeps-failing
+  - id: 43
+    from: Blocked
+    to: Ready
+    mover: human
+    trigger: human drag in GitHub UI
+    condition: human unblocks; loop validates next poll, then clears the Block reason
+  - id: 44
+    from: Blocked
+    to: Ready
+    mover: code
+    trigger: outside-down probe passes
+    condition: code clears it itself, at most N times, then keeps-failing
+  - id: 45
+    from: Building
+    to: Rethink
+    mover: code
+    trigger: session verdict idea-invalid
+    condition: goes straight to Rethink, not via Blocked; Rethink alert
+  - id: 46
+    from: Building
+    to: Ready
+    mover: code
+    trigger: timer lease expired (no heartbeat)
+    condition: branch kept; item retaken

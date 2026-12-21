@@ -1,0 +1,27 @@
+# What a human may do on the board. Any other move is invalid: the loop reverts it on its next poll with a comment saying why.
+# `transitions` = ids in transitions.yaml.
+moves:
+  park:
+    transitions: [8]
+    meaning: Backlog to Parked.
+  promote-parked:
+    transitions: [10]
+    meaning: Parked to Backlog.
+  promote-to-shaping:
+    transitions: [14]
+    meaning: Backlog to Shaping.
+  unqueue:
+    transitions: [22, 22b]
+    meaning: Ready to Backlog or Parked.
+  unblock:
+    transitions: [43]
+    meaning: Blocked to Ready; the loop then clears the Block reason.
+  merge:
+    transitions: [37]
+    meaning: Merge the PR from Your merge; code sets Done and closes the issue.
+  close:
+    transitions: []
+    meaning: Close the issue as not planned; code mirrors it as Dropped.
+  reprioritise:
+    transitions: []
+    meaning: Change Priority, Size, Impact or Confidence. Owner-set scores are never overwritten by code.

@@ -1,0 +1,8 @@
+# Where an Idea or ticket comes from (the Source issue field).
+sources:
+  you:
+    meaning: The owner, by braindump or a free-written issue or file.
+  agent-in-work:
+    meaning: An agent noticed something while doing other work. May file Ideas, never Ready tickets.
+  research-factory:
+    meaning: A research job's follow-up Ideas, filed by code from its result JSON.
