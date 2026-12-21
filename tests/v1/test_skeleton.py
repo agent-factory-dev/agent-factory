@@ -133,6 +133,7 @@ def test_events_append_one_line_per_call():
 
 
 GUARDED = {"Status", "Since", "Code status"}
+WRITERS = ("set_fields", "set_field", "set_item_value", "clear_item_value")
 
 
 def writes_status(root):
@@ -147,7 +148,9 @@ def writes_status(root):
             if rel.parts[0] == "gh":
                 if isinstance(node, ast.Constant) and node.value in ("Status", "Code status"):
                     bad.append(f"{rel}:{node.lineno} names {node.value}")
-            elif isinstance(node, ast.Attribute) and node.attr in ("set_fields", "set_field", "set_item_value", "clear_item_value"):
+            elif isinstance(node, ast.ImportFrom) and {a.name for a in node.names} & set(WRITERS):
+                bad.append(f"{rel}:{node.lineno} imports a field writer")
+            elif isinstance(node, ast.Attribute) and node.attr in WRITERS:
                 bad.append(f"{rel}:{node.lineno} uses {node.attr}")
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "set_fields":
                 arg = node.args[1] if len(node.args) == 2 else None
@@ -165,6 +168,7 @@ def test_only_status_py_writes_status():
         "hidden.py": "def f(c, x):\n    c.set_fields('i', x)\n",
         "alias.py": "def f(c):\n    w = c.set_fields\n    w('i', {'Status': 'Done'})\n",
         "direct.py": "def f(fields, c):\n    fields.set_item_value(c, 'p', 'i', {}, 'Done')\n",
+        "imported.py": "from lib.v1.gh.fields import set_item_value as w\n",
         "stages/status.py": "def f(c):\n    c.set_fields('i', {'Status': 'Done'})\n",
         "gh/bad.py": "X = 'Status'\n",
     }

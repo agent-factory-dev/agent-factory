@@ -14,9 +14,12 @@ class Client:
 
     def _project(self):
         if self._project_id is None:
-            found = projects.find(self.core, self.org, self.project_title)
+            open_ones = [
+                p for p in projects.list_projects(self.core, self.org) if not p["closed"]
+            ]  # an old closed board may share the title
+            found = next((p for p in open_ones if p["title"] == self.project_title), None)
             if not found:
-                raise LookupError(f"org {self.org} has no project titled {self.project_title!r}")
+                raise LookupError(f"org {self.org} has no open project titled {self.project_title!r}")
             self._project_id = found["id"]
         return self._project_id
 

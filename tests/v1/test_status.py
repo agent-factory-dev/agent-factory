@@ -273,6 +273,15 @@ def test_real_client_finds_the_item_among_several_projects():
     assert c.get_fields("my.repo.ticket.1") == {"Status": "Inbox"} and c.get_fields(ITEM)["Status"] == "Ready"
 
 
+def test_real_client_skips_a_closed_project_with_the_same_title():
+    c = real(at("Ready"))
+    c.server.projects[c.pid]["closed"] = True
+    raises(LookupError, gh.connect(c.core, "lab", "Work").get_fields, ITEM)
+    new = projects.create(c.core, "lab", "Work")["id"]
+    again = gh.connect(c.core, "lab", "Work")
+    assert again.get_fields(ITEM) == {} and again._project() == new
+
+
 def test_real_client_a_write_github_refuses_halfway_is_undone():
     with event_log() as log:
         c = real(at("Inbox"))
