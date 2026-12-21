@@ -222,7 +222,10 @@ def approve_prepare(where, site_dir, repo, item, item_home, state, tip, typed):
         return refuse(why)
     if not red:
         return refuse(f"{item}'s change no longer touches the prepare set: run  site-run {where} {item}")
-    with open(item_home / "prepare-approved", "x", encoding="utf-8") as f:  # FileExistsError: refused below
+    mark = item_home / "prepare-approved"
+    # an approval of another (older) commit is stale (the builder was sent back and changed the lock again): replaced; the same commit's is never overwritten
+    stale = mark.exists() and f"approved sha: {tip}\n" not in mark.read_text(encoding="utf-8", errors="replace")
+    with open(mark, "w" if stale else "x", encoding="utf-8") as f:  # FileExistsError: refused below
         f.write(f"approved sha: {tip}\nfor: keeps_working's prepare from the item's own lock\n"
                 f"approved at: {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n")  # fmt: skip
     print(f"Approved preparing {item} from its own lock at {tip[:10]}. Now run:  site-run {where} {item}")

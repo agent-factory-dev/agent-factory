@@ -262,6 +262,8 @@ bin/site-approve "$A" lockchg --red "$(git -C "$REPO" rev-parse refs/factory/loc
 tip="$(git -C "$REPO" rev-parse refs/factory/lockchg)"
 bin/site-approve "$A" lockchg --red "${tip:0:16}" > "$H/oa3" 2>&1 && grep -qx "approved sha: $tip" "$S/items/lockchg/prepare-approved" && [ ! -e "$S/items/lockchg/approved" ]; ok "--red <commit, 12+ hex> approves preparing from its lock (items/<id>/prepare-approved), not the merge" $?
 bin/site-approve "$A" lockchg --red "${tip:0:16}" > "$H/oa3b" 2>&1; [ $? = 1 ]; ok "a second prepare approval is refused (never over the first)" $?
+printf 'approved sha: %s\n' "$(printf '%040d' 1)" > "$S/items/lockchg/prepare-approved"
+bin/site-approve "$A" lockchg --red "${tip:0:16}" > "$H/oa3c" 2>&1 && grep -qx "approved sha: $tip" "$S/items/lockchg/prepare-approved"; ok "an approval of an older commit is replaced by the new one (a sent-back item is not stuck)" $?
 : > "$LOG"; bin/site-run "$A" lockchg > "$H/o10a" 2>&1; rc=$?
 [ $rc = 1 ] && [ "$(kcalls)" = 1 ] && grep -qx "# v2 from the builder" "$LOG" && grep -q "merge is red; touches the prepare set: uv.lock" "$H/o10a"; ok "approved: checking-work redone, keeps_working prepared from the item's lock, checker PASS, then the merge is red (held needs-approval)" $?
 bin/site-approve "$A" lockchg --red "${tip:0:16}" > "$H/oa4" 2>&1 && [ -e "$S/items/lockchg/approved" ]; ok "--red again approves the merge" $?

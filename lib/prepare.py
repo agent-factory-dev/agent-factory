@@ -412,7 +412,11 @@ def keeps_args(sr, run, repo, ref, shell, commands):
     root = staging_root()
     if not root:
         raise RuntimeError("no per-user temp folder (getconf DARWIN_USER_TEMP_DIR) for keeps_working's prepared checkout")
-    return {"prepare": partial(keeps_step, sr, run, repo, ref), "root": root, "extra_read": [sr.wall.python_dir(Path(shell).parent)]}
+    return {
+        "prepare": partial(keeps_step, sr, run, repo, ref),
+        "root": root,
+        "extra_read": [d for d in [sr.wall.python_dir(Path(shell).parent)] if d],
+    }
 
 
 def lock_hold(sr, run, j, repo, site, item_id, tip):
