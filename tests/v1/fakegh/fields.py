@@ -13,7 +13,7 @@ def install(server):
     server.issue_field_values = {}  # (repo, number) -> {field id: value}
 
     def view(f):
-        out = {"id": f["id"], "name": f["name"], "dataType": f["dataType"]}
+        out = {"id": f["id"], "name": f["name"], "dataType": f["dataType"], "isIssueField": f.get("issue", False)}
         if f["dataType"] == "SINGLE_SELECT":
             out["options"] = [dict(o) for o in f["options"]]
         return out
@@ -85,7 +85,7 @@ def install(server):
             raise LookupError("no such issue field, or it is already on the project")
         shown = [{"id": srv.nid("OPT"), "name": o["name"], "color": "GRAY", "description": ""} for o in f["options"]]
         fid = srv.nid("PVTF")
-        p["fields"][fid] = {"id": fid, "name": f["name"], "dataType": f["data_type"].upper(), "options": shown}
+        p["fields"][fid] = {"id": fid, "name": f["name"], "dataType": f["data_type"].upper(), "options": shown, "issue": True}
         return {"createProjectV2IssueField": {"clientMutationId": None}}
 
     server.graphql_handlers += [

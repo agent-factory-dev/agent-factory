@@ -12,7 +12,10 @@ from lib.v1.gh.core import GHError
 
 
 def _gh(args, stdin):
-    r = subprocess.run(["gh", "api", *args], input=stdin, check=False, capture_output=True, text=True)
+    try:
+        r = subprocess.run(["gh", "api", *args], input=stdin, check=False, capture_output=True, text=True)
+    except FileNotFoundError:
+        raise GHError(0, "the gh command is not installed") from None
     return r.returncode, r.stdout, r.stderr
 
 

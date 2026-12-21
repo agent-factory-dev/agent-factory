@@ -142,6 +142,24 @@ def test_a_field_of_the_wrong_type_fails_loudly():
     assert code == 1 and "Impact" in err and "number" in err
 
 
+def test_a_project_field_hiding_an_issue_field_fails_loudly():
+    c, _ = setup()
+    p = projects.create(c, "lab", board.spec()["title"])
+    fields.create_project_field(c, p["id"], "Impact", "NUMBER")
+    code, _, err = factory(c)
+    assert code == 1 and "its own field 'Impact'" in err
+
+
+def test_a_closed_project_is_skipped_for_an_open_one_and_refused_alone():
+    c, server = setup()
+    title = board.spec()["title"]
+    server.projects[projects.create(c, "lab", title)["id"]]["closed"] = True
+    code, _, err = factory(c)
+    assert code == 1 and "closed" in err
+    projects.create(c, "lab", title)
+    assert factory(c)[0] == 0 and len(server.projects) == 2
+
+
 def test_owner_core_goes_through_gh_and_reports_errors():
     calls = []
 

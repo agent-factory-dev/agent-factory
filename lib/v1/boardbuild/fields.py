@@ -22,7 +22,9 @@ def spec(onto=None):
     topics = {"block-reasons": onto.block_reasons, "sources": onto.sources}
     issue_fields = {}
     for name, f in data["issue-fields"].items():
-        options = list(topics[f["options-from"]]) if "options-from" in f else f.get("options")
+        options = f.get("options")
+        if "options-from" in f:
+            options = list(topics[onto._check("options-from topic", f["options-from"], topics)])
         issue_fields[name] = {**f, "options": options, "was": f.get("was") or {}}
     return {
         "title": data["project"]["title"],
@@ -95,8 +97,9 @@ def _issue_fields(core, org, want, do):
 
 def _project(core, org, want, do, issue_field_ids):
     title = want["title"]
-    project = projects.find(core, org, title)
-    if project and project["closed"]:
+    named = [p for p in projects.list_projects(core, org) if p["title"] == title]
+    project = next((p for p in named if not p["closed"]), None)
+    if named and not project:
         raise BoardError(f"the project {title!r} is closed; reopen it on GitHub first")
     fresh = not project
     if fresh:
@@ -122,3 +125,5 @@ def _project(core, org, want, do, issue_field_ids):
     for name, node_id in issue_field_ids.items():
         if name not in have:
             do(f"show issue field {name} on the project", fields.show_issue_field, pid, node_id)
+        elif not have[name]["isIssueField"]:
+            raise BoardError(f"the project has its own field {name!r}, which hides the issue field; rename or remove it on GitHub first")

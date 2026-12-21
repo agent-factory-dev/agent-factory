@@ -3,6 +3,7 @@
 import argparse
 import sys
 
+from lib.v1 import ontology
 from lib.v1.boardbuild import fields
 from lib.v1.gh.core import GHError
 from lib.v1.gh.owner import OwnerCore
@@ -20,7 +21,7 @@ def run(args, core=None, out=None):
     try:
         verb = "would" if a.dry_run else "done:"
         lines = fields.build(core or OwnerCore(), a.org, apply=not a.dry_run, say=lambda line: print(verb, line, file=out, flush=True))
-    except (GHError, fields.BoardError) as e:
+    except (GHError, fields.BoardError, ontology.OntologyError) as e:
         print(f"factory board: {e}", file=sys.stderr)
         return 1
     if not lines:

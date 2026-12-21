@@ -3,7 +3,7 @@
 # `was` maps an option name to the GitHub default it replaces: the option is renamed in place, so issues keep their value.
 project:
   title: Work
-  meaning: The org's one project, for all project management. Found by this title, so rename it here, not in the GitHub UI.
+  meaning: The org's one project, for all project management. Found by this title. To rename it, change it on GitHub first and then here, or the next build makes a second project.
 project-fields:
   Since:
     type: date

@@ -10,8 +10,8 @@ _FIELD = "id name dataType options { id name color description }"
 def list_project_fields(core, project_id):
     q = (
         "query ProjectFields($id: ID!) { node(id: $id) { ... on ProjectV2 { fields(first: 100) { nodes { "
-        "... on ProjectV2Field { id name dataType } ... on ProjectV2IterationField { id name dataType } "
-        "... on ProjectV2SingleSelectField { @@ } } } } } }".replace("@@", _FIELD)
+        "... on ProjectV2Field { id name dataType isIssueField } ... on ProjectV2IterationField { id name dataType } "
+        "... on ProjectV2SingleSelectField { @@ isIssueField } } } } } }".replace("@@", _FIELD)
     )
     return [f for f in core.graphql(q, {"id": project_id})["node"]["fields"]["nodes"] if f.get("id")]
 
