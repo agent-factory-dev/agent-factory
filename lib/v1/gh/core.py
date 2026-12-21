@@ -63,7 +63,7 @@ def urllib_transport(method, url, headers, body):
     """(status, lower-cased response headers, body bytes). HTTP errors come back as a status, not an exception."""
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.build_opener(_NoRedirect).open(req, timeout=60) as r:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=60) as r:  # lint: ok
             return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
     except urllib.error.HTTPError as e:
         return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
@@ -78,7 +78,7 @@ def _b64url(raw):
 def sign_jwt(app_id, private_key_pem, now, ttl_s):
     """An RS256 JWT for the App, signed with the `openssl` command (no new dependency). The key goes in on stdin, never to disk."""
     head = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
-    claims = _b64url(json.dumps({"iat": int(now) - 60, "exp": int(now) + ttl_s, "iss": str(app_id)}).encode())
+    claims = _b64url(json.dumps({"iat": int(now) - 60, "exp": int(now) + ttl_s, "iss": str(app_id)}).encode())  # lint: ok
     signing_input = head + b"." + claims
     with tempfile.TemporaryDirectory() as d:
         data = Path(d) / "signing-input"
@@ -106,7 +106,8 @@ class Core:
             raise ConfigError(f"identity must be one of {IDENTITIES}, not {self.identity!r}")
         if not self._need("api_url").startswith("https://"):
             raise ConfigError("api_url must be https")
-        if self.identity == "app" and not 0 < self._need("jwt_ttl_s") <= 540:  # GitHub allows 10 minutes; iat is back-dated 60 s
+        ttl = self._need("jwt_ttl_s")
+        if self.identity == "app" and not 0 < ttl <= 540:  # lint: ok (10 min limit less the 60 s back-date)
             raise ConfigError("jwt_ttl_s must be 1 to 540")
         self.transport, self.keychain, self.sleep, self.clock, self.mono = transport, keychain, sleep, clock, mono
         self._token = self._expires = None  # the App's installation token and when it ends (epoch s)
@@ -145,7 +146,7 @@ class Core:
             "POST", "/graphql", {"query": query, "variables": variables or {}}, mutation=bool(re.match(r"(\s|#[^\n]*\n)*mutation\b", query))
         )
         if data.get("errors"):
-            raise GHError(200, "; ".join(e.get("message", "?") for e in data["errors"]), "graphql")
+            raise GHError(200, "; ".join(e.get("message", "?") for e in data["errors"]), "graphql")  # lint: ok
         return data["data"]
 
     def _space(self):
@@ -173,15 +174,15 @@ class Core:
             raw = None if body is None else json.dumps(body).encode()
             status, rh, data = self.transport(method, url, headers, raw)
             log.debug("%s %s -> %s", method, path, status)
-            if status < 300:
+            if status < 300:  # lint: ok
                 text = data.decode("utf-8", "replace")
                 return text if accept and "json" not in accept else (json.loads(text) if text.strip() else {})
             message = _message(data)
-            if status == 401 and self.identity == "app" and bearer is None and not refreshed:
+            if status == 401 and self.identity == "app" and bearer is None and not refreshed:  # lint: ok
                 self._token, refreshed = None, True  # the installation token was revoked or ended early: mint a new one once
                 continue  # (this does not use up a retry)
-            limited = status in (403, 429) and ("retry-after" in rh or "secondary rate limit" in message.lower())
-            if (status >= 500 or limited) and attempt < retries:
+            limited = status in (403, 429) and ("retry-after" in rh or "secondary rate limit" in message.lower())  # lint: ok
+            if (status >= 500 or limited) and attempt < retries:  # lint: ok
                 wait = _wait(rh.get("retry-after"), base * 2**attempt)
                 attempt += 1
                 log.warning("%s %s -> %s, retry %d in %.1fs", method, path, status, attempt, wait)

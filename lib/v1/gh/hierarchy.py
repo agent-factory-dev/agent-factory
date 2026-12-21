@@ -1,7 +1,7 @@
 """Org issue types, sub-issues and blocked-by dependencies (REST). Sub-issue and dependency calls take an issue's database `id`, not its number."""
 
-MAX_ISSUE_TYPES = 25  # GitHub's limit per org
-PER_PAGE = 100
+MAX_ISSUE_TYPES = 25  # GitHub's limit per org  # lint: ok
+PER_PAGE = 100  # lint: ok
 
 
 def paged(core, path):

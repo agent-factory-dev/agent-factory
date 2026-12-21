@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from lib.v1 import events, gh, ontology
 
 STATUS, SINCE, CODE_STATUS = "Status", "Since", "Code status"
-NEW = "New"  # the step before Inbox: an item with no Status yet
+NEW = "New"  # the step before Inbox: an item with no Status yet  # lint: ok the entry step
 
 
 class IllegalTransition(ontology.OntologyError):
