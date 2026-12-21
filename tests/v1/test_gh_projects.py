@@ -61,8 +61,8 @@ def test_project_fields_keep_values_of_every_type():
     fields.set_item_value(c, p["id"], item, by_name["Status"], "Ready")
     fields.set_item_value(c, p["id"], item, by_name["Rounds"], 2)
     fields.set_item_value(c, p["id"], item, by_name["Since"], "2026-12-21")
-    fields.set_item_value(c, p["id"], item, by_name["Worker"], "eoin-factory")
-    assert projects.items(c, p["id"])[0]["values"] == {"Status": "Ready", "Rounds": 2, "Since": "2026-12-21", "Worker": "eoin-factory"}
+    fields.set_item_value(c, p["id"], item, by_name["Worker"], "factory-bot")
+    assert projects.items(c, p["id"])[0]["values"] == {"Status": "Ready", "Rounds": 2, "Since": "2026-12-21", "Worker": "factory-bot"}
     fields.set_item_value(c, p["id"], item, by_name["Status"], "Inbox")  # overwrites
     assert projects.items(c, p["id"])[0]["values"]["Status"] == "Inbox"
     raises(ValueError, fields.set_item_value, c, p["id"], item, by_name["Status"], "Nowhere")
