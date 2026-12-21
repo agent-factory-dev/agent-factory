@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import cli, events, gh, ontology, stages, status
+from lib.v1 import cli, contracts, events, gh, ontology, stages, status
 from tests.v1.fakegh import FakeGH
 
 ITEM = "work.ticket.7"
@@ -133,11 +133,12 @@ def test_events_append_one_line_per_call():
 
 
 def writes_status(root):
-    """Files under root, other than status.py and gh/, that call a field writer (reads of Status are fine)."""
+    """Files under root, other than status.py, gh/ and contracts.py, that call a field writer (reads of Status are fine).
+    contracts.py's write_fields refuses the three Status fields: tests/v1/test_contracts.py proves it."""
     bad = []
     for f in sorted(Path(root).rglob("*.py")):
         rel = f.relative_to(root)
-        if rel.name == "status.py" or rel.parts[0] == "gh":
+        if str(rel) in ("status.py", "contracts.py") or rel.parts[0] == "gh":
             continue
         for node in ast.walk(ast.parse(f.read_text())):
             if isinstance(node, ast.Attribute) and node.attr in ("set_fields", "set_field"):
@@ -156,18 +157,19 @@ def test_only_status_py_writes_status():
 
 def test_stage_discovery_and_dispatch():
     with tempfile.TemporaryDirectory() as d:
-        (Path(d) / "a.py").write_text("handles = ['Ready']\ndef run(item):\n    pass\n")
-        (Path(d) / "b.py").write_text("handles = ['Checking', 'CI']\ndef run(item):\n    pass\n")
+        (Path(d) / "a.py").write_text("handles = ['Ready']\ndef run(ctx, item):\n    pass\n")
+        (Path(d) / "b.py").write_text("handles = ['Checking', 'CI']\ndef run(ctx, item):\n    pass\n")
         (Path(d) / "_skip.py").write_text("raise SystemExit('must not load')\n")
         found = stages.discover(d)
         assert set(found) == {"a", "b"}
         seen = []
-        found["a"].run, found["b"].run = (lambda i: seen.append(("a", i))), (lambda i: seen.append(("b", i)))
-        called = stages.dispatch([("x", "Ready"), ("y", "CI"), ("z", "Done")], found)
-        assert called == [("a", "x"), ("b", "y")] == seen
-        (Path(d) / "c.py").write_text("handles = ['Ready']\ndef run(item):\n    pass\n")
+        found["a"].run, found["b"].run = (lambda c, i: seen.append(("a", i))), (lambda c, i: seen.append(("b", i)))
+        cards = [contracts.BoardItem(n, {"Status": s, "Code status": s}) for n, s in (("x", "Ready"), ("y", "CI"), ("z", "Done"))]
+        ctx = contracts.Ctx(org="lab", cfg={}, core=None, read_board=lambda: cards)
+        assert stages.dispatch(ctx, found).called == [("a", "x"), ("b", "y")] == seen
+        (Path(d) / "c.py").write_text("handles = ['Ready']\ndef run(ctx, item):\n    pass\n")
         raises(ontology.OntologyError, stages.discover, d)
-        (Path(d) / "c.py").write_text("handles = ['Madeup']\ndef run(item):\n    pass\n")
+        (Path(d) / "c.py").write_text("handles = ['Madeup']\ndef run(ctx, item):\n    pass\n")
         raises(ontology.UnknownName, stages.discover, d)
     assert isinstance(stages.discover(), dict)  # the real folder: whatever later deliverables add
 

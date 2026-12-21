@@ -1,0 +1,361 @@
+"""Stubs for building one stage without the others: a runner with scripted results, an item in any state, and samples of all data.
+
+    with World() as w:
+        item = w.put(STATE.CHECKING)                       # with the data the build stage would have left
+        w.runner.script("checker", failed_check())         # what the next checker session returns (else: a good sample)
+        w.tick({"check": check})                           # the real stages.tick, a new ctx each time
+        assert w.status(item) == STATE.SENT_BACK
+
+`w.ctx()` is a ctx for calling a stage or a contracts function directly. Issues, comments and PRs are in `w.server`
+(tests/v1/fakegh), fields in `w.gh.items`. `w.advance(seconds)` moves the clock; `w.runner.hold = True` keeps sessions running.
+"""
+
+import copy
+import os
+import tempfile
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+from lib.v1 import config, contracts, events, gh, ontology, runner, stages
+from lib.v1.contracts import CONFIDENCE, IMPACT, JOB, PRIORITY, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO, VALUE, WORKER
+from lib.v1.gh import issues, pulls
+from lib.v1.runner import SessionResult
+from tests.v1.fakegh import FakeGH
+from tests.v1.fakegh.core import make_core
+
+TEMPLATE = Path(__file__).resolve().parent.parent.parent / "templates" / "v1" / "site-config.yaml"
+ORG, WORK, TARGET = "lab", "lab/work", "lab/linkcheck"
+T0, T1 = "2026-12-21T12:00:00+00:00", "2026-12-21T12:15:00+00:00"
+
+# ---- samples: one good and at least one bad per shape ----
+
+_SESSION = {"role": "builder", "host": "mac", "pid": 123, "workdir": "/tmp/s/r7-1-builder-0", "started_at": T0}
+_IDEA = {"title": "Report the line number", "what": "Say which line a broken link is on.", "why": "Long files are hard to search."}
+_TICKET = {
+    "title": "Report the line number of a broken link",
+    "job_type": "Fix",
+    "sections": {"Problem": "No line number.", "How to reproduce": "Run linkcheck on README.md."},
+    "done_when": [{"line": "The output names the line", "verify": "test: tests/test_lines.py"}],
+    "priority": "p2",
+    "size": "S",
+}
+GOOD = {
+    "claim": {
+        "run_id": "r7-1", "worker": "factory", "host": "mac", "claimed_at": T0, "lease_until": T1, "step": "building",
+        "branch": "factory/7", "pr": f"{TARGET}#1", "session": _SESSION, "counts": {"auto-clears": 1},
+    },
+    "session": _SESSION,
+    "session-inputs": {"files": {"ticket.md": "the ticket"}, "repo": TARGET, "branch": "factory/7", "seconds": 60},
+    "send-back": {"round": 1, "by": "checker", "reasons": ["No test covers the bug."]},
+    "builder-result": {"verdict": "done", "summary": "Added line numbers and a test.", "follow_ups": [_IDEA]},
+    "checker-verdict": {
+        "verdict": "PASS", "summary": "All met.", "lines": [{"line": "The output names the line", "met": True, "why": "test_lines.py"}],
+    },
+    "shaper-result": {"verdict": "shaped", "summary": "A small fix.", "ticket": _TICKET},
+    "triage-result": {
+        "matches": [{"number": 3, "judgement": "distinct", "why": "Another command."}],
+        "impact": 3, "confidence": "medium", "size": "S", "why": "Saves time on every run.",
+    },
+    "idea": _IDEA,
+    "drop-file": {"kind": "ideas", "source": "you", "dump": {"title": "Braindump", "text": "line numbers would help"}, "ideas": [_IDEA]},
+}  # fmt: skip
+
+
+def _but(kind, **changes):
+    return {**copy.deepcopy(GOOD[kind]), **changes}
+
+
+BAD = {
+    "claim": [_but("claim", lease_until="soon"), _but("claim", pr="7"), _but("claim", run_id=None)],
+    "session": [_but("session", pid="123")],
+    "session-inputs": [_but("session-inputs", repo="linkcheck")],
+    "send-back": [_but("send-back", reasons=[]), _but("send-back", by="somebody")],
+    "builder-result": [
+        _but("builder-result", verdict="blocked"),  # no reason
+        _but("builder-result", verdict="blocked", block_reason="bored"),
+        _but("builder-result", block_reason="needs-access"),
+        {"summary": "no verdict"},
+        "done",
+    ],
+    "checker-verdict": [
+        _but("checker-verdict", lines=[{"line": "The output names the line", "met": False, "why": "it does not"}]),
+        _but("checker-verdict", verdict="FAIL"),  # no reason
+        _but("checker-verdict", lines=[]),
+    ],
+    "shaper-result": [
+        _but("shaper-result", verdict="split"),  # no children
+        _but("shaper-result", ticket=None),
+        _but("shaper-result", ticket={**_TICKET, "priority": "p0"}),
+        _but("shaper-result", ticket={**_TICKET, "done_when": []}),
+        _but("shaper-result", verdict="split", children=[{**_TICKET, "after": [0]}]),  # waits on itself
+    ],
+    "triage-result": [_but("triage-result", impact=6), _but("triage-result", matches=[{"number": 3, "judgement": "same", "why": "x"}])],
+    "idea": [_but("idea", why=" ")],
+    "drop-file": [
+        _but("drop-file", dump=None),
+        _but("drop-file", parent="work.ticket.7"),
+        _but("drop-file", source=None),
+        {"kind": "rethink", "item": "work.idea.7", "verdict": "shape", "why": "clearer now"},  # no body
+    ],
+}
+
+
+def answer(role, **changes):
+    """A session that ended well, with the role's good sample (changed)."""
+    result = _but(runner.RESULT_SHAPE[role], **changes)
+    return SessionResult(ok=True, result=result, usage={"tokens": 100, "cost": 0, "duration": 60})
+
+
+def failed_check(reason="No test covers the bug."):
+    lines = [{"line": "The output names the line", "met": False, "why": reason}]
+    return answer("checker", verdict="FAIL", lines=lines, reasons=[reason])
+
+
+def failure(error, retry_at=None):
+    return SessionResult(ok=False, error=error, why=f"stub: {error}", retry_at=retry_at)
+
+
+class StubRunner:
+    """A session runner in memory. Sessions end at once unless `hold`; `lose(handle)` is a killed process."""
+
+    def __init__(self):
+        self.scripts, self.sessions, self.started, self.stopped, self.hold = {}, {}, [], [], False
+
+    def script(self, role, *results):
+        """What the next sessions of this role return, in order. With nothing scripted: the role's good sample."""
+        self.scripts.setdefault(role, []).extend(results)
+
+    def start(self, ctx, role, prompt, workdir, inputs):
+        s = self.sessions.get(str(workdir))
+        if s is None:
+            self.started.append((role, str(workdir)))
+            handle = {
+                "role": role,
+                "host": ctx.host,
+                "pid": len(self.started),
+                "workdir": str(workdir),
+                "started_at": contracts.iso(ctx.now()),
+            }
+            result = self.scripts[role].pop(0) if self.scripts.get(role) else answer(role)
+            s = self.sessions[str(workdir)] = {"handle": handle, "result": result, "prompt": prompt, "inputs": inputs}
+        return s["handle"]
+
+    def poll(self, ctx, handle):
+        s = self.sessions.get(handle["workdir"])
+        if s is None or s["result"] is None:
+            return failure("lost")
+        return None if self.hold else copy.deepcopy(s["result"])
+
+    def stop(self, ctx, handle):
+        self.stopped.append(handle["workdir"])
+        self.lose(handle)
+
+    def lose(self, handle):
+        self.sessions[handle["workdir"]]["result"] = None
+
+
+# ---- the world ----
+
+FUNNEL = (STATE.INBOX, STATE.BACKLOG, STATE.PARKED, STATE.SHAPING, STATE.RETHINK, STATE.MERGED, STATE.DROPPED)
+CLAIMED = (STATE.TAKEN, STATE.BUILDING, STATE.SENT_BACK, STATE.CHECKING, STATE.CI, STATE.YOUR_MERGE, STATE.MERGING)
+WITH_PR = (STATE.SENT_BACK, STATE.CHECKING, STATE.CI, STATE.YOUR_MERGE, STATE.MERGING, STATE.DONE)
+
+
+class World:
+    """A site in memory: org lab, its work repo, one target repo at readiness level 1. Values: the template config, plus `cfg`."""
+
+    def __init__(self, **cfg):
+        self.cfg = config.parse(TEMPLATE.read_text(encoding="utf-8")) | {"enabled_repos": [TARGET]} | cfg
+        self.core, self.server, *_ = make_core()
+        self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(), {TARGET: 1}, timedelta(0)
+        self.filed = []  # (idea, source, parent) given to file_idea
+
+    def __enter__(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._home = os.environ.get("AGENT_FACTORY_HOME")
+        os.environ["AGENT_FACTORY_HOME"] = self._tmp.name  # the event log and ctx.home go there
+        gh.use(self.gh)
+        return self
+
+    def __exit__(self, *exc):
+        if self._home is None:
+            del os.environ["AGENT_FACTORY_HOME"]
+        else:
+            os.environ["AGENT_FACTORY_HOME"] = self._home
+        self._tmp.cleanup()
+
+    def advance(self, seconds):
+        self.offset += timedelta(seconds=seconds)
+
+    def ctx(self, **over):
+        """A new ctx, as the loop makes one each tick (and as a restarted loop would)."""
+        args = {
+            "org": ORG, "cfg": self.cfg, "core": self.core, "read_board": self.board, "host": "mac", "sessions": self.runner,
+            "clock": lambda: contracts.utcnow() + self.offset, "filing": self, "levels": lambda repo, cfg: self.levels.get(repo, 0),
+        }  # fmt: skip
+        return contracts.Ctx(**{**args, **over})
+
+    def board(self):
+        return [contracts.BoardItem(name, dict(fields)) for name, fields in self.gh.items.items()]
+
+    def tick(self, found):
+        return stages.tick(self.ctx(), found)
+
+    def status(self, item):
+        return self.gh.items[item]["Status"]
+
+    def events(self):
+        return contracts.read_events(events.path())[0]
+
+    def file_idea(self, ctx, idea, source, parent):
+        self.filed.append((idea, source, parent))
+        return self.put(STATE.INBOX, title=idea["title"], **{SOURCE_FIELD: source})
+
+    def drag(self, item, state):
+        """A human moves the card: the Status changes, the `Code status` marker does not."""
+        self.gh.items[item]["Status"] = state
+
+    def put(self, state, job_type=JOB.FIX, title="Report the line number", **fields):
+        """A new item in `state`, with everything the stages before it would have left on GitHub. Returns its full name."""
+        ctx, funnel = self.ctx(), state in FUNNEL
+        kind = JOB.IDEA if funnel else job_type
+        sections = {n: f"{n} text." for n in ontology.default().jobtypes[kind]["required-sections"] if n != "Done when"}
+        body = "\n\n".join(f"### {n}\n\n{t}" for n, t in sections.items())
+        if not funnel:
+            body += "\n\n### Done when\n\n- [ ] The output names the line (verify: test tests/test_lines.py)"
+        number = issues.create(self.core, WORK, title, body, ontology.default().jobtypes[kind]["github-type"])["number"]
+        item = ontology.full_name("work", "idea" if funnel else "ticket", number)
+
+        have = {"Status": state, "Code status": state, "Since": contracts.iso(ctx.now()), SOURCE_FIELD: SOURCE.YOU}
+        if state != STATE.INBOX:
+            value = {STATE.PARKED: 0.5, STATE.BACKLOG: 1}.get(state, 3)
+            have |= {IMPACT: 3, CONFIDENCE: "medium", SIZE: "S", VALUE: value}
+        if not funnel:
+            have |= {PRIORITY: "p2", TARGET_REPO: TARGET}
+        if state in CLAIMED:
+            have |= {WORKER: ctx.worker}
+        self.gh.items[item] = have | fields
+        if state in (*CLAIMED, STATE.BLOCKED, STATE.DONE):
+            self._claimed(ctx, item, state, title, body)
+        if state in (STATE.DONE, STATE.MERGED, STATE.DROPPED):
+            reason = {STATE.DONE: "completed", STATE.MERGED: "duplicate"}.get(state, "not_planned")
+            issues.close(self.core, WORK, number, reason)
+        return item
+
+    def _claimed(self, ctx, item, state, title, body):
+        claim = contracts.new_claim(ctx, item, state) | {"branch": f"factory/{contracts.key(item)[1]}"}
+        if state == STATE.BUILDING:
+            workdir = runner.session_dir(ctx, claim["run_id"], "builder", 0)
+            claim["session"] = runner.start_session(ctx, "builder", "build it", workdir, {"repo": TARGET, "branch": claim["branch"]})
+        if state in WITH_PR:
+            text = contracts.pr_body(ctx, item, title, body, "Added line numbers.")
+            pr = pulls.open_pr(self.core, TARGET, claim["branch"], "main", title, text)
+            claim["pr"] = f"{TARGET}#{pr['number']}"
+        contracts.save_claim(ctx, item, claim)
+        if state in (STATE.CI, STATE.MERGING, STATE.YOUR_MERGE, STATE.DONE):
+            contracts.add_note(ctx, item, "checker-verdict", GOOD["checker-verdict"], "PASS")
+        if state in (STATE.MERGING, STATE.YOUR_MERGE, STATE.DONE):
+            self.checks(item, "success")
+        if state == STATE.SENT_BACK:
+            contracts.add_note(ctx, item, "send-back", GOOD["send-back"], "Sent back")
+            self.gh.items[item][contracts.ROUNDS] = 1
+        if state == STATE.BLOCKED:
+            self.gh.items[item][contracts.BLOCK_REASON] = REASON.NEEDS_DECISION
+            contracts.release(ctx, item, f"blocked, {REASON.NEEDS_DECISION}")
+        if state == STATE.DONE:
+            pulls.squash_merge(self.core, *contracts.parse_ref(claim["pr"]))
+            contracts.release(ctx, item, "done")
+
+    def claim(self, item):
+        return contracts.read_claim(self.ctx(), item)[1]
+
+    def checks(self, item, conclusion):
+        """The CI result of the item's PR: success or failure."""
+        repo, number = contracts.parse_ref(self.claim(item)["pr"])
+        sha = self.server.pulls[(repo, number)]["head"]["sha"]
+        self.server.check_runs[(repo, sha)] = [{"name": "ci", "status": "completed", "conclusion": conclusion}]
+
+
+# ---- stub stages: the shortest path from Ready to Done through the contracts. Not the real rules. ----
+
+
+def _claim(ctx, item):
+    comment_id, last = contracts.read_claim(ctx, item)
+    ctx.write_fields(item, {WORKER: ctx.worker})
+    claim = contracts.new_claim(ctx, item, "claimed", last)
+    contracts.save_claim(ctx, item, claim | {"branch": claim["branch"] or f"factory/{contracts.key(item)[1]}"}, comment_id)
+    ctx.move(item, STATE.TAKEN, "top Ready item")
+
+
+def _session(ctx, item, role, n):
+    """The stage's session: (True when it was only started now, its result or None)."""
+    claim = contracts.read_claim(ctx, item)[1]
+    workdir = runner.session_dir(ctx, claim["run_id"], role, n)
+    handle = runner.session_of(claim, workdir)
+    if handle is None:
+        inputs = {"repo": TARGET, "branch": claim["branch"]}
+        contracts.update_claim(ctx, item, session=runner.start_session(ctx, role, f"{role}: {item}", workdir, inputs), step=role)
+        return True, None
+    return False, runner.poll_session(ctx, handle)
+
+
+def _build(ctx, item):
+    state, last = ctx.fields(item)["Status"], contracts.feedback(ctx, item)
+    started, got = _session(ctx, item, "builder", last["round"] if last else 0)
+    if state != STATE.BUILDING:
+        ctx.move(item, STATE.BUILDING, "session started")
+        return
+    if started or got is None or not got.ok:
+        return
+    if got.verdict == contracts.IDEA_INVALID:
+        contracts.release(ctx, item, "rethink")
+        ctx.move(item, STATE.RETHINK, got.result["summary"], **got.usage)
+        return
+    if contracts.read_claim(ctx, item)[1]["pr"] is None:
+        issue = issues.get(ctx.core, *ctx.issue(item))
+        body = contracts.pr_body(ctx, item, issue["title"], issue["body"], got.result["summary"])
+        pr = pulls.open_pr(ctx.core, TARGET, contracts.read_claim(ctx, item)[1]["branch"], "main", issue["title"], body)
+        contracts.update_claim(ctx, item, pr=f"{TARGET}#{pr['number']}")
+    ctx.move(item, STATE.CHECKING, "PR open", **got.usage)
+
+
+def _check(ctx, item):
+    _, got = _session(ctx, item, "checker", int(ctx.fields(item).get(contracts.ROUNDS) or 0))
+    if got is None or not got.ok:
+        return
+    contracts.add_note(ctx, item, "checker-verdict", got.result, got.verdict)
+    if got.verdict == "PASS":
+        ctx.move(item, STATE.CI, "checker PASS", **got.usage)
+    else:
+        contracts.send_back(ctx, item, "checker", got.result["reasons"], **got.usage)
+
+
+def _ci(ctx, item):
+    repo, number = contracts.parse_ref(contracts.read_claim(ctx, item)[1]["pr"])
+    runs = pulls.checks(ctx.core, repo, pulls.get(ctx.core, repo, number)["head"]["sha"])
+    state = pulls.checks_state(runs)
+    if state == "failure":
+        contracts.send_back(ctx, item, "ci", ["CI is red"])
+    elif state == "success":
+        ctx.move(item, STATE.MERGING if contracts.level(ctx, repo) == 1 else STATE.YOUR_MERGE, "CI green")
+
+
+def _merge(ctx, item):
+    repo, number = contracts.parse_ref(contracts.read_claim(ctx, item)[1]["pr"])
+    if ctx.fields(item)["Status"] == STATE.MERGING:
+        pulls.squash_merge(ctx.core, repo, number)
+    elif not pulls.get(ctx.core, repo, number)["merged"]:
+        return
+    issues.close(ctx.core, *ctx.issue(item), "completed")
+    ctx.move(item, STATE.DONE, "merged")
+    contracts.release(ctx, item, "done")
+
+
+STAGES = {
+    "claim": SimpleNamespace(handles=[STATE.READY], run=_claim),
+    "build": SimpleNamespace(handles=[STATE.TAKEN, STATE.BUILDING, STATE.SENT_BACK], run=_build),
+    "check": SimpleNamespace(handles=[STATE.CHECKING], run=_check),
+    "ci": SimpleNamespace(handles=[STATE.CI], run=_ci),
+    "merge": SimpleNamespace(handles=[STATE.MERGING, STATE.YOUR_MERGE], run=_merge),
+}

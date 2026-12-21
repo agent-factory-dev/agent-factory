@@ -1,14 +1,50 @@
-"""Stages: one module per stage in this folder. A stage module has `handles` (a list of Status names) and
-`run(item)`; the loop calls it for each item in one of those states. Files starting with `_` are not stages.
-Adding a file adds a stage: no other edit. Two stages may not handle the same state."""
+"""Stages: one module per stage in this folder. Files starting with `_` are not stages. Adding a file adds a stage.
+
+A stage module has any of these (docs/v1/pipeline.md says which module has which):
+  handles = [Status, ...] and run(ctx, item)   called each tick for each item in those states. One module per state.
+  on_start(ctx)                                once, before the first tick
+  on_tick(ctx)                                 every tick, before any `run`: work that belongs to no state
+  on_event(ctx, event)                         once per event in the event log, after the `run` calls
+  when_paused = True                           its hooks also run while the factory is paused
+`ctx` is lib/v1/contracts.Ctx, `item` a full name (work.ticket.7). No call may wait: start a session, return, and look again next
+tick (lib/v1/runner.py). A call that raises is reported and the rest of the tick goes on; the next tick tries again.
+"""
 
 import importlib.util
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from lib.v1 import ontology
+from lib.v1 import events, ontology
+from lib.v1.contracts import read_events
 
 STAGE_DIR = Path(__file__).resolve().parent
+HOOKS = ("on_start", "on_tick", "on_event")
+# Hooks run in this order, then any other module by name:
+#   readiness  the levels the merge stages act on
+#   moves      a human's move is accepted or undone before anything acts on the Status it left
+#   timeouts   the 4 h Building budget (-> Blocked) is checked before claim, whose expired lease would send the item to Ready
+#   claim      heartbeat, then lease expiry
+#   shaping    closes a split parent whose children are done
+HOOK_ORDER = ("readiness", "moves", "timeouts", "claim", "shaping")  # lint: ok module names
+BOARD = "the board"
+
+
+@dataclass
+class Report:
+    """What one tick did."""
+
+    called: list = field(default_factory=list)  # (stage name, item), in order
+    failed: list = field(default_factory=list)  # (what was called, the exception)
+
+    def attempt(self, what, fn, *args):
+        """True when it worked. One bad item or hook must not stop the others."""
+        try:
+            fn(*args)
+            return True
+        except Exception as e:  # noqa: BLE001
+            self.failed.append((what, e))
+            return False
 
 
 def discover(stage_dir=None):
@@ -22,10 +58,12 @@ def discover(stage_dir=None):
         mod = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = mod  # so a @dataclass in the file works
         spec.loader.exec_module(mod)
-        for need in ("handles", "run"):
-            if not hasattr(mod, need):
-                raise ontology.OntologyError(f"{f}: a stage module needs `{need}`")
-        for state in mod.handles:
+        handles = getattr(mod, "handles", [])
+        if handles and not hasattr(mod, "run"):
+            raise ontology.OntologyError(f"{f}: a stage module with `handles` needs `run`")
+        if not handles and not any(hasattr(mod, h) for h in HOOKS):
+            raise ontology.OntologyError(f"{f}: a stage module needs `handles` and `run`, or a hook ({', '.join(HOOKS)})")
+        for state in handles:
             onto.state(state)
             if state in owner:
                 raise ontology.OntologyError(f"state {state} is handled by both {owner[state]} and {f.stem}")
@@ -34,13 +72,75 @@ def discover(stage_dir=None):
     return found
 
 
-def dispatch(items, stages=None):
-    """items: (item, status) pairs. Calls each handling stage's run(item); returns [(stage name, item)] in call order."""
-    stages = discover() if stages is None else stages
-    called = []
-    for item, status in items:
-        for name, mod in stages.items():
-            if status in mod.handles:
-                mod.run(item)
-                called.append((name, item))
-    return called
+def hooks(stages, hook, paused=False):
+    """[(stage name, function)] of the modules that have this hook, in the order they run."""
+    rank = {name: i for i, name in enumerate(HOOK_ORDER)}
+    names = sorted(stages, key=lambda n: (rank.get(n, len(rank)), n))
+    return [
+        (n, getattr(stages[n], hook))
+        for n in names
+        if hasattr(stages[n], hook) and (not paused or getattr(stages[n], "when_paused", False))
+    ]
+
+
+def dispatch(ctx, stages, report=None):
+    """Call the owning stage's run(ctx, item) for each card on the board. A card whose Status a human set and stages/moves.py
+    has not settled is left alone: a drag to Merging must never merge."""
+    report = report or Report()
+    owner = {state: (name, mod) for name, mod in stages.items() for state in getattr(mod, "handles", [])}
+    for card in list(ctx.board()):
+        if card.status not in owner or card.human_moved:
+            continue
+        name, mod = owner[card.status]
+        report.called.append((name, card.name))
+        report.attempt(f"{name}.run {card.name} ({card.status})", mod.run, ctx, card.name)
+    return report
+
+
+def _cursor(name):
+    return events.path().with_name(f"{events.path().stem}.{name}.cursor")
+
+
+def _deliver(ctx, name, fn, report):
+    """Give a module the events it has not had yet. Its place in the log is a file beside the log (both are local, and are lost
+    together). It moves on after each event that worked: a call that raises gets the same event next tick, so none is lost."""
+    cursor = _cursor(name)
+    if not cursor.exists():  # a module's first tick: old events are not news
+        cursor.parent.mkdir(parents=True, exist_ok=True)
+        cursor.write_text(str(read_events(events.path())[1]))
+        return
+    at, end = int(cursor.read_text() or 0), 0
+    while True:
+        batch, end = read_events(events.path(), at, limit=1)
+        if batch and not report.attempt(f"{name}.on_event {batch[0]['item']}", fn, ctx, batch[0]):
+            return
+        if end == at:
+            return
+        at = end
+        cursor.write_text(str(at))
+
+
+def start(ctx, stages):
+    """Before the first tick: every on_start hook. A module new to the event log starts at its end."""
+    report = Report()
+    for name, fn in hooks(stages, "on_start"):
+        report.attempt(f"{name}.on_start", fn, ctx)
+    for name, fn in hooks(stages, "on_event"):
+        if not _cursor(name).exists():
+            _deliver(ctx, name, fn, report)
+    return report
+
+
+def tick(ctx, stages):
+    """One pass: the on_tick hooks, a fresh look at the board, one `run` per item, then the events. While the config says
+    `paused`, only hooks of modules with `when_paused`: running sessions keep their lease, nothing new starts.
+    A board that cannot be read is in `failed` under the name BOARD."""
+    report, paused = Report(), ctx.cfg["paused"]
+    for name, fn in hooks(stages, "on_tick", paused):
+        report.attempt(f"{name}.on_tick", fn, ctx)
+        ctx.forget_board()  # a hook may move items
+    if not paused and report.attempt(BOARD, ctx.board):
+        dispatch(ctx, stages, report)
+    for name, fn in hooks(stages, "on_event", paused):
+        _deliver(ctx, name, fn, report)
+    return report

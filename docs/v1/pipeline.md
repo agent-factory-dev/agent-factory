@@ -1,0 +1,130 @@
+# The v1 pipeline: how the stages connect
+
+A stage is one module in `lib/v1/stages/`. The loop calls it; it reads GitHub, does one step, writes GitHub, and returns. Stages never call each other: what one leaves on the issue is what the next one reads.
+
+| Part | File |
+|---|---|
+| How a stage is called, hook order, one tick | `lib/v1/stages/__init__.py` |
+| `ctx`, data shapes, shared moves | `lib/v1/contracts.py` |
+| Claude sessions: start, poll, stop | `lib/v1/runner.py` |
+| Stub runner, an item in any state, samples | `tests/v1/stubs.py` |
+
+## One tick
+
+```
+on_tick hooks, in order -> read the board -> run(ctx, item) for each card -> on_event hooks, one call per new event
+```
+
+- The loop makes a new `Ctx` each tick and calls `stages.tick(ctx, found)`; before the first one, `stages.start(ctx, found)`. Both return a `Report` (`called`, `failed`). A call that raises does not stop the others. If the board could not be read, `failed` has an entry named `stages.BOARD`.
+- **Nothing waits.** A build takes hours; a stage starts the session, returns, and asks again next tick.
+- **Everything can be repeated.** The loop may be killed between any two lines. Write the data first and the Status last, and check whether a step is already done before doing it again.
+- **Paused** (`paused: true` in the site config): only hooks of modules with `when_paused = True` run, so running sessions keep their lease and the bot can hear "start". No `run`. Time spent paused still counts towards the timers.
+- A card whose Status a human changed is given to no stage until `moves` has accepted or undone the change.
+
+## Who owns which state
+
+One module per state. "May set" is every Status that module's `run` (or, for Rethink, its hook) may move the item to. `tests/v1/test_contracts.py` checks this table against `core/ontology-v1/transitions.yaml`.
+
+| State | Module | Reads | Writes | May set |
+|---|---|---|---|---|
+| Inbox | triage | the Idea, near items, triage-result | Impact, Confidence, Size, Value, Related line | Merged, Shaping, Backlog, Parked |
+| Backlog | triage | the scores | Value | Parked, Shaping |
+| Parked | triage | the scores, time in state | Value | Backlog, Dropped |
+| Shaping | shaping | the Idea, related items, shaper-result | body, issue type, Priority, Size, Target repo, blocked-by, children | Ready, Rethink |
+| Rethink | dropfolder | a rethink drop-file (an `on_tick` hook; nothing happens until the owner acts) | body | Shaping, Dropped |
+| Ready | claim | Priority, age, open blocked-by, `workers` | Worker, assignee, claim | Taken |
+| Taken | build | ticket, claim (branch) | claim.session | Building, Ready |
+| Building | build | claim.session, builder-result, bundle | branch, PR, claim.pr, drop-file (follow-ups) | Checking, Blocked, Rethink |
+| Sent back | build | `feedback(ctx, item)`, claim (branch) | claim.session | Building, Blocked |
+| Checking | check | the PR's diff, ticket, checker-verdict | checker-verdict note, send-back note, Rounds | CI, Sent back, Blocked |
+| CI | ci | claim.pr, its checks, changed paths, `level(ctx, repo)` | send-back note, Rounds | Merging, Your merge, Sent back |
+| Merging | merge | claim.pr | rebase, squash-merge, issue closed, send-back note, Rounds | Done, Sent back |
+| Your merge | merge | claim.pr: did a human merge it? | issue closed | Done |
+| Blocked | timeouts | claim (`error`, `retry_at`, `counts`), Block reason | counts, Block reason cleared | Ready |
+
+Done, Merged and Dropped are ends: no module owns them.
+
+## Hooks: work that belongs to no state
+
+They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_event` hooks run last, after the stages, so an alert goes out in the tick of the move.
+
+| Module | Hook | Does | Moves |
+|---|---|---|---|
+| readiness | on_start, on_tick | measures each target repo at start and once a day | |
+| moves | on_tick | accepts or undoes human moves; mirrors a human close | Inbox -> Dropped, Rethink -> Dropped |
+| timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
+| claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused) | Taken -> Ready, Building -> Ready |
+| shaping | on_tick | the Shaping timer; closes a split parent when its children are done | Shaping -> Rethink, Ready -> Done |
+| bot | on_start, on_tick (when_paused) | Discord buttons; its own thread, never a wait in the tick | |
+| dropfolder | on_tick | files drop files as Dumps and Ideas; applies /rethink results | New -> Inbox, Rethink -> Shaping, Rethink -> Dropped |
+| weekly | on_tick | the weekly results PR | |
+| alerts | on_event, on_tick (when_paused) | one alert per event into Blocked or Rethink; the daily digest | |
+
+`on_event(ctx, event)` gets each event of the log once, in order. If it raises, it gets the same event again next tick, so return normally for an event you do not care about. A new module starts at the end of the log.
+
+## What a stage uses
+
+| To | Call |
+|---|---|
+| name a state, reason, source, job type or timer | `STATE.SENT_BACK`, `REASON.KEEPS_FAILING`, `SOURCE.YOU`, `JOB.FIX`, `LIMIT.LEASE` (a quoted name fails the lint) |
+| read an item | `ctx.fields(item)`; `issues.get(ctx.core, *ctx.issue(item))`; all cards: `ctx.board()` |
+| move an item | `ctx.move(item, STATE.X, why, **result.usage)`: the only way |
+| write another field | `ctx.write_fields(item, {ROUNDS: 2})`; None clears it |
+| record something that is not a move | `ctx.event(item, what, why)` |
+| know how long it has been in its state | `ctx.now() - ctx.entered(item, state)`; limits: `timers(ctx, state)` |
+| read or change the claim | `read_claim`, `update_claim(ctx, item, session=...)`, `release` |
+| send it back to the builder | `send_back(ctx, item, "checker", reasons)`: note, Status, Rounds, and Blocked when over `max_rounds` |
+| block it | `block(ctx, item, REASON.X, why)`: Block reason, Status, claim released |
+| file an Idea | code: `file_idea(ctx, idea, source, parent)`; for a session's follow-ups: `drop(ctx.home, run_id, drop_file)` |
+| know if code may merge | `level(ctx, repo) == 1`, and no protected path in the PR (`config.is_protected`) |
+
+An Idea that is shaped keeps its issue but its name changes from `work.idea.7` to `work.ticket.7`. Compare items by `contracts.key(item)`.
+
+## Sessions
+
+```python
+workdir = session_dir(ctx, claim["run_id"], "checker", rounds)
+handle = session_of(claim, workdir)
+if handle is None:
+    handle = start_session(ctx, "checker", prompt, workdir, {"files": {"ticket.md": ticket, "diff.patch": diff}})
+    update_claim(ctx, item, session=handle)
+result = poll_session(ctx, handle)
+if result is None:
+    return  # still running
+```
+
+- One workdir is one session. Starting again in the same workdir returns the session already there, so a crash between the start and `update_claim` starts nothing twice. For a retry use another `n`: `f"{rounds}-1"`.
+- A session never holds a token. It gets files and a clone; it gives back a result JSON and, for builder and researcher, a git bundle. `poll_session` has checked the JSON against the role's shape.
+- After a restart the handle in the claim comment is all the loop needs. There is no local state file.
+- Shaping and triage sessions use a claim comment too, so they are found again the same way.
+
+| `result.error` | Means | What the stage does |
+|---|---|---|
+| lost | the process is gone and left no result | Building: nothing; the heartbeat has stopped, the lease runs out and the item is taken again. Other states: start once more with a new `n`, then as for timeout |
+| usage-limit | the Claude login is at its limit; `retry_at` when known | `block(..., REASON.OUTSIDE_DOWN, why, error=..., retry_at=...)`; cleared after the reset, and not counted as an auto-clear. Inbox and Shaping: see `transitions.yaml` (D51) |
+| api-error | Claude is down | `block` with outside-down |
+| needs-login | the Claude login has ended | `block` with needs-access |
+| timeout | the runner ended it after `seconds` | `block` with keeps-failing; Shaping: Rethink |
+| bad-result | no valid result JSON | one retry, then as for timeout; triage: stays in Inbox, with an event |
+
+## Data the stages leave
+
+`contracts.validate(kind, data)` checks each one and returns a clean copy. `tests/v1/stubs.py` has a good and a bad sample of each (`GOOD`, `BAD`).
+
+| Shape | From -> to | Where it is |
+|---|---|---|
+| claim | claim -> every factory stage | one comment on the issue, edited in place |
+| builder-result | session -> build (also Research) | the session's result JSON |
+| checker-verdict | session -> check | result JSON, then a comment on the issue |
+| send-back | check, ci, merge -> build | a comment on the issue |
+| shaper-result | session -> shaping | result JSON |
+| triage-result | session -> triage | result JSON |
+| drop-file | a session or build -> dropfolder | `$AGENT_FACTORY_HOME/drop/<name>.json` |
+| PR body | build -> GitHub | `pr_body(...)`; `check_pr_body` returns the ticket it closes |
+| `level(ctx, repo)` | readiness -> ci | 0 or 1 |
+
+A comment that carries data starts with `<!-- factory:<kind> {json} -->`, then one line for a person. Only the first line counts. The work repo is private, so the author is not checked.
+
+## Changing a contract
+
+In its own small PR, with the reason in the Log of each open deliverable it affects.

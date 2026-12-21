@@ -1,5 +1,7 @@
 """Fake issue and comment routes for FakeServer (in memory)."""
 
+from tests.v1.fakegh.hierarchy import page
+
 REPO = r"/repos/([\w.-]+/[\w.-]+)"
 
 
@@ -55,6 +57,11 @@ def install(server):
         srv.comments[c["id"]] = c
         return 201, c
 
+    def list_comments(srv, m, body, query, headers):
+        if not find(srv, m):
+            return 404, {"message": "Not Found"}
+        return 200, page([c for c in srv.comments.values() if (c["repo"], c["issue"]) == (m[1], int(m[2]))], query)
+
     def edit_comment(srv, m, body, query, headers):
         c = srv.comments.get(int(m[2]))
         if not c or c["repo"] != m[1]:
@@ -75,5 +82,6 @@ def install(server):
     server.route("GET", REPO + r"/issues/(\d+)", get)
     server.route("PATCH", REPO + r"/issues/(\d+)", edit)
     server.route("POST", REPO + r"/issues/(\d+)/comments", comment)
+    server.route("GET", REPO + r"/issues/(\d+)/comments", list_comments)
     server.route("PATCH", REPO + r"/issues/comments/(\d+)", edit_comment)
     server.route("POST", REPO + r"/issues/(\d+)/assignees", assign)
