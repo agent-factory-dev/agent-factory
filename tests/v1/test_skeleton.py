@@ -82,6 +82,42 @@ def test_illegal_transition_raises_and_writes_nothing():
             events.path = orig
 
 
+def test_failed_write_undoes_the_status_change():
+    old = {"Status": "Inbox", "Since": "2026-12-01T00:00:00+00:00", "Code status": "Inbox", "Rounds": 1}
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "file").write_text("")
+        ev = Path(d) / "e.jsonl"
+        orig, events.path = events.path, lambda: Path(d) / "file" / "e.jsonl"  # its folder is a file: the event write fails
+        try:
+            f = fake({ITEM: old})
+            raises(OSError, status.set_status, ITEM, "Shaping", "why")
+            assert f.writes[0][1]["Status"] == "Shaping" and f.get_fields(ITEM) == old
+            f = fake({})  # a new item goes back to having no Status
+            raises(OSError, status.set_status, "work.idea.1", "Inbox", "filed")
+            assert len(f.writes) == 2 and not any(f.get_fields("work.idea.1").values())
+            # the undo fails too: the event's failure is raised, with a note saying so
+            f = fake({ITEM: old})
+            write = f.set_fields
+            f.set_fields = lambda i, x: write(i, x) if not f.writes else (_ for _ in ()).throw(RuntimeError("GitHub down"))
+            e = raises(OSError, status.set_status, ITEM, "Shaping", "why")
+            assert "GitHub down" in e.__notes__[0] and "no event" in e.__notes__[0]
+            # GitHub fails after writing Status: undone as well, and no event
+            events.path = lambda: ev
+            f = fake({ITEM: old})
+            write = f.set_fields
+
+            def half(i, x):
+                write(i, x)
+                if len(f.writes) == 1:
+                    raise RuntimeError("lost the connection")
+
+            f.set_fields = half
+            raises(RuntimeError, status.set_status, ITEM, "Shaping", "why")
+            assert f.get_fields(ITEM) == old and not ev.exists()
+        finally:
+            events.path = orig
+
+
 def test_events_append_one_line_per_call():
     with tempfile.TemporaryDirectory() as d:
         ev = Path(d) / "e.jsonl"
