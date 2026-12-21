@@ -17,7 +17,7 @@ OPUS, SONNET = "claude-opus-5-6", "claude-sonnet-5-6"
 def test_session_args_for_each_role():
     c = config.load(TEMPLATE)
     opus = ["--model", OPUS, "--effort", "high", "--fallback-model", SONNET]
-    sonnet = ["--model", SONNET, "--effort", "high"]  # its fallback is itself, which claude refuses: no flag
+    sonnet = ["--model", SONNET, "--effort", "high"]  # its fallback is itself, which does nothing: no flag
     want = {
         "builder": opus,
         "reviewer": sonnet,
@@ -86,11 +86,16 @@ def test_lint_flags_model_names_and_effort_outside_models_py():
             'C = "claude -p --effort high"',
             'C = ["claude", "--effort", "high"]',
             'C = f"claude --effort {1}"',
+            'EFFORT = "high"',
+            'C = {"effort": "high"}',
+            'M = "opusplan"',
+            'M = "claude-3-7"',
+            'C = ["--model", "best"]',
         ):
             f.write_text(planted + "\n")
             rc, out = lint(f)
             assert rc == 1 and "session_args" in out, (planted, out)
-        f.write_text('"""Docstring: opus --effort high."""\nA = "claude"\nB = "claude-config"\nC = "magnum-opuses"\n')
+        f.write_text('"""Docstring: opus --effort high."""\nA = "claude"\nB = "claude-config"\nC = "magnum-opuses"\nD = "high"\n')
         assert lint(f) == (0, "")
     assert lint(ROOT / "lib" / "v1" / "models.py") == (0, "")
     rc, out = lint()  # lib/v1/ and bin/factory as they are

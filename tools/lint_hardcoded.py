@@ -4,7 +4,8 @@
 Scans lib/v1/ and bin/factory only. Three things are flagged:
   - a number other than 0, 1, 2 (a limit, bar, count or interval), except inside a subscript or slice;
   - a quoted ontology name (a state, job type, block reason, source or timer limit), which must come from the ontology;
-  - a model name or the `--effort` flag in a string, except in lib/v1/models.py (the config's `models` group holds them).
+  - a model name, an effort level on a line that says effort, or a `--model`/`--effort`/`--fallback-model` flag,
+    except in lib/v1/models.py (the config's `models` group holds them).
 A line that must keep one ends with `# lint: ok <why>`.
 usage: tools/lint_hardcoded.py [path ...]    exit 1 and one `file:line: why` per finding, else 0.
 """
@@ -21,7 +22,10 @@ from lib.v1 import ontology
 SMALL = (0, 1, 2)
 MARK = "# lint: ok"
 MODELS = ROOT / "lib" / "v1" / "models.py"
-MODEL = re.compile(r"(?<![a-z])(?:opus|sonnet|haiku|fable)(?![a-z])|claude-[a-z]+-\d|--effort", re.IGNORECASE)
+MODEL = re.compile(
+    r"(?<![a-z])(?:opus(?:plan)?|sonnet|haiku|fable)(?![a-z])|claude-(?:[a-z]+-)?\d|--(?:effort|model|fallback-model)\b", re.IGNORECASE
+)
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 def ontology_names(ont):
@@ -54,8 +58,8 @@ def scan(path, names):
             found.append((n.lineno, f"number {v!r} belongs in the site config"))
         elif isinstance(v, str) and v in names:
             found.append((n.lineno, f"ontology name {v!r} belongs in the ontology, not in code"))
-        elif isinstance(v, str) and not models_file and (m := MODEL.search(v)):
-            found.append((n.lineno, f"{m.group()!r}: models and effort come from lib/v1/models.py session_args()"))
+        elif isinstance(v, str) and not models_file and (MODEL.search(v) or (v in EFFORTS and "effort" in lines[n.lineno - 1].lower())):
+            found.append((n.lineno, f"{v!r}: models and effort come from lib/v1/models.py session_args()"))
     return found
 
 

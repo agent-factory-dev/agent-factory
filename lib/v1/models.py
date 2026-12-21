@@ -14,6 +14,6 @@ def session_args(config, role):
         raise ontology.UnknownName("role", role, models)
     m = models[role]
     args = ["--model", m["model"], "--effort", m["effort"]]
-    if m["fallback"] and m["fallback"] != m["model"]:  # claude refuses a fallback equal to the main model
+    if m["fallback"] and m["fallback"] != m["model"]:  # falling back to the same model does nothing
         args += ["--fallback-model", m["fallback"]]
     return args
