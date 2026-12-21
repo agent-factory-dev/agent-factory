@@ -30,7 +30,9 @@ def scan(path, names):
     src = Path(path).read_text(encoding="utf-8")
     lines = src.splitlines()
     tree = ast.parse(src, str(path))
-    skip = {id(n) for sub in ast.walk(tree) if isinstance(sub, ast.Subscript) for n in ast.walk(sub.slice)}
+    skip = {
+        id(n) for sub in ast.walk(tree) if isinstance(sub, ast.Subscript) and isinstance(sub.slice, ast.Slice) for n in ast.walk(sub.slice)
+    }
     docs = {
         id(b[0].value)
         for b in (getattr(n, "body", None) for n in ast.walk(tree))

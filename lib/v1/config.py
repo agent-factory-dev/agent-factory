@@ -9,6 +9,7 @@ Standard library only; the YAML subset reader is lib/v1/ontology.py's.
 """
 
 import hashlib
+import posixpath
 import re
 from pathlib import Path
 
@@ -112,7 +113,7 @@ def _group(keys, data, where, ont):
     out = {}
     for k, node in keys.items():
         here = f"{where}.{k}" if where else k
-        if data.get(k) is None:
+        if data.get(k) is None and node["type"] != "map":
             if node.get("optional"):
                 out[k] = None
                 continue
@@ -131,7 +132,7 @@ def validate(data, ont=None, schema=None):
     cfg = _group(schema["keys"], data, "", ont)
     if cfg["park_bar"] >= cfg["shape_bar"]:
         raise ConfigError("park_bar must be below shape_bar")
-    if cfg["heartbeat_seconds"] >= cfg["limits_seconds"]["lease"]:
+    if cfg["heartbeat_seconds"] >= cfg["limits_seconds"]["lease"]:  # lint: ok
         raise ConfigError("heartbeat_seconds must be shorter than the lease limit")
     return cfg
 
@@ -169,5 +170,5 @@ def _glob(pattern):
 
 def is_protected(path, cfg):
     """Is this repo path one the factory never auto-merges: `.github/**` or a glob in the config's protected_paths?"""
-    path = str(path).removeprefix("./")
+    path = posixpath.normpath(str(path))
     return any(_glob(p).fullmatch(path) for p in (*ALWAYS_PROTECTED, *cfg["protected_paths"]))
