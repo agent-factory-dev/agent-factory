@@ -160,6 +160,34 @@ try:
         r = fp("check", str(v1))
         check("check exits 0 on design/projects/v1", r.returncode == 0, r.stdout)
 
+    # log, tick, proof: under the lock, one file committed
+    repo3, folder3 = make_repo("r3", {"D01-a.md": deliverable("D01", "a", body="- [ ] one\n- [ ] two\n\n## Proof\n\n")})
+    f3 = str(folder3)
+    fp("take", f3, "D01", "me")
+    r = fp("tick", f3, "D01", "me", "2")
+    t = (folder3 / "D01-a.md").read_text()
+    check("tick 2 ticks the second box only", r.returncode == 0 and "- [ ] one" in t and "- [x] two" in t, r.stderr + t)
+    check("tick of a box that does not exist is refused", fp("tick", f3, "D01", "me", "3").returncode != 0)
+    r = fp("proof", f3, "D01", "me", "cmd -> ok, PR #1")
+    t = (folder3 / "D01-a.md").read_text()
+    check("proof lands under ## Proof", r.returncode == 0 and "## Proof\n\ncmd -> ok, PR #1" in t, r.stderr + t)
+    check("log, tick and proof by someone who does not hold it are refused", fp("log", f3, "D01", "other", "x").returncode != 0)
+    import concurrent.futures as cf
+
+    with cf.ThreadPoolExecutor(10) as ex:
+        rs = list(ex.map(lambda i: fp("log", f3, "D01", "me", f"line-{i}"), range(10)))
+    t = (folder3 / "D01-a.md").read_text()
+    check(
+        "ten parallel log calls lose no line",
+        all(r.returncode == 0 for r in rs) and all(f"log: line-{i}" in t for i in range(10)),
+        str([r.stderr for r in rs if r.returncode]),
+    )
+    check(
+        "each change is its own commit of that file only",
+        git(repo3, "status", "--porcelain").strip() == ""
+        and git(repo3, "log", "--format=%s", "-n", "1").startswith("proj D01: log: line-"),
+    )
+
     # registry
     check("list with nothing registered says so", "no project registered" in fp("list").stdout)
     r = fp("add", f)

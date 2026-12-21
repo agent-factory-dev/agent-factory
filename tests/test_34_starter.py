@@ -249,6 +249,44 @@ try:
         and pl["ProgramArguments"][-2].endswith("bin/factory-project"),
         r.stderr + str(pl),
     )
+
+    # 11. release limit: 3 releases with no tick/proof -> held, nothing started
+    def fp(*a):
+        return subprocess.run([sys.executable, "-I", BIN, *a], check=True, env=ENV, capture_output=True, text=True)
+
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    mode("take")
+    for _ in range(3):
+        fp("take", str(folder), "D01", "w")
+        fp("release", str(folder), "D01", "w")
+    check("(limit) 3 releases with no progress: the pass starts nothing", pass_() == 0 and runs() == [])
+    m = meta(folder, "D01")
+    check(
+        "(limit) the deliverable is held: no progress after 3 releases",
+        m["status"] == "held" and m["held-reason"] == "no progress after 3 releases",
+        str(m),
+    )
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    for i in range(3):
+        fp("take", str(folder), "D01", "w")
+        if i == 1:
+            fp("tick", str(folder), "D01", "w", "1")
+        fp("release", str(folder), "D01", "w")
+    check("(limit) a tick between releases resets the count: it starts", pass_() == 1 and len(runs()) == 1)
+    os.environ["FACTORY_STARTER_MAX_RELEASES"] = "1"
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    fp("take", str(folder), "D01", "w")
+    fp("release", str(folder), "D01", "w")
+    check("(limit) FACTORY_STARTER_MAX_RELEASES=1 holds after one release", pass_() == 0 and meta(folder, "D01")["status"] == "held")
+    del os.environ["FACTORY_STARTER_MAX_RELEASES"]
+
+    # 12. the brief names the worktree and the branch command
+    b = starter.brief("/p/folder", "D04", "starter:h-1-D04", "/r/.claude/worktrees/start-D04-x")
+    check(
+        "the brief names the worktree path and says to create the branch there",
+        "/r/.claude/worktrees/start-D04-x" in b and "git switch -c" in b and "no second worktree" in b,
+        b,
+    )
 finally:
     for _ in range(3):
         (home / "release").write_text("x")

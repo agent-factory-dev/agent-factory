@@ -130,10 +130,19 @@ def main_checkout(folder):
     return Path(common).parent
 
 
-def brief(folder, did, who):
+def max_releases():
+    try:
+        return max(1, int(os.environ.get("FACTORY_STARTER_MAX_RELEASES", "3")))
+    except ValueError:
+        return 3
+
+
+def brief(folder, did, who, work):
     return (
         f"You are a fresh, disposable session with one job: deliverable {did} of the project in {folder}. "
         f"Read {folder}/HOW-TO-PICK-UP.md, then that folder's {did}-*.md file, and follow them exactly. "
+        f"Your worktree is {work}, already made for you: create your branch there (`git switch -c <branch from the file>`) "
+        f"and make no second worktree. Write Log lines, ticks and Proof with `factory-project log|tick|proof`, never by hand. "
         f"Your name is {who}: claim with `take {did} {who}`; if the take is refused, stop at once."
     )
 
@@ -147,7 +156,15 @@ def start_session(folder, name, did, held_lock, children):
     who = f"starter:{socket.gethostname().split('.')[0]}-{os.getpid()}-{did}"
     binary, env = claude_binary()
     mode = os.environ.get("FACTORY_STARTER_PERMISSION_MODE", "auto")
-    cmd = [binary, "-p", brief(folder, did, who), "--model", os.environ.get("FACTORY_STARTER_MODEL", "sonnet"), "--output-format", "json"]
+    cmd = [
+        binary,
+        "-p",
+        brief(folder, did, who, work),
+        "--model",
+        os.environ.get("FACTORY_STARTER_MODEL", "sonnet"),
+        "--output-format",
+        "json",
+    ]
     if mode:
         cmd += ["--permission-mode", mode]
     logs_dir().mkdir(parents=True, exist_ok=True)
@@ -185,6 +202,12 @@ def one_pass(children, now=None, settle=None):
             continue
         name = projects.project_name(folder)[0]
         for did in ready_ids(folder):
+            try:
+                if projects.hold_if_stalled(folder, did, max_releases()):
+                    log(f"held {name}-{did}: no progress after {max_releases()} releases")
+                    continue
+            except projects.Fail as e:
+                log(f"could not check {name}-{did} for progress: {str(e)[:300]}")
             ok, why = room()
             if not ok:
                 log(f"no room ({why}): waiting")
