@@ -27,8 +27,13 @@ def diff(core, repo, number):
 
 def checks(core, repo, ref):
     """The check runs on `ref` (a commit sha or branch) as [{name, status, conclusion}]."""
-    data = core.rest("GET", f"/repos/{repo}/commits/{ref}/check-runs?per_page={PAGE}")
-    return [{"name": c["name"], "status": c["status"], "conclusion": c.get("conclusion")} for c in data["check_runs"]]
+    out, page = [], 1
+    while True:
+        data = core.rest("GET", f"/repos/{repo}/commits/{ref}/check-runs?per_page={PAGE}&page={page}")
+        out += [{"name": c["name"], "status": c["status"], "conclusion": c.get("conclusion")} for c in data["check_runs"]]
+        if len(out) >= data["total_count"] or not data["check_runs"]:
+            return out
+        page += 1
 
 
 def checks_state(runs):

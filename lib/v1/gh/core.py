@@ -15,6 +15,7 @@ and never logged or put in an error. Tests pass `transport`, `keychain`, `sleep`
 import base64
 import json
 import logging
+import re
 import subprocess
 import tempfile
 import time
@@ -45,19 +46,29 @@ def keychain_read(service):
     r = subprocess.run(["security", "find-generic-password", "-s", service, "-w"], check=False, capture_output=True, text=True)
     if r.returncode != 0 or not r.stdout.strip():
         raise ConfigError(f"keychain item {service!r} not found")
-    return r.stdout.strip()
+    out = r.stdout.strip()
+    if re.fullmatch(r"[0-9a-fA-F]+", out) and len(out) % 2 == 0:  # `security -w` hex-encodes some multi-line items (a PEM key)
+        text = bytes.fromhex(out).decode("utf-8", "replace")
+        if text.startswith("-----"):
+            return text.strip()
+    return out
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):  # the bearer token must never follow a redirect to another host
+        return None
 
 
 def urllib_transport(method, url, headers, body):
     """(status, lower-cased response headers, body bytes). HTTP errors come back as a status, not an exception."""
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=60) as r:
             return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
     except urllib.error.HTTPError as e:
         return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
-    except urllib.error.URLError as e:
-        raise GHError(0, f"network error: {e.reason}") from None
+    except (urllib.error.URLError, OSError) as e:  # URLError is an OSError; this also catches read timeouts
+        raise GHError(0, f"network error: {getattr(e, 'reason', type(e).__name__)}") from None
 
 
 def _b64url(raw):
@@ -93,6 +104,10 @@ class Core:
         self.identity = self._need("identity")
         if self.identity not in IDENTITIES:
             raise ConfigError(f"identity must be one of {IDENTITIES}, not {self.identity!r}")
+        if not self._need("api_url").startswith("https://"):
+            raise ConfigError("api_url must be https")
+        if self.identity == "app" and not 0 < self._need("jwt_ttl_s") <= 540:  # GitHub allows 10 minutes; iat is back-dated 60 s
+            raise ConfigError("jwt_ttl_s must be 1 to 540")
         self.transport, self.keychain, self.sleep, self.clock, self.mono = transport, keychain, sleep, clock, mono
         self._token = self._expires = None  # the App's installation token and when it ends (epoch s)
         self._last_mutation = None
@@ -127,7 +142,7 @@ class Core:
 
     def graphql(self, query, variables=None):
         data = self._send(
-            "POST", "/graphql", {"query": query, "variables": variables or {}}, mutation=query.lstrip().startswith("mutation")
+            "POST", "/graphql", {"query": query, "variables": variables or {}}, mutation=bool(re.match(r"(\s|#[^\n]*\n)*mutation\b", query))
         )
         if data.get("errors"):
             raise GHError(200, "; ".join(e.get("message", "?") for e in data["errors"]), "graphql")
@@ -141,10 +156,12 @@ class Core:
         self._last_mutation = self.mono()
 
     def _send(self, method, path, body, accept=None, bearer=None, mutation=False):
-        url = path if path.startswith("http") else self._need("api_url") + path
+        if not path.startswith("/"):
+            raise ValueError("a GitHub path starts with /")  # never send the bearer token to an arbitrary URL
+        url = self._need("api_url") + path
         retries, base = self._need("retries"), self._need("retry_base_s")
-        refreshed = False
-        for attempt in range(retries + 1):
+        refreshed, attempt = False, 0
+        while True:
             if mutation:
                 self._space()
             headers = {
@@ -162,15 +179,22 @@ class Core:
             message = _message(data)
             if status == 401 and self.identity == "app" and bearer is None and not refreshed:
                 self._token, refreshed = None, True  # the installation token was revoked or ended early: mint a new one once
-                continue
+                continue  # (this does not use up a retry)
             limited = status in (403, 429) and ("retry-after" in rh or "secondary rate limit" in message.lower())
             if (status >= 500 or limited) and attempt < retries:
-                wait = float(rh["retry-after"]) if "retry-after" in rh else base * 2**attempt
-                log.warning("%s %s -> %s, retry %d in %.1fs", method, path, status, attempt + 1, wait)
+                wait = _wait(rh.get("retry-after"), base * 2**attempt)
+                attempt += 1
+                log.warning("%s %s -> %s, retry %d in %.1fs", method, path, status, attempt, wait)
                 self.sleep(wait)
                 continue
             raise GHError(status, message, f"{method} {path}")
-        raise AssertionError("unreachable")
+
+
+def _wait(retry_after, fallback):
+    try:
+        return float(retry_after)
+    except (TypeError, ValueError):  # missing, or an HTTP date
+        return float(fallback)
 
 
 def _message(data):

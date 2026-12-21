@@ -160,12 +160,44 @@ def test_spacing_between_mutations_only():
     # a retried write is spaced too
     server.fail_next(1, 500)
     issues.create(c, REPO, "d", "b")
-    assert server.mutation_times[-1] - server.mutation_times[-2] >= 5 or len(server.mutation_times) < 2
+    assert server.mutation_times[-1] - server.mutation_times[-2] >= 5
 
 
 def test_graphql_queries_and_errors():
-    c, _, _, _ = fake.make_core()
+    c, _, clock, _ = fake.make_core()
     raises(ghcore.GHError, c.graphql, "query { nothing }")
+    # a mutation behind a comment line is still a write, so it is spaced
+    m = "# why\nmutation($id: ID!) { updatePullRequestBranch(input: {pullRequestId: $id}) { pullRequest { id } } }"
+    c.graphql(m, {"id": "x"})
+    t = clock.now
+    c.graphql(m, {"id": "y"})
+    assert clock.now - t >= fake.CFG["min_mutation_spacing_s"]
+
+
+def test_config_is_checked_and_urls_are_closed():
+    raises(ghcore.ConfigError, fake.make_core, "app", jwt_ttl_s=601)
+    raises(ghcore.ConfigError, fake.make_core, "machine-user", api_url="http://api.fake.test")
+    c, _, _, _ = fake.make_core()
+    raises(ValueError, c.rest, "GET", "https://evil.test/x")  # the token only goes to the configured host
+
+
+def test_app_401_after_revoke_recovers_even_with_no_retries():
+    c, server, _, _ = fake.make_core("app", retries=0, min_mutation_spacing_s=0)
+    issues.create(c, REPO, "t", "b")
+    server.minted.clear()  # revoked: the refresh costs no retry, so retries=0 still recovers
+    assert issues.create(c, REPO, "t", "b")["number"] == 2
+    server.fail_next(2, 401)  # a 401 right after a refresh is a plain GHError, not a crash
+    assert raises(ghcore.GHError, issues.create, c, REPO, "t", "b").status == 401
+
+
+def test_retry_after_may_be_a_date_and_checks_are_paged():
+    c, server, clock, _ = fake.make_core()
+    server.fail_next(1, 429, {"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"})
+    issues.create(c, REPO, "t", "b")
+    assert clock.sleeps == [2]  # an unreadable Retry-After falls back to the backoff
+    pr = pulls.open_pr(c, REPO, "h", "main", "t", "b")
+    server.check_runs[(REPO, pr["head"]["sha"])] = [{"name": f"c{i}", "status": "completed", "conclusion": "success"} for i in range(250)]
+    assert len(pulls.checks(c, REPO, pr["head"]["sha"])) == 250
 
 
 def test_issues():

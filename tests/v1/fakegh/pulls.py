@@ -38,7 +38,9 @@ def install(server):
         return 200, srv.pulls[key]
 
     def checks(srv, m, body, query, headers):
-        return 200, {"total_count": len(runs := srv.check_runs.get((m[1], m[2]), [])), "check_runs": runs}
+        runs, q = srv.check_runs.get((m[1], m[2]), []), dict(x.split("=") for x in query.split("&") if x)
+        size, page = int(q.get("per_page", 30)), int(q.get("page", 1))
+        return 200, {"total_count": len(runs), "check_runs": runs[(page - 1) * size : page * size]}
 
     def merge(srv, m, body, query, headers):
         pr = srv.pulls.get((m[1], int(m[2])))
