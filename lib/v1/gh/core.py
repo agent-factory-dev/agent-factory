@@ -1,0 +1,204 @@
+"""GitHub core: credentials, REST and GraphQL calls, retry, spacing between mutations.
+
+`Core(cfg)` takes the `github:` section of the site config (every value comes from there; none is built in):
+  identity               app | machine-user (switching it is a config change, no code change)
+  api_url, api_version, user_agent
+  app_id, installation_id, keychain_app_key      (identity: app; ids are not secrets, the private key is in the keychain)
+  keychain_token                                 (identity: machine-user; the fine-grained token is in the keychain)
+  jwt_ttl_s, token_refresh_margin_s              (app: JWT lifetime, refresh an installation token this long before it expires)
+  retries, retry_base_s                          (retry on 5xx and secondary limits: wait Retry-After, else retry_base_s * 2^n)
+  min_mutation_spacing_s                         (least gap between two writes)
+Secrets are read at call time (machine user: every call; app: the key when a token is minted), held only in memory,
+and never logged or put in an error. Tests pass `transport`, `keychain`, `sleep`, `clock` and `mono` in place of the real ones.
+"""
+
+import base64
+import json
+import logging
+import re
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from datetime import UTC, datetime
+from pathlib import Path
+
+log = logging.getLogger("factory.gh")
+
+IDENTITIES = ("app", "machine-user")
+
+
+class GHError(Exception):
+    """A failed GitHub call. Carries the status and GitHub's message, never a credential."""
+
+    def __init__(self, status, message, what=""):
+        super().__init__(f"{what} -> {status}: {message}" if what else f"{status}: {message}")
+        self.status, self.message = status, message
+
+
+class ConfigError(Exception):
+    pass
+
+
+def keychain_read(service):
+    """The macOS keychain item `service` (a generic password), or ConfigError. The value is never echoed."""
+    r = subprocess.run(["security", "find-generic-password", "-s", service, "-w"], check=False, capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        raise ConfigError(f"keychain item {service!r} not found")
+    out = r.stdout.strip()
+    if re.fullmatch(r"[0-9a-fA-F]+", out) and len(out) % 2 == 0:  # `security -w` hex-encodes some multi-line items (a PEM key)
+        text = bytes.fromhex(out).decode("utf-8", "replace")
+        if text.startswith("-----"):
+            return text.strip()
+    return out
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):  # the bearer token must never follow a redirect to another host
+        return None
+
+
+def urllib_transport(method, url, headers, body):
+    """(status, lower-cased response headers, body bytes). HTTP errors come back as a status, not an exception."""
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=60) as r:
+            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+    except (urllib.error.URLError, OSError) as e:  # URLError is an OSError; this also catches read timeouts
+        raise GHError(0, f"network error: {getattr(e, 'reason', type(e).__name__)}") from None
+
+
+def _b64url(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=")
+
+
+def sign_jwt(app_id, private_key_pem, now, ttl_s):
+    """An RS256 JWT for the App, signed with the `openssl` command (no new dependency). The key goes in on stdin, never to disk."""
+    head = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    claims = _b64url(json.dumps({"iat": int(now) - 60, "exp": int(now) + ttl_s, "iss": str(app_id)}).encode())
+    signing_input = head + b"." + claims
+    with tempfile.TemporaryDirectory() as d:
+        data = Path(d) / "signing-input"
+        data.write_bytes(signing_input)
+        r = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", "/dev/stdin", str(data)],
+            input=private_key_pem.encode(),
+            check=False,
+            capture_output=True,
+        )
+    if r.returncode != 0 or not r.stdout:
+        raise ConfigError("openssl could not sign the App JWT (is the keychain item a PEM private key?)")
+    return (signing_input + b"." + _b64url(r.stdout)).decode()
+
+
+def _parse_time(s):
+    return datetime.fromisoformat(s).astimezone(UTC).timestamp()
+
+
+class Core:
+    def __init__(self, cfg, transport=urllib_transport, keychain=keychain_read, sleep=time.sleep, clock=time.time, mono=time.monotonic):
+        self.cfg = cfg
+        self.identity = self._need("identity")
+        if self.identity not in IDENTITIES:
+            raise ConfigError(f"identity must be one of {IDENTITIES}, not {self.identity!r}")
+        if not self._need("api_url").startswith("https://"):
+            raise ConfigError("api_url must be https")
+        if self.identity == "app" and not 0 < self._need("jwt_ttl_s") <= 540:  # GitHub allows 10 minutes; iat is back-dated 60 s
+            raise ConfigError("jwt_ttl_s must be 1 to 540")
+        self.transport, self.keychain, self.sleep, self.clock, self.mono = transport, keychain, sleep, clock, mono
+        self._token = self._expires = None  # the App's installation token and when it ends (epoch s)
+        self._last_mutation = None
+
+    def _need(self, key):
+        if key not in self.cfg:
+            raise ConfigError(f"github config is missing {key!r}")
+        return self.cfg[key]
+
+    # credentials ------------------------------------------------------------------------------------------------
+
+    def token(self):
+        """The bearer token to use now."""
+        if self.identity == "machine-user":
+            return self.keychain(self._need("keychain_token"))  # read at call time: a rotated token is picked up at once
+        if self._token is None or self.clock() >= self._expires - self._need("token_refresh_margin_s"):
+            self._mint()
+        return self._token
+
+    def _mint(self):
+        jwt = sign_jwt(self._need("app_id"), self.keychain(self._need("keychain_app_key")), self.clock(), self._need("jwt_ttl_s"))
+        path = f"/app/installations/{self._need('installation_id')}/access_tokens"
+        data = self._send("POST", path, {}, bearer=jwt, mutation=False)
+        self._token, self._expires = data["token"], _parse_time(data["expires_at"])
+        log.info("minted an installation token, expires %s", data["expires_at"])
+
+    # calls ------------------------------------------------------------------------------------------------------
+
+    def rest(self, method, path, body=None, accept=None):
+        """One REST call. Returns parsed JSON, or the text when `accept` asks for a non-JSON type (a diff)."""
+        return self._send(method, path, body, accept=accept, mutation=method != "GET")
+
+    def graphql(self, query, variables=None):
+        data = self._send(
+            "POST", "/graphql", {"query": query, "variables": variables or {}}, mutation=bool(re.match(r"(\s|#[^\n]*\n)*mutation\b", query))
+        )
+        if data.get("errors"):
+            raise GHError(200, "; ".join(e.get("message", "?") for e in data["errors"]), "graphql")
+        return data["data"]
+
+    def _space(self):
+        if self._last_mutation is not None:
+            wait = self._need("min_mutation_spacing_s") - (self.mono() - self._last_mutation)
+            if wait > 0:
+                self.sleep(wait)
+        self._last_mutation = self.mono()
+
+    def _send(self, method, path, body, accept=None, bearer=None, mutation=False):
+        if not path.startswith("/"):
+            raise ValueError("a GitHub path starts with /")  # never send the bearer token to an arbitrary URL
+        url = self._need("api_url") + path
+        retries, base = self._need("retries"), self._need("retry_base_s")
+        refreshed, attempt = False, 0
+        while True:
+            if mutation:
+                self._space()
+            headers = {
+                "Authorization": f"Bearer {bearer or self.token()}",
+                "Accept": accept or "application/vnd.github+json",
+                "X-GitHub-Api-Version": self._need("api_version"),
+                "User-Agent": self._need("user_agent"),
+            }
+            raw = None if body is None else json.dumps(body).encode()
+            status, rh, data = self.transport(method, url, headers, raw)
+            log.debug("%s %s -> %s", method, path, status)
+            if status < 300:
+                text = data.decode("utf-8", "replace")
+                return text if accept and "json" not in accept else (json.loads(text) if text.strip() else {})
+            message = _message(data)
+            if status == 401 and self.identity == "app" and bearer is None and not refreshed:
+                self._token, refreshed = None, True  # the installation token was revoked or ended early: mint a new one once
+                continue  # (this does not use up a retry)
+            limited = status in (403, 429) and ("retry-after" in rh or "secondary rate limit" in message.lower())
+            if (status >= 500 or limited) and attempt < retries:
+                wait = _wait(rh.get("retry-after"), base * 2**attempt)
+                attempt += 1
+                log.warning("%s %s -> %s, retry %d in %.1fs", method, path, status, attempt, wait)
+                self.sleep(wait)
+                continue
+            raise GHError(status, message, f"{method} {path}")
+
+
+def _wait(retry_after, fallback):
+    try:
+        return float(retry_after)
+    except (TypeError, ValueError):  # missing, or an HTTP date
+        return float(fallback)
+
+
+def _message(data):
+    try:
+        return str(json.loads(data).get("message", ""))
+    except (ValueError, AttributeError):
+        return data.decode("utf-8", "replace")[:200]
