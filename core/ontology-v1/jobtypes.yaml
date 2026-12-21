@@ -1,0 +1,58 @@
+# Job types = issue types. Each is one entry: required sections, steps, DONE, checker criteria, allowed actions. Live-editable.
+# Sessions never write to GitHub: they return result JSON (or use the drop folder) and code acts on it.
+actions:
+  read-repo:
+    meaning: Read files in the clone.
+  edit-files:
+    meaning: Change files in the throwaway clone.
+  run-tests:
+    meaning: Run the repo's tests, lint and build in the sandbox.
+  write-result:
+    meaning: Return the result JSON (verdict, summary, follow-up Ideas).
+  split-text:
+    meaning: Split raw text into atomic Ideas in the result.
+  search-web:
+    meaning: Read public web pages (research only).
+  rewrite-issue:
+    meaning: Return a rewritten issue body with sections and Done-when lines.
+jobtypes:
+  Dump:
+    github-type: Dump
+    meaning: Raw braindump text. Processed by /braindump into Ideas.
+    required-sections: [Raw text]
+    steps: [save as one Dump issue, split into Ideas, check duplicates, owner ticks which to keep, file each Idea as a sub-issue]
+    done: Every kept Idea is filed under the Dump in Inbox.
+    checker-criteria: [every kept Idea is atomic, no Idea is lost or invented]
+    allowed-actions: [split-text, write-result]
+  Idea:
+    github-type: Idea
+    meaning: One atomic idea in the funnel; shaped into a ticket of another job type.
+    required-sections: [What, Why]
+    steps: [triage, shape into a job type, Ready gate]
+    done: Shaped into a ticket that passes the Ready gate, or closed as Merged, Parked or Dropped.
+    checker-criteria: [the rewrite has every required section of its job type, each Done-when line says how it is verified]
+    allowed-actions: [read-repo, rewrite-issue, write-result]
+  Research:
+    github-type: Research
+    meaning: Find something out and report it in a findings PR.
+    required-sections: [Question, Done when, Where to look]
+    steps: [read sources, write findings file, list follow-up Ideas, open PR by code]
+    done: A findings PR is merged by code (CI green and checker PASS); follow-up Ideas are filed into Inbox.
+    checker-criteria: [the question is answered, claims have sources, follow-ups are in the result JSON]
+    allowed-actions: [read-repo, search-web, edit-files, write-result]
+  Fix:
+    github-type: Bug
+    meaning: Repair something that is broken.
+    required-sections: [Problem, How to reproduce, Done when]
+    steps: [reproduce, write a failing test, fix, run tests, write result]
+    done: The reproduction passes, tests and lint are green, the PR is merged and the issue closed.
+    checker-criteria: [a test covers the bug, the diff touches only what the fix needs, every Done-when line is met]
+    allowed-actions: [read-repo, edit-files, run-tests, write-result]
+  Feature:
+    github-type: Feature
+    meaning: Add something new.
+    required-sections: [Goal, Done when, Not in scope]
+    steps: [plan, write tests, build, run tests, write result]
+    done: Every Done-when line is verified, tests and lint are green, the PR is merged and the issue closed.
+    checker-criteria: [every Done-when line is met, nothing outside Not in scope is changed, tests cover the new behaviour]
+    allowed-actions: [read-repo, edit-files, run-tests, write-result]
