@@ -1,0 +1,37 @@
+# The v1 site config: every value the factory runs on. Copy it to the org's work repo under factory/ (D11).
+# Checked against core/ontology-v1/config-schema.yaml; lib/v1/config.py re-reads it whenever its content changes.
+# Times are seconds. Starting numbers are SPEC.md's; tune them here, never in code.
+paused: false
+identity: machine-user      # app | machine-user (SPEC: try the App first, the machine user is the fallback)
+app_id: null
+installation_id: null
+workers: 1
+poll_seconds: 300           # 5 min
+heartbeat_seconds: 300      # 5 min
+limits_seconds:
+  lease: 900                # 15 min
+  taken: 600                # 10 min
+  building-budget: 14400    # 4 h
+  checking: 1800            # 30 min
+  ci: 2700                  # 45 min
+  merging: 1800             # 30 min (not in SPEC; builder's call)
+  restart-window: 3600      # 1 h (not in SPEC; builder's call)
+  shaping: 3600             # 1 h (not in SPEC; builder's call)
+  parked-archive: 7776000   # 90 days
+max_rounds: 3
+max_auto_clears: 3          # outside-down clears by code before keeps-failing (builder's call)
+shape_bar: 1.5
+park_bar: 0.75
+models:
+  triage: haiku
+  shape: sonnet
+  build: sonnet
+  check: sonnet
+digest_weekday: monday
+digest_time: "08:00"
+enabled_repos:
+  - example-org/demo-repo   # replaced when the lab org's demo repo exists (D11)
+job_types: [Research, Fix, Feature]
+readiness_overrides:
+protected_paths: [CLAUDE.md, AGENTS.md, "factory/**"]   # .github/** is always protected, with these
+release_paths: [CHANGELOG.md]
