@@ -72,7 +72,7 @@ transitions:
     from: Parked
     to: Dropped
     mover: code
-    trigger: timer untouched 90 days
+    trigger: timer untouched limit
     condition: close as not planned and archive
   - id: 13
     from: Backlog
@@ -231,7 +231,7 @@ transitions:
     from: Building
     to: Blocked
     mover: code
-    trigger: session verdict picks a Block reason, or timer 4 h budget
+    trigger: session verdict picks a Block reason, or timer Building budget
     condition: needs-access, needs-decision, keeps-failing or outside-down (budget gives keeps-failing)
   - id: 39
     from: Checking

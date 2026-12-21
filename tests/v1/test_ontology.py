@@ -1,4 +1,4 @@
-"""v1 ontology tests. Run: `uv run pytest tests/v1/test_ontology.py`, or `tests/run-all.sh --noclaude v1_ontology`
+"""v1 ontology tests. Run: `uv run --with pytest pytest tests/v1/test_ontology.py`, or `tests/run-all.sh --noclaude v1_ontology`
 (tests/test_v1_ontology.sh runs this file as a script and prints one `ok` line per test)."""
 
 import sys
@@ -41,7 +41,7 @@ def test_every_topic_loads():
 def test_diagram2_rows_all_allowed_and_no_others():
     o = ont.load()
     rows = fixture_rows()
-    assert len(rows) == 47, len(rows)  # the table's 46 rows + 22b
+    assert len([r for r in rows if r[0].isdigit()]) == 46  # the table's rows; the one extra is 22b
     want = {(f, t, m) for _, f, t, m in rows}
     got = {(t["from"], t["to"], t["mover"]) for t in o.transitions}
     assert want - got == set(), f"in the diagram, not the ontology: {sorted(want - got)}"

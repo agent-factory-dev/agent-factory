@@ -1,5 +1,5 @@
 # Where each timer sends an item (SPEC "Round: diagram gaps" item 3). `limit` names a config key (D08); the value is not here.
-# Where two timers apply to Building, the budget wins over the lease (project.md gap 58).
+# No numbers here. Where two timers apply to Building, the budget wins over the lease (project.md gap 58).
 timeouts:
   - state: Taken
     limit: taken
@@ -47,4 +47,4 @@ timeouts:
     limit: parked-archive
     to: Dropped
     transition: 12
-    note: untouched 90 days
+    note: untouched for the limit

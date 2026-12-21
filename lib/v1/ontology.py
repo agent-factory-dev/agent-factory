@@ -3,7 +3,7 @@
 Standard library only. The YAML reader below is a small subset (the prototype's core/ontology.py handles only
 two levels, and the v1 files need lists of maps): nested maps by indentation, `- item` lists, lists of maps
 (`- key: value` and more keys indented under it), `[a, b]` flow lists of plain words, quoted strings, ints, true/false.
-No anchors, no multi-line strings, no `{...}` maps.
+No anchors, no multi-line strings, no `{...}` maps. A ` #` outside quotes starts a comment (quote a value that has one).
 
 An unknown name is an error that lists the known names, never a guess.
 """
@@ -149,7 +149,10 @@ class Ontology:
         self.sources = data["sources"]["sources"]
         self.event_fields = data["events"]["fields"]
         self._pairs = {(t["from"], t["to"], t["mover"]) for t in self.transitions}
-        self.validate()
+        try:
+            self.validate()
+        except KeyError as e:
+            raise OntologyError(f"a file is missing the key {e}") from e
 
     # names: each raises UnknownName listing the known ones
     def _check(self, kind, name, known):
