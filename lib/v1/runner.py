@@ -21,12 +21,14 @@ Killed between start and update_claim, the stage calls start again with the same
 returns the handle of the one already there. That is why workdir comes from the run id, never from a random name.
 """
 
+import logging
 from dataclasses import dataclass, field
-from datetime import timedelta
 from pathlib import Path
 
 from lib.v1 import ontology
-from lib.v1.contracts import ERRORS, LIMIT, ContractError, backend, iso, limited_until, validate
+from lib.v1.contracts import ERRORS, USAGE_LIMIT, ContractError, back_off, backend, limits_seen, validate, when
+
+log = logging.getLogger("factory.runner")
 
 RESULT_SHAPE = {  # role (the config's `models` has the same names) -> the shape of its result JSON
     "builder": "builder-result",
@@ -88,9 +90,14 @@ def poll_session(ctx, handle):
     if not got.ok:
         if got.error not in ERRORS:
             raise ontology.UnknownName("session error", got.error, ERRORS)
-        if got.error == ERRORS[0] and not limited_until(ctx):  # the whole login is at its limit, not only this item
-            back_off = iso(ctx.now() + timedelta(seconds=ctx.cfg["limits_seconds"][LIMIT.LEASE]))  # when the reset is not known
-            ctx.event("site.login.claude", got.error, got.retry_at or back_off)
+        if got.retry_at:
+            try:
+                when(got.retry_at)
+            except (TypeError, ValueError):
+                log.warning("a session gave a reset time that is not one: %r", got.retry_at)
+                got.retry_at = None
+        if got.error == USAGE_LIMIT and not any(seen >= when(handle["started_at"]) for seen, _ in limits_seen(ctx)):
+            ctx.event("site.login.claude", got.error, got.retry_at or back_off(ctx))  # it holds the whole login, not this item only
         return got
     try:
         got.result = validate(RESULT_SHAPE[handle["role"]], got.result)

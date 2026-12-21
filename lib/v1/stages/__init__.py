@@ -4,7 +4,7 @@ A stage module has any of these (docs/v1/pipeline.md says which module has which
   handles = [Status, ...] and run(ctx, item)   called each tick for each item in those states. One module per state.
   on_start(ctx)                                once, before the first tick
   on_tick(ctx)                                 every tick, before any `run`: work that belongs to no state
-  on_event(ctx, event)                         once per event in the event log, after the `run` calls
+  on_event(ctx, event)                         once per event about an item in the event log, after the `run` calls
   when_paused = True                           its hooks also run while the factory is paused
 `ctx` is lib/v1/contracts.Ctx, `item` a full name (work.ticket.7). No call may wait: start a session, return, and look again next
 tick (lib/v1/runner.py). A call that raises is reported and the rest of the tick goes on; the next tick tries again.
@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lib.v1 import events, ontology
-from lib.v1.contracts import read_events
+from lib.v1.contracts import WORKER, about_item, read_events, settle
 
 STAGE_DIR = Path(__file__).resolve().parent
 HOOKS = ("on_start", "on_tick", "on_event")
@@ -118,7 +118,7 @@ def _deliver(ctx, name, fn, report):
     at, end = int(cursor.read_text()), 0
     while True:
         batch, end = read_events(events.path(), at, limit=1)
-        if batch and not report.attempt(f"{name}.on_event {batch[0]['item']}", fn, ctx, batch[0]):
+        if batch and about_item(batch[0]) and not report.attempt(f"{name}.on_event {batch[0]['item']}", fn, ctx, batch[0]):
             return
         if end == at:
             return
@@ -138,14 +138,20 @@ def start(ctx, stages):
 
 
 def tick(ctx, stages):
-    """One pass: the on_tick hooks, a fresh look at the board, one `run` per item, then the events. While the config says
+    """One pass: endings a kill cut short, the on_tick hooks, a fresh look at the board, one `run` per item, then the events. While the config says
     `paused`, only hooks of modules with `when_paused`: running sessions keep their lease, nothing new starts.
     A board that cannot be read is in `failed` under the name BOARD."""
     report, paused = Report(), ctx.cfg["paused"]
+    readable = not paused and report.attempt(BOARD, ctx.board)
+    if readable:
+        for card in list(ctx.board()):
+            if card.fields.get(WORKER) and not card.human_moved:
+                report.attempt(f"settle {card.name}", settle, ctx, card.name)
+        ctx.forget_board()
     for name, fn in hooks(stages, "on_tick", paused):
         report.attempt(f"{name}.on_tick", fn, ctx)
         ctx.forget_board()  # a hook may move items
-    if not paused and report.attempt(BOARD, ctx.board):
+    if readable and report.attempt(BOARD, ctx.board):
         dispatch(ctx, stages, report)
     for name, fn in hooks(stages, "on_event", paused):
         _deliver(ctx, name, fn, report)

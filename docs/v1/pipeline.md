@@ -12,7 +12,7 @@ A stage is one module in `lib/v1/stages/`. The loop calls it; it reads GitHub, d
 ## One tick
 
 ```
-on_tick hooks, in order -> read the board -> run(ctx, item) for each card -> on_event hooks, one call per new event
+finish cut-short endings -> on_tick hooks, in order -> read the board -> run(ctx, item) for each card -> on_event hooks, one call per new event
 ```
 
 - The loop makes a new `Ctx` each tick and calls `stages.tick(ctx, found)`; before the first one, `stages.start(ctx, found)`. Both return a `Report` (`called`, `failed`). A call that raises does not stop the others. If the board could not be read, `failed` has an entry named `stages.BOARD`.
@@ -51,8 +51,8 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | Module | Hook | Does | Moves |
 |---|---|---|---|
 | readiness | on_start, on_tick | measures each target repo at start and once a day | |
-| moves | on_tick | accepts or undoes human moves; mirrors a human close, after stopping the item's session and releasing its claim | Inbox -> Dropped, Rethink -> Dropped |
-| timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. An item whose session has a good result waiting is left to its stage. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
+| moves | on_tick | accepts or undoes human moves; mirrors a human close, after stopping the item's session and ending its claim | Inbox -> Dropped, Rethink -> Dropped |
+| timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. Over its limit but with a good result waiting (after a pause): left to its stage for one tick, noted in the claim's `counts`; the next tick it is blocked. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
 | claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused) | Taken -> Ready, Building -> Ready |
 | shaping | on_tick | the Shaping timer; closes a split parent when its children are done | Shaping -> Rethink, Ready -> Done |
 | bot | on_start, on_tick (when_paused) | Discord buttons; its own thread, never a wait in the tick | |
@@ -60,7 +60,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | weekly | on_tick | the weekly results PR | |
 | alerts | on_event, on_tick (when_paused) | one alert per event into Blocked or Rethink; the daily digest | |
 
-`on_event(ctx, event)` gets each event of the log once, in order. If it raises, it gets the same event again next tick, so return normally for an event you do not care about, such as one whose `what` is `contracts.REVERT` (an undone drag; the item never left its state). A new module starts at the end of the log.
+`on_event(ctx, event)` gets each event about an item once, in order. If it raises, it gets the same event again next tick, so return normally for an event you do not care about, such as one whose `what` is `contracts.REVERT` (an undone drag; the item never left its state). A new module starts at the end of the log.
 
 ## What a stage uses
 
@@ -72,10 +72,11 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | write another field | `ctx.write_fields(item, {ROUNDS: 2})`; None clears it |
 | record something that is not a move | `ctx.event(item, what, why)` |
 | know how long it has been in its state | `ctx.now() - ctx.entered(item, state)`; limits: `timers(ctx, state)` |
-| read or change the claim | `read_claim`, `update_claim(ctx, item, session=...)`, `release` |
+| read or change the claim | `read_claim`, `update_claim(ctx, item, session=...)` |
+| hold an item | `take_claim(ctx, item, step)`; None: not now. Also for triage and shaping sessions |
 | send it back to the builder | `send_back(ctx, item, "checker", reasons)`: note, Status and Rounds, or Blocked when over `max_rounds` |
-| block it | `block(ctx, item, REASON.X, why)`: claim released, Block reason, Status |
-| end the work (Done, Rethink, Ready) | `release(ctx, item, how)` first, then `ctx.move` |
+| block it | `block(ctx, item, REASON.X, why)`: claim ended, Block reason, Status |
+| stop holding it (Done, Rethink, Ready, or staying where it is) | `end(ctx, item, how, STATE.X, why)`. The claim records the ending first, so a kill part-way is finished at the next tick |
 | start something new (a claim, a session) | not while `limited_until(ctx)` gives a time: the Claude login is at its limit |
 | file an Idea | code: `file_idea(ctx, idea, source, parent)`; for a session's follow-ups: `drop(ctx.home, <the session's workdir name>, drop_file)` |
 | know if code may merge | `level(ctx, repo) == 1`, and no protected path in the PR (`config.is_protected`) |
@@ -103,7 +104,7 @@ if result is None:
 | `result.error` | Means | What the stage does |
 |---|---|---|
 | lost | the process is gone and left no result | Building: nothing; the heartbeat has stopped, the lease runs out and the item is taken again. Other states: start once more with a new `n`, then as for timeout |
-| usage-limit | the Claude login is at its limit; `retry_at` when known | `block(..., REASON.OUTSIDE_DOWN, why, error=..., retry_at=...)`; cleared after the reset, and not counted as an auto-clear. Inbox and Shaping cannot be Blocked: release the claim with `error` and `retry_at` and stay (`blocks.yaml`, D51) |
+| usage-limit | the Claude login is at its limit; `retry_at` when known | `block(..., REASON.OUTSIDE_DOWN, why, error=..., retry_at=...)`; cleared after the reset, and not counted as an auto-clear. Inbox and Shaping cannot be Blocked: `end(ctx, item, how, error=..., retry_at=...)` and stay (`blocks.yaml`, D51); `take_claim` waits until `retry_at`, or one lease |
 | api-error | Claude is down | `block` with outside-down; Inbox and Shaping: as for usage-limit |
 | needs-login | the Claude login has ended | `block` with needs-access; Inbox and Shaping: as for usage-limit |
 | timeout | the runner ended it after `seconds` | `block` with keeps-failing; Shaping: Rethink |
@@ -111,7 +112,7 @@ if result is None:
 
 ## Data the stages leave
 
-`contracts.validate(kind, data)` checks each JSON shape and returns a clean copy; `check_pr_body` and `level` check the last two rows. `tests/v1/stubs.py` has a good and a bad sample of each (`GOOD`, `BAD`).
+`contracts.validate(kind, data)` checks each JSON shape and returns a clean copy; `tests/v1/stubs.py` has a good and a bad sample of each (`GOOD`, `BAD`). `check_pr_body` and `level` check the last two rows; their samples are in `tests/v1/test_contracts.py`.
 
 | Shape | From -> to | Where it is |
 |---|---|---|

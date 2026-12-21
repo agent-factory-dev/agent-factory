@@ -279,10 +279,10 @@ class World:
             self.gh.items[item][contracts.ROUNDS] = 1
         if state == STATE.BLOCKED:
             ctx.write_fields(item, {contracts.BLOCK_REASON: REASON.NEEDS_DECISION})
-            contracts.release(ctx, item, f"blocked, {REASON.NEEDS_DECISION}")
+            contracts.end(ctx, item, f"blocked, {REASON.NEEDS_DECISION}")
         if state == STATE.DONE:
             pulls.squash_merge(self.core, *contracts.parse_ref(claim["pr"]))
-            contracts.release(ctx, item, "done")
+            contracts.end(ctx, item, "done")
 
     def claim(self, item):
         return contracts.read_claim(self.ctx(), item)[1]
@@ -300,10 +300,11 @@ class World:
 def _claim(ctx, item):
     if contracts.is_split_parent(ctx, item) or contracts.limited_until(ctx):
         return
-    last = contracts.read_claim(ctx, item)[1]
-    ctx.write_fields(item, {WORKER: ctx.worker})
-    claim = contracts.new_claim(ctx, item, "claimed", last)
-    contracts.save_claim(ctx, item, claim | {"branch": claim["branch"] or f"factory/{contracts.key(item)[1]}"})
+    claim = contracts.take_claim(ctx, item, "claimed")
+    if claim is None:
+        return
+    if claim["branch"] is None:
+        contracts.update_claim(ctx, item, branch=f"factory/{contracts.key(item)[1]}")
     ctx.move(item, STATE.TAKEN, "top Ready item")
 
 
@@ -328,8 +329,7 @@ def _build(ctx, item):
     if started or got is None or not got.ok:
         return
     if got.verdict == contracts.IDEA_INVALID:
-        contracts.release(ctx, item, "rethink")
-        ctx.move(item, STATE.RETHINK, got.result["summary"], **got.usage)
+        contracts.end(ctx, item, "rethink", STATE.RETHINK, got.result["summary"], **got.usage)
         return
     if contracts.read_claim(ctx, item)[1]["pr"] is None:
         issue = issues.get(ctx.core, *ctx.issue(item))
@@ -367,8 +367,7 @@ def _merge(ctx, item):
     elif not pulls.get(ctx.core, repo, number)["merged"]:
         return
     issues.close(ctx.core, *ctx.issue(item), "completed")
-    contracts.release(ctx, item, "done")
-    ctx.move(item, STATE.DONE, "merged")
+    contracts.end(ctx, item, "done", STATE.DONE, "merged")
 
 
 STAGES = {

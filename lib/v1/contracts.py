@@ -24,6 +24,7 @@ from pathlib import Path
 from lib.v1 import events, gh, ontology, status
 from lib.v1.gh import fields as gh_fields
 from lib.v1.gh import issues
+from lib.v1.gh.core import GHError
 
 log = logging.getLogger("factory.contracts")
 
@@ -86,6 +87,12 @@ def when(text):
     return t
 
 
+def about_item(event):
+    """Is this event about an item (work.ticket.7), not about the site (site.config..., site.login...)?"""
+    parts = str(event["item"]).rsplit(".", 2)
+    return len(parts) == 3 and parts[1] in _ont.objects and parts[2].isdigit()  # lint: ok repo.type.number
+
+
 def key(item):
     """(repo, number) of a full name. An Idea shaped into a ticket keeps its issue, so compare items by this, not by name."""
     repo, _, number = item.rsplit(".", 2)
@@ -101,11 +108,14 @@ def machine_id(home):
     Losing the file is like moving to a new machine: running sessions are left to their lease."""
     path = Path(home) / "v1" / "machine"
     path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with path.open("x", encoding="utf-8") as f:
-            f.write(f"{socket.gethostname()}-{secrets.token_hex(2)}")
-    except FileExistsError:
-        pass
+    if not path.exists():
+        tmp = path.with_name(f".machine-{secrets.token_hex(2)}")
+        tmp.write_text(f"{socket.gethostname()}-{secrets.token_hex(2)}", encoding="utf-8")
+        try:
+            os.link(tmp, path)  # whole, and only if nobody else made it first
+        except FileExistsError:
+            pass
+        tmp.unlink()
     return path.read_text(encoding="utf-8")
 
 
@@ -239,7 +249,7 @@ class Ctx:
         if self._entered is None:
             self._entered = {}
             for e in read_events(events.path())[0]:
-                if e["to"] in self.onto.states and e["from"] != e["to"] and e.get("what") != REVERT:
+                if about_item(e) and e["to"] in self.onto.states and e["from"] != e["to"] and e.get("what") != REVERT:
                     self._entered[key(e["item"])] = (e["to"], when(e["ts"]))
         last = self._entered.get(key(item))
         if last and last[0] == state:
@@ -356,6 +366,7 @@ def _is_time(v):
 
 
 _REF = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
+_any = _is("anything", lambda v: True)
 _text = _is("text", lambda v: isinstance(v, str) and v.strip() != "")
 _bool = _is("true or false", lambda v: isinstance(v, bool))
 _count = _is("a number from 0", lambda v: _int(v) and v >= 0)
@@ -369,12 +380,16 @@ SIZES, CONFIDENCES = ("S", "M", "L"), ("low", "medium", "high")
 SHAPER_PRIORITIES = ("p1", "p2", "p3")  # only the owner sets p0
 _impact = _is("1 to 5", lambda v: _int(v) and 1 <= v <= 5)  # lint: ok the Impact scale
 
-ERRORS = ("usage-limit", "needs-login", "api-error", "timeout", "bad-result", "lost")
+USAGE_LIMIT = "usage-limit"
+ERRORS = (USAGE_LIMIT, "needs-login", "api-error", "timeout", "bad-result", "lost")
 SEND_BACK_BY = ("checker", "ci", "merge")  # lint: ok who sent it back, not the timers
 
 _scores = _shape(impact=(_impact, _none), confidence=(_one_of(*CONFIDENCES), _none), size=(_one_of(*SIZES), _none))
 _idea = _shape(title=_text, what=_text, why=_text, target_repo=(_repo, _none), scores=(_scores, lambda: _scores({}, "scores")))
 _session = _shape(role=_text, host=_text, pid=_number, workdir=_text, started_at=_time)
+_ending = _shape(
+    **{"from": (_text, _none), "to": (_text, _none), "why": (_is("text", lambda v: isinstance(v, str)), str)}, fields=(_map(_any), dict)
+)
 _claim = _shape(
     run_id=_text,
     worker=_text,
@@ -388,6 +403,8 @@ _claim = _shape(
     counts=(_map(_count), dict),  # per item, for ever: auto-clears, retries (each stage names its own)
     error=(_one_of(*ERRORS), _none),  # why the last session failed
     retry_at=(_time, _none),  # start no session before this (a usage limit's reset)
+    assignee=(_text, _none),  # to take off again
+    ending=(_ending, _none),  # what `end` was doing, for `settle`
     outcome=(_text, _none),  # set: nobody holds the item any more, and this is how it ended
 )
 
@@ -609,11 +626,53 @@ LOST_RACE = "another loop had it first"
 
 def read_claim(ctx, item):
     """(comment id, claim), or (None, None). Each claim is one comment, edited while it lasts. The one without an `outcome` holds
-    the item; when two loops race there are two, and the oldest wins (the loser ends its own with outcome LOST_RACE).
+    the item; when two loops race there are two for a moment, and the oldest wins (`take_claim`).
     When every claim is over, this is the last one: nobody holds the item, but its branch, PR and counts still count."""
     found = [(i, c) for i, c in notes(ctx, item, "claim") if c["outcome"] != LOST_RACE]
     held = [(i, c) for i, c in found if not c["outcome"]]
     return held[0] if held else found[-1] if found else (None, None)
+
+
+def _ours(ctx, claim):
+    return (claim["worker"], claim["host"]) == (ctx.worker, ctx.host)
+
+
+def take_claim(ctx, item, step, assignee=None):
+    """Hold the item: Worker, assignee (when GitHub allows it), claim comment. Returns the claim, or None: another loop holds it,
+    or its last session failed and `retry_at` is not reached. The Status is the caller's next step. Safe to call again: a claim of ours
+    that a crash left open goes on, and one whose lease ran out is ended first."""
+    comment_id, last = read_claim(ctx, item)
+    if last and not last["outcome"]:
+        if _ours(ctx, last):
+            ctx.write_fields(item, {WORKER: ctx.worker})
+            return update_claim(ctx, item, step=step, lease_until=lease_end(ctx))
+        if when(last["lease_until"]) > ctx.now():
+            return None
+        last["outcome"] = "lease ran out"
+        save_claim(ctx, item, last, comment_id)
+    if last and last["retry_at"] and when(last["retry_at"]) > ctx.now():
+        return None
+    ctx.write_fields(item, {WORKER: ctx.worker})
+    claim = new_claim(ctx, item, step, last) | {"assignee": _assign(ctx, item, assignee)}
+    mine = save_claim(ctx, item, claim)
+    winner_id, winner = read_claim(ctx, item)
+    if winner_id != mine:
+        save_claim(ctx, item, claim | {"outcome": LOST_RACE}, mine)
+        ctx.write_fields(item, {WORKER: winner["worker"]})
+        return None
+    return winner
+
+
+def _assign(ctx, item, login):
+    """The login when GitHub took it as the assignee, else None (an App cannot be one)."""
+    if not login:
+        return None
+    try:
+        got = issues.assign(ctx.core, *ctx.issue(item), [login])
+    except GHError as e:
+        log.info("%s: %s cannot be assigned: %s", item, login, e)
+        return None
+    return login if login in [a["login"] for a in got["assignees"]] else None
 
 
 def save_claim(ctx, item, claim, comment_id=None):
@@ -631,21 +690,52 @@ def save_claim(ctx, item, claim, comment_id=None):
 
 
 def update_claim(ctx, item, **changes):
-    """Change some keys of the item's claim (session=, pr=, branch=, step=, ...). Returns the claim."""
+    """Change some keys of the item's claim (session=, pr=, branch=, step=, ...). Returns the claim. Another worker's is refused
+    while its lease lasts."""
     comment_id, claim = read_claim(ctx, item)
     if claim is None:
         raise ContractError(f"{item} has no claim")
+    if not claim["outcome"] and not _ours(ctx, claim) and when(claim["lease_until"]) > ctx.now():
+        raise ContractError(f"{item} is held by {claim['worker']} on {claim['host']}")
     claim = validate("claim", {**claim, **changes})
     save_claim(ctx, item, claim, comment_id)
     return claim
 
 
-def release(ctx, item, outcome, **changes):
-    """Nobody holds the item any more. Branch, PR and counts stay in the claim for the next run. Call it before the move that
-    ends the work (Done, Rethink, Ready), so a crash between the two leaves an item its stage picks up again, not a dead claim."""
-    if read_claim(ctx, item)[1] is not None:
-        update_claim(ctx, item, outcome=outcome, session=None, **changes)
+def end(ctx, item, outcome, to=None, why="", fields=None, error=None, retry_at=None, **usage):
+    """Stop holding the item, and move it to `to` (None: it stays in its state). Branch, PR and counts stay in the claim.
+
+    The claim records the whole ending before anything else is written, so a kill at any later point is put right by `settle`
+    at the start of the next tick. An `error` without `retry_at` gets a back-off: `take_claim` waits for it."""
+    frm = ctx.gh.get_fields(item).get(status.STATUS)
+    if to and not ctx.onto.allowed(frm, to, "code"):
+        raise status.IllegalTransition(f"{item}: {frm} -> {to} is not a transition code may make")
+    if error and not retry_at:
+        retry_at = back_off(ctx)
+    ending = {"from": frm, "to": to, "why": why, "fields": fields or {}}
+    update_claim(ctx, item, outcome=outcome, session=None, error=error, retry_at=retry_at, ending=ending)
+    settle(ctx, item, **usage)
+
+
+def settle(ctx, item, **usage):
+    """Finish an ending that a kill cut short; does nothing for an item that is held. The Worker field goes last: while it is
+    set, the start of each tick looks at the item here (lib/v1/stages/__init__.py)."""
+    claim = read_claim(ctx, item)[1]
+    if claim and not claim["outcome"]:
+        return
+    ending = claim and claim["ending"]
+    if ending and ending["to"] and ending["from"] == ctx.gh.get_fields(item).get(status.STATUS):
+        if ending["fields"]:
+            ctx.write_fields(item, ending["fields"])
+        ctx.move(item, ending["to"], ending["why"] or claim["outcome"], **usage)
+    if claim and claim["assignee"]:
+        issues.unassign(ctx.core, *ctx.issue(item), [claim["assignee"]])
     ctx.write_fields(item, {WORKER: None})
+
+
+def back_off(ctx):
+    """When to try again after a failure that names no time: one lease from now."""
+    return lease_end(ctx)
 
 
 # ---- moves several stages make ----
@@ -665,8 +755,8 @@ def send_back(ctx, item, by, reasons, **usage):
         note = {"round": n, "by": by, "reasons": list(reasons)}
         add_note(ctx, item, "send-back", note, f"Sent back by {by}, round {n}:\n" + "\n".join(f"- {r}" for r in reasons))
     if n > ctx.cfg["max_rounds"]:
-        ctx.write_fields(item, {ROUNDS: n})
-        block(ctx, item, REASON.KEEPS_FAILING, f"round {n} of at most {ctx.cfg['max_rounds']}: {reasons[0]}", **usage)
+        why = f"round {n} of at most {ctx.cfg['max_rounds']}: {reasons[0]}"
+        block(ctx, item, REASON.KEEPS_FAILING, why, fields={ROUNDS: n}, **usage)
         return
     ctx.move(item, STATE.SENT_BACK, f"{by}: {reasons[0]}", **usage)
     ctx.write_fields(item, {ROUNDS: n})
@@ -683,17 +773,13 @@ def feedback(ctx, item, heal=True):
     return last
 
 
-def block(ctx, item, reason, why, error=None, retry_at=None, **usage):
+def block(ctx, item, reason, why, fields=None, error=None, retry_at=None, **usage):
     """Stop the item for one of the ontology's reasons. The event's `why` starts with the reason, for the alert.
     A usage limit is `REASON.OUTSIDE_DOWN` with error="usage-limit" and retry_at (its reset, when known).
-    Nothing is written from a state that code may not block (Inbox, Shaping): that raises. The Status is written last."""
+    From a state that code may not block (Inbox, Shaping) it raises and writes nothing."""
     ctx.onto.block_reason(reason)
-    frm = ctx.gh.get_fields(item).get(status.STATUS)
-    if not ctx.onto.allowed(frm, STATE.BLOCKED, "code"):
-        raise status.IllegalTransition(f"{item}: code may not block an item in {frm}")
-    release(ctx, item, f"blocked, {reason}", error=error, retry_at=retry_at)
-    ctx.write_fields(item, {BLOCK_REASON: reason})
-    return ctx.move(item, STATE.BLOCKED, f"{reason}: {why}", **usage)
+    fields = {**(fields or {}), BLOCK_REASON: reason}
+    end(ctx, item, f"blocked, {reason}", STATE.BLOCKED, f"{reason}: {why}", fields, error, retry_at, **usage)
 
 
 def is_split_parent(ctx, item):
@@ -702,11 +788,18 @@ def is_split_parent(ctx, item):
     return bool(notes(ctx, item, "split"))
 
 
+def limits_seen(ctx):
+    """[(when it was written, when the limit ends)] of the usage limits in the event log."""
+    return [
+        (when(e["ts"]), when(e["why"])) for e in read_events(events.path())[0] if e.get("what") == USAGE_LIMIT and _is_time(e.get("why"))
+    ]
+
+
 def limited_until(ctx):
     """When the Claude login's usage limit ends, or None. Until then nothing new may start: check it before a claim or a session.
     lib/v1/runner.py writes the event when a session reports the limit; a new machine learns it from its own first session."""
-    ends = [when(e["why"]) for e in read_events(events.path())[0] if e.get("what") == ERRORS[0]]
-    return max(ends) if ends and max(ends) > ctx.now() else None
+    last = max((end for _, end in limits_seen(ctx)), default=None)
+    return last if last and last > ctx.now() else None
 
 
 # ---- what other modules provide ----

@@ -359,50 +359,126 @@ def test_block_sets_the_reason_and_lets_go():
         raises(ontology.UnknownName, contracts.block, w.ctx(), item, "bored", "x")
 
 
-def dies(*a, **k):
-    raise KeyboardInterrupt
+def killed_at_each_write(state, act, check, **cfg):
+    """Run act(ctx, item) on an item in `state`, killed before its 1st, 2nd, ... write to GitHub; then tick, and check(w, item)."""
+    for n in range(1, 40):
+        with World(**cfg) as w:
+            item, left = w.put(state), [n]
+            send, write = w.core._send, w.gh.set_fields
+
+            def count(left=left):
+                left[0] -= 1
+                if left[0] == 0:
+                    raise KeyboardInterrupt
+
+            def rest(method, path, *a, send=send, count=count, **k):
+                if method != "GET":
+                    count()
+                return send(method, path, *a, **k)
+
+            def fields(*a, write=write, count=count):
+                count()
+                return write(*a)
+
+            w.core._send, w.gh.set_fields = rest, fields
+            try:
+                act(w.ctx(), item)
+                finished = True
+            except KeyboardInterrupt:
+                finished = False
+            w.core._send, w.gh.set_fields = send, write
+            left[0] = -1
+            check(w, item, n)
+            if finished:
+                return n
+    raise AssertionError("never finished")
 
 
-def test_block_writes_nothing_it_cannot_finish_and_survives_a_kill():
+def test_block_survives_a_kill_at_any_write():
+    def act(ctx, item):
+        contracts.block(ctx, item, REASON.OUTSIDE_DOWN, "limit", error="usage-limit", retry_at="2030-01-01T00:00:00+00:00")
+
+    def check(w, item, n):
+        w.runner.hold = True  # killed before the first write, the build just goes on
+        ticks(w, 1)
+        if n == 1:
+            assert w.status(item) == STATE.BUILDING and w.claim(item)["outcome"] is None
+            return
+        got = w.fields(item)
+        assert (got["Status"], got[BLOCK_REASON], got.get(WORKER)) == (STATE.BLOCKED, REASON.OUTSIDE_DOWN, None), n
+        assert w.claim(item)["retry_at"] and len(w.runner.started) == 1
+
+    assert killed_at_each_write(STATE.BUILDING, act, check) > 3
+
+
+def test_over_the_maximum_is_blocked_after_a_kill_at_any_write():
+    def act(ctx, item):
+        contracts.send_back(ctx, item, "checker", ["no test"])
+
+    def check(w, item, n):
+        w.runner.script("checker", failed_check("no test"))  # what the session said; asked again it says the same
+        ticks(w, 3)
+        got = w.fields(item)
+        assert (got["Status"], got[ROUNDS], got.get(WORKER)) == (STATE.BLOCKED, 1, None), (n, got)
+        assert len(contracts.notes(w.ctx(), item, "send-back")) == 1
+
+    assert killed_at_each_write(STATE.CHECKING, act, check, max_rounds=0) > 4
+
+
+def test_claiming_survives_a_kill_at_any_write():
+    def check(w, item, n):
+        w.runner.hold = True
+        ticks(w, 2)
+        claims = [c for _, c in contracts.notes(w.ctx(), item, "claim") if not c["outcome"]]
+        assert w.status(item) == STATE.BUILDING and len(claims) == 1 and w.fields(item)[WORKER] == "factory", n
+
+    assert killed_at_each_write(STATE.READY, STAGES["claim"].run, check) > 3
+
+
+def test_block_refuses_a_state_code_may_not_block():
     with World() as w:
         for state in (STATE.INBOX, STATE.SHAPING):
             item = w.put(state)
             raises(status.IllegalTransition, contracts.block, w.ctx(), item, REASON.NEEDS_ACCESS, "x")
             assert BLOCK_REASON not in w.fields(item)
-        item, ctx, reset = w.put(STATE.BUILDING), w.ctx(), GOOD["claim"]["lease_until"]
-        ctx.move = dies
-        raises(KeyboardInterrupt, contracts.block, ctx, item, REASON.OUTSIDE_DOWN, "limit", error="usage-limit", retry_at=reset)
-        claim = w.claim(item)
-        assert claim["retry_at"] == reset and not runner.beating(w.ctx(), claim) and w.status(item) == STATE.BUILDING
-        ticks(w, 1)  # the stage finds the same session again and goes on
-        assert len(w.runner.started) == 1
 
 
-def test_over_the_maximum_never_builds_again_after_a_kill():
-    with World(max_rounds=1) as w:
-        item = w.put(STATE.CHECKING)
-        w.gh.items[item][ROUNDS] = 1
-        ctx = w.ctx()
-        ctx.move = dies
-        raises(KeyboardInterrupt, contracts.send_back, ctx, item, "checker", ["no test"])
-        assert w.status(item) == STATE.CHECKING
-        contracts.send_back(w.ctx(), item, "checker", ["no test"])
-        assert w.status(item) == STATE.BLOCKED
-
-
-def test_two_loops_claim_an_item_again():
+def test_two_loops_race_for_an_item():
     with World() as w:
         item = w.put(STATE.BLOCKED)  # it has a claim that is over
         old = w.claim(item)
         one, two = w.ctx(worker="one"), w.ctx(worker="two")
-        for c in (one, two):
-            contracts.save_claim(c, item, contracts.new_claim(c, item, "claimed", old))
-        assert w.claim(item)["worker"] == "one" and w.claim(item)["branch"] == old["branch"]
-        mine = contracts.notes(two, item, "claim")[-1]
-        contracts.save_claim(two, item, mine[1] | {"outcome": contracts.LOST_RACE}, mine[0])
+        real = two.write_fields
+
+        def slow(i, fields):  # the other loop claims while this one is between its check and its comment
+            two.write_fields = real
+            assert contracts.take_claim(one, item, "claimed")["branch"] == old["branch"]
+            real(i, fields)
+
+        two.write_fields = slow
+        assert contracts.take_claim(two, item, "claimed") is None
+        assert w.claim(item)["worker"] == w.fields(item)[WORKER] == "one"
+        raises(ContractError, contracts.update_claim, two, item, step="mine")
+        raises(ContractError, contracts.end, two, item, "mine")
         contracts.update_claim(one, item, pr="lab/linkcheck#9")
-        contracts.release(one, item, "blocked")
+        contracts.end(one, item, "blocked")
         assert w.claim(item)["pr"] == "lab/linkcheck#9"  # the last real claim, not the loser's
+        contracts.take_claim(one, item, "again")
+        assert contracts.take_claim(two, item, "claimed") is None  # held
+        w.advance(1000)
+        assert contracts.take_claim(w.ctx(worker="two"), item, "claimed")["worker"] == "two"  # the lease ran out
+
+
+def test_a_failure_waits_before_the_next_try():
+    with World() as w:
+        item = w.put(STATE.SHAPING)
+        contracts.take_claim(w.ctx(), item, "shaping", assignee="factory-bot")
+        assert w.server.issues[("lab/work", 1)]["assignees"]
+        contracts.end(w.ctx(), item, "the login has ended", error="needs-login")
+        assert w.status(item) == STATE.SHAPING and WORKER not in w.fields(item) and not w.server.issues[("lab/work", 1)]["assignees"]
+        assert contracts.take_claim(w.ctx(), item, "shaping") is None
+        w.advance(1000)
+        assert contracts.take_claim(w.ctx(), item, "shaping")
 
 
 def test_a_split_parent_is_not_claimed():
@@ -421,10 +497,18 @@ def test_a_usage_limit_holds_every_new_start():
         for _ in range(3):  # asked again and again: one event
             assert runner.poll_session(w.ctx(), w.claim(busy)["session"]).error == "usage-limit"
         assert contracts.iso(contracts.limited_until(w.ctx())) == reset and len(w.events()) == 1
+        news = SimpleNamespace(on_event=lambda ctx, e: contracts.key(e["item"]))
+        stages.start(w.ctx(), {"alerts": news})
+        w.ctx().event("site.login.claude", "usage-limit", reset)
+        assert w.tick({"alerts": news}).failed == []  # an event about no item reaches no hook
         ticks(w, 1)
         assert w.status(waiting) == STATE.READY
         w.advance(3700)
         assert contracts.limited_until(w.ctx()) is None
+        assert runner.poll_session(w.ctx(), w.claim(busy)["session"]) and contracts.limited_until(w.ctx()) is None  # old news
+        w.runner.script("builder", failure("usage-limit", "5pm"))
+        got = runner.poll_session(w.ctx(), w.claim(w.put(STATE.BUILDING))["session"])
+        assert got.retry_at is None and contracts.limited_until(w.ctx())
 
 
 def test_only_the_owners_scores_count():

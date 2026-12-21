@@ -78,6 +78,14 @@ def install(server):
                 issue["assignees"].append({"login": a})
         return 201, issue
 
+    def unassign(srv, m, body, query, headers):
+        issue = find(srv, m)
+        if not issue:
+            return 404, {"message": "Not Found"}
+        issue["assignees"] = [a for a in issue["assignees"] if a["login"] not in body["assignees"]]
+        return 200, issue
+
+    server.route("DELETE", REPO + r"/issues/(\d+)/assignees", unassign)
     server.route("POST", REPO + "/issues", create)
     server.route("GET", REPO + r"/issues/(\d+)", get)
     server.route("PATCH", REPO + r"/issues/(\d+)", edit)

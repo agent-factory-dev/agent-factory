@@ -45,6 +45,10 @@ def assign(core, repo, number, assignees):
     return core.rest("POST", f"/repos/{repo}/issues/{number}/assignees", {"assignees": list(assignees)})
 
 
+def unassign(core, repo, number, assignees):
+    return core.rest("DELETE", f"/repos/{repo}/issues/{number}/assignees", {"assignees": list(assignees)})
+
+
 def close(core, repo, number, reason):
     """Close with a native close reason: completed, not_planned or duplicate."""
     if reason not in CLOSE_REASONS:
