@@ -132,7 +132,8 @@ UV_INDEX_URL=evil-index FACTORY_PREPARE="uv sync --upgrade" bin/site-run "$A" "$
 grep -qx "args: sync --dev --frozen --no-install-workspace" "$LOG"; ok "uv got exactly the approved site file's args (plus --no-install-workspace; not the item's, not the env's)" $?
 UT="$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)"
 grep -q "^cwd: $UT/factory-prepare-[^/]*/src$" "$LOG" && grep -qx "env: UV_PROJECT_ENVIRONMENT=$(cd "$S" && pwd -P)/work/one/.venv" "$LOG"; ok "it ran in a staging clone under the per-user temp folder, installing into the work clone's .venv" $?
-[ -z "$(ls -d "$UT"/factory-prepare-* 2>/dev/null)" ]; ok "the staging clone is removed afterwards" $?
+mine="$(sed -n 's/^cwd: \(.*\)\/src$/\1/p' "$LOG" | head -1)"  # only this run's own staging clone: test_31b may hold another in the shared folder
+[ -n "$mine" ] && [ ! -e "$mine" ]; ok "the staging clone is removed afterwards" $?
 grep -qx "env: UV_NO_BUILD=1" "$LOG"; ok "wheels only: UV_NO_BUILD=1" $?
 grep '^files: ' "$LOG" | grep -q 'README.md' && ! grep '^files: ' "$LOG" | grep -q 'built-'; ok "it saw main's files and none of the builder's" $?
 grep -qx "head: $main0" "$LOG"; ok "the staging clone was at the work clone's main commit" $?
