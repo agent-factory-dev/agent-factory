@@ -3,6 +3,7 @@
 Adding a file adds a stage: no other edit. Two stages may not handle the same state."""
 
 import importlib.util
+import sys
 from pathlib import Path
 
 from lib.v1 import ontology
@@ -19,6 +20,7 @@ def discover(stage_dir=None):
             continue
         spec = importlib.util.spec_from_file_location(f"factory_stage_{f.stem}", f)
         mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod  # so a @dataclass in the file works
         spec.loader.exec_module(mod)
         for need in ("handles", "run"):
             if not hasattr(mod, need):

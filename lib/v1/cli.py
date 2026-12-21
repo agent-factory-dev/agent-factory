@@ -16,6 +16,7 @@ def discover(cmd_dir=None):
         name = f.stem.replace("_", "-")
         spec = importlib.util.spec_from_file_location(f"factory_cmd_{f.stem}", f)
         mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod  # so a @dataclass in the file works
         spec.loader.exec_module(mod)
         for need in ("help", "run"):
             if not hasattr(mod, need):
