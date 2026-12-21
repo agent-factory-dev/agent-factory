@@ -17,9 +17,9 @@ project-fields:
   Worker:
     type: text
     meaning: The worker holding the item.
-  Repo:
+  Target repo:
     type: text
-    meaning: The target repo the PR lands in, as org/name.
+    meaning: The repo the PR lands in, as org/name (GitHub reserves the name Repo).
 issue-fields:
   Priority:
     type: single_select

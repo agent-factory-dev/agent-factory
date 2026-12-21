@@ -5,6 +5,7 @@ import re
 from tests.v1.fakegh.hierarchy import page
 
 TYPES = ("TEXT", "NUMBER", "DATE", "SINGLE_SELECT")
+RESERVED = ("repo", "repository", "title", "assignees", "labels", "milestone", "reviewers")  # "repo" seen live (D12); the rest built in
 
 
 def install(server):
@@ -34,6 +35,8 @@ def install(server):
         p = srv.project(inp["projectId"])
         if inp["dataType"] not in TYPES:
             raise LookupError(f"invalid dataType {inp['dataType']}")
+        if inp["name"].lower() in RESERVED:
+            raise LookupError("Name cannot have a reserved value")
         if any(f["name"].lower() == inp["name"].lower() for f in p["fields"].values()):
             raise LookupError("Name has already been taken")
         f = {"id": srv.nid("PVTF"), "name": inp["name"], "dataType": inp["dataType"], "options": []}

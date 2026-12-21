@@ -1,6 +1,6 @@
 """Make an org's project, Status options, project fields, issue fields and issue types match the ontology.
 
-`build(core, org, apply)` returns one line per change; with apply=False it only reads. It never deletes: fields, issue types and
+`build(core, org, apply)` returns one line per change (and gives each to `say` once made); with apply=False it only reads. It never deletes: fields, issue types and
 issue-field options it does not know stay. Status options must match exactly, so an unknown one goes, but only while no item holds it.
 """
 
@@ -38,14 +38,16 @@ def _same_type(name, have, want):
         raise BoardError(f"field {name!r} is {have.lower()} on GitHub but {want} in the ontology; GitHub cannot change a field's type")
 
 
-def build(core, org, apply, want=None):
+def build(core, org, apply, want=None, say=lambda line: None):
     want = want or spec()
     lines = []
 
     def do(line, fn, *args):
         """Note one change; make it only when applying. Returns what the call returned, else None."""
+        made = fn(core, *args) if apply else None
         lines.append(line)
-        return fn(core, *args) if apply else None
+        say(line)
+        return made
 
     _types(core, org, want, do)
     ids = _issue_fields(core, org, want, do)

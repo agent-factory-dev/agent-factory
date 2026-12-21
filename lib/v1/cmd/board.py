@@ -18,12 +18,11 @@ def run(args, core=None, out=None):
     a = p.parse_args(args)
     out = out or sys.stdout
     try:
-        lines = fields.build(core or OwnerCore(), a.org, apply=not a.dry_run)
+        verb = "would" if a.dry_run else "done:"
+        lines = fields.build(core or OwnerCore(), a.org, apply=not a.dry_run, say=lambda line: print(verb, line, file=out, flush=True))
     except (GHError, fields.BoardError) as e:
         print(f"factory board: {e}", file=sys.stderr)
         return 1
-    for line in lines:
-        print(f"would {line}" if a.dry_run else f"done: {line}", file=out)
     if not lines:
         print("no changes", file=out)
     return 0

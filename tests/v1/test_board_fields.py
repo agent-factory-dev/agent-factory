@@ -45,8 +45,8 @@ def test_bare_org_gets_the_full_setup_then_no_changes():
     assert code == 0 and "done: create project Work" in out
     _, pf, ifs, types = live(c)
     assert [o["name"] for o in pf["Status"]["options"]] == list(ontology.default().states)
-    kinds = {n: pf[n]["dataType"] for n in ("Since", "Rounds", "Code status", "Worker", "Repo")}
-    assert kinds == {"Since": "DATE", "Rounds": "NUMBER", "Code status": "TEXT", "Worker": "TEXT", "Repo": "TEXT"}
+    kinds = {n: pf[n]["dataType"] for n in ("Since", "Rounds", "Code status", "Worker", "Target repo")}
+    assert kinds == {"Since": "DATE", "Rounds": "NUMBER", "Code status": "TEXT", "Worker": "TEXT", "Target repo": "TEXT"}
     assert ifs == {
         "Priority": ["p0", "p1", "p2", "p3"],
         "Size": ["S", "M", "L"],
@@ -121,6 +121,18 @@ def test_a_status_option_that_holds_items_is_not_removed():
     assert projects.items(c, pid)[0]["values"]["Status"] == "Someday"
     fields.set_item_value(c, pid, item, status, "Inbox")
     assert factory(c)[0] == 0 and projects.items(c, pid)[0]["values"]["Status"] == "Inbox"
+
+
+def test_a_build_that_stops_shows_what_it_did_and_a_rerun_finishes():
+    c, server = setup()
+    c.cfg["retries"] = 0
+    real = server.graphql_handlers[:]
+    server.graphql_handlers[:] = [h for h in real if h[0] != "CreateField"]
+    code, out, err = factory(c)
+    assert code == 1 and "done: create project Work" in out and "Since" not in out and err
+    server.graphql_handlers[:] = real
+    code, out, _ = factory(c)
+    assert code == 0 and out.startswith("done: create project field Since") and factory(c)[1] == "no changes\n"
 
 
 def test_a_field_of_the_wrong_type_fails_loudly():
