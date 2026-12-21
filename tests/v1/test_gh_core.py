@@ -170,14 +170,14 @@ def test_graphql_queries_and_errors():
 
 def test_issues():
     c, server, _, _ = fake.make_core()
-    i = issues.create(c, REPO, "Title", "Body", issue_type="Bug", assignees=["eoin-factory"])
-    assert i["type"] == {"name": "Bug"} and i["assignees"] == [{"login": "eoin-factory"}] and i["title"] == "Title"
+    i = issues.create(c, REPO, "Title", "Body", issue_type="Bug", assignees=["factory-bot"])
+    assert i["type"] == {"name": "Bug"} and i["assignees"] == [{"login": "factory-bot"}] and i["title"] == "Title"
     n = i["number"]
     assert issues.edit_body(c, REPO, n, "New body")["body"] == "New body" == server.issues[(REPO, n)]["body"]
     cm = issues.comment(c, REPO, n, "claim")
     assert issues.edit_comment(c, REPO, cm["id"], "lease")["body"] == "lease" == server.comments[cm["id"]]["body"]
     assert len(server.comments) == 1  # edited in place, not a second comment
-    assert [a["login"] for a in issues.assign(c, REPO, n, ["a", "eoin-factory"])["assignees"]] == ["eoin-factory", "a"]
+    assert [a["login"] for a in issues.assign(c, REPO, n, ["a", "factory-bot"])["assignees"]] == ["factory-bot", "a"]
     done = issues.close(c, REPO, n, "not_planned")
     assert done["state"] == "closed" and done["state_reason"] == "not_planned"
     for reason in ("completed", "duplicate"):
