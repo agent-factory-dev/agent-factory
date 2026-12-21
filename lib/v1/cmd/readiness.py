@@ -54,7 +54,9 @@ def run(args, core=None):
     except (GHError, config.ConfigError) as e:
         print(f"factory readiness: {e}", file=sys.stderr)
         return 1
-    if cfg is not None:
+    if cfg is None:
+        print("note: no site config found (or your gh login cannot see it), so this is the measured level only", file=sys.stderr)
+    else:
         reading = readiness.limit(reading, repo, cfg)
     print(f"{reading.level}  {reading.why}")
     return 0

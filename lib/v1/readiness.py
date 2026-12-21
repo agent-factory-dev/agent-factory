@@ -19,9 +19,10 @@ log = logging.getLogger("factory.readiness")
 
 NO_REQUIRED_CI, REQUIRED_CI = 0, 1
 EVERY = timedelta(days=1)
+TOO_OLD = 2 * EVERY  # a reading that could not be renewed for this long is dropped
 WORKFLOWS = ".github/workflows"
 
-_measured = {}  # repo -> (Reading, when it was measured)
+_measured = {}  # repo name in lower case (GitHub names ignore case) -> (Reading, when it was measured)
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,13 @@ def _required_checks(core, repo, branch):
     """Names of the checks required on `branch`, from rulesets and from classic branch protection."""
     ref = quote(branch, safe="")
     names = set()
-    for rule in core.rest("GET", f"/repos/{repo}/rules/branches/{ref}?per_page=100"):  # active rules only
+    try:
+        rules = core.rest("GET", f"/repos/{repo}/rules/branches/{ref}?per_page=100")  # active rules only
+    except GHError as e:
+        if e.status == 403 and "upgrade to github" in e.message.lower():  # lint: ok (HTTP forbidden)
+            return []  # a private repo on a free plan: GitHub cannot require a check there at all
+        raise
+    for rule in rules:
         if rule["type"] == "required_status_checks":
             names |= {c["context"] for c in rule["parameters"]["required_status_checks"]}
     classic = (core.rest("GET", f"/repos/{repo}/branches/{ref}").get("protection") or {}).get("required_status_checks") or {}
@@ -67,7 +74,7 @@ def measure(core, repo):
 
 def limit(reading, repo, cfg):
     """`reading` with the site config's override for `repo` applied. An override above the measured level is refused."""
-    overrides = {name.lower(): level for name, level in cfg["readiness_overrides"].items()}  # GitHub names ignore case
+    overrides = {name.lower(): level for name, level in cfg["readiness_overrides"].items()}
     asked = overrides.get(repo.lower())
     if asked is None or asked == reading.level:
         return reading
@@ -79,18 +86,23 @@ def limit(reading, repo, cfg):
 def refresh(core, cfg, now):
     """Measure each enabled repo not measured yet, or last measured a day or more before `now`.
 
-    When GitHub cannot be read the last reading stays and the next tick tries again."""
+    When GitHub cannot be read the next tick tries again; the last reading stays until it is TOO_OLD, then the repo is
+    back to not measured (level 0)."""
     for repo in cfg["enabled_repos"]:
-        if repo in _measured and now - _measured[repo][1] < EVERY:
+        key = repo.lower()
+        age = now - _measured[key][1] if key in _measured else None
+        if age is not None and age < EVERY:
             continue
         try:
-            _measured[repo] = (measure(core, repo), now)
+            _measured[key] = (measure(core, repo), now)
         except GHError as e:
+            if age is not None and age >= TOO_OLD:
+                del _measured[key]
             log.warning("readiness of %s not measured: %s", repo, e)
 
 
 def current(repo, cfg):
     """The level to act on now. A repo with no reading is level 0, so a human merges."""
-    if repo not in _measured:
+    if repo.lower() not in _measured:
         return Reading(NO_REQUIRED_CI, "not measured yet")
-    return limit(_measured[repo][0], repo, cfg)
+    return limit(_measured[repo.lower()][0], repo, cfg)

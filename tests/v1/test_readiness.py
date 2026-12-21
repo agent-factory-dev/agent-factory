@@ -3,13 +3,16 @@
 import base64
 import contextlib
 import io
+import os
 import sys
+import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib.v1 import cli, readiness, stages
+from lib.v1.gh.core import GHError
 from tests.v1.fakegh import core as fake
 
 REPO = "lab/demo"
@@ -27,6 +30,8 @@ def setup(workflow=True, ruleset=("ci",), classic=(), branch="main", config=None
         return (200, [{"type": "file", "name": "ci.yml"}]) if state["workflow"] else missing
 
     def rules(*_):
+        if state["ruleset"] is None:  # what GitHub says for a private repo on a free plan
+            return 403, {"message": "Upgrade to GitHub Pro or make this repository public to enable this feature."}
         checks = [{"context": c, "integration_id": 1} for c in state["ruleset"]]
         found = [{"type": "deletion"}]
         if checks:
@@ -64,6 +69,20 @@ def test_ci_not_required_is_level_0_require_the_check():
     assert got.level == 0 and got.why.startswith("require the check"), got
 
 
+def test_a_private_repo_on_a_free_plan_is_level_0():
+    got = readiness.measure(setup(ruleset=None)[0], REPO)
+    assert got.level == 0 and got.why.startswith("require the check"), got
+    core, server, _ = setup()
+    server.routes = [r for r in server.routes if "rules/branches" not in r[1].pattern]
+    server.route("GET", f"/repos/{REPO}/rules/branches/main", lambda *_: (403, {"message": "Resource not accessible"}))
+    try:
+        readiness.measure(core, REPO)
+    except GHError as e:
+        assert e.status == 403
+    else:
+        raise AssertionError("any other 403 must not read as level 0")
+
+
 def test_required_ci_is_level_1_by_ruleset_or_classic_protection():
     for how in ({"ruleset": ("ci",)}, {"ruleset": (), "classic": ("ci",)}, {"branch": "release/next"}):
         got = readiness.measure(setup(**how)[0], REPO)
@@ -88,8 +107,8 @@ def command(core, *args):
 
 
 def test_command_prints_the_level_and_applies_the_site_config():
-    code, out, _ = command(setup()[0], REPO)  # no site config yet: the measured level
-    assert code == 0 and out.startswith("1  "), out
+    code, out, err = command(setup()[0], REPO)  # no site config to be seen: the measured level, and it says so
+    assert code == 0 and out.startswith("1  ") and "no site config" in err, out
     head, tail = TEMPLATE.split("readiness_overrides:\n")
     lowered = f"{head}readiness_overrides:\n  {REPO}: 0\n{tail}"
     code, out, _ = command(setup(config=lowered)[0], REPO)
@@ -107,6 +126,30 @@ def test_command_fails_loudly():
     server.fail_next(1, 500)
     code, out, err = command(core, REPO)
     assert code == 1 and out == "" and "500" in err
+
+
+def test_gh_cli_reads_json_and_turns_failures_into_gherror():
+    rest = cli.discover()["readiness"].GhCli().rest
+    old = os.environ["PATH"]
+    with tempfile.TemporaryDirectory() as d:
+        gh = Path(d) / "gh"
+        gh.write_text(
+            '#!/bin/sh\n[ "$1 $2" = "api /ok" ] && echo \'{"a": 1}\' && exit 0\n'
+            "[ \"$2\" = /gone ] && echo 'gh: Not Found (HTTP 404)' >&2 && exit 1\necho 'no network' >&2; exit 1\n"
+        )
+        gh.chmod(0o755)
+        try:
+            os.environ["PATH"] = d
+            assert rest("GET", "/ok") == {"a": 1}
+            for path, status in (("/gone", 404), ("/down", 0)):
+                try:
+                    rest("GET", path)
+                except GHError as e:
+                    assert e.status == status, e
+                else:
+                    raise AssertionError(path)
+        finally:
+            os.environ["PATH"] = old
 
 
 def reads(server):
@@ -141,6 +184,22 @@ def test_a_failed_measure_keeps_the_reading_and_is_retried_next_tick():
     before = reads(server)
     on_tick(core, cfg(), T0 + timedelta(days=1, minutes=5))
     assert reads(server) == before + 1
+
+
+def test_a_reading_that_cannot_be_renewed_is_dropped():
+    readiness._measured.clear()
+    core, server, _ = setup()
+    on_tick = stages.discover()["readiness"].on_tick
+    on_tick(core, cfg(), T0)
+    server.fail_next(1, 403)
+    on_tick(core, cfg(), T0 + timedelta(days=2))
+    assert readiness.current(REPO, cfg()).level == 0
+
+
+def test_repo_names_ignore_case():
+    readiness._measured.clear()
+    stages.discover()["readiness"].on_tick(setup()[0], cfg(), T0)
+    assert readiness.current(REPO.upper(), cfg()).level == 1
 
 
 def test_a_config_change_applies_without_a_new_measure():
