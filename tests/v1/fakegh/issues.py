@@ -18,6 +18,7 @@ def install(server):
         issue = {
             "number": number,
             "id": new_id(),
+            "node_id": None,
             "title": body["title"],
             "body": body.get("body", ""),
             "state": "open",
@@ -26,6 +27,7 @@ def install(server):
             "assignees": [{"login": a} for a in body.get("assignees", [])],
             "html_url": f"https://github.com/{repo}/issues/{number}",
         }
+        issue["node_id"] = f"I_{issue['id']}"  # what a real issue carries; projects take it as contentId
         srv.issues[(repo, number)] = issue
         return 201, issue
 
