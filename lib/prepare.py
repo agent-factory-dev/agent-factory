@@ -32,6 +32,8 @@ Guard rails (each has a test in tests/test_31_prepare.sh):
   .venv (no links into the cache, so nothing a session writes there reaches the cache).
 - Its output goes to a log file in the item's runs/ folder, never to a session. A failure (exit code, the time limit:
   setting prepare_seconds, default 600) holds the item `stuck` with the log's path; nothing retries it.
+- keeps_working's checkout (amended 2026-12-20, option A, keeps_args/keeps_step/lock_hold): prepared the same way from a staging clone of the
+  checked commit, so the site's checks run there; a change to the prepare set waits for a person's approval first.
 - The prepare set (PREPARE_NAMES, plus files a pyproject.toml or hatch.toml names as build hooks or backend path; names
   compared ignoring case): with `prepare:` set, an
   item whose diff touches it is a RED merge (red_paths, asked through lib/redpaths.py); site-approve shows that part of the diff first.
@@ -46,6 +48,7 @@ import tempfile
 import time
 import tomllib
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 _spec = importlib.util.spec_from_file_location("egress", Path(__file__).resolve().parent / "egress.py")
@@ -215,7 +218,8 @@ def members(staging):
     return sorted(out), ""
 
 
-def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, timeout, swept=None, left=None, on_start=None, pydir=""):
+def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, timeout, swept=None, left=None, on_start=None, pydir="",
+            what="a clone of the trusted main"):  # fmt: skip
     """Run the prepare argv in `staging` (a clone of the same commit), installing into clone/.venv; then build the repo's
     own packages (members()) editable from the clone, with no network and no build isolation. Output to `log`.
     Returns '' when it passed, else why not (one line). RuntimeError if the sandbox cannot start."""
@@ -244,7 +248,7 @@ def install(argv, clone, staging, *, sandbox, shell, cache, tmp, log, hidden, ti
         code, out = sandbox.run(cmd, write=write, read=read, hidden=hidden, cwd=cwd, env=env_, timeout=timeout,
                                 swept=swept, left=left, on_start=on_start, network=net)  # fmt: skip
         where = "network: only through the factory's proxy (port 443, hosts in uv.lock)" if net else "no network"
-        text[0] += f"$ {shown}\n(a clone of the trusted main, outside the wall, {where}; into {venv})\n\n".encode()
+        text[0] += f"$ {shown}\n({what}, outside the wall, {where}; into {venv})\n\n".encode()
         text[0] += out + f"\n(exit {'timeout' if code is None else code})\n\n".encode()
         Path(log).write_bytes(text[0])
         if code == 0:
@@ -375,6 +379,81 @@ def step(sr, run, repo, work):
     sr.finish_row(run, "prepare", t0, s, f"failed: {why}" if why else "ok")
     if why:
         raise RuntimeError(f"prepare `{cmd}` failed: {why}" + (f"; its log: {log}" if run.prepare_log else ""))
+
+
+def keeps_step(sr, run, repo, ref, checkout, scratch):
+    """The prepare step on keeps_working's checkout of `ref` (decision 2026-12-18-prepare-step, amended 2026-12-20, option A):
+    the same sandbox, proxy and area cache as on the work clone, from a staging clone of the same commit in `scratch` (made
+    under staging_root()), into checkout/.venv; then keeps_working runs there with no network. The caller (site-run) first
+    holds an item whose change touches the prepare set until a person approves that commit (site-approve --red): only then
+    is it prepared from the item's own lock. A failure is a RuntimeError (held stuck, the log named)."""
+    t0, s, cmd = time.monotonic(), datetime.now(UTC), " ".join(run.prepare)
+    log = run.home / "runs" / f"{run.item}-keeps-prepare-{s.strftime(sr.records.STAMP)}.log"
+    src = Path(scratch) / "src"
+    src.mkdir()
+    for step_ in (["init", "-q", "."], ["fetch", "-q", "--no-tags", str(repo), ref], ["checkout", "-q", "FETCH_HEAD"]):
+        sr.sgit(run, src, *step_, write=[src], read=[repo])
+    why = install(
+        run.prepare, checkout, src, sandbox=sr.sandbox, shell=run.site_dir / "shell", cache=cache_dir(run.site_dir),
+        tmp=Path(scratch) / "prepare-tmp", log=log, pydir=sr.wall.python_dir(run.site_dir), hidden=sr.hidden(run.site_dir),
+        timeout=int(sr.config(run.site, "prepare_seconds")), swept=run.swept, left=run.left, on_start=sr.JOURNAL and sr.JOURNAL.child,
+        what=f"a checkout of {ref} for keeps_working",
+    )  # fmt: skip
+    sr.finish_row(run, "prepare (keeps_working)", t0, s, f"failed: {why}" if why else "ok")
+    if why:
+        raise RuntimeError(f"prepare `{cmd}` for keeps_working failed: {why}" + (f"; its log: {log}" if log.is_file() else ""))
+
+
+def keeps_args(sr, run, repo, ref, shell, commands):
+    """keeps.failure's extra arguments: with the area's `prepare:` set (and commands to run), keeps_working's checkout is
+    prepared first (keeps_step) in a folder under staging_root(), and the commands may read the factory's python; {} else."""
+    if not (run and run.prepare and commands):
+        return {}
+    root = staging_root()
+    if not root:
+        raise RuntimeError("no per-user temp folder (getconf DARWIN_USER_TEMP_DIR) for keeps_working's prepared checkout")
+    return {
+        "prepare": partial(keeps_step, sr, run, repo, ref),
+        "root": root,
+        "extra_read": [d for d in [sr.wall.python_dir(Path(shell).parent)] if d],
+    }
+
+
+def lock_hold(sr, run, j, repo, site, item_id, tip):
+    """Before keeps_working (amended 2026-12-20): when it would prepare `tip` from the item's own lock (the change touches the
+    prepare set) and no person approved that commit (site-approve --red writes items/<id>/prepare-approved), the item is held
+    needs-approval with prepare_wait=tip; returns run.hold's result. Else None."""
+    if not (tip and run.prepare and run.pol and run.pol[2]) or sr.roles.prepare_approved(run.home, tip):
+        return None
+    out, ref = (lambda *a: sr.git(repo, *a).stdout), f"refs/factory/{item_id}"
+    base = out("merge-base", "refs/heads/main", ref).decode().strip()
+    paths = [c[0] for c in sr.denypaths.changes(out, base, ref)]
+    red = dict(sr.redpaths.groups(paths, run.finish, run.prepare, out, base, ref)).get("prepare", [])
+    if not red:
+        return None
+    j.set(prepare_wait=tip)
+    clear, shown = f"site-approve {site} {item_id}", ", ".join(red[:5])
+    run.waiting = f"keeps_working (red; touches the prepare set: {shown}): run `{clear}`, then `site-run {site} {item_id}`"
+    print(f"Clear it with:  {clear}\nthen run:  site-run {site} {item_id}")
+    return run.hold(
+        "needs-approval",
+        f"the change touches the prepare set ({shown}): keeps_working prepares from its lock only after a person approves it; "
+        f"waiting for `{clear}`",
+        f"needs approval: {item_id} changes the prepare set, so its checks wait. Clear it with: {clear}",
+    )
+
+
+def resume_held(j, home, site, item_id, die, approved, unhold):
+    """A site-run of an item held needs-approval: only one held by lock_hold (prepare_wait) whose commit a person approved
+    resumes (checking-work is redone, keeps_working prepares from the item's lock); every other one dies (site-approve)."""
+    wait = j.get("prepare_wait")
+    if not wait:
+        die(f"{item_id} is held needs-approval: a person approves it first with  site-approve {site} {item_id}")
+    if not approved(home, wait):
+        die(f"{item_id} is held needs-approval (its change touches the prepare set): a person approves it first with  "
+            f"site-approve {site} {item_id}")  # fmt: skip
+    unhold()
+    j.set(prepare_wait="")  # a later hold (the red merge) is site-approve's usual one
 
 
 def _install(sr, run, work, src, log):

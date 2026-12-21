@@ -1,0 +1,41 @@
+"""Issues and comments. Every function takes a `Core` first and a repo as "owner/name". No labels: factory signals live in fields."""
+
+CLOSE_REASONS = ("completed", "not_planned", "duplicate")
+
+
+def create(core, repo, title, body, issue_type=None, assignees=None):
+    """Open an issue (with its issue type, when given). Returns the issue dict (number, id, html_url, ...)."""
+    payload = {"title": title, "body": body}
+    if issue_type:
+        payload["type"] = issue_type
+    if assignees:
+        payload["assignees"] = list(assignees)
+    return core.rest("POST", f"/repos/{repo}/issues", payload)
+
+
+def get(core, repo, number):
+    return core.rest("GET", f"/repos/{repo}/issues/{number}")
+
+
+def edit_body(core, repo, number, body):
+    return core.rest("PATCH", f"/repos/{repo}/issues/{number}", {"body": body})
+
+
+def comment(core, repo, number, body):
+    """Add a comment; returns it (its `id` is what edit_comment needs)."""
+    return core.rest("POST", f"/repos/{repo}/issues/{number}/comments", {"body": body})
+
+
+def edit_comment(core, repo, comment_id, body):
+    return core.rest("PATCH", f"/repos/{repo}/issues/comments/{comment_id}", {"body": body})
+
+
+def assign(core, repo, number, assignees):
+    return core.rest("POST", f"/repos/{repo}/issues/{number}/assignees", {"assignees": list(assignees)})
+
+
+def close(core, repo, number, reason):
+    """Close with a native close reason: completed, not_planned or duplicate."""
+    if reason not in CLOSE_REASONS:
+        raise ValueError(f"close reason must be one of {CLOSE_REASONS}, not {reason!r}")
+    return core.rest("PATCH", f"/repos/{repo}/issues/{number}", {"state": "closed", "state_reason": reason})

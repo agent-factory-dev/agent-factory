@@ -23,6 +23,15 @@ stages() { python3 -c "
 import json,sys
 print(' '.join(json.loads(l)['stage'] for l in open('$EV') if json.loads(l)['item']=='$1'))"; }
 
+# ---- 0. inside another sandbox (a Claude session's Bash: no ps, no events), site-run refuses before touching anything
+printf '# Probe\n## Done when\n- [ ] x\n' > "$S/inbox/sbx.md"
+for deny in '(deny process-exec (literal "/bin/ps"))' "(deny file-write* (subpath \"$AGENT_FACTORY_HOME/events\"))"; do
+  sandbox-exec -p "(version 1)(allow default)$deny" bin/site-run "$A" sbx >"$AGENT_FACTORY_HOME/o0" 2>&1; c=$?
+  [ "$c" = 2 ] && grep -q "plain terminal, not inside a sandbox" "$AGENT_FACTORY_HOME/o0" && [ -f "$S/inbox/sbx.md" ] && [ ! -e "$S/items/sbx" ] \
+    && { [ ! -f "$EV" ] || ! grep -q '"sbx"' "$EV"; }; ok "inside a sandbox ($(echo "$deny" | cut -c7-22)): site-run refuses (exit 2), the item stays in inbox/, no event" $?
+done
+rm "$S/inbox/sbx.md"
+
 # ---- 1. one item to done (checker fails once, then passes: one send-back)
 sed 's/^# .*/# Add a version flag/' tests/fixtures/item-clear.md > "$S/inbox/aaa-good.md"
 cp tests/fixtures/item-clear.md "$S/inbox/zzz-second.md"; touch -t 202001010000 "$S/inbox/aaa-good.md"  # aaa is the older file (no sleep)
