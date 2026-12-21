@@ -24,6 +24,12 @@ MIN_FREE_MB = 2048  # free memory floor: below this no session is started
 INTERVAL = 120  # seconds between passes
 SETTLE = 30  # seconds after a start before the room is measured again (a new session's load shows up slowly)
 LABEL = "com.agent-factory.starter"
+# setting -> (the claude flag, its default); an empty value leaves the flag out. `service install` keeps these in the plist.
+SESSION_SETTINGS = {
+    "FACTORY_STARTER_MODEL": ("--model", "sonnet"),
+    "FACTORY_STARTER_EFFORT": ("--effort", "high"),
+    "FACTORY_STARTER_FALLBACK_MODEL": ("--fallback-model", "claude-sonnet-5-6"),
+}
 EXTRA_PATH = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
 
 
@@ -160,11 +166,12 @@ def start_session(folder, name, did, held_lock, children):
         binary,
         "-p",
         brief(folder, did, who, work),
-        "--model",
-        os.environ.get("FACTORY_STARTER_MODEL", "sonnet"),
         "--output-format",
         "json",
     ]
+    for key, (flag, default) in SESSION_SETTINGS.items():
+        if value := os.environ.get(key, default):
+            cmd += [flag, value]
     if mode:
         cmd += ["--permission-mode", mode]
     logs_dir().mkdir(parents=True, exist_ok=True)
@@ -263,6 +270,10 @@ def plist_path():
     return agents_dir() / f"{LABEL}.plist"
 
 
+def xml_text(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;")
+
+
 def render_plist():
     text = (ROOT / "templates" / "launchd" / "starter.plist").read_text()
     path = os.pathsep.join(os.path.expanduser(p) for p in EXTRA_PATH)
@@ -276,9 +287,10 @@ def render_plist():
     }
     values = {k: [v] if isinstance(v, str) else v for k, v in values.items()}
     for k, items in values.items():
-        xml = "\n    ".join(f"<string>{x.replace('&', '&amp;').replace('<', '&lt;')}</string>" for x in items)
+        xml = "\n    ".join(f"<string>{xml_text(x)}</string>" for x in items)
         text = text.replace("{{" + k + "}}", xml if k == "ARGUMENTS" else xml[len("<string>") : -len("</string>")])
-    return text
+    kept = [f"\n    <key>{k}</key><string>{xml_text(os.environ[k])}</string>" for k in SESSION_SETTINGS if k in os.environ]
+    return text.replace("{{SETTINGS}}", "".join(kept))
 
 
 def launchctl(*args):

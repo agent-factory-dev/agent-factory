@@ -38,6 +38,9 @@ os.environ.update(
     FACTORY_FAKE_FREE_MB="16000",
     FACTORY_STARTER_SETTLE="0",
 )
+SETTINGS = ("FACTORY_STARTER_MODEL", "FACTORY_STARTER_EFFORT", "FACTORY_STARTER_FALLBACK_MODEL")
+for key in SETTINGS:  # a session the real starter started inherits them
+    os.environ.pop(key, None)
 spec = importlib.util.spec_from_file_location("starter", ROOT / "lib" / "starter.py")
 starter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(starter)
@@ -250,6 +253,21 @@ try:
         r.stderr + str(pl),
     )
 
+    check("service install leaves unset settings out of the plist", pl and not set(SETTINGS) & set(pl["EnvironmentVariables"]), str(pl))
+    given = dict(zip(SETTINGS, ("claude-opus-5-6", "a<b&c", ""), strict=True))
+    subprocess.run(
+        [sys.executable, "-I", BIN, "service", "install", "--no-load"],
+        check=True,
+        env=dict(ENV, FACTORY_LAUNCHAGENTS_DIR=str(agents), **given),
+        capture_output=True,
+    )
+    pl = plistlib.loads((agents / "com.agent-factory.starter.plist").read_bytes())
+    check(
+        "service install writes the model, effort and fallback settings into the plist",
+        {k: pl["EnvironmentVariables"].get(k) for k in SETTINGS} == given,
+        str(pl),
+    )
+
     # 11. release limit: 3 releases with no tick/proof -> held, nothing started
     def fp(*a):
         return subprocess.run([sys.executable, "-I", BIN, *a], check=True, env=ENV, capture_output=True, text=True)
@@ -302,6 +320,29 @@ try:
         "/r/.claude/worktrees/start-D04-x" in b and "git switch -c" in b and "no second worktree" in b,
         b,
     )
+
+    # 13. model, effort and fallback model on the session's command line
+    def session_flags(**settings):
+        project({"D01-a.md": deliverable("D01")})
+        mode("take")
+        (home / "stub-args.txt").unlink(missing_ok=True)
+        os.environ.update(settings)
+        pass_()
+        for key in settings:
+            del os.environ[key]
+        args = json.loads((home / "stub-args.txt").read_text())
+        return {f: args[args.index(f) + 1] for f in ("--model", "--effort", "--fallback-model") if f in args}
+
+    got = session_flags()
+    check(
+        "(settings) defaults: effort high, fallback claude-sonnet-5-6",
+        got == {"--model": "sonnet", "--effort": "high", "--fallback-model": "claude-sonnet-5-6"},
+        str(got),
+    )
+    got = session_flags(**dict(zip(SETTINGS, ("m1", "max", "m2"), strict=True)))
+    check("(settings) set values are passed through", got == {"--model": "m1", "--effort": "max", "--fallback-model": "m2"}, str(got))
+    got = session_flags(**dict.fromkeys(SETTINGS, ""))
+    check("(settings) an empty value leaves the flag out", got == {}, str(got))
 finally:
     for _ in range(3):
         (home / "release").write_text("x")

@@ -67,7 +67,7 @@ If git cannot write inside Claude's sandbox (`.git/worktrees` is read-only there
 
 ## The session starter
 
-`factory-project start` is a loop, not a Claude session. Every 2 minutes it reads the registered projects and, for each ready deliverable, starts one fresh `claude -p --model sonnet` in its own git worktree (`.claude/worktrees/start-<Dnn>-<time>`, detached from `main`). The brief is short: the project folder, the id, the name `starter:<host>-<pid>-<Dnn>`; the session reads `HOW-TO-PICK-UP.md` and claims, builds, proves and releases like any other.
+`factory-project start` is a loop, not a Claude session. Every 2 minutes it reads the registered projects and, for each ready deliverable, starts one fresh `claude -p` in its own git worktree (`.claude/worktrees/start-<Dnn>-<time>`, detached from `main`). The brief is short: the project folder, the id, the name `starter:<host>-<pid>-<Dnn>`; the session reads `HOW-TO-PICK-UP.md` and claims, builds, proves and releases like any other.
 
 | Rule | How |
 |---|---|
@@ -90,7 +90,15 @@ Commands:
 
 Read the log: `$AGENT_FACTORY_HOME/logs/starter-service.log` (the starter's own lines: what it started, why it waited) and `$AGENT_FACTORY_HOME/logs/starter/<project>-<Dnn>-<time>.log` / `.err` (each session's output). Default home: `~/.agent-factory`.
 
-Settings (environment, all optional): `FACTORY_CLAUDE` (the claude binary), `FACTORY_STARTER_MODEL` (default `sonnet`), `FACTORY_STARTER_PERMISSION_MODE` (default `auto`; empty for none), `FACTORY_STARTER_INTERVAL` (seconds between passes), `FACTORY_STARTER_MAX_RELEASES` (default 3).
+Settings (environment, all optional): `FACTORY_CLAUDE` (the claude binary), `FACTORY_STARTER_PERMISSION_MODE` (default `auto`; empty for none), `FACTORY_STARTER_INTERVAL` (seconds between passes), `FACTORY_STARTER_MAX_RELEASES` (default 3), and three for the model:
+
+| Setting | Default | Passed to `claude` as |
+|---|---|---|
+| `FACTORY_STARTER_MODEL` | `sonnet` | `--model` |
+| `FACTORY_STARTER_EFFORT` | `high` | `--effort` |
+| `FACTORY_STARTER_FALLBACK_MODEL` | `claude-sonnet-5-6` | `--fallback-model` (used when the main model is busy) |
+
+An empty value leaves the flag out. `service install` writes these three into the plist as they are set in the environment it runs in; one that is not set there is left out, and the service then uses the default. So set them on the install command: `FACTORY_STARTER_MODEL=claude-opus-5-6 factory-project service install`.
 
 ## On the dashboard
 

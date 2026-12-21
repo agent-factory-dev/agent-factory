@@ -2,7 +2,7 @@
 """TEST ONLY: the stand-in for `claude -p` that the session starter starts (tests/test_34_starter.py). No Claude call.
 
 It reads the starter's brief (the project folder, the deliverable id and its own name), appends one line to
-$AGENT_FACTORY_HOME/stub-runs.txt, and acts by the mode in $AGENT_FACTORY_HOME/stub-mode:
+$AGENT_FACTORY_HOME/stub-runs.txt and its arguments (JSON) to stub-args.txt, and acts by the mode in $AGENT_FACTORY_HOME/stub-mode:
   take       claim it, then exit without done (the claim is left to lapse)
   done       claim it, tick its boxes, write Proof, run done
   limit      print a usage-limit result with a reset 2 hours ahead and exit (claims nothing)
@@ -26,6 +26,8 @@ who = re.search(r"Your name is (\S+): claim", brief).group(1)
 mode = (HOME / "stub-mode").read_text().strip() if (HOME / "stub-mode").exists() else "take"
 with open(HOME / "stub-runs.txt", "a") as f:
     f.write(f"{did} {who} {mode} {os.getcwd()}\n")
+with open(HOME / "stub-args.txt", "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
 
 
 def cmd(*a):
