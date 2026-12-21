@@ -198,6 +198,17 @@ def approved_sha(marker):
     return m.group(1)
 
 
+PREPARE_OK = "prepare-approved"  # (bin/site-approve writes this name) items/<id>/prepare-approved: site-approve --red on an item held before keeps_working
+
+
+def prepare_approved(home, tip):
+    """A person approved preparing keeps_working's checkout of exactly `tip` from the item's own lock (site-approve --red)."""
+    try:
+        return approved_sha(Path(home) / PREPARE_OK) == tip
+    except (OSError, ValueError):
+        return False
+
+
 def approval_check(j, item, marker, tip_fn, die):
     """An approved item may go to finish only if refs/factory/<id> (tip_fn()) is exactly the commit the journal says the
     checker passed and was held for approval, and the person approved that commit. Else die (exit 2)."""

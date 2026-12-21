@@ -42,6 +42,7 @@ spec = importlib.util.spec_from_file_location("site_run", path, loader=importlib
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 mode = (Path(os.environ["AGENT_FACTORY_HOME"]) / "mode").read_text().strip()
+m.wall.outer_sandbox = lambda home: ""  # its own check (tests/test_06) would see the faked ps below as a sandbox
 if mode == "ps-broken":
     real = subprocess.run
     def fake(cmd, *a, **k):
