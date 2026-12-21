@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Item 18 (on item 21's item home): no personal name or home path in the plugin; site-drop archives an item's
+# Item 18 (on item 21's item home): site-drop archives an item's
 # home (held, and passed-but-not-exported) with everything in it, removes refs/factory/<item> after saving it
 # as a bundle, writes drop.json + a `dropped` event, and site-run then refuses that id. A file put back in
 # inbox/ is a new item (a new id). Stub claude only; temp AGENT_FACTORY_HOME; the "source" is a temp repo.

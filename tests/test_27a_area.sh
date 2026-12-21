@@ -319,7 +319,7 @@ import importlib.util, json, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
 st = json.loads((Path(sys.argv[2]) / ".factory/config/settings.json").read_text())
-U = "/" + "Users"  # spelled so the no-home-path grep (test_18) stays clean
+U = "/" + "Users"  # spelled so the no-home-path grep (test_source_scans) stays clean
 def W(grant, path, key="allowWrite"):
     s = json.loads(json.dumps(st))
     (s["permissions"] if key in ("additionalDirectories", "allow") else s["sandbox"]["filesystem"]).setdefault(key, []).append(grant)
