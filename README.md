@@ -187,6 +187,7 @@ Every command takes the area's path, or runs from inside the area.
 | `factory-dashboard` | Serves the read-only dashboard on 127.0.0.1:7419 |
 | `factory-project` | `list`, `next`, `take`, `renew`, `release`, `hold`, `done`, `check`, `add`: reads a project folder of deliverable files and claims and proves them ([docs/projects.md](docs/projects.md)) |
 | `factory-install` | Installs the plugin on this Mac; `--area <area>` pins a copy in one area |
+| `factory` | The v1 command line, being built beside the commands above: `factory --help` lists its commands ([docs/v1/README.md](docs/v1/README.md)) |
 
 Also in `bin/`: `site-migrate`, a one-time tool for setups from before areas.
 
