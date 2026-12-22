@@ -67,15 +67,17 @@ If git cannot write inside Claude's sandbox (`.git/worktrees` is read-only there
 
 ## The session starter
 
-`factory-project start` is a loop, not a Claude session. Every 2 minutes it reads the registered projects and, for each ready deliverable, starts one fresh `claude -p` in its own git worktree (`.claude/worktrees/start-<Dnn>-<time>`, detached from `main`). The brief is short: the project folder, the id, the name `starter:<host>-<pid>-<Dnn>`; the session reads `HOW-TO-PICK-UP.md` and claims, builds, proves and releases like any other.
+`factory-project start` is a loop, not a Claude session. Every 2 minutes it reads the registered projects and, for each ready deliverable, starts one fresh `claude -p` in its own git worktree (`.claude/worktrees/start-<Dnn>-<time>`, detached from `origin/main`). The brief is short: the project folder, the id, the name `starter:<host>-<pid>-<Dnn>`; the session reads `HOW-TO-PICK-UP.md` and claims, builds, proves and releases like any other.
 
 | Rule | How |
 |---|---|
 | No state of its own | The deliverable files are the plan. A lock file per deliverable (`$AGENT_FACTORY_HOME/starter/locks/`) is inherited by the session, so a restarted starter sees one still running; the claim is the real lock. |
 | Room is measured | A session starts only while the 1-minute load average is at most the core count and free memory is above 2 GB. After each start it waits 30 s and measures again. No count of sessions anywhere. |
 | Usage limit | The newest session log is read with `lib/claude_result.py`; on a usage limit nothing starts until the reset time it gives (an hour if it gives none). |
-| A session that dies | Its claim lapses after 3 hours and the next pass starts a new one. The starter never kills a session. |
-| Release limit | A deliverable released `FACTORY_STARTER_MAX_RELEASES` times (default 3) with no `tick`, `proof` or `owner:` line between them is held with reason `no progress after N releases` and nothing is started for it. The count comes from the Log's `release` lines (and `take` lines that retook a lapsed claim); the starter keeps no state. The owner's `owner:` line starts the count again. |
+| A session that dies | The next pass releases its item (Log line `release: session ended without finishing`), so another session can take it at once. It does so only when the claim is `starter:<this Mac>-<pid>-<Dnn>` and the item's lock file is free, which means the session's process is gone, whichever starter started it. This runs even during a usage-limit pause. Any other claim lapses after 3 hours. The starter never kills a session. |
+| Continuing by hand | Take the item under another name (`take <folder> <Dnn> <your name>`), after a `release` under the old one if it is still claimed. A session resumed by hand under its `starter:` name does not hold the lock file, so the next pass would release its item. |
+| Release limit | A deliverable released `FACTORY_STARTER_MAX_RELEASES` times (default 3) with no `tick`, `proof` or `owner:` line between them is held with reason `no progress after N releases` and nothing is started for it. The count comes from the Log's `release` lines (and `take` lines that retook a lapsed claim). The release of a dead session counts, unless its log shows a usage limit (Log line `release: session ended on a usage limit`). The starter keeps no state. The owner's `owner:` line starts the count again. |
+| Fresh code | Before each start it runs `git fetch origin main` and makes the worktree from `origin/main`, so the repository needs an `origin` remote with a `main` branch. A failed fetch is logged and the last fetched `origin/main` is used. |
 | Worktree | The brief names the worktree the starter made and tells the session to create its branch there (`git switch -c <branch>`), not a second worktree. |
 | One starter | A second `start` exits at once. |
 

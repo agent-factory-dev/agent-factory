@@ -1,0 +1,121 @@
+"""Human card moves: works no state. Before any stage acts, `on_tick(ctx)` settles each card a person touched since the last tick:
+
+  the issue was closed as not planned           its session is stopped, its claim ended, and Status follows (Dropped)
+  Status changed, and human-moves.yaml has it   kept: the marker follows
+  Status changed in any other way               put back, with a one-line comment saying why
+
+What a person may do is read from core/ontology-v1/human-moves.yaml. The Status writes and their events are in lib/v1/status.py.
+"""
+
+from lib.v1 import contracts, events, runner, status
+from lib.v1.contracts import BLOCK_REASON, STATE
+from lib.v1.gh import issues
+
+
+def on_tick(ctx):
+    failed = []
+    for card in list(ctx.board()):
+        try:
+            _settle(ctx, card)
+        except Exception as e:  # noqa: BLE001 one bad card must not leave the others unsettled
+            e.add_note(card.name)
+            failed.append((card.name, e))
+    if failed:
+        raise ExceptionGroup("; ".join(f"{name}: {e!r}" for name, e in failed), [e for _, e in failed])
+
+
+def _settle(ctx, card):
+    if card.human_moved:  # the board may have been read minutes ago: judge what is there now
+        card = contracts.BoardItem(card.name, ctx.gh.get_fields(card.name))
+    marker, now = card.fields.get(status.CODE_STATUS) or status.NEW, card.status or status.NEW
+    if marker == now == status.NEW:
+        return  # code never gave this card a Status, and neither did a person
+    if not _is_end(ctx, marker) and _closed_as_not_planned(ctx, card.name):
+        _let_go(ctx, card.name, marker, "a person closed the issue")
+        if card.human_moved:
+            status.revert(card.name, "dragged, then closed: only the close counts")  # so the log says which state it really left
+        status.mirror_close(card.name)
+    elif not card.human_moved:
+        return
+    elif _allowed(ctx, marker, now):
+        _let_go(ctx, card.name, marker, f"a person moved it to {now}")  # triage may be scoring an Inbox item
+        status.accept_human_move(card.name)
+    else:
+        said = _say(ctx, card.name, _why(ctx, marker, now))  # first: killed after the undo, nobody would know why it went back
+        status.revert(card.name, _undo_reason(said))
+
+
+def _is_end(ctx, state):
+    return ctx.onto.states.get(state, {}).get("terminal", False)
+
+
+def _closed_as_not_planned(ctx, item):
+    issue = issues.get(ctx.core, *ctx.issue(item))
+    return issue["state"] == "closed" and issue["state_reason"] == "not_planned"
+
+
+def _rows(ctx, frm):
+    """[(human move, its transition row)] for the listed moves that start in `frm`."""
+    by_id = {t["id"]: t for t in ctx.onto.transitions}
+    rows = [(mv, by_id[str(i)]) for mv in ctx.onto.human_moves.values() for i in mv["transitions"]]
+    return [(mv, row) for mv, row in rows if row["from"] == frm]
+
+
+def _by_drag(row):
+    """Is it a card drag? Else the person acts elsewhere (merges the PR) and code moves the card."""
+    return row["mover"] == "human"
+
+
+def _allowed(ctx, frm, to):
+    return any(row["to"] == to and _by_drag(row) for _, row in _rows(ctx, frm))
+
+
+def _let_go(ctx, item, state, outcome):
+    """The item leaves `state` for good: clear its Block reason, stop its session and end its claim, when it has them. Refused
+    while another worker's lease lasts: tried again next tick."""
+    if state == STATE.BLOCKED:
+        ctx.write_fields(item, {BLOCK_REASON: None})
+    claim = contracts.read_claim(ctx, item)[1]
+    if claim is None or claim["outcome"]:
+        return
+    if claim["session"]:
+        runner.stop_session(ctx, claim["session"])
+    contracts.end(ctx, item, outcome)
+
+
+def _why(ctx, frm, to):
+    """One line: what was undone, and what a person may do from here."""
+    if frm == status.NEW:
+        return f"The Status {to} was cleared: the factory puts new items on the board itself."
+    undone = f"Moved back to {frm}: a person cannot move a card from {frm} to {to if to != status.NEW else 'no Status'}."
+    if _is_end(ctx, frm):
+        return f"{undone} {frm} is an end state."
+    ways = [f"move it to {row['to']}" if _by_drag(row) else _first_words(mv) for mv, row in _rows(ctx, frm)]
+    ways += [_first_words(mv) for mv in ctx.onto.human_moves.values() if "mirrored-as" in mv]
+    return f"{undone} Allowed here: {', or '.join(ways)}."
+
+
+def _first_words(move):
+    text = move["meaning"].partition(";")[0]
+    return text[0].lower() + text[1:]
+
+
+def _say(ctx, item, text):
+    """Comment, and return the comment's id. One that a kill or a failed write left without its undo is used, not repeated."""
+    repo, number = ctx.issue(item)
+    said = issues.comments(ctx.core, repo, number)
+    if said and said[-1]["body"] == text and not _was_undone(item, said[-1]["id"]):
+        return said[-1]["id"]
+    return issues.comment(ctx.core, repo, number, text)["id"]
+
+
+def _undo_reason(comment_id):
+    return f"not a move a human may make; comment {comment_id}"
+
+
+def _was_undone(item, comment_id):
+    return any(
+        e.get("what") == contracts.REVERT and e.get("why") == _undo_reason(comment_id) and contracts.key(e["item"]) == contracts.key(item)
+        for e in contracts.read_events(events.path())[0]
+        if contracts.about_item(e)
+    )
