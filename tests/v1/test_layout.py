@@ -10,8 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 V1 = ROOT / "lib" / "v1"
 CORE, OPTIONAL = ("control", "delivery", "github"), ("ideas", "reports", "setup")  # github too: the core reaches everything it imports
-# a module's name in a string, as for importlib: "lib.v1.ideas.filing" or "ideas.filing"
-NAMED = re.compile(rf"(?:lib\.v1\.)?(?:{'|'.join(OPTIONAL)})(?:\.\w+)+|lib\.v1\.(?:{'|'.join(OPTIONAL)})")
+NAMED = re.compile(rf"\blib\.v1\.(?:{'|'.join(OPTIONAL)})\b")  # in a string, whole or the start of one, as for importlib
 
 
 def imported(path, root):
@@ -24,19 +23,19 @@ def imported(path, root):
             start = package[: len(package) - node.level + 1] if node.level else ()
             base = ".".join([*start, *([node.module] if node.module else [])])
             yield from ((node.lineno, f"{base}.{a.name}") for a in node.names)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and NAMED.fullmatch(node.value):
-            yield node.lineno, "lib.v1." + node.value.removeprefix("lib.v1.")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and (m := NAMED.search(node.value)):
+            yield node.lineno, m[0]
 
 
 def leaks(root):
     """The places where the core uses an optional folder."""
-    bad = tuple(f"lib.v1.{name}" for name in OPTIONAL)
+    bad = ("lib.v1", *(f"lib.v1.{name}" for name in OPTIONAL))  # lib.v1 itself: every folder can be reached through it
     return [
         f"{path.relative_to(root)}:{line} uses {name}"
         for folder in CORE
         for path in sorted((root / folder).rglob("*.py"))
         for line, name in imported(path, root)
-        if name.startswith(tuple(f"{b}." for b in bad)) or name in bad
+        if name in bad or name.startswith(tuple(f"{b}." for b in bad[1:]))
     ]
 
 
@@ -53,11 +52,13 @@ def test_the_scan_finds_every_kind_of_import():
         "delivery/e.py": "from ..reports import digest\n",
         "delivery/stages/f.py": "from ...setup.install import Install\n",
         "delivery/g.py": "import importlib\nM = importlib.import_module('lib.v1.ideas.filing')\n",
-        "delivery/h.py": "M = backend(None, 'ideas.filing')\n",
+        "delivery/h.py": "M = import_module(f'lib.v1.ideas.{name}')\n",
+        "delivery/j.py": "M = import_module('lib.v1.ideas.' + name)\n",
+        "delivery/k.py": "from lib import v1\nM = v1.ideas.filing\n",
         "github/i.py": "from lib.v1.reports.buttons import row\n",
     }
     fine = {
-        "control/ok.py": "from lib.v1.delivery import claim\nfrom lib.v1 import github\nfrom . import events\nX = 'ideas', 'reports'\n",
+        "control/ok.py": "from lib.v1.delivery import claim\nfrom lib.v1 import github\nfrom . import events\nX = 'ideas', 'reports.md', 'setup.py'\n",
         "ideas/ok.py": "from lib.v1.reports import digest\n",
     }
     with tempfile.TemporaryDirectory() as d:
