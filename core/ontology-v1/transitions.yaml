@@ -251,7 +251,7 @@ transitions:
     from: Merging
     to: Your merge
     mover: code
-    trigger: level 0 or a protected path found right before the merge
+    trigger: CI green on an up-to-date branch, and level 0 or a protected path found right before the merge
     condition: the PR, the config or the repo's required checks changed after CI; the ticket ends Done when a human merges
   - id: 37
     from: Your merge

@@ -125,7 +125,7 @@ if result is None:
 | triage-result | session -> triage | result JSON |
 | drop-file | a session or build -> dropfolder | `$AGENT_FACTORY_HOME/drop/<name>.json` |
 | PR body | build -> GitHub | `pr_body(...)`; `check_pr_body` returns the ticket it closes |
-| `level(ctx, repo)` | readiness -> ci | 0 or 1 |
+| `level(ctx, repo)` | readiness -> ci, merge | 0 or 1 |
 
 A comment that carries data starts with `<!-- factory:<kind> {json} -->`, then one line for a person. Only the first line counts. The work repo is private, so the author is not checked.
 
