@@ -1,0 +1,303 @@
+"""`factory install` against the fake GitHub, launchd and keychain. Run: `tests/run-all.sh --noclaude v1_install`."""
+
+import base64
+import contextlib
+import io
+import json
+import os
+import plistlib
+import re
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT))
+from lib.v1 import cli, config, control, install, site
+from lib.v1.gh.core import ConfigError, Core
+from tests.v1.fakegh import core as fake
+
+ORG, WORK, DEMO, PATH = "lab", "lab/work", "lab/demo", site.CONFIG_PATH
+DOC = (ROOT / "docs" / "v1" / "install.md").read_text(encoding="utf-8")
+APP = ("--app-id", fake.APP_ID, "--installation-id", fake.INSTALLATION_ID, "--repo", DEMO)
+MACHINE = ("--identity", "machine-user", "--repo", DEMO)
+
+
+class World:
+    """A bare org `lab` with a demo repo that requires CI, this Mac's keychain, launchd and factory home, and the owner's login."""
+
+    def __init__(self, home):
+        self.home = home
+        self.owner, self.server, self.clock, made = fake.make_core(min_mutation_spacing_s=0, retries=0)
+        self.keychain = {
+            "agent-factory-app-key": made[fake.KEYCHAIN_KEY],
+            "agent-factory-machine-user": "fake-machine-token-of-the-factory",
+            "agent-factory-healthchecks": "https://hc.test/x",
+        }
+        self.server.minted[self.keychain["agent-factory-machine-user"]] = self.clock.time() + 10**9
+        self.discord(token="t", guild=1, owner=2)
+        self.private, self.member, self.push, self.hidden = {DEMO: False}, True, True, set()
+        self.launchd = []  # the verbs that change something
+        self.loaded = False
+        del self.server.repos[WORK]
+        self.routes()
+
+    def discord(self, **data):
+        (self.home / "bot").mkdir(exist_ok=True)
+        (self.home / "bot" / "bot.json").write_text(json.dumps(data))
+
+    def routes(self):
+        s, missing = self.server, (404, {"message": "Not Found"})
+
+        def repo(srv, m, body, query, headers):
+            mine = headers["Authorization"] == f"Bearer {fake.MACHINE_BEARER}"  # the owner's login
+            if m[1] not in self.private or (m[1] in self.hidden and self.private[m[1]] and not mine):  # anyone may read a public repo
+                return missing
+            found = {"private": self.private[m[1]], "default_branch": "main", "permissions": {"push": mine or self.push}}
+            return 200, found
+
+        def installed(srv, m, body, query, headers):
+            size, page = (int(x.partition("=")[2]) for x in query.split("&"))
+            names = [f"{ORG}/old-{n}" for n in range(size)] + [r for r in self.private if r not in self.hidden]  # so there are two pages
+            return 200, {"repositories": [{"full_name": n} for n in names[(page - 1) * size : page * size]]}
+
+        def create(srv, m, body, query, headers):
+            assert body["auto_init"] is True
+            self.private[f"{m[1]}/{body['name']}"], srv.repos[f"{m[1]}/{body['name']}"] = body["private"], {}
+            return 201, {}
+
+        def read(srv, m, body, query, headers):
+            text = srv.repos.get(m[1], {}).get(PATH)
+            return missing if text is None else (200, {"content": base64.b64encode(text.encode()).decode(), "sha": "x"})
+
+        checks = {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci"}]}}
+        s.route("GET", r"/repos/([\w.-]+/[\w.-]+)", repo)
+        s.route("GET", "/installation/repositories", installed)
+        s.route("POST", r"/orgs/([\w-]+)/repos", create)
+        s.route("GET", rf"/repos/([\w.-]+/[\w.-]+)/contents/{PATH}", read)
+        s.route("GET", f"/repos/{DEMO}/contents/.github/workflows", lambda *_: (200, [{"type": "file", "name": "ci.yml"}]))
+        s.route("GET", f"/repos/{DEMO}/rules/branches/main", lambda *_: (200, [checks]))
+        s.route("GET", f"/repos/{DEMO}/branches/main", lambda *_: (200, {}))
+        s.route("GET", "/user", lambda *_: (200, {"login": "factory-user"}))
+        s.route("GET", f"/orgs/{ORG}/members/factory-user", lambda *_: (204, {}) if self.member else missing)
+
+    def read_key(self, item):
+        if item not in self.keychain:
+            raise ConfigError(f"keychain item {item!r} not found")
+        return self.keychain[item]
+
+    def sign_in(self, settings):
+        settings = {**settings, "api_url": fake.API, "min_mutation_spacing_s": 0, "retries": 0}
+        clock = {"sleep": self.clock.sleep, "clock": self.clock.time, "mono": self.clock.time}
+        return Core(settings, transport=self.server, keychain=self.read_key, **clock)
+
+    def launchctl(self, verb, *_):
+        if verb != "print":
+            self.launchd.append(verb)
+            self.loaded = {"bootstrap": True, "bootout": False}.get(verb, self.loaded)
+        return types.SimpleNamespace(returncode=int(verb == "print" and not self.loaded), stdout="\tstate = running\n", stderr="")
+
+    def install(self, *args):
+        """(exit code, output, errors) of one `factory install lab`."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.discover()["install"].run([ORG, *args], owner=self.owner, keychain=self.read_key)
+        return code, out.getvalue(), err.getvalue()
+
+    def writes(self):
+        """Everything a run can change: GitHub, launchd, this Mac's launchd file."""
+        s, plist = self.server, control.plist_path()
+        return json.dumps([
+            s.projects, s.repos, s.issue_fields, s.issue_types, len(s.commits), self.private, self.launchd,
+            plist.read_text() if plist.exists() else None,
+        ], default=str)  # fmt: skip
+
+    def workflows_off(self):
+        for p in self.server.projects.values():
+            for w in p["workflows"]:
+                w["enabled"] = False
+
+
+@contextlib.contextmanager
+def world():
+    names = ("AGENT_FACTORY_HOME", "FACTORY_LAUNCHAGENTS_DIR")
+    env, launchctl, defaults = {k: os.environ.get(k) for k in names}, control.launchctl, site.Site.__init__.__defaults__
+    with tempfile.TemporaryDirectory() as d:
+        os.environ.update({names[0]: d, names[1]: f"{d}/agents"})
+        w = World(Path(d))
+        control.launchctl = w.launchctl
+        site.Site.__init__.__defaults__ = (w.sign_in, lambda org: w.server.repos[WORK][PATH], None)
+        try:
+            yield w
+        finally:
+            control.launchctl, site.Site.__init__.__defaults__ = launchctl, defaults
+            for k, v in env.items():
+                os.environ.pop(k) if v is None else os.environ.update({k: v})
+
+
+def test_a_bare_org_gets_the_full_setup_and_a_rerun_changes_nothing():
+    for options, identity in ((APP, "app"), (MACHINE, "machine-user")):
+        with world() as w:
+            code, out, err = w.install(*options)
+            assert code == 1 and not err and out.count("turn it off") == 2 and "\n3. " not in out, out + err  # only GitHub's own workflows
+            assert w.private[WORK] is True
+            cfg = config.parse(w.server.repos[WORK][PATH])
+            assert (cfg["paused"], cfg["identity"], cfg["enabled_repos"], cfg["results_repo"]) == (True, identity, [DEMO], None)
+            assert cfg["app_id"] == (int(fake.APP_ID) if identity == "app" else None)
+            assert [p["title"] for p in w.server.projects.values()] == ["Work"] and ".github/ISSUE_TEMPLATE/idea.yml" in w.server.repos[
+                WORK
+            ]
+            assert f"readiness of {DEMO}: 1, CI is required on main: ci" in out
+            args = plistlib.loads(control.plist_path().read_bytes())["ProgramArguments"]
+            assert args[-2:] == ["run", ORG] and w.launchd == ["enable", "bootout", "bootstrap"]
+
+            w.workflows_off()
+            before = w.writes()
+            code, out, err = w.install(*options)
+            assert code == 0 and not err and "no changes" in out and "done:" not in out, out + err
+            assert f"bin/factory start {ORG}" in out
+            assert w.install()[0] == 0  # the options are needed once only
+            assert w.writes() == before
+
+
+def test_every_missing_owner_step_is_listed_and_without_an_identity_nothing_changes():
+    with world() as w:
+        w.keychain.clear()
+        w.discord()
+        before = w.writes()
+        code, out, _ = w.install()
+        assert code == 1 and "no changes" in out and w.writes() == before and WORK not in w.private
+        for says in ("settings/apps/new", "--app-id <App ID>", "-s agent-factory-app-key", "healthchecks.io", "factory-bot setup"):
+            assert says in out, says
+        assert "\n5. " not in out and "\n4. " in out
+        code, out, _ = w.install("--identity", "machine-user")
+        assert code == 1 and "personal-access-tokens/new" in out and "-s agent-factory-machine-user" in out and w.writes() == before
+
+
+def test_a_sign_in_github_refuses_is_a_step():
+    with world() as w:
+        before = w.writes()
+        code, out, _ = w.install("--app-id", "7", "--installation-id", "8")
+        assert code == 1 and "refuses the App's sign-in" in out and w.writes() == before
+        w.keychain["agent-factory-machine-user"] = "expired"
+        code, out, err = w.install(*MACHINE)
+        assert code == 1 and "refuses the machine user's token" in out and "expired" not in out + err and w.writes() == before
+        w.keychain["agent-factory-machine-user"] = fake.MACHINE_BEARER
+        w.member = False
+        code, out, _ = w.install(*MACHINE)
+        assert code == 1 and "Invite factory-user" in out and w.writes() == before
+
+
+def test_github_being_down_is_an_error_not_a_step():
+    with world() as w:
+        w.server._mint = lambda *_: (502, {}, {"message": "bad gateway"})
+        code, out, err = w.install(*APP)
+        assert code == 1 and "502" in err and "by hand" not in out
+
+
+def test_missing_alerts_are_listed_but_do_not_stop_the_setup():
+    with world() as w:
+        del w.keychain["agent-factory-healthchecks"]
+        w.discord(token="t")
+        code, out, _ = w.install(*APP)
+        assert code == 1 and w.loaded and "healthchecks.io with a period of 600 seconds" in out and "factory-bot setup" in out
+        text = w.server.repos[WORK][PATH]
+        w.server.repos[WORK][PATH] = re.sub(r"(dead_man_keychain_item: )\S+", r"\1null", text)
+        assert "healthchecks.io" not in w.install()[1]  # null: the owner wants none
+
+
+def test_what_the_identity_cannot_reach_is_a_step():
+    with world() as w:
+        w.hidden = {DEMO}
+        code, out, _ = w.install(*APP)
+        assert code == 1 and f"The App is not installed on {DEMO}" in out and w.loaded
+    with world() as w:
+        w.hidden = {WORK}
+        code, out, _ = w.install(*APP)
+        assert (
+            code == 1 and f"The App is not installed on {WORK}" in out and not w.loaded
+        )  # a loop that cannot read its config is not started
+        w.hidden = set()
+        assert "install the loop service" in w.install()[1] and w.loaded
+    with world() as w:
+        w.push = False
+        code, out, _ = w.install(*MACHINE)
+        assert code == 1 and all(f"cannot write to {r}" in out for r in (WORK, DEMO))
+
+
+def test_an_existing_config_is_never_edited():
+    with world() as w:
+        w.install(*APP)
+        w.workflows_off()
+        w.server.repos[WORK][PATH] += "# tuned by the owner\n"
+        before = w.writes()
+        code, out, _ = w.install("--app-id", "7", "--repo", "lab/other")
+        assert code == 1 and "differ from it: app_id, enabled_repos" in out and w.writes() == before
+        w.server.repos[WORK][PATH] = "paused: maybe\n"
+        code, _, err = w.install()
+        assert code == 1 and "paused" in err and w.server.repos[WORK][PATH] == "paused: maybe\n"
+
+
+def test_no_repo_named_is_a_step():
+    with world() as w:
+        code, out, _ = w.install(*APP[:4])
+        assert code == 1 and "`enabled_repos`" in out and config.parse(w.server.repos[WORK][PATH])["enabled_repos"] == []
+
+
+def test_a_public_work_repo_stops_the_install():
+    with world() as w:
+        w.private[WORK], w.server.repos[WORK] = False, {}
+        before = w.writes()
+        code, _, err = w.install(*APP)
+        assert code == 1 and "make it private" in err and w.writes() == before
+
+
+def test_a_run_cut_short_after_the_repo_goes_on_from_there():
+    with world() as w:
+        handlers = w.server.graphql_handlers
+        w.server.graphql_handlers = [(q, h) for q, h in handlers if q != "CommitFiles"]
+        assert w.install(*APP)[0] == 1 and w.private[WORK] and not w.server.projects
+        w.server.graphql_handlers = handlers
+        _, out, err = w.install(*APP)
+        assert not err and "create private repo" not in out and f"write {PATH}" in out and w.loaded
+
+
+def test_the_service_of_another_org_or_checkout_is_left_alone():
+    with world() as w:
+        w.install(*APP)
+        w.workflows_off()
+        path, mine = control.plist_path(), control.plist_path().read_text()
+        path.write_text(mine.replace(f"<string>{ORG}</string>", "<string>other-org</string>"))
+        before = w.writes()
+        code, out, _ = w.install()
+        assert code == 1 and "works for other-org" in out and w.writes() == before
+        elsewhere = w.home / "factory"
+        elsewhere.write_text("")
+        path.write_text(mine.replace(str(ROOT / "bin" / "factory"), str(elsewhere)))
+        assert w.install()[0] == 0
+        elsewhere.unlink()  # that checkout is gone: the job cannot run
+        assert "install the loop service" in w.install()[1] and path.read_text() == mine
+        w.loaded = False  # `factory service stop`
+        assert "install the loop service" in w.install()[1] and w.loaded
+
+
+def test_the_document_has_every_command_and_address_of_the_steps():
+    text = " ".join(DOC.split())
+    for name, step in install.STEPS.items():
+        for part in re.findall(r"`[^`]+`|https://[^\s`]*[^\s`.,;:]", step):
+            assert re.sub(r"\{(\w+)\}", r"<\1>", part) in text, f"{name}: {part}"
+    assert install.PERMISSIONS in text
+
+
+if __name__ == "__main__":
+    bad = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"ok   {name}")
+            except Exception as e:  # noqa: BLE001
+                bad = 1
+                print(f"FAIL {name}: {type(e).__name__}: {e}")
+    sys.exit(bad)

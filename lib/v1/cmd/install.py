@@ -1,0 +1,25 @@
+"""`factory install <org> [options]` sets up a site, or finishes one that is set up in part (lib/v1/install.py). Run by the org's owner."""
+
+import argparse
+import sys
+
+from lib.v1 import config, install, ontology, site
+from lib.v1.boardbuild.fields import BoardError
+from lib.v1.gh import core
+
+help = "<org> [options]: set up a site (work repo, config, board, loop service) and list what only a person can do; safe to repeat"
+
+
+def run(args, **deps):
+    p = argparse.ArgumentParser(prog="factory install", allow_abbrev=False, epilog="The options fill in a new site config only.")
+    p.add_argument("org", help="the GitHub org")
+    p.add_argument("--identity", choices=core.IDENTITIES, help=f"how the factory signs in to GitHub (default: {install.APP})")
+    p.add_argument("--app-id", type=int, help="the GitHub App's ID")
+    p.add_argument("--installation-id", type=int, help="the ID of the App's installation in the org")
+    p.add_argument("--repo", action="append", default=[], metavar="OWNER/NAME", help="a repo the factory may work in; may be repeated")
+    o = p.parse_args(args)
+    try:
+        return install.Install(site.org_from(o.org), o, **deps).run()
+    except (site.SiteError, config.ConfigError, core.GHError, core.ConfigError, BoardError, ontology.OntologyError, OSError) as e:
+        print(f"factory install: {e}", file=sys.stderr)
+        return 1
