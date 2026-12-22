@@ -11,6 +11,7 @@ import re
 import shlex
 import stat
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from bot.core import read_json
 from lib.v1 import config, control, loop, readiness, site
@@ -24,7 +25,7 @@ from lib.v1.gh.owner import OwnerCore
 TEMPLATE = control.ROOT / "templates" / "v1" / "site-config.yaml"
 APP = "app"  # config `identity`; the other is a machine user
 MISSING = 404  # lint: ok HTTP not found
-SERVER_ERROR, TOO_MANY = 500, 429  # lint: ok HTTP
+GRAPHQL, SERVER_ERROR, TOO_MANY = 200, 500, 429  # lint: ok HTTP
 PAGE = 100  # lint: ok GitHub's largest page
 
 # What only a person can do. docs/v1/install.md holds the same commands and addresses (tests/v1/test_install.py compares them).
@@ -35,7 +36,7 @@ STEPS = {
     "app": (
         "Make the factory's GitHub App at https://github.com/organizations/{org}/settings/apps/new : webhook off; repository permissions "
         + PERMISSIONS
-        + ", Checks and Commit statuses: read; organization permission Projects: read and write; only on this account. Then Install App, "
+        + ", Checks and Commit statuses: read; organization permission Projects: read and write; installable only in this org. Then Install App, "
         "All repositories. Its App ID is on its settings page, the installation ID is the number that ends the installation page's "
         "address. {ids}"
     ),
@@ -93,6 +94,8 @@ STEPS = {
 
 def _refused(e):
     """GitHub answered no (as opposed to: it could not be reached, it is broken, or it wants fewer calls)."""
+    if e.status == GRAPHQL:  # GraphQL answers 200 for every error, a passing one too
+        return "not accessible" in e.message or "Could not resolve" in e.message
     return 0 < e.status < SERVER_ERROR and e.status != TOO_MANY and "rate limit" not in e.message.lower()
 
 
@@ -130,6 +133,13 @@ class Install:
                 raise site.SiteError(f"GitHub has no {what}, or your gh login cannot see it") from e
             raise
 
+    def _repo_name(self, repo):
+        """As GitHub writes it."""
+        name = self._exists(f"/repos/{repo}", f"repo {repo}")["full_name"]
+        if name.split("/")[0] != self.org:
+            raise site.SiteError(f"{name} is not in {self.org}: a site works in its own org's repos")
+        return name
+
     def done(self, line):
         self.changes.append(line)
         print("done:", line, flush=True)
@@ -139,17 +149,26 @@ class Install:
         self.steps.append(STEPS[name].format(org=self.org, config=where, **values))
 
     def run(self):
-        """0 when the site is complete, 1 when steps are left for a person."""
+        """0 when the site is complete, 1 when steps are left for a person. An error still shows the steps found before it."""
+        try:
+            return self._run()
+        except Exception:
+            self._list_steps()
+            raise
+
+    def _run(self):
         there = self._work_repo()
         text = files.read(self.owner, self.work, [site.CONFIG_PATH])[2][site.CONFIG_PATH] if there else None
-        self.cfg = config.parse(text or new_config(self.org, self.o), site.CONFIG_PATH)
+        new = text is None
+        if new:
+            self.o.repo = [self._repo_name(r) for r in self.o.repo]
+            self.o.results_repo = self.o.results_repo and self._repo_name(self.o.results_repo)
+            text = new_config(self.org, self.o)
+        self.cfg = config.parse(text, site.CONFIG_PATH)
         self.app = self.cfg["identity"] == APP
-        if text:
+        if not new:
             self._differences()
-        else:
-            for repo in filter(None, [*self.o.repo, self.o.results_repo]):
-                self._exists(f"/repos/{repo}", f"repo {repo}")
-        if not self._identity(new=not text):
+        if not self._identity(new):
             self._alerts()
             print("stopped before any change: the factory has no working GitHub identity yet")
             return self._end()
@@ -157,10 +176,9 @@ class Install:
             body = {"name": site.WORK_REPO, "private": True, "auto_init": True, "description": "Ideas and tickets of the agent factory"}
             self.owner.rest("POST", f"/orgs/{self.org}/repos", body)
             self.done(f"create private repo {self.work}")
-        if not text:
+        if new:
             branch, head, _ = files.read(self.owner, self.work, [])
-            new = {site.CONFIG_PATH: new_config(self.org, self.o)}
-            files.commit(self.owner, self.work, branch, head, new, "Site config, from the factory's template")
+            files.commit(self.owner, self.work, branch, head, {site.CONFIG_PATH: text}, "Site config, from the factory's template")
             self.done(f"write {site.CONFIG_PATH} in {self.work}")
         self._board()
         if self._access():
@@ -172,13 +190,17 @@ class Install:
         if not self.changes:
             print("no changes")
         if self.steps:
-            print("left to do by hand, then run this again with the same options:")
-            for i, step in enumerate(self.steps, 1):
-                print(f"{i}. {step}")
+            self._list_steps()
             return 1
         if self.cfg["paused"]:
             print(f"{self.org} is set up and paused. To start the work: bin/factory start {self.org}")
         return 0
+
+    def _list_steps(self):
+        if self.steps:
+            print("left to do by hand, then run this again with the same options:")
+        for i, step in enumerate(self.steps, 1):
+            print(f"{i}. {step}")
 
     def _work_repo(self):
         """Is it there? A public one stops the install: it would show every raw idea."""
@@ -279,13 +301,14 @@ class Install:
     def _access(self):
         """What the factory's own identity reaches: the repos (with their readiness) and the board. True when the loop can run."""
         signed_in, installed, seen = self.site.core(self.cfg), self._installed_on() if self.app else None, {}
-        for repo in (self.work, *self.cfg["enabled_repos"]):
+        enabled, results = self.cfg["enabled_repos"], self.cfg["results_repo"]
+        for repo in dict.fromkeys([self.work, *enabled, *([results] if results else [])]):
             seen[repo], writes = (repo.lower() in installed,) * 2 if self.app else self._role(repo)
             if not writes:
                 self.step("app-repo" if self.app else "user-repo", repo=repo)
-            if repo != self.work and seen[repo]:
+            if repo in enabled and seen[repo]:
                 self._readiness(signed_in, repo)
-        if not self.cfg["enabled_repos"]:
+        if not enabled:
             self.step("repos")
         if not seen[self.work]:
             return False
@@ -317,10 +340,13 @@ class Install:
     def _service(self):
         """A job of another org stays as it is, loaded or not. So does this org's while it is loaded and its files are there, also when
         it runs from another checkout than this one."""
-        plist = control.plist_path()
-        if plist.is_file():
-            python, _, program, _, org = plistlib.loads(plist.read_bytes())["ProgramArguments"]  # control.render_plist writes them
-            if org != self.org:
+        try:
+            job = plistlib.loads(control.plist_path().read_bytes())["ProgramArguments"]  # control.render_plist writes them
+        except (FileNotFoundError, ValueError, ExpatError):  # none yet, or a file that was cut short
+            job = None
+        if job:
+            python, _, program, _, org = job
+            if org.lower() != self.org.lower():
                 self.step("service", other=org)
                 return
             if control.service_state()[1].startswith("loaded") and Path(python).exists() and Path(program).is_file():

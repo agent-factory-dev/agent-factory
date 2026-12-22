@@ -20,12 +20,13 @@ Run it, do the steps it lists, run it again with the same options, until it prin
 
 | Part | What it does | Again, on a rerun |
 |---|---|---|
-| 1. Owner steps | Checks that the org and the named repos exist, the GitHub identity, the dead-man check and the Discord bot (below). Without a working identity it stops here and has changed nothing | the same |
+| 1. Owner steps | Checks that the org exists, that the repos named for a new config are in it, and the GitHub identity (below). Without a working identity it stops here and has changed nothing | the same, without the named repos |
 | 2. Work repo | Creates `<org>/work`, private. A public one stops the install | leaves it |
 | 3. Site config | Writes `factory/config.yaml` there from `templates/v1/site-config.yaml`, with the options below, `paused: true` and keychain item names that end in the org | never edits it, and names the options that differ from it |
 | 4. Board | `factory board build`, then `factory board check`: the project, its fields and views, the issue types and the issue forms | repairs what differs from the ontology |
-| 5. Access and readiness | With the factory's own identity: reads the work repo, the board and each enabled repo, and prints each one's readiness level | the same |
+| 5. Access and readiness | With the factory's own identity: checks that it reaches the work repo, the board, each enabled repo and the results repo, and prints the readiness level of each enabled repo | the same |
 | 6. Loop service | `factory service install`, once the identity can read the config and the board | leaves a loaded one, also when it runs from another checkout. One that is not loaded, or whose program is gone, is installed again |
+| 7. Alerts | Checks the dead-man check and the Discord bot (below). Also when part 1 stopped the run | the same |
 
 The exit code is 0 when the site is complete and 1 when steps are left or something failed.
 
@@ -49,7 +50,7 @@ The installer prints only the ones that are missing, with the names filled in. S
    - webhook off;
    - repository permissions Contents, Issues and Pull requests: read and write, Checks and Commit statuses: read;
    - organization permission Projects: read and write;
-   - installable only on this account.
+   - installable only in this org.
 2. Install App, All repositories. Later changes, such as accepting new permissions: https://github.com/organizations/<org>/settings/installations
 3. Generate a private key on the App's settings page, store it and delete the file: `security add-generic-password -U -s <item> -a <org> -w "$(cat <file>.pem)"`
 4. Run the installer with both numbers: `--app-id <App ID> --installation-id <installation ID>`. When the config exists already, write them there as `app_id` and `installation_id`.
@@ -63,7 +64,13 @@ The installer prints only the ones that are missing, with the names filled in. S
 4. Give it the Write role in the work repo and in each enabled repo: https://github.com/<repo>/settings/access . 
 5. Give it the Write role on the board: the project's Settings, Manage access (`<url>/settings/access`).
 
+The installer checks this account's role in the repos and on the board. It cannot check the token's own permissions.
 Not tried on a live org: whether such a token may read the checks of a private repo. An App may.
+
+### When GitHub refuses the identity
+
+- **The sign-in is refused.** For an App, check `app_id`, `installation_id` and the stored key. For a machine user, make a new token and store it.
+- **The CI set-up of a repo is not shown.** Check the identity's repository permissions against the list above.
 
 ### Dead-man check
 

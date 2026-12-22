@@ -55,9 +55,11 @@ class World:
 
         def repo(srv, m, body, query, headers):
             mine = headers["Authorization"] == f"Bearer {fake.MACHINE_BEARER}"  # the owner's login
-            if m[1] not in self.private or (m[1] in self.hidden and self.private[m[1]] and not mine):  # anyone may read a public repo
+            name = m[1].lower()
+            if name not in self.private or (name in self.hidden and self.private[name] and not mine):  # anyone may read a public repo
                 return missing
-            found = {"private": self.private[m[1]], "default_branch": "main", "permissions": {"push": mine or self.push}}
+            role = {"push": mine or self.push}
+            found = {"full_name": name, "private": self.private[name], "default_branch": "main", "permissions": role}
             return 200, found
 
         def installed(srv, m, body, query, headers):
@@ -241,6 +243,8 @@ def test_an_existing_config_is_never_edited():
         before = w.writes()
         code, out, _ = w.install("--app-id", "7", "--repo", "lab/other")
         assert code == 1 and "differ from it: app_id, enabled_repos" in out and w.writes() == before
+        w.server.repos[WORK][PATH] = ""
+        assert w.install(*APP)[0] == 1 and w.server.repos[WORK][PATH] == ""  # empty is still the owner's
         w.server.repos[WORK][PATH] = "paused: maybe\n"
         code, _, err = w.install()
         assert code == 1 and "paused" in err and w.server.repos[WORK][PATH] == "paused: maybe\n"
@@ -275,6 +279,43 @@ def test_a_typing_mistake_stops_before_any_change():
         for args, org in ((("--repo", "lab/dmeo"), ORG), (("--results-repo", "lab/dmeo"), ORG), ((), "lba")):
             code, _, err = w.install(*APP, *args, org=org)
             assert code == 1 and "GitHub has no" in err and w.writes() == before, err
+
+
+def test_only_repos_of_the_org_and_as_github_writes_them():
+    with world() as w:
+        w.private["other/repo"] = False
+        before = w.writes()
+        code, _, err = w.install(*APP, "--repo", "other/repo")
+        assert code == 1 and "other/repo is not in lab" in err and w.writes() == before
+        w.install(*APP[:4], "--repo", "Lab/Demo")
+        assert config.parse(w.server.repos[WORK][PATH])["enabled_repos"] == [DEMO]
+
+
+def test_an_error_does_not_hide_the_steps_found_before_it():
+    with world() as w:
+        w.permissions["contents"] = "read"
+        w.server.route("GET", f"/repos/{WORK}/contents/{PATH}", lambda *_: (403, {"message": "Resource not accessible by integration"}))
+        code, out, err = w.install(*APP)
+        assert code == 1 and "not accessible" in err and "The App lacks permissions: contents: write" in out and not w.loaded
+
+
+def test_a_passing_error_on_the_board_is_not_a_missing_permission():
+    for message, is_step in (("Something went wrong while executing your query", False), ("Resource not accessible by integration", True)):
+        with world() as w:
+
+            def items(srv, v, message=message):
+                raise LookupError(message)
+
+            w.server.graphql_handlers.insert(0, ("ProjectItems", items))
+            code, out, err = w.install(*APP)
+            assert code == 1 and ("cannot read the board" in out) is is_step and (message in err) is not is_step, out + err
+
+
+def test_the_results_repo_must_be_reachable_too():
+    with world() as w:
+        w.private["lab/results"], w.hidden = False, {"lab/results"}
+        code, out, _ = w.install(*APP, "--results-repo", "lab/results")
+        assert code == 1 and "The App is not installed on lab/results" in out and "readiness of lab/results" not in out
 
 
 def test_names_ignore_case_and_the_results_repo_is_kept():
@@ -337,6 +378,8 @@ def test_the_service_of_another_org_or_checkout_is_left_alone():
         path.write_text(mine.replace(str(ROOT / "bin" / "factory"), str(elsewhere)))
         assert w.install()[0] == 0
         elsewhere.unlink()  # that checkout is gone: the job cannot run
+        assert "install the loop service" in w.install()[1] and path.read_text() == mine
+        path.write_text(mine[: len(mine) // 2])
         assert "install the loop service" in w.install()[1] and path.read_text() == mine
         w.loaded = False  # `factory service stop`
         assert "install the loop service" in w.install()[1] and w.loaded
