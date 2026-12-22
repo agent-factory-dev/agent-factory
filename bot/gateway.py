@@ -204,7 +204,7 @@ class Gateway:
 
     def __init__(self, token, memory, call, on_connect, on_press):
         self.token, self.memory, self.call, self.on_connect, self.on_press = token, memory, call, on_connect, on_press
-        self.stopped, self.ws = threading.Event(), None
+        self.stopped, self.ws, self.up = threading.Event(), None, False
 
     def run(self):
         """Returns when `stopped` is set. Raises Refused."""
@@ -240,6 +240,7 @@ class Gateway:
         return got["url"]
 
     def _session(self):
+        self.up = False
         session, url = self.memory.get("session"), self.memory.get("resume_url")
         try:
             self.ws = WebSocket(url if session and url else self._find())
@@ -277,7 +278,8 @@ class Gateway:
                 self._beat()
             elif op == HEARTBEAT_ACK:
                 answered = True
-                self.memory.update(alive=int(time.time()))
+                if self.up:  # before that, `alive` still says when the last connection ended
+                    self.memory.update(alive=int(time.time()))
             elif op == RECONNECT:
                 raise Dropped("asked to connect again")
             elif op == INVALID_SESSION:
@@ -299,3 +301,4 @@ class Gateway:
         elif kind == "INTERACTION_CREATE":
             self.on_press(data)
         self.memory.update(seq=message["s"], alive=int(time.time()), **keep)
+        self.up = self.up or kind in ("READY", "RESUMED")

@@ -6,6 +6,8 @@
 
 Retry and drop have no command. They act only while the item still waits for the owner, so a button of an old alert does no harm.
 Every button may be pressed twice.
+The site's buttons work from any thread, on a GitHub client of their own. Retry and drop use the tick's `ctx`: only the loop's thread may
+do them, or a stage could see half of a move and take it for a person's.
 """
 
 from bot.gateway import button_row
@@ -54,9 +56,13 @@ def _short(item):
 def _retry(ctx, item, state, name):
     if state != STATE.BLOCKED:
         return f"{name} is not Blocked any more (it is in {state}), so there is nothing to retry."
+    reason, move = ctx.fields(item).get(BLOCK_REASON), ctx.onto.move(STATE.BLOCKED, STATE.READY, "human")
     ctx.write_fields(item, {BLOCK_REASON: None})  # first: after a kill here it is still Blocked, and a second press goes on
-    move = ctx.onto.move(STATE.BLOCKED, STATE.READY, "human")
-    ctx.move(item, STATE.READY, "Retry pressed in Discord", who="human", what=move["id"])
+    try:
+        ctx.move(item, STATE.READY, "Retry pressed in Discord", who="human", what=move["id"])
+    except Exception:
+        ctx.write_fields(item, {BLOCK_REASON: reason})  # without it code would never clear an outside-down
+        raise
     return f"{name} went from {STATE.BLOCKED} to {STATE.READY}. The factory takes it when its turn comes."
 
 

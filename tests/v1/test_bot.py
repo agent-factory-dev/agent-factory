@@ -97,6 +97,7 @@ class Discord:
         self.channels, self.posts, self.answers, self.replies, self.down, self.starts_left = [], [], {}, {}, False, 1000
         self.events, self.session, self.sessions, self.hellos, self.live, self.beats = [], None, 0, [], None, 0
         self.every, self.answers_beats, self.close_with, self.fresh, self.pongs = 60_000, True, None, set(), []
+        self.slow = 0  # seconds before a new session is ready
         self.before_beat_answer = []  # called once, between a heartbeat and its answer
         self.api = ThreadingHTTPServer(("127.0.0.1", 0), Api)
         self.api.discord = self
@@ -152,10 +153,7 @@ class Discord:
             self.close_with = None
         elif op == 2:
             assert d["intents"] == 0
-            self.sessions += 1
-            self.session, self.events = f"s{self.sessions}", []
-            self.live = conn
-            self.happens("READY", {"session_id": self.session, "resume_gateway_url": self.url})
+            threading.Timer(self.slow, self._start, (conn,)).start() if self.slow else self._start(conn)
         elif d["session_id"] != self.session:
             conn.sendall(self.frame({"op": 9, "d": False}))
         else:
@@ -163,6 +161,11 @@ class Discord:
                 conn.sendall(self.frame(e))
             self.live = conn
             self.happens("RESUMED", {})
+
+    def _start(self, conn):
+        self.sessions += 1
+        self.session, self.events, self.live = f"s{self.sessions}", [], conn
+        self.happens("READY", {"session_id": self.session, "resume_gateway_url": self.url})
 
     def happens(self, kind, data):
         self.events.append({"op": 0, "t": kind, "s": len(self.events) + 1, "d": data})
@@ -210,6 +213,13 @@ class Buttons(Site):
 
     def __enter__(self):
         super().__enter__()
+        try:
+            return self._set_up()
+        except BaseException:
+            self.__exit__()  # or the next test would find these fakes
+            raise
+
+    def _set_up(self):
         self.work = Work(Path(self._tmp.name))
         self._site, site.Site = site.Site, lambda org: self.work.site
         self._launchctl, control.launchctl = control.launchctl, lambda *a: SimpleNamespace(returncode=1, stdout="", stderr="")
@@ -255,9 +265,16 @@ class Buttons(Site):
     def press(self, name, item="", **who):
         """Press a button of the running loop and return the answer."""
         press_id = self.discord.press(custom_id(name, item), **who)
+        if item:
+            self.queued(1)
+            assert self.discord.replies[press_id]["type"] == 4 and "next tick" in self.discord.replies[press_id]["data"]["content"]
+            self.go(found=BOT)
         until(lambda: press_id in self.discord.answers and not self.bot.memory.get("owed"), f"an answer to {name}")
-        assert self.discord.replies[press_id] == {"type": 5}
+        assert item or self.discord.replies[press_id] == {"type": 5}
         return self.discord.answers[press_id]
+
+    def queued(self, n):
+        until(lambda: len(self.bot.waiting) == n, "the press waits for the tick")
 
     def blocked(self):
         item = self.put(STATE.CHECKING)
@@ -316,6 +333,45 @@ def test_retry_unblocks_as_a_person_does():
         w.go(found=ALERTS)
         assert not any("Cleared" in text for text in w.said())  # that alert is for what code cleared
         assert "is not Blocked any more (it is in Ready)" in w.press("retry", item) and len(w.events()) == w.events().index(event) + 1
+
+
+def test_retry_is_done_by_the_tick_alone():
+    """In the bot's own thread, a stage could see the new Status before its marker and take it for a person's drag: two events."""
+    with Buttons() as w:
+        item = w.blocked()
+        n = len(w.events())
+        w.discord.press(custom_id("retry", item))
+        w.queued(1)
+        w.go(found=MOVES)
+        assert w.status(item) == STATE.BLOCKED and len(w.events()) == n
+        w.go(found=BOT | MOVES)
+        assert w.status(item) == STATE.READY and len(w.events()) == n + 1
+
+
+def test_a_retry_that_fails_keeps_the_block_reason():
+    with Buttons() as w:
+        item = w.blocked()
+        real = w.gh.set_fields
+
+        def refuses(name, fields):
+            if "Status" in fields:
+                raise OSError("GitHub is down")
+            real(name, fields)
+
+        w.gh.set_fields = refuses
+        assert "failed. OSError: GitHub is down" in w.press("retry", item)
+        assert w.status(item) == STATE.BLOCKED and w.fields(item)[BLOCK_REASON] == REASON.NEEDS_DECISION
+
+
+def test_a_retry_the_loop_died_before_is_answered_and_not_done():
+    with Buttons() as w:
+        item = w.blocked()
+        w.discord.press(custom_id("retry", item))
+        w.queued(1)
+        w.kill()
+        w.up()
+        (text,) = until(w.said, "a reply")
+        assert "did not answer **Retry** on work#" in text and w.status(item) == STATE.BLOCKED
 
 
 def test_drop_closes_the_issue_and_the_next_tick_drops_the_card():
@@ -395,7 +451,10 @@ def test_a_press_while_the_loop_is_down_is_answered_at_the_next_start_and_not_do
         until(lambda: len(w.said()) == 2, "two replies")
         assert w.discord.hellos == ["identify", "resume"]
         for text, what in zip(w.said(), ("**Pause**", f"**Retry** on work#{contracts.key(item)[1]}"), strict=True):
-            assert text.startswith(f"<@{OWNER}> The factory was down and could not answer {what}, pressed <t:") and "press it again" in text
+            assert (
+                text.startswith(f"<@{OWNER}> The factory was down or not connected and did not answer {what}, pressed <t:")
+                and "press it again" in text
+            )
         assert "paused: false" in w.work.text and w.status(item) == STATE.BLOCKED
         assert abs(int(w.said()[0].split("<t:")[1].split(":")[0]) - (time.time() - 20)) < 5
         w.kill()
@@ -410,8 +469,20 @@ def test_down_so_long_that_discord_forgot_says_from_when_to_when():
         w.discord.session = None
         w.up()
         (text,) = until(w.said, "a line about the time it was down")
-        assert text.startswith("The factory was down from <t:") and "did nothing: press it again" in text
+        assert text.startswith("The factory was down or not connected from <t:") and "did nothing: press it again" in text
         assert w.discord.hellos == ["identify", "resume", "identify"] and "paused: false" in w.work.text
+
+
+def test_a_heartbeat_before_the_session_is_ready_does_not_hide_the_gap():
+    with Buttons() as w:
+        kept, w.discord.session = w.bot.memory.path, None
+        w.kill()
+        kept.write_text(json.dumps(json.loads(kept.read_text()) | {"alive": 1_700_000_000}))
+        w.discord.slow, w.discord.every, beats = 0.3, 20, w.discord.beats
+        w.up()
+        assert w.discord.beats > beats
+        (text,) = until(w.said, "a line about the time it was down")
+        assert "from <t:1700000000> to" in text, text
 
 
 def test_a_first_start_says_nothing():
@@ -442,10 +513,10 @@ def test_killed_while_answering_still_gets_a_reply():
         assert len(kept["owed"]) == 1
         w.up()
         (text,) = until(w.said, "a reply")
-        assert "could not answer **Pause**" in text
+        assert "did not answer **Pause**" in text
 
 
-def test_a_reply_that_cannot_be_posted_waits():
+def test_an_answer_that_cannot_be_sent_is_posted_later():
     with Buttons() as w:
         w.discord.down = True
         w.discord.press(custom_id("pause"))
@@ -455,7 +526,7 @@ def test_a_reply_that_cannot_be_posted_waits():
         w.discord.down = False
         w.go(found=BOT)
         w.go(found=BOT)
-        assert len(w.said()) == 1 and "could not answer **Pause**" in w.said()[0]
+        assert w.said() == [f"<@{OWNER}> lab: paused; the loop obeys at its next tick"]  # it was done, so not "press it again"
 
 
 # ---- the connection ----

@@ -1,10 +1,10 @@
 """The Discord bot, inside the loop: hears the buttons on its own outbound connection (bot/gateway.py). Works no item.
 
-The connection and the presses have their own threads, so no tick waits for Discord and a press does not wait for a tick. What a
-button does is in lib/v1/buttons.py. Only the owner in the bot's `bot.json` may press one.
+The connection has its own thread. Pause, Start and Status are done at once, in another; Retry and Drop change an item, so the next tick
+does them, in the loop's thread. What a button does is in lib/v1/buttons.py. Only the owner in the bot's `bot.json` may press one.
 
-No press is lost without a word. The reply for a press that gets no answer is written down before anything is done (`owed`), and
-taken out once the press is answered. What is left is posted in the channel at the next connection or tick:
+No press is lost without a word. The reply for a press that gets no answer is written down before anything is done (`owed`), becomes the
+result once there is one, and is taken out when the press is answered. What is left is posted in the channel at the next connection or tick:
   pressed while the loop was down     Discord sends the press again, too late to answer it: "the factory was down", and nothing is done
   the loop died while it was at it    the same reply
   down so long that Discord forgot    one line saying from when to when, since nobody knows what was pressed
@@ -14,8 +14,8 @@ import json
 import logging
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 
 from bot import gateway
 from bot.core import ConfigError, config_path, escape, load_config
@@ -46,10 +46,13 @@ class Bot:
         self.memory = gateway.Memory(ctx.home / "v1" / "discord" / f"{ctx.org}.json")
         self.busy, self.posting = set(), threading.Lock()  # busy: presses this process is answering now
         self.worker = ThreadPoolExecutor(1)  # one: Pause then Start must not change places
+        self.waiting = deque()  # presses of retry and drop, for the next tick
         self.controls_shown = False
 
     def tick(self, ctx):
         self.ctx = ctx
+        while self.waiting:
+            self._do(ctx, *self.waiting.popleft())
         if self.thread is None or not self.thread.is_alive():
             self._connect()
             if self.error:
@@ -101,7 +104,10 @@ class Bot:
 
     def connected(self, down_since):
         if down_since:
-            text = f"The factory was down from <t:{down_since}> to <t:{int(time.time())}>. A button pressed in that time did nothing: press it again."
+            text = (
+                f"The factory was down or not connected from <t:{down_since}> to <t:{int(time.time())}>. "
+                "A button pressed in that time did nothing: press it again."
+            )
             self.memory.owe(f"down-{down_since}", text)
         self._try_post_owed()
 
@@ -120,27 +126,33 @@ class Bot:
         at = ((int(press_id) >> 22) + DISCORD_EPOCH_MS) // 1000  # lint: ok Discord's id format
         self.busy.add(press_id)  # before it is owed, or a tick could post the reply now
         self.memory.owe(
-            press_id, f"The factory was down and could not answer {name}, pressed <t:{at}:R>. If you still want it, press it again."
+            press_id,
+            f"The factory was down or not connected and did not answer {name}, pressed <t:{at}:R>. If you still want it, press it again.",
         )
+        now = found[0] in buttons.SITE
+        first = LATER if now else {"type": 4, "data": {"content": f"{name}: at the loop's next tick."}}  # lint: ok "this is the answer"
         try:
-            self._call("POST", answer, LATER)  # Discord takes it for 3 seconds only, so nothing is ever done for an old press
+            self._call("POST", answer, first)  # Discord takes it for 3 seconds only, so nothing is ever done for an old press
         except OSError as e:
             log.info("a press came too late to answer: %s", e)
             self.busy.discard(press_id)
             self._try_post_owed()
             return
-        self.worker.submit(self._do, interaction, *found)
+        if now:
+            self.worker.submit(self._do, self.ctx, interaction, *found)
+        else:
+            self.waiting.append((interaction, *found))
 
-    # ---- called by the worker's thread ----
+    # ---- called by the worker's thread (pause, start, status) and the loop's (retry, drop) ----
 
-    def _do(self, interaction, name, item):
+    def _do(self, ctx, interaction, name, item):
         try:
             try:
-                # a ctx of its own: the loop's thread is using the other one
-                text = buttons.press(replace(self.ctx, _board=None, _issue_fields=None, _entered=None), name, item)
+                text = buttons.press(ctx, name, item)
             except Exception as e:  # noqa: BLE001 the owner gets to read it
                 log.warning("%s %s failed: %s: %s", name, item, type(e).__name__, e)
                 text = f"{buttons.label(name, item)} failed. {escape(f'{type(e).__name__}: {e}')[: digest.MAX]}"
+            self.memory.owe(interaction["id"], text)  # it is done: if the answer cannot be sent, this is what the channel gets
             path = f"/webhooks/{interaction['application_id']}/{interaction['token']}/messages/@original"
             self._call("PATCH", path, {"content": text, "allowed_mentions": {"parse": []}})
             self.memory.paid(interaction["id"])
