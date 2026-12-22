@@ -6,7 +6,7 @@ The steps of the picture in the [README](../README.md), on one real ticket, and 
 
 This ticket went through on 22 December 2026 (times in UTC). The pull request is public and contains the full ticket. The note, the verdict and the times before the pull request come from the factory's private `work` repository and its event log, so they are quoted here and cannot be opened.
 
-1. **Note, 12:46.** A rough note with three thoughts was filed, and two of them were kept as ideas. A Claude session played the person here: it wrote the note and made the choice. The fault in the note is real. The one about the fault begins like this:
+1. **Idea, 12:46.** A rough note with three thoughts was filed, and two of them were kept as ideas. A Claude session played the person here: it wrote the note and made the choice. The fault in the note is real. The one about the fault begins like this:
 
    ```text
    linkcheck again. so i have [x](x.md "<!--") in a page, a title
@@ -14,7 +14,7 @@ This ticket went through on 22 December 2026 (times in UTC). The pull request is
    further down. it lists NOTHING.
    ```
 
-2. **Ticket, 12:55.** One Claude session scored the idea for value and size, which decides whether an idea goes on, waits or is set aside. Another rewrote it as a ticket ("Shape" in the picture): the problem, a command that shows it, and four "Done when" lines that can each be checked. One of them:
+2. **Score and Shape, 12:55.** One Claude session scored the idea for value and size, which decides whether an idea goes on, waits or is set aside. Another rewrote it as a ticket: the problem, a command that shows it, and four "Done when" lines that can each be checked. One of them:
 
    ```text
    The three cases listed as "must stay as they are" give the targets
@@ -24,21 +24,21 @@ This ticket went through on 22 December 2026 (times in UTC). The pull request is
 
    The Ready gate, a check made by the program and not by Claude, found the ticket complete. The ticket then waited 18 minutes while another ticket was worked on.
 
-3. **Code change, 13:21.** A Claude session wrote the fix and its tests in a throwaway copy of the repository. The program opened [pull request 13](https://github.com/eoin-james-factory-lab/linkcheck/pull/13).
+3. **Build, 13:21.** A Claude session wrote the fix and its tests in a throwaway copy of the repository. The program opened [pull request 13](https://github.com/eoin-james-factory-lab/linkcheck/pull/13).
 
-4. **Verdict, 13:25.** A second Claude session, which had not seen the first one work, compared the change with the ticket:
+4. **Check, 13:25.** A second Claude session, which had not seen the first one work, compared the change with the ticket:
 
    > PASS. All four Done-when lines are met [...] I ran nothing, so test and lint results rest on reading the code and on CI [...]
 
-   "Lint" is a check of code style, and "CI" is the automatic test run on GitHub. The checker of this run could only read. The present one [runs the code and tries cases of its own](https://github.com/eoin-james-factory-lab/agent-factory/pull/111).
+   "Lint" is a check of code style, and "CI" is the automatic test run on GitHub. The present checker does run the code: see [Results so far](evidence.md#results-so-far).
 
-5. **Merge, 13:28.** [The repository's tests](https://github.com/eoin-james-factory-lab/linkcheck/actions/runs/51068001613) were green, so the program merged the change ([the diff](https://github.com/eoin-james-factory-lab/linkcheck/pull/13/files)) and closed the ticket: 42 minutes after the note.
+5. **Tests and Merge, 13:28.** [The repository's tests](https://github.com/eoin-james-factory-lab/linkcheck/actions/runs/51068001613) were green, so the program merged the change ([the diff](https://github.com/eoin-james-factory-lab/linkcheck/pull/13/files)) and closed the ticket: 42 minutes after the note.
 
 After the ideas were filed, nobody touched the ticket, the pull request or the project board on GitHub that shows where each ticket is.
 
 ## Where it begins and ends
 
-**It begins at Ready.** A new ticket gets to Ready only through the Ready gate: the program checks that every required section is there and that each "Done when" line says how it is verified.
+**It begins at Ready.** A new ticket gets to Ready only through the Ready gate: the program checks that every required section is there and that each "Done when" line says how it is verified. From there on, a person is needed only when the ticket is stuck, needs a rethink, or changes something that a person must merge.
 
 **It ends at Done.** The change is merged into the main branch of the ticket's repository, and the ticket is closed. Releasing and deploying are not part of it.
 
@@ -55,7 +55,7 @@ When the program merges and when a person must: see [Who merges](../README.md#wh
 
 ## The parts of the program
 
-The program has six parts, named here by what they do. The three on the left do the work from Ready to Done; the three on the right feed it, report on it and set it up.
+The program has six parts, named here by what they do. The three on the left do the work from Ready to Done; the three on the right feed it, report on it and set it up. The colours only tell the two groups apart.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/parts-dark.svg">

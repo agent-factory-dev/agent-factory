@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 584" width="640" height="584" role="img" aria-labelledby="t d">
 <title id="t">How a ticket moves from left to right</title>
-<desc id="d">Optional first part: a person's idea is scored and shaped into a ticket by Claude. Every ticket then meets the Ready gate, where the program lets only complete tickets through. The factory: Ready, Build by Claude, Check by a second Claude session, the repository's own tests on GitHub, Merge by the program, Done. A failure or a conflict goes back to Build. A stuck ticket waits in Blocked and a person is told what it needs.</desc>
+<desc id="d">Optional first part: a person's idea is scored and shaped into a ticket by Claude. Every ticket then meets the Ready gate, where the program lets only complete tickets through. The factory: Ready, Build by Claude, Check by a second Claude session, the repository's own tests on GitHub, Merge by the program, Done. A failure or a conflict goes back to Build. A stuck ticket waits in Blocked and says what it needs from a person.</desc>
 <style>
 text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f2328}
 .h{font-size:24px;font-weight:700}.b{font-size:24px;font-weight:700;text-anchor:middle}.s{font-size:21px;fill:#4b5563}
@@ -38,7 +38,7 @@ text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;f
 <path class="r" d="M267 324V352M372 324V352M477 324V352M477 352H162V334"/><path class="rt" d="M162 324l-7 10h14z"/>
 <text class="s m stop" x="320" y="380">a failure or conflict goes back to Build</text>
 <text class="s m" x="320" y="414">Stuck? The ticket waits in Blocked</text>
-<text class="s m" x="320" y="442">and a person is told what it needs.</text>
+<text class="s m" x="320" y="442">and says what it needs from a person.</text>
 <rect class="claude" x="14" y="478" width="26" height="26" rx="6"/>
 <text class="s" x="50" y="498">a Claude session does the work</text>
 <rect class="code" x="14" y="514" width="26" height="26" rx="6"/>

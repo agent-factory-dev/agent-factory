@@ -12,7 +12,7 @@ All commands run in the folder cloned in the README's first try. Needed:
 
 - a Mac that stays on power with its lid open (the factory stands still while the Mac sleeps), Python 3.12 or newer, git, the [`gh` command](https://cli.github.com), and uv for Python projects that use it;
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) with a Claude login. The factory's sessions count towards that login's usage;
-- owner rights in the organization, and a repository in it. If its main branch does not require a passing test run in GitHub Actions, the factory still builds and checks, and a person merges.
+- owner rights in the organization, and a repository in it. Whether the factory can merge there by itself depends on its tests: see [Who merges](../README.md#who-merges).
 
 1. Give the factory a Claude login of its own, because its sessions do not use the normal one. The first command prints a token; the second asks for it and stores it in the Mac's keychain:
 
@@ -31,7 +31,7 @@ All commands run in the folder cloned in the README's first try. Needed:
    factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
    ```
 
-   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error. After those steps, run it again until only steps that are not wanted are left. The one for the Discord bot is always listed while there is no bot; the factory can start without it. So far it has been tested only against a stand-in for GitHub, not on a new organization.
+   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error. After those steps, run it again until only steps that are not wanted are left. The one for the Discord bot is always listed while there is no bot; the factory can start without it.
 
 4. Write a ticket in a file. This example, `ticket.md`, is for a command-line tool called `mytool`:
 
