@@ -5,11 +5,7 @@
   <key>Label</key><string>{{LABEL}}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>{{PYTHON}}</string>
-    <string>-I</string>
-    <string>{{FACTORY}}</string>
-    <string>run</string>
-    <string>{{ORG}}</string>
+    {{ARGUMENTS}}
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

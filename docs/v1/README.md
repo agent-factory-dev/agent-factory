@@ -26,8 +26,9 @@ Each later deliverable adds its own files and edits no one else's.
 
 `<org>` may be left out once this Mac knows one org.
 
-- **State.** All of it is on GitHub. `$AGENT_FACTORY_HOME/v1/sites/<org>/config.yaml` is a copy of the last good config, needed because the sign-in settings are in the config itself. With no copy, the first read uses the `gh` login. If the copy's sign-in stops working, `factory service install <org>` makes it again.
+- **State.** All of it is on GitHub. `$AGENT_FACTORY_HOME/v1/config/<org>.yaml` is a copy of the last good config, needed because the sign-in settings are in the config itself. With no copy, the first read uses the `gh` login. If the copy's sign-in stops working, `factory service install <org>` makes it again.
 - **A kill anywhere is safe if stages are.** The next loop reads the board again and calls the stage again, so a stage must be safe to call twice on one item.
-- **When a tick fails.** A config that does not validate, a new sign-in that does not work, or a board that cannot be read: no stage is called and no ping is sent, so the dead-man check raises the alert. One failing item is logged and the others go on.
+- **Which cards.** Only issues of the work repo. The board may hold other repos' issues; the loop leaves them alone.
+- **When a tick fails.** A config that does not validate, a new sign-in that does not work, or a board that cannot be read: no item is worked and no ping is sent, so the dead-man check raises the alert. (With an unreadable board the `on_tick` hooks still run.) One failing item is logged and the others go on.
 
 Tests: `tests/run-all.sh --noclaude v1_skeleton` (also `v1_ontology`, `v1_contracts`, `v1_loop`).

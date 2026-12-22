@@ -7,6 +7,7 @@ The loop keeps nothing between ticks, so killing it anywhere and starting it aga
 must be safe to call again on an item it was half-way through. One loop per org: an OS file lock, freed when it dies.
 """
 
+import fcntl
 import json
 import time
 from collections import Counter
@@ -39,13 +40,14 @@ def item_name(issue):
 
 
 def board(site_, cfg):
-    """Every issue on the org's board, with its project fields."""
+    """The issues of the org's work repo on its board, with their project fields. The board may hold other repos' issues; the
+    factory's items all live in the work repo, and a name (work.ticket.7) could not tell two repos apart."""
     core, title = site_.core(cfg), fields.spec()["title"]
     found = next((p for p in projects.list_projects(core, site_.org) if p["title"] == title and not p["closed"]), None)
     if not found:
         raise site.SiteError(f"{site_.org} has no open project titled {title!r} (make it with `factory board build {site_.org}`)")
     rows = projects.items(core, found["id"])
-    return [BoardItem(item_name(r["issue"]), r["values"]) for r in rows if r["issue"]["repo"]]
+    return [BoardItem(item_name(r["issue"]), r["values"]) for r in rows if r["issue"]["repo"] == f"{site_.org}/{site.WORK_REPO}"]
 
 
 def ping(cfg, keychain=keychain_read, transport=urllib_transport):
@@ -61,17 +63,19 @@ def ping(cfg, keychain=keychain_read, transport=urllib_transport):
         log(f"dead-man ping failed: {type(e).__name__}")
 
 
-def tick(site_, found, ping=ping, first=False):
-    """One pass. Returns a line saying what it did. Raises when the config or the board cannot be read (then no ping)."""
+def tick(site_, found, ping=ping, todo=()):
+    """One pass. Returns a line saying what it did. Raises when the config or the board cannot be read (then no ping).
+    `todo` is what is left to do once per run: a list holding stages.start, taken out as it is called."""
     cfg = site_.read()
     core = site_.core(cfg)
     gh.connect(core, site_.org, fields.spec()["title"])  # what set_status writes through
     ctx = Ctx(org=site_.org, cfg=cfg, core=core, read_board=lambda: board(site_, cfg))
-    failed = stages.start(ctx, found).failed if first else []
+    failed = todo.pop()(ctx, found).failed if todo else []
     report = stages.tick(ctx, found)
     failed += report.failed
     for what, e in failed:
         log(f"{what}: {type(e).__name__}: {e}")
+    for what, e in failed:
         if what == stages.BOARD:
             raise e
     ping(cfg)
@@ -90,13 +94,18 @@ def _note(held, what):
 
 def running(org):
     """None when no loop runs for this org, else its last note ({} before the first tick)."""
-    site.home().mkdir(parents=True, exist_ok=True)
     try:
-        lock.acquire(site.home(), lock_name(org)).close()
-        return None
-    except lock.Locked:
+        f = (site.home() / "locks" / f"{lock_name(org)}.lock").open(encoding="utf-8")
+    except FileNotFoundError:
+        return None  # never ran here
+    with f:
         try:
-            return json.loads((site.home() / "locks" / f"{lock_name(org)}.lock").read_text(encoding="utf-8"))
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)  # shared, so two of these at once do not see each other
+            return None
+        except BlockingIOError:
+            pass
+        try:
+            return json.loads(f.read())
         except ValueError:
             return {}
 
@@ -118,12 +127,11 @@ def run(org, once=False, site_=None, found=None, ping=ping, sleep=time.sleep):
         site_ = site_ or site.Site(org)
         found = stages.discover() if found is None else found
         log(f"started for {org}; stages: {', '.join(found) or 'none yet'}")
-        wait, first = None, True
+        wait, todo = None, [stages.start]
         while True:
             rc = 0
             try:
-                did = tick(site_, found, ping, first)
-                first = False
+                did = tick(site_, found, ping, todo)
             except Exception as e:  # noqa: BLE001 (GitHub down or a bad config: say so, try again next tick)
                 did, rc = f"tick failed: {type(e).__name__}: {e}", 1
             log(did)

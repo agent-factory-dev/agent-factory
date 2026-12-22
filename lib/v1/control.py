@@ -83,11 +83,9 @@ def log_path():
 
 
 def render_plist(org):
+    command = [sys.executable, "-I", str(ROOT / "bin" / "factory"), "run", org]
     values = {
         "LABEL": LABEL,
-        "PYTHON": sys.executable,
-        "FACTORY": str(ROOT / "bin" / "factory"),
-        "ORG": org,
         "USER_HOME": str(Path.home()),
         "HOME_DIR": str(site.home().parent),
         "PATH": os.pathsep.join(os.path.expanduser(p) for p in PATHS),
@@ -96,7 +94,7 @@ def render_plist(org):
     text = TEMPLATE.read_text(encoding="utf-8")
     for k, v in values.items():
         text = text.replace("{{" + k + "}}", escape(v))
-    return text
+    return text.replace("{{ARGUMENTS}}", "\n    ".join(f"<string>{escape(x)}</string>" for x in command))
 
 
 def launchctl(*args):
@@ -122,6 +120,7 @@ def install(org, load=True):
         site_.fetch()  # makes the local copy when there is none
     except (core.GHError, core.ConfigError, config.ConfigError):
         site_.reseed()  # the copy's sign-in no longer works: read it again while a person's gh login is at hand
+        site_.fetch()  # still broken: stop here, before a job that could never work is loaded
     agents_dir().mkdir(parents=True, exist_ok=True)
     log_path().parent.mkdir(parents=True, exist_ok=True)
     plist_path().write_text(render_plist(org), encoding="utf-8")

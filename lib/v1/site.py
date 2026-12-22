@@ -1,21 +1,22 @@
 """The site: one GitHub org, its config in `<org>/work` at factory/config.yaml, and the sign-in that config describes.
 
-GitHub holds the truth. `<home>/v1/sites/<org>/config.yaml` is only a copy of the last good config: the loop needs the
+GitHub holds the truth. `<home>/v1/config/<org>.yaml` is only a copy of the last good config: the loop needs the
 sign-in settings before it can read the config that holds them, and a restarted loop can tell that the config changed.
 Without a copy the first read uses the `gh` login of whoever runs the command. Deleting the copy loses nothing.
 """
 
 import base64
-import contextlib
+import hashlib
 import os
 import re
 import subprocess
 from pathlib import Path
 
-from lib.v1 import config
+from lib.v1 import config, events, ontology
 from lib.v1.gh.core import Core, GHError
 
-WORK_REPO, CONFIG_PATH = "work", "factory/config.yaml"
+WORK_REPO = ontology.parse((ontology.DIR / "fields.yaml").read_text(encoding="utf-8"))["work-repo"]["name"]
+CONFIG_PATH = "factory/config.yaml"
 _ORG = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
 _PAUSED = re.compile(r"^(paused:[ \t]+)(true|false)\b", re.MULTILINE)
 _CONFLICT = 409  # lint: ok the HTTP status for "the file changed since you read it"
@@ -32,7 +33,7 @@ def home():
 
 def org_from(name=None):
     """The org named on the command line, or the only one this Mac has a config copy for."""
-    names = [name] if name else sorted(p.parent.name for p in (home() / "sites").glob("*/config.yaml"))
+    names = [name] if name else sorted(p.stem for p in (home() / "config").glob("*.yaml"))
     if len(names) != 1:
         raise SiteError(f"name one org (known on this Mac: {', '.join(names) or 'none'})")
     if not _ORG.fullmatch(names[0]):
@@ -56,14 +57,14 @@ def gh_read(org):
 class Site:
     def __init__(self, org, make_core=Core, seed=gh_read, events_file=None):
         self.org, self.make_core, self.seed, self.events_file = org, make_core, seed, events_file
-        self.copy = home() / "sites" / org / "config.yaml"
+        self.copy = home() / "config" / f"{org}.yaml"
         self.url = f"/repos/{org}/{WORK_REPO}/contents/{CONFIG_PATH}"
         self._settings = self._core = None
 
     def last_good(self):
         """The config from the local copy, made from a `gh` read when it is missing, not valid or without a usable sign-in."""
         try:
-            cfg = config.load(self.copy, events_file=self.events_file)
+            cfg = self._load()
             self._sign_in(cfg)
             return cfg
         except (FileNotFoundError, config.ConfigError):
@@ -71,18 +72,25 @@ class Site:
 
     def reseed(self):
         """Make the local copy again with the `gh` login (also the way out when the copy's sign-in no longer works)."""
-        with contextlib.suppress(FileNotFoundError, config.ConfigError):
-            config.load(self.copy, events_file=self.events_file)  # so a change since then still writes its event
         return self._keep(self.seed(self.org))
 
     def _keep(self, text):
         config.parse(text, self.url)  # a config that does not validate never replaces the last good copy
         self.copy.parent.mkdir(parents=True, exist_ok=True)
-        if not self.copy.is_file() or self.copy.read_text(encoding="utf-8") != text:
+        old = self.copy.read_text(encoding="utf-8") if self.copy.is_file() else None
+        if text != old:
+            if old is not None:
+                # before the copy: a kill in between repeats this event at the next start, the other way round loses it
+                was, now = (hashlib.sha256(t.encode("utf-8")).hexdigest()[:12] for t in (old, text))
+                why = f"content of {CONFIG_PATH} changed"
+                events.write(f"site.config.{now}", "code", config.EVENT_WHAT, was, now, why, file=self.events_file)
             tmp = self.copy.with_suffix(".tmp")
             tmp.write_text(text, encoding="utf-8")
             tmp.replace(self.copy)
-        return config.load(self.copy, events_file=self.events_file)
+        return self._load()
+
+    def _load(self):
+        return config.load(self.copy, events_file=os.devnull)  # _keep has written the event
 
     def _sign_in(self, cfg):
         settings = {**cfg["github"], **{k: cfg[k] for k in ("identity", "app_id", "installation_id")}}

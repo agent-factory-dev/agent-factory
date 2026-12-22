@@ -70,7 +70,7 @@ class Work:
             self.seeds += 1
             return self.text
 
-        return site.Site(ORG, make_core=make, seed=seed)
+        return site.Site(ORG, make_core=make, seed=seed)  # events go to the home of the test
 
     def sha(self):
         return f"sha-{hash(self.text)}"
@@ -165,6 +165,69 @@ def test_ctx_and_hooks_at_start_every_tick_and_while_paused():
         work = ["beat", (w.core, ORG, 1), "work.ticket.1"]
         assert seen == ["start", *work, *work, *work, "beat"], seen
         assert gh.client().core is w.core and gh.client().get_fields("work.ticket.1")["Status"] == "Ready"  # the real client
+
+
+def test_on_start_runs_once_even_when_the_first_ticks_fail_and_every_error_is_logged():
+    with factory_home() as h:
+        w = Work(h)
+        starts, waits = [], []
+        hook = types.SimpleNamespace(on_start=lambda ctx: starts.append(1), on_tick=lambda ctx: 1 / 0)
+
+        def sleep(seconds):
+            waits.append(seconds)
+            if len(waits) == 3:
+                raise KeyboardInterrupt
+
+        out = io.StringIO()
+        with contextlib.suppress(KeyboardInterrupt), contextlib.redirect_stdout(out):
+            loop.run(ORG, site_=w.site, found={"hook": hook}, ping=lambda cfg: None, sleep=sleep)  # no board at all
+        assert starts == [1] and out.getvalue().count("hook.on_tick: ZeroDivisionError") == 3
+
+
+def test_cards_of_other_repos_are_left_alone():
+    with factory_home() as h:
+        w = Work(h)
+        pid = w.make_board(("Fix", "Ready"))
+        for repo in (f"{ORG}/linkcheck", "someone-else/work"):
+            projects.add_item(w.core, pid, issues.create(w.core, repo, "x", "")["node_id"])
+        assert [c.name for c in loop.board(w.site, w.site.read())] == ["work.ticket.1"]
+
+
+def test_a_kill_while_the_config_is_kept_never_loses_the_event():
+    with factory_home() as h:
+        w = Work(h)
+        w.site.read()
+        w.text = edited("poll_seconds: 300", "poll_seconds: 60")
+        orig, Path.replace = Path.replace, lambda self, to: (_ for _ in ()).throw(KeyboardInterrupt)
+        try:
+            with contextlib.suppress(KeyboardInterrupt):
+                w.site.read()
+        finally:
+            Path.replace = orig
+        w.new_site().read()
+        w.new_site().read()
+        got = [(e["what"], e["to"]) for e in w.events()]
+        assert len(got) == 2 and len(set(got)) == 1, got  # told again, not lost; then quiet
+
+
+def test_install_stops_when_the_sign_in_does_not_work():
+    with factory_home() as h:
+        os.environ["FACTORY_LAUNCHAGENTS_DIR"] = str(h / "agents")
+        orig, seed = site.Site.fetch, site.Site.reseed
+        tries = []
+
+        def fetch(self):
+            tries.append(1)
+            raise GHError(401, "Bad credentials")
+
+        site.Site.fetch, site.Site.reseed = fetch, lambda self: None
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                rc = control.command("service install", lambda org, o: control.install(org), [ORG])
+        finally:
+            site.Site.fetch, site.Site.reseed = orig, seed
+            os.environ.pop("FACTORY_LAUNCHAGENTS_DIR")
+        assert rc == 1 and "Bad credentials" in err.getvalue() and len(tries) == 2 and not (h / "agents").exists()
 
 
 def test_pause_and_start_commit_to_work_and_the_next_tick_obeys():
