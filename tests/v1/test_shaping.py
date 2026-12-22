@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT))
 from lib.v1 import contracts, gate, ontology, stages
 from lib.v1.contracts import JOB, PRIORITY, SIZE, STATE, TARGET_REPO, VALUE, WORKER
 from lib.v1.gh import hierarchy, issues
+from lib.v1.gh.core import GHError
 from tests.v1.fakegh.hierarchy import page
 from tests.v1.stubs import GOOD, STAGES, TARGET, WORK, World, answer, failure
 
@@ -90,7 +91,7 @@ def test_an_idea_becomes_a_ready_ticket():
         assert issue["type"]["name"] == "Bug" and issue["title"] == TICKET["title"]
         assert issue["body"].startswith("### Problem\n\nNo line number.\n\n### How to reproduce\n\n")
         assert "\n- [ ] The output names the line (verify: test: tests/test_lines.py)\n" in issue["body"]
-        assert gate.original(issue["body"]) == before
+        assert gate.before(issue) == ("Report the line number", before)
         assert (fields[PRIORITY], fields[SIZE], fields[TARGET_REPO]) == ("p2", "S", TARGET) and WORKER not in fields
         assert blockers(w, issue["number"]) == [contracts.key(near)[1]]
         assert w.events()[-1]["tokens"] == 100 and w.claim(item)["outcome"] == "passed the Ready gate"
@@ -122,6 +123,44 @@ def test_idea_invalid_goes_to_rethink():
         assert w.issue(item)["body"] == before and len(w.runner.started) == 1
 
 
+def test_a_title_is_all_some_ideas_have():
+    with Shop() as w:
+        item = w.put(STATE.SHAPING, title="Line numbers please")
+        w.issue(item)["body"] = None
+        w.runner.script("shaper", refused())
+        w.go(4)
+        assert w.inputs()["files"]["idea.md"].startswith("# Line numbers please\n\nNo text.")
+        assert w.status(item) == STATE.READY and gate.before(w.issue(item)) == ("Line numbers please", "")
+
+
+def test_the_target_repo():
+    def shaped(wants, has=None, enabled=(TARGET, "lab/two")):
+        with Shop(enabled_repos=list(enabled)) as w:
+            item = w.put(STATE.SHAPING, **{TARGET_REPO: has})
+            w.runner.script("shaper", answer("shaper", ticket=ticket(target_repo=wants)))
+            w.go(2)
+            return w.status(item), w.fields(item).get(TARGET_REPO)
+
+    assert shaped("lab/two") == (STATE.READY, "lab/two")
+    assert shaped(None, enabled=[TARGET]) == (STATE.READY, TARGET)  # the only one there is
+    assert shaped(None) == (STATE.SHAPING, None)
+    assert shaped("lab/other") == (STATE.SHAPING, None)  # refused, and not kept for the next try
+    assert shaped(TARGET, has="lab/other") == (STATE.SHAPING, "lab/other")  # work for another repo is not moved here
+
+
+def test_an_edit_of_the_ticket_reaches_the_shaper():
+    with Shop() as w:
+        item = w.put(STATE.SHAPING)
+        w.runner.script("shaper", refused(), refused())
+        w.go(4)
+        issue = w.issue(item)
+        issue["body"] = issue["body"].replace("No line number.", "No line number, and no column.")
+        w.ctx().move(item, STATE.SHAPING, "rethought")
+        w.go(2)
+        files = w.inputs()["files"]
+        assert "and no column" in files["idea.md"] and "last-try.md" not in files
+
+
 # ---- tries ----
 
 
@@ -133,10 +172,10 @@ def test_refused_once_is_shaped_again():
         w.go(2)
         assert w.status(item) == STATE.SHAPING and w.moves(item) == [("17", "Shaping", "Shaping")]
         w.go(2)
-        last = w.inputs()["files"]["last-try.md"]
-        assert "section 'How to reproduce' is missing or empty" in last and "### Problem" in last
+        files = w.inputs()["files"]
+        assert "section 'How to reproduce' is missing or empty" in files["last-try.md"] and "### Problem" in files["idea.md"]
         assert w.status(item) == STATE.READY and len(w.runner.started) == 2
-        assert gate.original(w.issue(item)["body"]) == before and before in w.inputs()["files"]["idea.md"]  # kept once, not nested
+        assert gate.before(w.issue(item))[1] == before and before in w.inputs()["files"]["idea.md"]  # kept once, not nested
 
 
 def test_refused_twice_goes_to_rethink():
@@ -161,7 +200,7 @@ def test_a_timeout_gets_one_retry_then_rethink():
         w.go(2)
         assert w.status(item) == STATE.SHAPING and w.moves(item) == []
         w.go(2)
-        assert w.status(item) == STATE.RETHINK and w.moves(item) == [("19", "Shaping", "Rethink")]
+        assert w.status(item) == STATE.RETHINK and w.moves(item) == [("20", "Shaping", "Rethink")]
         assert "failed twice" in w.events()[-1]["why"] and len(w.runner.started) == 2
     with Shop() as w:  # the session hangs: the stage stops it itself
         item, w.runner.hold = w.put(STATE.SHAPING), True
@@ -200,9 +239,12 @@ def test_a_claude_limit_is_not_a_try():
     with Shop() as w:
         item = w.put(STATE.SHAPING)
         reset = contracts.iso(contracts.utcnow() + contracts.timedelta(hours=1))
-        w.runner.script("shaper", failure("timeout"), failure("usage-limit", reset), failure("api-error"))
+        limit = failure("usage-limit", reset)
+        limit.usage = {"tokens": 5}
+        w.runner.script("shaper", failure("timeout"), limit, failure("api-error"))
         w.go(8)
         assert w.status(item) == STATE.SHAPING and len(w.runner.started) == 2 and WORKER not in w.fields(item)
+        assert [e["what"] for e in w.events() if e["item"] == item] == ["timeout", "usage-limit"]
         w.advance(3700)
         w.go(3)
         assert w.status(item) == STATE.SHAPING and len(w.runner.started) == 3
@@ -371,22 +413,75 @@ def test_a_refused_try_is_counted_once_after_a_kill_at_any_write():
 
 
 def test_a_split_survives_a_kill_at_any_write():
-    orphans = []
-
     def check(w, item, n):
         kids = hierarchy.sub_issues(w.core, WORK, contracts.key(item)[1])
-        assert [k["title"] for k in kids] == ["One", "Two"] and len(w.runner.started) == 1, n
+        assert [k["title"] for k in kids] == ["One", "Two"] and len(w.runner.started) == 1 and len(w.server.issues) == 3, n
         for i in (item, *(w.child(k["number"]) for k in kids)):
             assert w.status(i) == STATE.READY and WORKER not in w.fields(i), (n, i, w.fields(i))
         assert blockers(w, contracts.key(item)[1]) == [k["number"] for k in kids]
         assert blockers(w, kids[1]["number"]) == [kids[0]["number"]]
         assert contracts.notes(w.ctx(), item, "split")[-1][1]["children"] == [k["number"] for k in kids], n
-        if len(w.server.issues) > 3:
-            orphans.append(n)
-            assert len(w.gh.items) == 3  # the one left behind is on no board
 
     assert killed_at_each_write(lambda: [split(child("One"), child("Two", after=[0]))], check) > 20
-    assert len(orphans) == 2, orphans  # the gap the module names: once per child
+
+
+# ---- GitHub says no ----
+
+
+def refusing(w, method, path, status, times=1000):
+    """GitHub answers `status` to the next `times` calls of this method whose path ends in `path`."""
+    send, left = w.core._send, [times]
+
+    def rest(m, p, *a, **k):
+        if m == method and p.partition("?")[0].endswith(path) and left[0] > 0:
+            left[0] -= 1
+            raise GHError(status, "no")
+        return send(m, p, *a, **k)
+
+    w.core._send = rest
+
+
+def test_a_write_github_refuses_is_a_failed_try():
+    with Shop() as w:  # refused for good, such as a body that is too long
+        item = w.put(STATE.SHAPING)
+        refusing(w, "PATCH", f"/issues/{contracts.key(item)[1]}", 422)
+        w.go(6)
+        assert w.status(item) == STATE.RETHINK and len(w.runner.started) == 2
+
+
+def test_a_write_that_keeps_failing_does_not_hold_the_queue_for_ever():
+    with Shop() as w:
+        item = w.put(STATE.SHAPING)
+        refusing(w, "PATCH", f"/issues/{contracts.key(item)[1]}", 403)
+        for _ in range(3):
+            w.tick(SHAPING)
+        assert w.fields(item).get(WORKER) and len(w.runner.started) == 1  # it may pass: the result is kept and tried again
+        w.advance(2 * w.cfg["limits_seconds"]["shaping"] + 1)
+        w.tick(SHAPING)
+        assert not w.fields(item).get(WORKER) and w.status(item) == STATE.SHAPING
+
+
+def test_a_child_that_cannot_be_linked_is_made_once():
+    with Shop() as w:
+        item = w.put(STATE.SHAPING)
+        w.runner.script("shaper", split(child("One"), child("Two")))
+        refusing(w, "POST", "/sub_issues", 500, times=4)
+        for _ in range(8):
+            w.tick(SHAPING)
+        assert w.status(item) == STATE.READY and len(w.server.issues) == 3
+
+
+def test_a_deleted_child_stops_nothing_else():
+    with Shop() as w:
+        parent = w.put(STATE.SHAPING)
+        w.runner.script("shaper", split(child("One")))
+        w.go(2)
+        gone = contracts.key(parent)[1] + 1
+        del w.server.issues[(WORK, gone)], w.gh.items[w.child(gone)]
+        w.server.issues[(WORK, 50)] = {**w.issue(parent), "number": 50, "id": 5050, "title": "Next", "body": "x"}
+        w.gh.items["work.idea.50"] = {"Status": STATE.SHAPING, "Code status": STATE.SHAPING}
+        w.go(2)
+        assert w.status("work.idea.50") == STATE.READY and w.status(parent) == STATE.READY
 
 
 # ---- the gate ----
@@ -400,6 +495,7 @@ def test_what_the_gate_refuses():
         "'Problem' is missing": [("\n\nx\n", "\n\n")],
         "has no lines": [("- [ ] It works (verify: command: make test)", "")],
         "does not say how": [(" (verify: command: make test)", "")],
+        "'- [ ] It works (verify: command)'": [("command: make test", "command")],
         "'- [x] It works": [("[ ]", "[x]")],
         "'- [ ] It works (verify: hope": [("command", "hope")],
         "verified by a test or command": [("command", "review")],
@@ -432,16 +528,15 @@ def test_what_the_gate_refuses():
 def test_a_section_may_hold_headings_and_the_old_text_is_no_section():
     onto = ontology.default()
     t = ticket(sections={"Problem": "```\n### Setup\n```", "How to reproduce": "y"})
-    old = "### Problem\n\nold\n\n### Done when\n\n- nothing"
-    body = gate.render(onto, t, old)
-    names = onto.jobtypes[JOB.FIX]["required-sections"]
-    got = gate.sections(body, names)
-    assert (
-        got["Problem"] == "```\n### Setup\n```"
-        and got["Done when"] == "- [ ] The output names the line (verify: test: tests/test_lines.py)"
-    )
-    assert gate.original(body) == old and gate.original(gate.render(onto, t, gate.original(body))) == old
-    assert gate.original(body.replace("\n", "\r\n")) == old
+    for old in (("Old title", "### Problem\n\nold\n\n### Done when\n\n- nothing"), ("Only a title", "")):
+        issue = {"title": "New", "body": gate.render(onto, t, old)}
+        got = gate.sections(issue["body"], onto.jobtypes[JOB.FIX]["required-sections"])
+        assert got["Problem"] == "```\n### Setup\n```"
+        assert got["Done when"] == "- [ ] The output names the line (verify: test: tests/test_lines.py)"
+        again = {"title": "Newer", "body": gate.render(onto, t, gate.before(issue))}
+        crlf = {"title": "New", "body": issue["body"].replace("\n", "\r\n")}  # saved in GitHub's web editor
+        assert gate.before(issue) == gate.before(again) == gate.before(crlf) == old, gate.before(issue)
+        assert gate.shaped(issue).endswith("tests/test_lines.py)") and gate.shaped({"title": "x", "body": "raw"}) is None
 
 
 def test_link_problems():

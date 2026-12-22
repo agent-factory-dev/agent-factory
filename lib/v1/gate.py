@@ -1,14 +1,15 @@
 """The Ready gate: code decides whether a shaped ticket may enter Ready. No model, and it changes nothing.
 
-    text = render(onto, ticket, original)      # the issue body of a ticket from a shaper-result (lib/v1/contracts.py)
+    text = render(onto, ticket, before(issue))  # the issue body of a ticket from a shaper-result (lib/v1/contracts.py)
     found = problems(ctx, item)                # [] = pass; else one line per thing to fix, for the next shaping try
     found = link_problems(ctx, item, numbers)  # the same for the issues a ticket says it waits for, before they are linked
 
 `render` and `problems` are two sides of one format: `### <section>` headings from the job type (jobtypes.yaml), and one line
-`- [ ] <what is true> (verify: <kind>: <how>)` per Done-when line. The text the issue had before goes in a folded part at the end.
+`- [ ] <what is true> (verify: <kind>: <how>)` per Done-when line. The title and text the issue had before go in a folded part at the end.
 """
 
 import re
+from http import HTTPStatus
 
 from lib.v1.contracts import JOB, PRIORITY, SIZE, TARGET_REPO, key
 from lib.v1.gh import hierarchy, issues
@@ -18,8 +19,8 @@ STEP = "Gate"  # lint: ok the step a move into Ready goes through (states.yaml)
 DONE_WHEN = "Done when"
 VERIFY = ("test", "command", "file", "url", "review")  # how a Done-when line can be checked
 BY_RUNNING = VERIFY[:2]
-GONE = (404, 410)  # lint: ok GitHub: no such issue, or deleted
-_LINE = re.compile(r"- \[ \] \S.* \(verify: (\w+)\b.*\)")
+GONE = (HTTPStatus.NOT_FOUND, HTTPStatus.GONE)
+_LINE = re.compile(r"- \[ \] \S.* \(verify: (\w+)\W+\w.*\)")
 _ORIGINAL = "\n\n<details><summary>The text before shaping</summary>\n\n"
 _END = "\n\n</details>"
 
@@ -28,13 +29,13 @@ def _one_line(text):
     return " ".join(text.split())
 
 
-def render(onto, ticket, original=""):
-    """The issue body. A section the ticket lacks is left out, so the gate reports it."""
+def render(onto, ticket, before=None):
+    """The issue body. A section the ticket lacks is left out, so the gate reports it. `before`: (title, text), see `before()`."""
     lines = [f"- [ ] {_one_line(d['line'])} (verify: {_one_line(d['verify'])})" for d in ticket["done_when"]]
     texts = {**ticket["sections"], DONE_WHEN: "\n".join(lines)}
     names = list(dict.fromkeys([*onto.jobtypes[ticket["job_type"]]["required-sections"], *texts]))
     body = "\n\n".join(f"### {n}\n\n{texts[n].strip()}" for n in names if n in texts)
-    return f"{body}{_ORIGINAL}{original.strip()}{_END}" if original.strip() else body
+    return f"{body}{_ORIGINAL}# {before[0]}\n\n{before[1]}".strip() + _END if before else body
 
 
 def _parts(body):
@@ -44,10 +45,19 @@ def _parts(body):
     return (shaped, before.strip().removesuffix(_END.strip()).strip()) if folded else (body, None)
 
 
-def original(body):
-    """The text the issue had before it was shaped, however often it was shaped since."""
-    shaped, before = _parts(body)
-    return shaped.strip() if before is None else before
+def before(issue):
+    """(title, text) the issue had before it was shaped, however often it was shaped since."""
+    text, old = _parts(issue["body"])
+    if old is None:
+        return issue["title"], text.strip()
+    title, _, text = old.partition("\n")
+    return title.removeprefix("# "), text.strip()
+
+
+def shaped(issue):
+    """The ticket as it is now, without the folded part; None when the issue was not shaped yet."""
+    text, old = _parts(issue["body"])
+    return None if old is None else text.strip()
 
 
 def sections(body, names):

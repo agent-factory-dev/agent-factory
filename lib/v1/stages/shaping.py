@@ -5,14 +5,15 @@
 
 One claim is one try. A try fails when the gate refuses the ticket, or the session timed out, was lost or gave no valid result.
 The first failure since the item came into Shaping gets one more try, the second goes to Rethink. Why a try failed is in its claim's
-`outcome`, which the next session reads. A Claude limit or outage is not a try: the item waits in Shaping.
+`outcome`, which the next session reads. A Claude limit or outage is not a try: the item waits in Shaping. A write that GitHub refuses
+is a failed try; one that fails for another reason is made again each tick, until the claim is two Shaping limits old.
 
 A split: the same session shapes the children. Code files each one as a sub-issue and runs the gate on it; one the gate refuses
 stays in Shaping and is shaped again by itself. The parent waits in Ready, blocked by its children (the "split" note).
-Killed between two writes, the next tick goes on from the session's result. The one gap: killed after a child's issue is made and
-before it is linked to the parent, that issue stays behind, on no board, and a second one is made.
+Killed between two writes, the next tick goes on from the session's result.
 """
 
+from http import HTTPStatus
 from pathlib import Path
 
 from lib.v1 import gate, ontology, status
@@ -21,7 +22,6 @@ from lib.v1.contracts import (
     IDEA_INVALID,
     IMPACT,
     JOB,
-    LIMIT,
     PRIORITY,
     SHAPER_PRIORITIES,
     SIZE,
@@ -42,10 +42,12 @@ from lib.v1.contracts import (
     parse_note,
     read_claim,
     take_claim,
+    timers,
     update_claim,
     when,
 )
 from lib.v1.gh import hierarchy, issues
+from lib.v1.gh.core import GHError
 from lib.v1.runner import poll_session, session_dir, session_of, start_session, stop_session
 
 handles = [STATE.SHAPING]
@@ -54,41 +56,66 @@ ROLE = "shaper"
 PROMPT = Path(__file__).resolve().parents[3] / "agents" / "v1" / "shaper.md"  # lint: ok the repo's root
 AT_WORK, GATE_ONLY = "being shaped", "at the Ready gate"  # claim steps
 NOT_A_TRY = (USAGE_LIMIT, "needs-login", "api-error")  # nothing is wrong with the item
+PASSED = "passed the Ready gate"
 TITLE_MAX = 256  # lint: ok GitHub's limit
 
 
 def on_tick(ctx):
-    _close_split_parents(ctx)
-    _claim_waiting(ctx)
+    failed = []
+    _close_split_parents(ctx, failed)
+    _claim_waiting(ctx, failed)
+    if failed:
+        raise ExceptionGroup("cards that failed", failed)
 
 
 def run(ctx, item):
     claim = read_claim(ctx, item)[1]
     if claim is None or claim["outcome"] or not _ours(ctx, claim):
         return  # waiting for its turn, or another machine's
+    try:
+        _step(ctx, item, claim)
+    except Exception as e:
+        refused = isinstance(e, GHError) and e.status == HTTPStatus.UNPROCESSABLE_ENTITY
+        if not (refused or _age(ctx, claim["claimed_at"]) > 2 * _limit(ctx)) or read_claim(ctx, item)[1]["outcome"]:
+            raise  # it may work next tick; an ending that was recorded is finished then
+        _failed(ctx, item, f"{type(e).__name__}: {e}", error="bad-result")
+
+
+def _step(ctx, item, claim):
     workdir = session_dir(ctx, claim["run_id"], ROLE, 0)
     handle = session_of(claim, workdir)
     if handle is None:
         if claim["step"] == GATE_ONLY or is_split_parent(ctx, item):  # shaped already
-            _gate(ctx, item, "passed the Ready gate")
+            _gate(ctx, item, PASSED)
         elif not limited_until(ctx):
             update_claim(ctx, item, session=start_session(ctx, ROLE, PROMPT.read_text(encoding="utf-8"), workdir, _inputs(ctx, item)))
         return
     got = poll_session(ctx, handle)
     if got is None:
-        limit = ctx.cfg["limits_seconds"][LIMIT.SHAPING]
-        if (ctx.now() - when(handle["started_at"])).total_seconds() > limit:
+        if _age(ctx, handle["started_at"]) > _limit(ctx):
             stop_session(ctx, handle)
-            _failed(ctx, item, f"no result after {limit} seconds", error="timeout")
+            _failed(ctx, item, f"no result after {_limit(ctx)} seconds", error="timeout")
     elif got.error in NOT_A_TRY:
-        end(ctx, item, f"waiting, {got.error}: {got.why}", error=got.error, retry_at=got.retry_at)
+        why = f"waiting, {got.error}: {got.why}"
+        if got.usage:
+            ctx.event(item, got.error, why, **got.usage)
+        end(ctx, item, why, error=got.error, retry_at=got.retry_at)
     elif not got.ok:
         _failed(ctx, item, f"{got.error}: {got.why}", error=got.error, **got.usage)
     elif got.verdict == IDEA_INVALID:
         why = f"{IDEA_INVALID}: {got.result['summary']}"
         end(ctx, item, why, STATE.RETHINK, why, **got.usage)
     else:
-        _apply(ctx, item, got.result, got.usage)
+        passed, found = _apply(ctx, item, got.result)
+        _gate(ctx, item, passed, found, **got.usage)
+
+
+def _age(ctx, since):
+    return (ctx.now() - when(since)).total_seconds()
+
+
+def _limit(ctx):
+    return timers(ctx, STATE.SHAPING)[0][1]
 
 
 # ---- the queue ----
@@ -106,20 +133,25 @@ def _held(ctx, card):
     return bool(claim) and not claim["outcome"] and (_ours(ctx, claim) or when(claim["lease_until"]) > ctx.now())
 
 
-def _claim_waiting(ctx):
+def _claim_waiting(ctx, failed):
     waiting, free = [], ctx.cfg["workers"]
     for card in ctx.board():
         if card.status == STATE.SHAPING and not card.human_moved:
-            if _held(ctx, card):
-                free -= 1
-            else:
-                waiting.append(card.name)
-    if free <= 0 or not waiting or limited_until(ctx):
+            try:
+                if _held(ctx, card):
+                    free -= 1
+                else:
+                    waiting.append((-(ctx.fields(card.name).get(VALUE) or 0), key(card.name)[1], card.name))
+            except Exception as e:  # noqa: BLE001 one bad card must not stop the queue
+                failed.append(e)
+    if free <= 0 or limited_until(ctx):
         return
-    value = {item: ctx.fields(item).get(VALUE) or 0 for item in waiting}
-    for item in sorted(waiting, key=lambda i: (-value[i], key(i)[1])):
-        if free > 0 and take_claim(ctx, item, AT_WORK):  # None: it waits after a Claude limit, or another loop was first
-            free -= 1
+    for *_, item in sorted(waiting):
+        try:
+            if free > 0 and take_claim(ctx, item, AT_WORK):  # None: it waits after a Claude limit, or another loop was first
+                free -= 1
+        except Exception as e:  # noqa: BLE001
+            failed.append(e)
 
 
 # ---- one try ----
@@ -140,6 +172,8 @@ def _failures(ctx, item):
 def _failed(ctx, item, why, error=None, via=None, **usage):
     """One more try, or Rethink when this was the second failure."""
     if _failures(ctx, item):
+        if not via:
+            usage["what"] = str(timers(ctx, STATE.SHAPING)[0][0]["transition"])  # not idea-invalid's row, which has the same ends
         end(ctx, item, f"failed twice, {why}", STATE.RETHINK, f"shaping failed twice: {why}", via=via, **usage)
     elif via:
         end(ctx, item, why, STATE.SHAPING, why, via=via, **usage)
@@ -160,16 +194,21 @@ def _gate(ctx, item, passed, found=None, **usage):
 def _inputs(ctx, item):
     """What the session gets: files beside it, and a clone of the target repo to read."""
     repo, number = ctx.issue(item)
-    issue, fields = issues.get(ctx.core, repo, number), ctx.fields(item)
-    text = f"# {issue['title']}\n\n{gate.original(issue['body']) or 'No text.'}\n"
+    issue, have = issues.get(ctx.core, repo, number), ctx.fields(item).get(TARGET_REPO)
+    title, text = gate.before(issue)
+    idea = [f"# {title}", text or "No text."]
+    if have:
+        idea.append(f"Target repo, set already: {have}")
+    if gate.shaped(issue) is not None:
+        idea += ["# The ticket made of it before, as it is now", f"Title: {issue['title']}", gate.shaped(issue)]
     said = [c["body"] for c in issues.comments(ctx.core, repo, number) if not parse_note(c["body"])]
     if said:
-        text += "\n# Comments on it\n\n" + "\n\n---\n\n".join(said) + "\n"
-    files = {"idea.md": text, "shapes.md": _shapes(ctx), "related.md": _related(ctx, issue, repo)}
+        idea += ["# Comments", "\n\n---\n\n".join(said)]
+    files = {"idea.md": "\n\n".join(idea) + "\n", "shapes.md": _shapes(ctx), "related.md": _related(ctx, issue, repo)}
     failures = _failures(ctx, item)
     if failures:
-        files["last-try.md"] = f"{failures[0]}\n\nThe issue as that try left it:\n\n# {issue['title']}\n\n{issue['body'] or 'No text.'}\n"
-    return {"files": files, "repo": _target(ctx, fields.get(TARGET_REPO)), "seconds": ctx.cfg["limits_seconds"][LIMIT.SHAPING]}
+        files["last-try.md"] = f"{failures[0]}\n"
+    return {"files": files, "repo": _target(ctx, have), "seconds": _limit(ctx)}
 
 
 def _target(ctx, repo):
@@ -199,40 +238,45 @@ def _words(issue):
     return {w for w in f"{issue['title']} {issue['body'] or ''}".lower().split() if len(w) > 2}
 
 
+def _open_issues(ctx, repo):
+    return hierarchy.paged(ctx.core, f"/repos/{repo}/issues")  # GitHub lists the open ones
+
+
 def _related(ctx, me, repo):
     """Every open ticket and Idea, the nearest first (by shared words), one line each."""
     mine = _words(me)
     dump = ctx.onto.jobtypes[JOB.DUMP]["github-type"]
     rows = []
-    for i in hierarchy.paged(ctx.core, f"/repos/{repo}/issues"):  # GitHub lists the open ones
+    for i in _open_issues(ctx, repo):
         kind = (i.get("type") or {}).get("name")
         if i["number"] != me["number"] and kind != dump and "pull_request" not in i:
             words = _words(i)
             near = len(mine & words) / (len(mine | words) or 1)
-            rows.append((-near, i["number"], f"- #{i['number']} ({kind}) {i['title']}: {' '.join(gate.original(i['body']).split())[:200]}"))
+            rows.append((-near, i["number"], f"- #{i['number']} ({kind}) {i['title']}: {' '.join((i['body'] or '').split())[:200]}"))
     return "\n".join(line for *_, line in sorted(rows)) or "No other open items."
 
 
 # ---- the result ----
 
 
-def _apply(ctx, item, result, usage):
-    ticket, children = result["ticket"], result["children"]
-    found = _plan_problems(ctx, item, [ticket, *children])
-    if not found:
-        repo, number = ctx.issue(item)
-        body = gate.render(ctx.onto, ticket, gate.original(issues.get(ctx.core, repo, number)["body"]))
-        change = {"title": ticket["title"], "body": body, "type": ctx.onto.jobtypes[ticket["job_type"]]["github-type"]}
-        ctx.core.rest("PATCH", f"/repos/{repo}/issues/{number}", change)  # one write, so the issue is never half a ticket
-        _write_fields(ctx, item, ticket, ctx.fields(item))
-        found = gate.problems(ctx, item)
+def _apply(ctx, item, result):
+    """Write the result to GitHub: (what to say when the gate passes, the problems found on the way or None)."""
+    tickets = [{**t, "title": " ".join(t["title"].split())} for t in (result["ticket"], *result["children"])]
+    found = _plan_problems(ctx, item, tickets)
+    if found:
+        return "", found
+    (repo, number), have, ticket = ctx.issue(item), ctx.fields(item), tickets[0]
+    body = gate.render(ctx.onto, ticket, gate.before(issues.get(ctx.core, repo, number)))
+    change = {"title": ticket["title"], "body": body, "type": ctx.onto.jobtypes[ticket["job_type"]]["github-type"]}
+    ctx.core.rest("PATCH", f"/repos/{repo}/issues/{number}", change)  # one write, so the issue is never half a ticket
+    _write_fields(ctx, item, ticket, have.get(PRIORITY), have.get(TARGET_REPO) or ticket["target_repo"] or _target(ctx, None))
+    found = gate.problems(ctx, item)
     if found:  # a parent that is refused files no children
-        _gate(ctx, item, "", found, **usage)
-        return
+        return "", found
     blockers = [issues.get(ctx.core, repo, n)["id"] for n in ticket["blocked_by"]]
-    passed = "passed the Ready gate"
-    if children:
-        made = _file_children(ctx, item, children)
+    passed = PASSED
+    if tickets[1:]:
+        made = _file_children(ctx, item, tickets[1:])
         blockers += [i["id"] for i in made]
         listed = ", ".join(f"#{i['number']}" for i in made)
         passed = f"split into {listed}"
@@ -240,7 +284,7 @@ def _apply(ctx, item, result, usage):
             text = f"Split into {listed}. This ticket is never built itself; it closes when they are done."
             add_note(ctx, item, "split", {"children": [i["number"] for i in made]}, text)
     _wait_for(ctx, item, blockers)
-    _gate(ctx, item, passed, **usage)
+    return passed, None
 
 
 def _plan_problems(ctx, item, tickets):
@@ -248,13 +292,14 @@ def _plan_problems(ctx, item, tickets):
     found = [f"the title is longer than {TITLE_MAX} characters: {t['title']}" for t in tickets if len(t["title"]) > TITLE_MAX]
     titles = [t["title"] for t in tickets]
     found += [f"two tickets have the title '{t}'" for t in dict.fromkeys(titles) if titles.count(t) > 1]
+    repos = {t["target_repo"] for t in tickets} - {None, *ctx.cfg["enabled_repos"]}
+    found += [f"the factory does not work on {r}, only on {', '.join(ctx.cfg['enabled_repos'])}" for r in sorted(repos)]
     return found + gate.link_problems(ctx, item, list(dict.fromkeys(n for t in tickets for n in t["blocked_by"])))
 
 
-def _write_fields(ctx, item, ticket, have):
-    """Priority stays when it is set: the owner may have set it. Size was triage's guess; shaping decides it."""
-    repo = ticket["target_repo"] or _target(ctx, have.get(TARGET_REPO)) or have.get(TARGET_REPO)
-    ctx.write_fields(item, {PRIORITY: have.get(PRIORITY) or ticket["priority"], SIZE: ticket["size"], TARGET_REPO: repo})
+def _write_fields(ctx, item, ticket, priority, repo):
+    """`priority`: the one it has, which stays, since the owner may have set it. Size was triage's guess; shaping decides it."""
+    ctx.write_fields(item, {PRIORITY: priority or ticket["priority"], SIZE: ticket["size"], TARGET_REPO: repo})
 
 
 def _wait_for(ctx, item, ids):
@@ -267,40 +312,61 @@ def _wait_for(ctx, item, ids):
 
 
 def _file_children(ctx, parent, tickets):
-    """The children's issues, in order. One this parent has already, by its title, is not made again."""
+    """The children's issues, in order. One that is there already is not made again: a sub-issue with its title, or the same issue
+    that was made but not linked yet."""
     repo, number = ctx.issue(parent)
-    have = {i["title"]: i for i in hierarchy.sub_issues(ctx.core, repo, number)}
-    scores = {f: v for f, v in ctx.fields(parent).items() if f in (SOURCE_FIELD, IMPACT, CONFIDENCE, VALUE)}
+    linked = {i["title"]: i for i in hierarchy.sub_issues(ctx.core, repo, number)}
+    loose = {(i["title"], i["body"]): i for i in _open_issues(ctx, repo)}
+    have = ctx.fields(parent)
+    scores = {f: v for f, v in have.items() if f in (SOURCE_FIELD, IMPACT, CONFIDENCE, VALUE)}
     made = []
     for t in tickets:
-        issue = have.get(t["title"])
+        issue, body = linked.get(t["title"]), gate.render(ctx.onto, t)
         if issue is None:
-            kind = ctx.onto.jobtypes[t["job_type"]]["github-type"]
-            issue = issues.create(ctx.core, repo, t["title"], gate.render(ctx.onto, t), kind)
+            issue = loose.get((t["title"], body))
+            if issue is None or ctx.fields(_ticket(parent, issue)).get(status.STATUS):  # another parent's
+                issue = issues.create(ctx.core, repo, t["title"], body, ctx.onto.jobtypes[t["job_type"]]["github-type"])
             hierarchy.add_sub_issue(ctx.core, repo, number, issue["id"])
         made.append(issue)
-        child = ontology.full_name(key(parent)[0], "ticket", issue["number"])
+        child = _ticket(parent, issue)
         if ctx.fields(child).get(status.STATUS):
             continue  # filed before a kill; from here on it is an item of its own
         ctx.write_fields(child, scores)
-        _write_fields(ctx, child, t, {TARGET_REPO: ctx.fields(parent).get(TARGET_REPO)})
+        _write_fields(ctx, child, t, None, t["target_repo"] or have.get(TARGET_REPO))
         _wait_for(ctx, child, [made[n]["id"] for n in t["after"]] + [issues.get(ctx.core, repo, n)["id"] for n in t["blocked_by"]])
         take_claim(ctx, child, GATE_ONLY)
         ctx.move(child, STATE.SHAPING, f"split from #{number}")
-        _gate(ctx, child, "passed the Ready gate")
+        _gate(ctx, child, PASSED)
     return made
+
+
+def _ticket(parent, issue):
+    """The full name of a child's issue: it is in its parent's repo."""
+    return ontology.full_name(key(parent)[0], "ticket", issue["number"])
 
 
 # ---- split parents ----
 
 
-def _close_split_parents(ctx):
-    """A split parent closes as Done when every child is. A child closed any other way leaves it in Ready, for the owner."""
+def _close_split_parents(ctx, failed):
+    """A split parent closes as Done when every child is. A child closed any other way, or deleted, leaves it in Ready, for the owner."""
     for card in list(ctx.board()):
         if card.status != STATE.READY or card.human_moved:
             continue
-        repo, number = ctx.issue(card.name)
-        split = notes(ctx, card.name, "split")
-        if split and all(issues.get(ctx.core, repo, n)["state_reason"] == "completed" for n in split[-1][1]["children"]):
-            issues.close(ctx.core, repo, number, "completed")
-            ctx.move(card.name, STATE.DONE, "all its children are done")
+        try:
+            repo, number = ctx.issue(card.name)
+            split = notes(ctx, card.name, "split")
+            if split and all(_is_done(ctx, repo, n) for n in split[-1][1]["children"]):
+                issues.close(ctx.core, repo, number, "completed")
+                ctx.move(card.name, STATE.DONE, "all its children are done")
+        except Exception as e:  # noqa: BLE001 one bad card must not stop the others, or the queue
+            failed.append(e)
+
+
+def _is_done(ctx, repo, number):
+    try:
+        return issues.get(ctx.core, repo, number)["state_reason"] == "completed"
+    except GHError as e:
+        if e.status in gate.GONE:
+            return False
+        raise
