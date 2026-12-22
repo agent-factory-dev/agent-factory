@@ -3,7 +3,7 @@
 PASS -> CI. FAIL -> Sent back, Rounds + 1 (past max_rounds: Blocked). The verdict is kept as a comment on the issue.
 A session that was lost or gave no usable verdict is started once more in the same round; the workdir in the claim says which
 of the two it is, so a restarted loop knows it too.
-While the Claude login is at its usage limit nothing is started and the item waits. The Checking time limit and its one re-run belong to
+While the Claude login is at its usage limit, or Claude is down, nothing is started and the item waits. The Checking time limit and its one re-run belong to
 stages/timeouts.py: a checker it stopped is a lost one here, so the session gets no time limit of its own.
 The checker's brief is agents/v1/checker.md, which the session runner loads by role. The prompt made here adds what differs per
 ticket: its Done-when lines and the criteria of its job type (core/ontology-v1/jobtypes.yaml).
@@ -12,6 +12,7 @@ ticket: its Done-when lines and the criteria of its job type (core/ontology-v1/j
 import re
 
 from lib.v1.contracts import (  # fmt: skip
+    CLAUDE_DOWN,
     REASON,
     ROUNDS,
     STATE,
@@ -35,7 +36,12 @@ ROLE, NOTE = "checker", "checker-verdict"
 TOO_LARGE = 406  # GitHub's answer for a diff over its size limit  # lint: ok an HTTP status
 BAD_RESULT = "bad-result"
 RETRIED = ("lost", BAD_RESULT)
-BLOCKS = {USAGE_LIMIT: REASON.OUTSIDE_DOWN, "api-error": REASON.OUTSIDE_DOWN, "needs-login": REASON.NEEDS_ACCESS}  # others: keeps-failing
+BLOCKS = {  # others: keeps-failing
+    USAGE_LIMIT: REASON.OUTSIDE_DOWN,
+    CLAUDE_DOWN: REASON.OUTSIDE_DOWN,
+    "api-error": REASON.OUTSIDE_DOWN,
+    "needs-login": REASON.NEEDS_ACCESS,
+}
 
 
 def run(ctx, item):

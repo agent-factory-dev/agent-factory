@@ -15,7 +15,7 @@ Where things are, under the factory home ($AGENT_FACTORY_HOME):
                                `mark` is held open by everything it started, so what a kill left running is found and stopped.
   v1/areas/<owner>__<repo>/    the repo's area, as in the prototype (lib/area.py): .factory/config is its own Claude config
                                folder, .factory/plugin its pinned plugin copy (agents/v1 of the code that runs, checked against
-                               its lock before each session), .factory/work the clones. NO_REPO is for sessions without a repo.
+                               its lock before each session), .factory/work the clones. NO_REPO is for sessions without a repo or an area.
 
 What a session holds: an env built from an allowlist (lib/wall.py), and for the login the long-lived Claude token from the
 keychain when there is one (docs/projects.md), else the area's own login (`factory-login <area>`). Claude Code keeps that
@@ -46,7 +46,7 @@ if __name__ == "__main__":
 
 from lib import area, claude_result, items, plugincopy, prepare, sandbox, starter, wall
 from lib.v1 import models
-from lib.v1.contracts import USAGE_LIMIT, ContractError, iso, validate
+from lib.v1.contracts import CLAUDE_DOWN, USAGE_LIMIT, ContractError, iso, validate
 from lib.v1.runner import RESULT_SHAPE, SessionResult
 
 GITHUB = "https://github.com"  # the github config may name another place (`git_url`)
@@ -99,7 +99,7 @@ def start(ctx, role, prompt, workdir, inputs):
     workdir.mkdir(parents=True, exist_ok=True, mode=0o700)  # lint: ok
     job = {
         "role": role, "host": ctx.host, "started_at": iso(ctx.now()), "prompt": str(prompt), "inputs": inputs,
-        "model_args": models.session_args(ctx.cfg, role), "url": remote(ctx.core, inputs["repo"]), "claude_item": CLAUDE_ITEM,
+        "model_args": models.session_args(ctx.cfg, inputs["model_of"] or role), "url": remote(ctx.core, inputs["repo"]), "claude_item": CLAUDE_ITEM,
     }  # fmt: skip
     _write(workdir / "job.json", job)
     env = {k: os.environ[k] for k in KEEPER_ENV if k in os.environ} | {"AGENT_FACTORY_HOME": str(ctx.home)}
@@ -233,8 +233,10 @@ def _write(path, data):
     tmp.replace(path)
 
 
-def _result(ok=False, result=None, bundle=False, usage=None, error=None, why="", retry_at=None):
-    return {"ok": ok, "result": result, "bundle": bundle, "usage": usage or {}, "error": error, "why": why, "retry_at": retry_at}
+def _result(ok=False, result=None, bundle=False, usage=None, error=None, why="", retry_at=None, repo=None):
+    return {
+        "ok": ok, "result": result, "bundle": bundle, "usage": usage or {}, "error": error, "why": why, "retry_at": retry_at, "repo": repo,
+    }  # fmt: skip
 
 
 # ---- git outside the sandbox: only in origin.git, which no session can reach ----
@@ -286,7 +288,8 @@ class Keeper:
         self.role, self.inputs = ROLES[self.job["role"]], self.job["inputs"]
         self.home, self.repo, self.branch = workdir.parent.parent.parent, self.inputs["repo"], self.inputs["branch"]
         self.end = time.monotonic() + self.inputs["seconds"] if self.inputs["seconds"] else None
-        self.state = area.state(self.home / "v1" / "areas" / (self.repo.replace("/", "__") if self.repo else NO_REPO))
+        self.login_of = self.repo or self.inputs["area"]
+        self.state = area.state(self.home / "v1" / "areas" / (self.login_of.replace("/", "__") if self.login_of else NO_REPO))
         self.files = self.state / "work" / f"{workdir.name}-files"
         self.clone = self.state / "work" / workdir.name if self.repo else self.files
         self.origin, self.tmp = workdir / "origin.git", workdir / "tmp"
@@ -320,7 +323,7 @@ class Keeper:
         items.remove_tree(self.files)
         items.remove_tree(self.tmp)
         if fault:
-            return _result(bundle=bundle, usage=usage, error=fault.error, why=str(fault), retry_at=fault.retry_at)
+            return _result(bundle=bundle, usage=usage, error=fault.error, why=str(fault), retry_at=fault.retry_at, repo=self.login_of)
         return _result(ok=True, result=answer, bundle=bundle, usage=usage)
 
     # the area and the clone
@@ -457,7 +460,7 @@ class Keeper:
         try:
             binary = wall.claude_binary()
         except wall.NoClaude as e:
-            raise Fault("needs-login", str(e)) from None
+            raise Fault(CLAUDE_DOWN, str(e)) from None
         cmd, env = self.command(binary)
         late, said = False, (self.dir / "claude.json", self.dir / "claude.err")
         with open(said[0], "wb") as o, open(said[1], "wb") as e:  # files, not pipes: what it leaves running may hold a pipe open
@@ -481,10 +484,10 @@ class Keeper:
 
     def answer(self, res):
         usage = {"tokens": res.tokens, "cost": res.raw.get("total_cost_usd") or 0}
-        kind = {"usage-limit": USAGE_LIMIT, "needs-login": "needs-login", "api-error": "api-error"}.get(res.kind, "bad-result")
+        kind = {"usage-limit": USAGE_LIMIT, "needs-login": CLAUDE_DOWN, "api-error": CLAUDE_DOWN}.get(res.kind, "bad-result")
         try:
             if res.kind != "ok":
-                login = f"; log in with: factory-login {self.state.parent}" if kind == "needs-login" else ""
+                login = f"; log in with: factory-login {self.state.parent}" if res.kind == "needs-login" else ""
                 raise Fault(kind, res.why + login, iso(datetime.fromtimestamp(res.reset, UTC)) if res.reset else None)
             try:
                 return validate(RESULT_SHAPE[self.job["role"]], last_json(res.text)), usage

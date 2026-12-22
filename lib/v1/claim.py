@@ -7,7 +7,7 @@ next at the top; it is taken off when the ticket leaves the queue or the lease e
 
 from lib.v1 import contracts, status
 from lib.v1.boardbuild import fields as board_fields
-from lib.v1.contracts import PRIORITY, STATE, TARGET_REPO, WORKER, key, when
+from lib.v1.contracts import PRIORITY, REASON, STATE, TARGET_REPO, WORKER, key, when
 from lib.v1.gh import hierarchy, issues
 from lib.v1.gh.core import GHError
 from lib.v1.runner import beating
@@ -17,6 +17,7 @@ RETAKE = (STATE.TAKEN, STATE.BUILDING)  # an expired lease sends these back to R
 LATER = (STATE.SENT_BACK, STATE.CHECKING, STATE.CI, STATE.MERGING)
 BUSY = RETAKE + LATER  # a worker has it; in Your merge it waits for a person, so the worker is free
 CLAIMED = (*BUSY, STATE.YOUR_MERGE)  # always has a claim
+LEASE_OVER = "the lease ran out"  # how the claim of a dead worker ends
 STAGE_CLAIMS = (STATE.INBOX, STATE.SHAPING)  # triage and shaping hold a claim while their session runs, and replace a dead one
 
 
@@ -117,11 +118,34 @@ def _tend(ctx, item, card):
         ctx.move(item, STATE.READY, "no claim holds it")
     elif state in RETAKE and expired:
         why = f"no heartbeat from {claim['worker']}, lease ended {claim['lease_until']}; branch {claim['branch'] or 'none yet'} kept"
-        contracts.end(ctx, item, "the lease ran out", STATE.READY, why)
+        died = _deaths(ctx, item) + 1 if state == STATE.BUILDING else 0
+        if died > _max_retakes(ctx):
+            contracts.block(ctx, item, REASON.KEEPS_FAILING, f"its session died without a result {died} times in a row; {why}")
+        else:
+            contracts.end(ctx, item, LEASE_OVER, STATE.READY, why)
     elif state in CLAIMED and (not held or (expired and not ours)):  # not back to Ready from here: this loop goes on with it
         contracts.take_claim(ctx, item, claim["step"] if claim else "taken over", assignee=_login(ctx))
     elif held and state not in (*CLAIMED, *STAGE_CLAIMS) and (expired or (ours and state != STATE.READY)):
         contracts.end(ctx, item, "stopped before the work began")
+
+
+def _deaths(ctx, item):
+    """How many claims before this one ended in Building because the session died, in a row: any other ending starts the count again,
+    so a ticket that a person unblocks has all its tries. One that ended before the work began (Ready, Taken) says nothing."""
+    died = 0
+    for _, claim in reversed(contracts.notes(ctx, item, "claim")):
+        frm = (claim["ending"] or {}).get("from")
+        if claim["outcome"] in (None, contracts.LOST_RACE) or frm in (STATE.READY, STATE.TAKEN):
+            continue
+        if claim["outcome"] != LEASE_OVER:
+            break
+        died += 1
+    return died
+
+
+def _max_retakes(ctx):
+    most = ctx.cfg["max_retakes"]
+    return ctx.cfg["max_auto_clears"] if most is None else most
 
 
 def _is_ending(claim, state, card):

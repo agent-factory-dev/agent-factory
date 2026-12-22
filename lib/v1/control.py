@@ -1,10 +1,13 @@
 """What `factory pause|start|status|service` do. The Discord buttons (D28) call the same functions."""
 
 import argparse
+import io
 import os
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -15,16 +18,19 @@ from lib.v1.gh import core
 ROOT = Path(__file__).resolve().parent.parent.parent
 LABEL = "com.agent-factory.loop"
 TEMPLATE = ROOT / "templates" / "launchd" / f"{LABEL}.plist"
+PROGRAM = "bin/factory"  # always started with -I
 PATHS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
 
 
-def command(name, fn, args, *flags):
-    """Run fn(org, options) for `factory <name> [<org>] [flags]`. An unknown flag or --help runs nothing; a problem is
-    one line on stderr and exit 1, not a traceback."""
+def command(name, fn, args, *flags, values=()):
+    """Run fn(org, options) for `factory <name> [<org>] [flags]`; `values` are the flags that take one. An unknown flag or --help
+    runs nothing; a problem is one line on stderr and exit 1, not a traceback."""
     p = argparse.ArgumentParser(prog=f"factory {name}", allow_abbrev=False)
     p.add_argument("org", nargs="?", help="the GitHub org; may be left out when this Mac knows only one")
     for f in flags:
         p.add_argument(f, action="store_true")
+    for f in values:
+        p.add_argument(f)
     options = p.parse_args(args)
     try:
         return fn(site.org_from(options.org), options)
@@ -82,8 +88,43 @@ def log_path():
     return site.home().parent / "logs" / "loop-service.log"
 
 
-def render_plist(org):
-    command = [sys.executable, "-I", str(ROOT / "bin" / "factory"), "run", org]
+def code_home():
+    return site.home() / "service"
+
+
+def _git(*args):
+    r = subprocess.run(["git", "-C", str(ROOT), *args], check=False, capture_output=True)
+    if r.returncode != 0:
+        raise site.SiteError(f"git {args[0]} in {ROOT}: {r.stderr.decode('utf-8', 'replace').strip()}")
+    return r.stdout
+
+
+def code_of(commit=None):
+    """The folder the service runs from: the files of one commit (default: the one checked out here), under the factory's home. It is
+    made once and never changed, so nothing done in a checkout or a worktree reaches the running loop. Older ones are kept."""
+    if commit is None and ROOT.parent == code_home().resolve():
+        return ROOT  # this is such a folder
+    sha = _git("rev-parse", "--verify", "--end-of-options", f"{commit or 'HEAD'}^{{commit}}").decode().split()[-1]
+    folder = code_home() / f"agent-factory-{sha[:12]}"  # lib/v1/session.py reads the commit from the name
+    if not folder.exists():
+        code_home().mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".new-", dir=code_home()) as tmp:
+            new = Path(tmp) / folder.name
+            with tarfile.open(fileobj=io.BytesIO(_git("archive", "--format=tar", sha))) as tar:
+                tar.extractall(new, filter="data")
+            if not (new / PROGRAM).is_file():
+                raise site.SiteError(f"commit {sha[:12]} has no bin/factory")
+            new.rename(folder)  # whole or not at all
+    return folder
+
+
+def _python():
+    """This Python, with -I; from inside a virtual environment the one it was made from, for it may be a worktree's and go away with it."""
+    return [sys.executable if sys.prefix == sys.base_prefix else sys._base_executable, "-I"]
+
+
+def render_plist(org, code):
+    command = [*_python(), str(code / PROGRAM), "run", org]
     values = {
         "LABEL": LABEL,
         "USER_HOME": str(Path.home()),
@@ -114,16 +155,18 @@ def service_state():
     return "state = running" in shown, "loaded: " + ", ".join(shown)
 
 
-def install(org, load=True):
+def install(org, load=True, commit=None):
     site_ = site.Site(org)
     try:
         site_.fetch()  # makes the local copy when there is none
     except (core.GHError, core.ConfigError, config.ConfigError):
         site_.reseed()  # the copy's sign-in no longer works: read it again while a person's gh login is at hand
         site_.fetch()  # still broken: stop here, before a job that could never work is loaded
+    code = code_of(commit)
+    print(f"the service runs from {code}")
     agents_dir().mkdir(parents=True, exist_ok=True)
     log_path().parent.mkdir(parents=True, exist_ok=True)
-    plist_path().write_text(render_plist(org), encoding="utf-8")
+    plist_path().write_text(render_plist(org, code), encoding="utf-8")
     print(f"wrote {plist_path()}")
     if not load:
         return 0
