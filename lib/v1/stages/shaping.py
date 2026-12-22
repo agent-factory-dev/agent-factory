@@ -260,7 +260,7 @@ def _shapes(ctx):
     """The job types and the words a ticket may use, from the ontology and the config."""
     out = [
         f"Priorities: {', '.join(SHAPER_PRIORITIES)}. Sizes: {', '.join(SIZES)}.",
-        f"Ways to verify a Done-when line: {', '.join(gate.VERIFY)}.",
+        f"Ways to verify a Done-when line: {', '.join(gate.VERIFY)}. It must work as written: {gate.NO_ORIGIN}.",
         f"Target repos: {', '.join(ctx.cfg['enabled_repos'])}.",
         f"Children of a split: at most {_most_children(ctx)}.",
     ]

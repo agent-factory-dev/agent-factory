@@ -21,7 +21,15 @@ DONE_WHEN = "Done when"
 VERIFY = ("test", "command", "file", "url", "review")  # how a Done-when line can be checked
 BY_RUNNING = VERIFY[:2]
 GONE = (HTTPStatus.NOT_FOUND, HTTPStatus.GONE)
-_LINE = re.compile(r"- \[ \] \S.* \(verify: (\w+)\W+\w.*\)")
+NO_ORIGIN = "the builder's clone has no `origin` remote: name the default branch itself, as in `git diff main...HEAD`, and fetch, pull or push nothing"
+_LINE = re.compile(r"- \[ \] \S.* \(verify: (\w+)(\W+\w.*)\)")
+_ORIGIN = re.compile(  # the remote or a branch of it, not a folder with that name or a text to search for
+    r"""(?<!['"])\bgit\ (?!grep)(?:(?!\ --\ )[^`|;&,])*?(?:[\s'"^:]|\.\.|remotes/)origin(?=/|\.\.|\.?(?:[\s`'");&|,]|$))  # in a git command
+    | \s--[\w-]+[ =]['"]?origin/\w                                    # the value of another tool's option
+    | (?<![\w/='"-])origin/(?:main|master|HEAD)(?![\w/]|\.\w)         # in words: the diff against origin/main
+    """,
+    re.VERBOSE,
+)
 
 
 def _one_line(text):
@@ -64,12 +72,14 @@ def _done_when(job, text):
     lines = [line.strip() for line in re.split(r"(?m)^#", text)[0].splitlines() if line.strip()]  # up to the next heading
     if not lines:
         return [f"section '{DONE_WHEN}' has no lines"]
-    kinds = [(line, m[1] if (m := _LINE.fullmatch(line)) else None) for line in lines]
+    parts = [(line, _LINE.fullmatch(line)) for line in lines]
+    kinds = [(line, m[1] if m else None) for line, m in parts]
     found = [
         f"'{line}' does not say how it is verified: it must read '- [ ] <what is true> (verify: <{'|'.join(VERIFY)}>: <how>)'"
         for line, kind in kinds
         if kind not in VERIFY
     ]
+    found += [f"'{line}' cannot be checked as written: {NO_ORIGIN}" for line, m in parts if m and _ORIGIN.search(m[2])]
     if job == JOB.FIX and not any(kind in BY_RUNNING for _, kind in kinds):
         found.append(
             f"a {job} needs a '{DONE_WHEN}' line verified by a {' or '.join(BY_RUNNING)}: it fails before the fix and passes after"
