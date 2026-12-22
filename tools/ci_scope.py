@@ -163,9 +163,11 @@ def failures(folder, shards):
     for n in range(1, shards + 1):
         f = Path(folder) / f"shard-{n}.txt"
         text = f.read_text(errors="replace") if f.exists() else ""
-        lines += [f"- `{name}` (shard {n})" for name in re.findall(r"^FAILED: (\S+)", text, re.MULTILINE)]
+        # each test's own FAIL line, and the summary's: a shard that was stopped has only the first
+        names = dict.fromkeys(re.findall(r"^FAIL(?:ED:)? +(test_[^\s:]+)", text, re.MULTILINE))
+        lines += [f"- `{name}` (shard {n})" for name in names]
         if not re.search(r"^tests \d+  failed \d+", text, re.MULTILINE):
-            lines.append(f"- shard {n} of {shards} did not finish, so its tests are unknown")
+            lines.append(f"- shard {n} of {shards} did not finish: some of its tests may not have run")
     return lines
 
 

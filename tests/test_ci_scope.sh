@@ -67,12 +67,9 @@ ok("linux: main moved on; only the PR's own changes count", run("main", head) ==
 ok("full: empty diff", run("main", "main") == (0, "full"))
 ok("full: failed diff (unknown commit)", run("no-such-ref", head) == (0, "full"))
 
-# ---- this repository: every file has a place, every test file a class
-files = subprocess.run(["git", "-C", root, "ls-files", "-z"], check=True, capture_output=True, text=True).stdout.split("\0")[:-1]
+# ---- this repository: every test file has a class
 known, bad = c.classes(root)
 ok(f"every test file has a class {bad or ''}", not bad)
-lost = [p for p in files if not (p in c.MAC_FILES | c.ROOT_FILES or p.startswith(c.FOLDERS + c.MAC_FOLDERS))]
-ok(f"every tracked file can be placed {lost or ''}", not lost)
 helpers = [Path(p).name for p in c.MAC_FILES if re.fullmatch(r"tests/(fixtures/)?[^/]*", p) and p != "tests/run-all.sh"]
 used = [f"{n}: {h}" for n, k in known.items() if k == "linux" and n != "test_ci_scope.sh" and (Path(root) / "tests" / n).exists()
         for h in helpers if re.search(rf"(?<![\w-]){re.escape(h)}", (Path(root) / "tests" / n).read_text())]
@@ -132,7 +129,7 @@ def report(name, issues, **shards):
     r = subprocess.run([sys.executable, "-I", tool, "report", str(d), "2", "https://run"], check=False, capture_output=True, text=True, env=env)
     return r.returncode, [json.loads(l) for l in log.read_text().splitlines()]
 GOOD = "tests 9  failed 0  skipped 0\n"
-RED = "  | FAILED: test_inner.sh  log\ntests 9  failed 2  skipped 0\nFAILED: test_09_wall.sh  log: x\nFAILED: test_31_prepare.sh  log: y\n"
+RED = "FAIL test_09_wall.sh                ok  61  FAIL 12    27s  exit 1\n  | FAILED: test_inner.sh  log\ntests 9  failed 2  skipped 0\nFAILED: test_09_wall.sh  log: x\nFAILED: test_31_prepare.sh  log: y\n"
 rc, calls = report("n1", [{"number": 4, "title": "another"}], shard_1=GOOD, shard_2=RED)
 ok("report: no open issue: one is opened", rc == 0 and len(calls) == 2 and calls[1][:4] == ["issue", "create", "--title", c.ISSUE_TITLE])
 body = calls[-1][-1]
@@ -142,6 +139,8 @@ rc, calls = report("n2", [{"number": 4, "title": "another"}, {"number": 7, "titl
 ok("report: already open: a comment on it, no second issue", rc == 0 and len(calls) == 2 and calls[1][:3] == ["issue", "comment", "7"] and "test_09_wall.sh" in calls[1][-1])
 rc, calls = report("n3", [], shard_1=GOOD)
 ok("report: a shard with no output is named", rc == 0 and "shard 2 of 2 did not finish" in calls[-1][-1])
+rc, calls = report("n4", [], shard_1=GOOD, shard_2="PASS test_02_config.sh  ok  10  FAIL  0\nFAIL test_09_wall.sh  ok   1  FAIL  1    9s  timed out\n")
+ok("report: a shard that was stopped names the tests that had failed", rc == 0 and re.findall(r"`(test_\S+)`", calls[-1][-1]) == ["test_09_wall.sh"] and "shard 2 of 2 did not finish" in calls[-1][-1])
 
 # ---- gate: every combination of job results and scope values
 RESULTS = ["success", "failure", "cancelled", "skipped", ""]

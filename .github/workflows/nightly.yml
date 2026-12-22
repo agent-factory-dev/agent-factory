@@ -16,10 +16,12 @@ concurrency:
 
 jobs:
   shard:
-    # The same five shards as in tests.yml; every test file is in exactly one.
+    # The same five shards as in tests.yml; every test file is in exactly one. All jobs check out the commit main had when the
+    # run started, so a merge during the run cannot move a test from one shard to another.
+    if: ${{ github.ref == 'refs/heads/main' }}
     name: nightly (shard ${{ matrix.shard }}/5)
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -29,8 +31,6 @@ jobs:
         run: sudo mkdir -p /opt/homebrew
 
       - uses: actions/checkout@v4
-        with:
-          ref: main
 
       - uses: actions/setup-python@v5
         with:
@@ -41,6 +41,8 @@ jobs:
           version: "0.10.7" # the same uv as the Mac (CLAUDE.md, "Run")
 
       - name: Tests, shard ${{ matrix.shard }} of 5 (no claude on PATH; the live test is skipped)
+        env:
+          FACTORY_TEST_TIMEOUT: 900 # seconds: a stuck test is stopped and named before the job's own limit
         shell: bash # with pipefail, so a failed run is not hidden by tee
         run: tests/run-all.sh --noclaude -j 3 --shard ${{ matrix.shard }}/5 | tee "$RUNNER_TEMP/shard-${{ matrix.shard }}.txt"
 
@@ -52,9 +54,9 @@ jobs:
           overwrite: true # a rerun of a failed shard replaces its output
 
   report:
-    # Any end but success is reported, a shard that never got a machine too: main was then not fully tested that night.
+    # Any end but success is reported, also a run cancelled by hand or a shard that got no machine: main was not fully tested.
     needs: shard
-    if: ${{ always() && needs.shard.result != 'success' }}
+    if: ${{ always() && github.ref == 'refs/heads/main' && needs.shard.result != 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -62,8 +64,6 @@ jobs:
       issues: write # only here
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
 
       - uses: actions/download-artifact@v4
         continue-on-error: true # no shard got far enough to leave its output: the issue says so
