@@ -17,15 +17,17 @@ os.environ.pop("FACTORY_BOT_HOME", None)  # never a real bot's home
 os.environ["TZ"] = "Europe/Dublin"
 time.tzset()
 from lib import notify
-from lib.v1 import contracts, digest, runner, stages, telemetry
-from lib.v1.contracts import CONFIDENCE, IMPACT, JOB, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, VALUE, WORKER
-from lib.v1.gh import hierarchy, issues
+from lib.v1.control import contracts, pipeline
+from lib.v1.control.contracts import CONFIDENCE, IMPACT, JOB, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, VALUE, WORKER
+from lib.v1.delivery import runner
+from lib.v1.github import hierarchy, issues
+from lib.v1.reports import digest, telemetry
 from tests.v1 import words
 from tests.v1.stubs import STAGES, TARGET, WORK, answer, failure
 from tests.v1.test_blocks import Site
 
-ALERTS = {"alerts": stages.discover()["alerts"]}
-TIMEOUTS = {"timeouts": stages.discover()["timeouts"]}
+ALERTS = {"alerts": pipeline.discover()["alerts"]}
+TIMEOUTS = {"timeouts": pipeline.discover()["timeouts"]}
 TOKEN, OWNER = "not-a-real-token", 42
 START = datetime(2026, 1, 8, 12, tzinfo=UTC)  # a Thursday noon: no test is near `digest_time` before it goes there with `until`
 
@@ -360,7 +362,7 @@ def test_the_digest_has_every_section():
 
 
 def test_one_alert_when_claude_goes_down_and_one_when_it_answers():
-    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "claim", "build", "check")}
+    found = ALERTS | {name: pipeline.discover()[name] for name in ("timeouts", "claim", "build", "check")}
     with Bot() as w:
         w.runner.hold = False
         w.runner.script("checker", *[failure("claude-down")] * 3)
@@ -404,7 +406,7 @@ def test_one_alert_when_claude_goes_down_and_one_when_it_answers():
 
 
 def test_every_outage_is_told_also_when_nothing_tried_again_after_the_last():
-    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "claim", "build", "shaping")}
+    found = ALERTS | {name: pipeline.discover()[name] for name in ("timeouts", "claim", "build", "shaping")}
     down, works = ["No answer from Claude"], ["Claude works again"]
     dropped, off, off_at_work = "dropped", "shaping switched off", "shaping switched off while its session is at work"
     for role, gone in (("researcher", dropped), ("shaper", dropped), ("shaper", off), ("shaper", off_at_work)):
@@ -538,7 +540,7 @@ def test_a_board_that_cannot_be_read_holds_up_no_alert():
 
 
 def test_a_checker_that_always_fails_is_one_outage_however_long_the_builds_take():
-    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "claim", "check")} | {"build": SimpleNamespace(
+    found = ALERTS | {name: pipeline.discover()[name] for name in ("timeouts", "claim", "check")} | {"build": SimpleNamespace(
         handles=[STATE.TAKEN, STATE.BUILDING], run=_builds_for_20_minutes)}  # fmt: skip
     with Bot() as w:
         w.runner.hold = False
@@ -558,7 +560,7 @@ def _builds_for_20_minutes(ctx, item):
 
 
 def test_a_claude_that_fails_every_build_but_answers_the_question_is_one_outage():
-    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "claim", "build")}
+    found = ALERTS | {name: pipeline.discover()[name] for name in ("timeouts", "claim", "build")}
     with Bot() as w:
         w.runner.hold = False
         w.runner.script("builder", *[failure("claude-down")] * 500)

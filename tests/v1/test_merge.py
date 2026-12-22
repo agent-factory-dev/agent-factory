@@ -7,13 +7,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, stages
-from lib.v1.contracts import BLOCK_REASON, REASON, ROUNDS, STATE, WORKER
-from lib.v1.stages import _pr
+from lib.v1.control import contracts, pipeline
+from lib.v1.control.contracts import BLOCK_REASON, REASON, ROUNDS, STATE, WORKER
+from lib.v1.delivery.stages import _pr
 from tests.v1.fakegh import changes
 from tests.v1.stubs import TARGET, World
 
-FOUND = {name: mod for name, mod in stages.discover().items() if name in ("ci", "merge")}
+FOUND = {name: mod for name, mod in pipeline.discover().items() if name in ("ci", "merge")}
 
 
 @contextlib.contextmanager

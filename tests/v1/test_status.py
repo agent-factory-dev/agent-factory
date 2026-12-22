@@ -1,5 +1,5 @@
 """Status moves: the gate, human moves, closes, usage limits. Each `both` test runs twice: on the in-memory fake, and on the real
-client (lib/v1/gh/client.py) over the fake GitHub server. Run: `tests/run-all.sh --noclaude v1_status`."""
+client (lib/v1/github/client.py) over the fake GitHub server. Run: `tests/run-all.sh --noclaude v1_status`."""
 
 import contextlib
 import json
@@ -10,9 +10,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import events, gh, ontology, status
-from lib.v1.gh import core as ghcore
-from lib.v1.gh import fields, issues, projects
+from lib.v1 import github
+from lib.v1.control import events, ontology, status
+from lib.v1.github import core as ghcore
+from lib.v1.github import fields, issues, projects
 from tests.v1.fakegh import FakeGH
 from tests.v1.fakegh import core as fake
 
@@ -37,7 +38,7 @@ def real(start):
     for name, kind in (("Since", "DATE"), ("Code status", "TEXT"), ("Rounds", "NUMBER")):
         fields.create_project_field(core, pid, name, kind)
     issues.create(core, "lab/work", "t", "b")
-    client = gh.connect(core, "lab", "Work")
+    client = github.connect(core, "lab", "Work")
     client.server, client.pid = server, pid
     if start:
         client.set_fields(ITEM, start)
@@ -46,7 +47,7 @@ def real(start):
 
 def in_memory(start):
     client = FakeGH({ITEM: start} if start else {})
-    gh.use(client)
+    github.use(client)
     return client
 
 
@@ -237,12 +238,12 @@ def test_a_usage_limit_has_an_outcome_in_every_state_that_runs_a_session():
 
 
 def test_client_is_the_real_one_and_the_module_does_not_hide_the_function():
-    from lib.v1.gh.client import Client
+    from lib.v1.github.client import Client
 
     c = real({})
-    assert callable(gh.client) and gh.client() is c and type(c) is Client
-    gh.use(None)
-    assert "connect" in str(raises(RuntimeError, gh.client))
+    assert callable(github.client) and github.client() is c and type(c) is Client
+    github.use(None)
+    assert "connect" in str(raises(RuntimeError, github.client))
 
 
 def test_real_client_reads_writes_and_clears_every_kind_of_field():
@@ -257,7 +258,7 @@ def test_real_client_reads_writes_and_clears_every_kind_of_field():
     raises(ValueError, c.set_fields, ITEM, {"Rounds": 1, "Status": "Nowhere"})
     raises(ghcore.GHError, c.get_fields, "work.ticket.99")
     assert c.get_fields(ITEM) == {"Status": "Taken", "Code status": "Ready"}  # refused before the first write
-    raises(LookupError, gh.connect(c.core, "lab", "Nope").get_fields, ITEM)
+    raises(LookupError, github.connect(c.core, "lab", "Nope").get_fields, ITEM)
 
 
 def test_real_client_finds_the_item_among_several_projects():
@@ -266,7 +267,7 @@ def test_real_client_finds_the_item_among_several_projects():
     node = c.server.issues[("lab/work", 1)]["node_id"]
     for i in range(2):  # the same issue on other projects: other items, other fields
         projects.add_item(c.core, projects.create(c.core, "lab", f"P{i}")["id"], node)
-    late = gh.connect(c.core, "lab", "P1")
+    late = github.connect(c.core, "lab", "P1")
     assert late.get_fields(ITEM) == {} and late._locate(ITEM)["id"] and c.get_fields(ITEM) == at("Ready")
     issues.create(c.core, "lab/my.repo", "t", "b")  # a repo name with a dot
     c.set_fields("my.repo.ticket.1", {"Status": "Inbox"})
@@ -276,9 +277,9 @@ def test_real_client_finds_the_item_among_several_projects():
 def test_real_client_skips_a_closed_project_with_the_same_title():
     c = real(at("Ready"))
     c.server.projects[c.pid]["closed"] = True
-    raises(LookupError, gh.connect(c.core, "lab", "Work").get_fields, ITEM)
+    raises(LookupError, github.connect(c.core, "lab", "Work").get_fields, ITEM)
     new = projects.create(c.core, "lab", "Work")["id"]
-    again = gh.connect(c.core, "lab", "Work")
+    again = github.connect(c.core, "lab", "Work")
     assert again.get_fields(ITEM) == {} and again._project()["id"] == new
 
 

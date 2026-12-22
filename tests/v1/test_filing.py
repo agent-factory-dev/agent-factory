@@ -11,14 +11,14 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import cli, contracts, gh, ontology, site, stages
-from lib.v1.boardbuild import fields as board_fields
-from lib.v1.cmd import dump as dump_cmd
-from lib.v1.cmd import idea as idea_cmd
-from lib.v1.contracts import CONFIDENCE, IMPACT, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO
-from lib.v1.gh import fields, hierarchy, issues, projects
-from lib.v1.gh.core import GHError
-from lib.v1.stages import dropfolder
+from lib.v1 import github
+from lib.v1.control import board_fields, cli, contracts, ontology, pipeline, site
+from lib.v1.control.contracts import CONFIDENCE, IMPACT, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO
+from lib.v1.github import fields, hierarchy, issues, projects
+from lib.v1.github.core import GHError
+from lib.v1.ideas.cmd import dump as dump_cmd
+from lib.v1.ideas.cmd import idea as idea_cmd
+from lib.v1.ideas.stages import dropfolder
 from tests.v1.fakegh.hierarchy import page
 from tests.v1.stubs import GOOD, ORG, TARGET, WORK, World
 
@@ -44,7 +44,7 @@ def world(**cfg):
 
 
 def tick(w):
-    return stages.tick(w.ctx(filing=None), {"dropfolder": dropfolder})
+    return pipeline.tick(w.ctx(filing=None), {"dropfolder": dropfolder})
 
 
 def names(w, folder=""):
@@ -75,7 +75,7 @@ def check_drop_filed(w):
     assert dump["body"].startswith("### Raw text\n\nline numbers would help\n")
     assert first["body"].startswith(f"### What\n\n{IDEA['what']}\n\n### Why\n\n{IDEA['why']}\n")
     assert children(w, 1) == [2, 3]
-    assert gh.client().get_fields("work.dump.1") == {}, "the Dump is off the board"
+    assert github.client().get_fields("work.dump.1") == {}, "the Dump is off the board"
     assert w.ctx().fields("work.dump.1") == {SOURCE_FIELD: SOURCE.YOU}
     a, b = w.fields("work.idea.2"), w.fields("work.idea.3")
     assert a["Status"] == b["Status"] == a["Code status"] == STATE.INBOX and a[SOURCE_FIELD] == b[SOURCE_FIELD] == SOURCE.YOU
@@ -198,7 +198,7 @@ def test_a_kill_after_any_write_files_nothing_twice():
         n += 1
         with world() as w:
             built(w)
-            gh.connect(w.core, ORG, board_fields.spec()["title"])
+            github.connect(w.core, ORG, board_fields.spec()["title"])
             contracts.drop(w.ctx().home, "talk-1", DROP)
             left, send = [n], w.core._send
 
@@ -313,7 +313,7 @@ def test_the_commands_file_a_dump_and_an_idea_under_it():
         assert run(idea_cmd, w, *args) == (0, "work.idea.2", "")
         assert [i["type"]["name"] for i in opened(w)] == ["Dump", "Idea"] and children(w, 1) == [2]
         ctx = w.ctx()
-        assert ctx.fields("work.dump.1") == {SOURCE_FIELD: SOURCE.YOU} and gh.client().get_fields("work.dump.1") == {}
+        assert ctx.fields("work.dump.1") == {SOURCE_FIELD: SOURCE.YOU} and github.client().get_fields("work.dump.1") == {}
         got = ctx.fields("work.idea.2")
         assert got["Status"] == got["Code status"] == STATE.INBOX and got[TARGET_REPO] == TARGET and got[SOURCE_FIELD] == SOURCE.YOU
         assert (got[IMPACT], got[CONFIDENCE], got[SIZE]) == (4, "high", "M")
@@ -360,7 +360,7 @@ def test_factory_lists_the_commands_and_the_stage_is_found():
     out = io.StringIO()
     assert cli.main([], out=out) == 0
     assert "\n  idea " in out.getvalue() and "\n  dump " in out.getvalue()
-    assert "dropfolder" in stages.discover()
+    assert "dropfolder" in pipeline.discover()
 
 
 if __name__ == "__main__":

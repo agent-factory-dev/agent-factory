@@ -12,10 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, ontology
-from lib.v1.boardbuild import forms, views
-from lib.v1.cmd import board as cmd
-from lib.v1.gh import projects
+from lib.v1.control import contracts, ontology
+from lib.v1.github import projects
+from lib.v1.setup.boardbuild import forms, views
+from lib.v1.setup.cmd import board as cmd
 from tests.v1.fakegh import core as fake
 
 NAMES = ["Funnel", "Refine", "Factory", "Waiting on you", "Stuck", "Done this week", "Queue"]

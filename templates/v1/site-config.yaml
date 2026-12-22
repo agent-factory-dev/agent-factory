@@ -1,5 +1,5 @@
 # The v1 site config: every value the factory runs on. Copy it to the org's work repo under factory/ (D11).
-# Checked against core/ontology-v1/config-schema.yaml; lib/v1/config.py re-reads it whenever its content changes.
+# Checked against core/ontology-v1/config-schema.yaml; lib/v1/control/config.py re-reads it whenever its content changes.
 # Times are seconds. Starting numbers are SPEC.md's; tune them here, never in code.
 paused: false
 identity: machine-user      # app | machine-user (SPEC: try the App first, the machine user is the fallback)

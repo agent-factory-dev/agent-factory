@@ -1,12 +1,12 @@
 # The v1 pipeline: how the stages connect
 
-A stage is one module in `lib/v1/stages/`. The loop calls it; it reads GitHub, does one step, writes GitHub, and returns. Stages never call each other: what one leaves on the issue is what the next one reads.
+A stage is one module in the `stages/` folder of `lib/v1/ideas/`, `delivery/`, `control/` or `reports/`. The loop calls it; it reads GitHub, does one step, writes GitHub, and returns. Stages never call each other: what one leaves on the issue is what the next one reads.
 
 | Part | File |
 |---|---|
-| How a stage is called, hook order, one tick | `lib/v1/stages/__init__.py` |
-| `ctx`, data shapes, shared moves | `lib/v1/contracts.py` |
-| Claude sessions: start, poll, stop | `lib/v1/runner.py` |
+| How a stage is called, hook order, one tick | `lib/v1/control/pipeline.py` |
+| `ctx`, data shapes, shared moves | `lib/v1/control/contracts.py` |
+| Claude sessions: start, poll, stop | `lib/v1/delivery/runner.py` |
 | Stub runner, an item in any state, samples | `tests/v1/stubs.py` |
 
 ## One tick
@@ -15,7 +15,7 @@ A stage is one module in `lib/v1/stages/`. The loop calls it; it reads GitHub, d
 finish cut-short endings -> on_tick hooks, in order -> read the board -> run(ctx, item) for each card -> on_event hooks, one call per new event
 ```
 
-- The loop makes a new `Ctx` each tick and calls `stages.tick(ctx, found)`; before the first one, `stages.start(ctx, found)`. Both return a `Report` (`called`, `failed`). A call that raises does not stop the others. If the board could not be read, `failed` has an entry named `stages.BOARD`.
+- The loop makes a new `Ctx` each tick and calls `pipeline.tick(ctx, found)`; before the first one, `pipeline.start(ctx, found)`. Both return a `Report` (`called`, `failed`). A call that raises does not stop the others. If the board could not be read, `failed` has an entry named `pipeline.BOARD`.
 - **Nothing waits.** A build takes hours; a stage starts the session, returns, and asks again next tick.
 - **Everything can be repeated.** The loop may be killed between any two lines. Write the data first and the Status last, and check whether a step is already done before doing it again.
 - **Paused** (`paused: true` in the site config): only hooks of modules with `when_paused = True` run, so running sessions keep their lease and the bot can hear "start". No `run`. Time spent paused still counts towards the timers.
@@ -46,11 +46,11 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 
 Done, Merged and Dropped are ends: no module owns them.
 
-Triage never sends an agent's own Idea (Source agent-in-work or research-factory) past Backlog: a person moves it to Shaping. An Idea of the owner's (Source you) is never merged as a duplicate, only linked. Besides shaping, `factory ticket file` puts a hand-written ticket into Ready; both go through the Ready gate (`lib/v1/gate.py`).
+Triage never sends an agent's own Idea (Source agent-in-work or research-factory) past Backlog: a person moves it to Shaping. An Idea of the owner's (Source you) is never merged as a duplicate, only linked. Besides shaping, `factory ticket file` puts a hand-written ticket into Ready; both go through the Ready gate (`lib/v1/delivery/gate.py`).
 
 ## Hooks: work that belongs to no state
 
-They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_event` hooks run last, after the stages, so an alert goes out in the tick of the move.
+They run in this order: `pipeline.HOOK_ORDER` first, then the rest by name. `on_event` hooks run last, after the stages, so an alert goes out in the tick of the move.
 
 | Module | Hook | Does | Moves |
 |---|---|---|---|
@@ -75,7 +75,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 |---|---|
 | name a state, reason, source, job type or timer | `STATE.SENT_BACK`, `REASON.KEEPS_FAILING`, `SOURCE.YOU`, `JOB.FIX`, `LIMIT.LEASE` (a quoted name fails the lint) |
 | read an item | `ctx.fields(item)` (all fields); `issues.get(ctx.core, *ctx.issue(item))`; all cards: `ctx.board()` (project fields only, so no Priority) |
-| move an item | `ctx.move(item, STATE.X, why, **result.usage)`: the only way; it passes other arguments on to `status.set_status`. After the Ready gate: `via="Gate"`, here and in `end`; Shaping to Ready is refused without it. Human moves: the other calls in `lib/v1/status.py` |
+| move an item | `ctx.move(item, STATE.X, why, **result.usage)`: the only way; it passes other arguments on to `status.set_status`. After the Ready gate: `via="Gate"`, here and in `end`; Shaping to Ready is refused without it. Human moves: the other calls in `lib/v1/control/status.py` |
 | write another field | `ctx.write_fields(item, {ROUNDS: 2})`; None clears it |
 | record something that is not a move | `ctx.event(item, what, why)` |
 | know how long it has been in its state | `ctx.now() - ctx.entered(item, state)`; for a time limit `ctx.awake_since(ctx.entered(item, state))`; limits: `timers(ctx, state)` |
@@ -85,7 +85,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | block it | `block(ctx, item, REASON.X, why)`: claim ended, Block reason, Status |
 | stop holding it (Done, Rethink, Ready, or staying where it is) | `end(ctx, item, how, STATE.X, why)`. The claim records the ending first, so a kill part-way is finished at the next tick |
 | start something new (a claim, a session) | not while `limited_until(ctx)` gives a time: the Claude login is at its limit, or Claude is down |
-| file an Idea | code: `file_idea(ctx, idea, source, parent)`; for a session's follow-ups: `drop(ctx.home, <the session's workdir name>, drop_file)` |
+| file an Idea | code: `filing.file_idea(ctx, idea, source, parent)` (`lib/v1/ideas/filing.py`); for a session's follow-ups: `drop(ctx.home, <the session's workdir name>, drop_file)` |
 | know if code may merge | `level(ctx, repo) == 1`, and no protected path in the PR (`config.is_protected`) |
 
 An Idea that is shaped keeps its issue but its name changes from `work.idea.7` to `work.ticket.7`. Compare items by `contracts.key(item)`.
@@ -112,9 +112,9 @@ if result is None:
 - One workdir is one session. Starting again in the same workdir returns the session already there, so a crash between the start and `update_claim` starts nothing twice. For a retry use another `n`: `f"{rounds}-1"`, and keep the number of retries in the claim's `counts`.
 - A session never holds a token. It gets files and a clone; it gives back a result JSON and, for builder and researcher, a git bundle. `poll_session` has checked the JSON against the role's shape.
 - The checker runs the change. It gets the builder's sandbox and an installed clone of the branch, writes only there and in a temp folder of its own, and all of it is thrown away. Only its result JSON is read, and it counts only while the PR is still at the commit the session was given (`result.commit`); else the check is run once more.
-- A checker's PASS counts only with a command and its result for each Done-when line, enough cases beyond the builder's tests (`checker-cases` of the job type), and the builder's claims compared with what happened (`_moved` and `_missed` in `lib/v1/stages/check.py`). After a FAIL the builder gets the reasons, each failed case (command, expected, actual) and each claim that does not hold.
+- A checker's PASS counts only with a command and its result for each Done-when line, enough cases beyond the builder's tests (`checker-cases` of the job type), and the builder's claims compared with what happened (`_moved` and `_missed` in `lib/v1/delivery/stages/check.py`). After a FAIL the builder gets the reasons, each failed case (command, expected, actual) and each claim that does not hold.
 - The builder's summary is the "What changed" part of the PR, which the checker tests. When a ticket was sent back, the new summary replaces it.
-- A Research ticket goes through the same stages. The build stage starts a `researcher` for it instead of a `builder`, refuses a change to anything but the ticket's own `docs/research/<number>-<short-name>.md`, and files its follow-ups with Source research-factory (`lib/v1/stages/_research.py`).
+- A Research ticket goes through the same stages. The build stage starts a `researcher` for it instead of a `builder`, refuses a change to anything but the ticket's own `docs/research/<number>-<short-name>.md`, and files its follow-ups with Source research-factory (`lib/v1/delivery/stages/_research.py`).
 - After a restart the handle in the claim comment is all the loop needs. There is no local state file.
 - Shaping and triage sessions use a claim comment too, so they are found again the same way.
 
@@ -132,12 +132,12 @@ if result is None:
 
 The first session that reports `claude-down` writes an event about the login, and from then on `limited_until` holds every new claim and session. The queue is not touched: only tickets whose session was running go to Blocked, and one in Sent back or Checking waits there.
 
-One small session then asks Claude, with the model and the login of the session that failed (`ask_claude` in `lib/v1/blocks.py`):
+One small session then asks Claude, with the model and the login of the session that failed (`ask_claude` in `lib/v1/control/blocks.py`):
 
 - **It answers at once, and only one ticket has failed:** the failure may be the ticket's own. No alert; the ticket is cleared, which counts towards `max_auto_clears`, and tried again before any other.
 - **It does not answer, or a second ticket fails before a session has worked:** the outage is confirmed and the owner is told once. Claude is asked every `outage_retry_seconds`, and each answer lets the tickets that failed try again, without a count.
 
-The outage ends when a session of the role that failed has worked; the owner is told that once too. When nothing is left that would come to such a session (the item was dropped or can no longer be claimed, or its stage is switched off), it ends by itself, `outage_retry_seconds` after the answer or one lease if that is longer (`end_outage` in `lib/v1/blocks.py`); not while the factory is paused. A failure after that is a new outage with its own alert.
+The outage ends when a session of the role that failed has worked; the owner is told that once too. When nothing is left that would come to such a session (the item was dropped or can no longer be claimed, or its stage is switched off), it ends by itself, `outage_retry_seconds` after the answer or one lease if that is longer (`end_outage` in `lib/v1/control/blocks.py`); not while the factory is paused. A failure after that is a new outage with its own alert.
 
 The event log is the only record: on a new machine the first session that fails starts it again.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# v1 loop (lib/v1/loop.py, site.py, control.py, their commands, the launchd plist): runs tests/v1/test_loop.py as a script.
+# v1 loop (lib/v1/control/loop.py, site.py, service.py, their commands, the launchd plist): runs tests/v1/test_loop.py as a script.
 set -u
 cd "$(dirname "$0")/.."
 exec python3 -I tests/v1/test_loop.py

@@ -8,9 +8,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts
-from lib.v1.gh import core as ghcore
-from lib.v1.gh import fields, issues, pulls
+from lib.v1.control import contracts
+from lib.v1.github import core as ghcore
+from lib.v1.github import fields, issues, pulls
 from tests.v1.fakegh import core as fake
 
 REPO = "lab/work"

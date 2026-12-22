@@ -7,7 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import config, models, ontology
+from lib.v1.control import config, ontology
+from lib.v1.delivery import models
 
 TEMPLATE = ROOT / "templates" / "v1" / "site-config.yaml"
 LINT = ROOT / "tools" / "lint_hardcoded.py"
@@ -97,7 +98,7 @@ def test_lint_flags_model_names_and_effort_outside_models_py():
             assert rc == 1 and "session_args" in out, (planted, out)
         f.write_text('"""Docstring: opus --effort high."""\nA = "claude"\nB = "claude-config"\nC = "magnum-opuses"\nD = "high"\n')
         assert lint(f) == (0, "")
-    assert lint(ROOT / "lib" / "v1" / "models.py") == (0, "")
+    assert lint(ROOT / "lib" / "v1" / "delivery" / "models.py") == (0, "")
     rc, out = lint()  # lib/v1/ and bin/factory as they are
     assert rc == 0, out
 

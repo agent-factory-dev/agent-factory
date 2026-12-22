@@ -1,4 +1,4 @@
-"""Human card moves (lib/v1/stages/moves.py): allowed ones kept, the rest put back with a comment, a close mirrored as Dropped.
+"""Human card moves (lib/v1/control/stages/moves.py): allowed ones kept, the rest put back with a comment, a close mirrored as Dropped.
 Run: `tests/run-all.sh --noclaude v1_moves` (tests/test_v1_moves.sh runs this file)."""
 
 import json
@@ -10,16 +10,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, events, gh, ontology, runner, stages, status
-from lib.v1.boardbuild import fields as board_fields
-from lib.v1.contracts import BLOCK_REASON, PRIORITY, ROUNDS, STATE, WORKER
-from lib.v1.gh import fields as gh_fields
-from lib.v1.gh import issues, pulls
+from lib.v1 import github
+from lib.v1.control import board_fields, contracts, events, ontology, pipeline, status
+from lib.v1.control.contracts import BLOCK_REASON, PRIORITY, ROUNDS, STATE, WORKER
+from lib.v1.delivery import runner
+from lib.v1.github import fields as gh_fields
+from lib.v1.github import issues, pulls
 from tests.v1.stubs import CLAIMED, ORG, STAGES, WORK, World
 from tests.v1.test_filing import built
 
 ONTO = ontology.default()
-FOUND = {"moves": stages.discover()["moves"]}
+FOUND = {"moves": pipeline.discover()["moves"]}
 ENDS = [s for s, d in ONTO.states.items() if d.get("terminal")]
 LIVE = [s for s in ONTO.states if s not in ENDS]
 ROWS = {t["id"]: t for t in ONTO.transitions}
@@ -228,7 +229,7 @@ def test_a_claim_held_elsewhere_is_waited_for():
     with World() as w:
         item = w.put(STATE.BUILDING)
         close(w, item)
-        there = lambda: stages.tick(w.ctx(host="other"), FOUND)
+        there = lambda: pipeline.tick(w.ctx(host="other"), FOUND)
         assert there().failed and w.status(item) == STATE.BUILDING
         w.advance(w.cfg["limits_seconds"]["lease"] + 1)
         assert there().failed == [] and w.status(item) == STATE.DROPPED
@@ -322,7 +323,7 @@ def after_a_kill(steps, start, act, closed=False, then=lambda w, item: None, fou
     w = World()
     with w:
         built(w)
-        client = gh.connect(w.core, ORG, board_fields.spec()["title"])
+        client = github.connect(w.core, ORG, board_fields.spec()["title"])
         item = f"work.ticket.{issues.create(w.core, WORK, 'Lines', 'text', 'Bug')['number']}"
         client.set_fields(item, {"Since": "2026-12-01", **start})
         w.board = lambda: [contracts.BoardItem(item, client.get_fields(item))]
@@ -332,9 +333,9 @@ def after_a_kill(steps, start, act, closed=False, then=lambda w, item: None, fou
         if killed:
             client.set_fields(item, {f: left.get(f) for f in ("Status", "Code status", "Since")})
             then(w, item)
-        assert stages.start(w.ctx(), found).failed == []
+        assert pipeline.start(w.ctx(), found).failed == []
         for _ in range(3):
-            assert stages.tick(w.ctx(), found).failed == [], steps
+            assert pipeline.tick(w.ctx(), found).failed == [], steps
         yield w, item, client.get_fields(item), killed
 
 
@@ -381,7 +382,7 @@ def test_a_person_who_moves_the_card_while_the_factory_is_down_is_still_heard():
     start = {"Status": STATE.INBOX, "Code status": STATE.INBOX}
     act = lambda item: status.set_status(item, STATE.BACKLOG, "test")
     for steps in range(5):
-        drag = lambda w, item: gh.client().set_fields(item, {"Status": STATE.PARKED})
+        drag = lambda w, item: github.client().set_fields(item, {"Status": STATE.PARKED})
         for w, item, got, killed in after_a_kill(steps, start, act, then=drag):
             assert killed and got["Status"] == got["Code status"] == STATE.PARKED and said(w, item) == [], (steps, got)
             whole = [("code", STATE.INBOX, STATE.BACKLOG), ("human", STATE.BACKLOG, STATE.PARKED)]  # the marker had landed

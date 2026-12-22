@@ -8,12 +8,13 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, runner, stages
-from lib.v1.contracts import BLOCK_REASON, LIMIT, LOST_RACE, PRIORITY, REASON, STATE, TARGET_REPO, WORKER
-from lib.v1.gh import hierarchy, issues
+from lib.v1.control import contracts, pipeline
+from lib.v1.control.contracts import BLOCK_REASON, LIMIT, LOST_RACE, PRIORITY, REASON, STATE, TARGET_REPO, WORKER
+from lib.v1.delivery import runner
+from lib.v1.github import hierarchy, issues
 from tests.v1.stubs import GOOD, STAGES, TARGET, WORK, World, failure
 
-CLAIM = {"claim": stages.discover()["claim"]}
+CLAIM = {"claim": pipeline.discover()["claim"]}
 HOOK = {"claim": SimpleNamespace(on_tick=CLAIM["claim"].on_tick)}  # without the claiming that follows
 LOGIN = "factory-bot"
 
@@ -26,7 +27,7 @@ def world(**cfg):
 
 
 def tick(w, found=CLAIM, **over):
-    r = stages.tick(w.ctx(**over), found)
+    r = pipeline.tick(w.ctx(**over), found)
     assert r.failed == [], r.failed
     return r
 
@@ -133,7 +134,7 @@ def test_a_ticket_that_cannot_be_read_does_not_stop_the_queue():
     with world() as w:
         gone, item = w.put(STATE.READY, **{PRIORITY: "p0"}), w.put(STATE.READY)
         del w.server.issues[w.ctx().issue(gone)]
-        r = stages.tick(w.ctx(), CLAIM)
+        r = pipeline.tick(w.ctx(), CLAIM)
         assert taken(w) == [item] and len(r.failed) == 1 and gone in str(r.failed[0][1]), r.failed
 
 
@@ -142,7 +143,7 @@ def test_a_ticket_moved_after_the_board_was_read():
         item, ctx = w.put(STATE.READY), w.ctx()
         ctx.board()
         w.drag(item, STATE.BACKLOG)
-        assert stages.dispatch(ctx, CLAIM).failed == [] and claims(w, item) == []
+        assert pipeline.dispatch(ctx, CLAIM).failed == [] and claims(w, item) == []
 
 
 # ---- the claim ----
@@ -235,7 +236,7 @@ def test_two_loops_race():
                 calls.append(1)
                 if len(calls) == n:  # loop one runs its whole tick here
                     w.core._send, w.gh.set_fields = send, write
-                    assert stages.dispatch(one, CLAIM).failed == []
+                    assert pipeline.dispatch(one, CLAIM).failed == []
 
             def rest(*a, send=send, step=step, **k):
                 step()
@@ -247,7 +248,7 @@ def test_two_loops_race():
 
             two.board(), one.board()  # both saw it in Ready
             w.core._send, w.gh.set_fields = rest, fields
-            failed = stages.dispatch(two, CLAIM).failed
+            failed = pipeline.dispatch(two, CLAIM).failed
             interrupted = w.gh.set_fields == write
             w.core._send, w.gh.set_fields = send, write
             (claim,) = open_claims(w, item)
@@ -270,11 +271,11 @@ def test_the_loser_of_a_race_does_not_take_another_ticket():
 
         def slow(item, fields):  # loop one claims while this loop is between its check and its comment
             two.write_fields = real
-            assert stages.dispatch(w.ctx(worker="one", host="a"), CLAIM).failed == []
+            assert pipeline.dispatch(w.ctx(worker="one", host="a"), CLAIM).failed == []
             real(item, fields)
 
         two.write_fields = slow
-        assert stages.dispatch(two, CLAIM).failed == []
+        assert pipeline.dispatch(two, CLAIM).failed == []
         assert taken(w) == [first] and w.claim(first)["worker"] == "one" and claims(w, second) == []
 
 
@@ -290,7 +291,7 @@ def test_a_status_write_that_keeps_failing_makes_one_comment():
 
         w.gh.set_fields = refuse
         for _ in range(8):
-            assert "no permission" in str(stages.tick(w.ctx(), CLAIM).failed)
+            assert "no permission" in str(pipeline.tick(w.ctx(), CLAIM).failed)
             w.advance(w.cfg["poll_seconds"])
         assert len(claims(w, first)) == 1 and claims(w, second) == []
         w.gh.set_fields = write
@@ -328,7 +329,7 @@ def test_a_block_that_could_not_be_written_is_still_a_block():
                 raise AssertionError("did not fail")
             except RuntimeError:
                 pass
-            assert len(stages.tick(w.ctx(), CLAIM).failed) == 1 and w.status(item) == STATE.BUILDING
+            assert len(pipeline.tick(w.ctx(), CLAIM).failed) == 1 and w.status(item) == STATE.BUILDING
         finally:
             contracts.Ctx.write_fields = real
         tick(w)
@@ -387,7 +388,7 @@ def test_one_bad_card_does_not_stop_the_other_heartbeats():
         before = w.claim(good)["lease_until"]
         del w.server.issues[w.ctx().issue(bad)]
         w.advance(w.cfg["heartbeat_seconds"])
-        failed = stages.Report()
+        failed = pipeline.Report()
         failed.attempt("tend", CLAIM["claim"].on_tick, w.ctx())
         assert bad in str(failed.failed[0][1]) and w.claim(good)["lease_until"] > before
 

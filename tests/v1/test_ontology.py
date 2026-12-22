@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import ontology as ont
+from lib.v1.control import ontology as ont
 
 FIXTURE = ROOT / "tests" / "v1" / "fixtures" / "diagram2-transitions.txt"
 

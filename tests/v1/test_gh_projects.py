@@ -5,8 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1.gh import core as ghcore
-from lib.v1.gh import fields, hierarchy, issues, projects
+from lib.v1.github import core as ghcore
+from lib.v1.github import fields, hierarchy, issues, projects
 from tests.v1.fakegh import core as fake
 
 REPO = "lab/work"
