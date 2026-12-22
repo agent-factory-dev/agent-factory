@@ -6,7 +6,8 @@
   once a day at `digest_time`         the digest (lib/v1/digest.py); on `digest_weekday` with the Ideas to pick, the Parked list and
                                       the week's metrics
 
-It posts as the Discord bot, to the channel named after the org. The bot's home (bot/README.md) holds the token; without one, an
+It posts as the Discord bot. The digest goes to the site's channel `daily`, all the rest to `needs_you`, the only channel where the
+owner is mentioned; their names are in the site config's `discord` (lib/notify.py SiteChannels). The bot's home (bot/README.md) holds the token; without one, an
 alert is a line in the loop's log. A post that fails raises, so the event comes again next tick (stages/__init__.py) and none is lost.
 """
 
@@ -68,7 +69,7 @@ def on_event(ctx, event):
     else:
         return
     if notify.bot_ready():
-        _post(ctx, text, f"{event['ts']} {item} {event['what']}", ping, buttons.row(ctx.org, names, item) if names else None)
+        _post(ctx, "needs_you", text, f"{event['ts']} {item} {event['what']}", ping, buttons.row(ctx.org, names, item) if names else None)
     else:
         log.warning("no Discord bot is set up in %s, so this alert is only here: %s", notify.bot_home(), text)
 
@@ -99,7 +100,7 @@ def _outage(ctx, last):
     else:
         return
     if notify.bot_ready():
-        _post(ctx, text, f"{LOGIN} {last.since} {what}", ping)
+        _post(ctx, "needs_you", text, f"{LOGIN} {last.since} {what}", ping)
     else:
         log.warning("no Discord bot is set up in %s, so this alert is only here: %s", notify.bot_home(), text)
     ctx.event(LOGIN, what, "sent", to=iso(last.since))
@@ -125,11 +126,12 @@ def _alert(ctx, item, state, why, step, what):
     return head + why + end
 
 
-def _post(ctx, text, key, ping=False, components=None):
+def _post(ctx, kind, text, key, ping=False, components=None):
     cfg = load_config()
     if not cfg.guild:
         raise ConfigError(f"{config_path()} names no Discord server yet: run factory-bot once, it fills that in")
-    notify.BotChannel(cfg.token, cfg.guild, notify.bot_channel_name(ctx.org)).send(text, key, cfg.owner if ping else None, components)
+    channels = notify.SiteChannels(cfg.token, cfg.guild, ctx.org, ctx.cfg["discord"])
+    channels.send(kind, text, key, cfg.owner if ping else None, components)
 
 
 def on_tick(ctx):
@@ -147,7 +149,7 @@ def on_tick(ctx):
         return
     covered = [today - timedelta(days=n) for n in range((today - last).days)]  # a missed weekday counts
     weekly = ctx.cfg["digest_weekday"] in [telemetry.DAYS[d.weekday()] for d in covered]
-    _post(ctx, digest.text(ctx, _due(ctx, last), end, weekly), f"{name}{today}")  # from the last one, so a missed day is in it
+    _post(ctx, "daily", digest.text(ctx, _due(ctx, last), end, weekly), f"{name}{today}")  # from the last one, so a missed day is in it
     ctx.event(f"{name}{today}", DIGEST, "sent")
 
 

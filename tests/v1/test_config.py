@@ -67,6 +67,14 @@ def test_triage_group():
     assert config.parse(without)["triage"] is None  # an older site config still loads
 
 
+def test_discord_group():
+    d = config.load(TEMPLATE)["discord"]
+    assert (d["category"], d["needs_you"], d["daily"], d["controls"]) == (None, "needs-you", "daily", "controls")
+    assert "discord.daily" in raises(config.parse, edited("  daily: daily ", "  daily: Daily.News "))  # Discord would change such a name
+    without = re.sub(r"(?m)^discord:.*\n(  .*\n)+", "", TEMPLATE.read_text())
+    assert config.parse(without)["discord"] is None  # an older site config still loads
+
+
 def test_telemetry_keys_may_be_left_out():
     c = config.load(TEMPLATE)
     assert c["stuck_seconds"] == 7200 and c["results_repo"] == "example-org/demo-repo"
