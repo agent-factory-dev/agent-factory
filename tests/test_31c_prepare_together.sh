@@ -4,10 +4,11 @@
 # stand-in clone is also held there for the whole run: a test that counts or clears every factory-prepare-* always fails.
 set -u
 cd "$(dirname "$0")/.."
-UT="$(cd "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)" 2>/dev/null && pwd -P)"
+UT="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"
 [ -n "$UT" ] || { echo "SKIP: no per-user temp folder (macOS only)"; exit 0; }
-L="$(mktemp -d "${TMPDIR:-/tmp}/factory-together.XXXXXX")" && HELD="$(mktemp -d "$UT/factory-prepare-held.XXXXXX")" || { echo "FAIL no temp dir"; exit 1; }
+L="$(mktemp -d "${TMPDIR:-/tmp}/factory-together.XXXXXX")" && HELD="$(mktemp -d "${UT%/}/factory-prepare-held.XXXXXX")" || { echo "FAIL no temp dir"; exit 1; }
 trap 'rm -rf "${L:?}" "${HELD:?}"' EXIT
+trap 'tail -n 25 "$L/31" "$L/31b"; exit 1' TERM  # run-all.sh's time limit: show where each one was
 mkdir "$HELD/src" && echo held > "$HELD/src/file"
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
