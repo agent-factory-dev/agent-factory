@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import ontology
+from lib.v1 import contracts, ontology
 from lib.v1.boardbuild import forms, views
 from lib.v1.cmd import board as cmd
 from lib.v1.gh import projects
@@ -227,9 +227,22 @@ def test_the_form_check_names_what_is_missing_once():
 def test_what_the_form_check_counts_as_text():
     pasted = "### Raw text\n\n# My idea\n### Part one\nsome words"
     assert form_check("Dump", pasted) == ("every section is filled in\n", [])
-    for empty in ("", "- [ ]", "- ", "<!-- write\nhere -->", "_No response_"):
+    for empty in (
+        "",
+        "- [ ]",
+        "- ",
+        "<!-- write\nhere -->",
+        "    <!-- write\nhere -->",
+        "- [ ] <!-- a --> <!-- b -->",
+        "- [ ] <!-- write\nhere -->",
+        "* <!-- write\nhere -->",
+        "_No response_",
+    ):
         body = f"### Problem\nx\n### Done when\n{empty}\n### How to reproduce\ny"
         assert form_check("Bug", body)[0] == "missing: Done when\n", empty
+    inline = '### Problem\nA title like "<!--" hides links.\n### How to reproduce\nrun it\n### Done when\n- [ ] y\n\n<!-- shaped -->'
+    assert form_check("Bug", inline) == ("every section is filled in\n", [])
+    assert contracts.FORM_CHECK in forms.render()[CHECK]  # the shaper and `factory idea show` leave its comment out
     assert form_check("Task", "anything") == ("no form for the issue type Task\n", [])
 
 

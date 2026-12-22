@@ -595,6 +595,16 @@ def parse_ref(ref):
 # ---- notes: data on GitHub, as a comment a person can read ----
 
 _NOTE = re.compile(r"<!-- factory:([a-z-]+) (\{.*\}) -->")
+SHAPED = "<!-- shaped -->"  # the last line of a body that lib/v1/gate.py made
+BEFORE_SHAPING = "<!-- the issue before shaping -->"  # starts the comment that keeps the title and text of before
+FORM_CHECK = "<!-- issue-form-check -->"  # starts the comment of templates/v1/workflows/issue-form-check.yml
+# The factory's marks, each alone on its line. Any other `<!--` is the author's text, and may never be closed.
+_MARK = re.compile(rf"^(?:<!-- factory:[a-z-]+ \{{.*\}} -->|{SHAPED}|{BEFORE_SHAPING}|{FORM_CHECK})[ \t\r]*(?:\n|\Z)", re.MULTILINE)
+
+
+def without_marks(text):
+    """An issue's body or comment as its author wrote it, without the hidden marks that code left in it."""
+    return _MARK.sub("", text or "").strip()
 
 
 def render_note(kind, data, text):
