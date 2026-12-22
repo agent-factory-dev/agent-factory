@@ -10,8 +10,8 @@ _FIELD = "id name dataType options { id name color description }"
 def list_project_fields(core, project_id):
     q = (
         "query ProjectFields($id: ID!) { node(id: $id) { ... on ProjectV2 { fields(first: 100) { nodes { "
-        "... on ProjectV2Field { id name dataType } ... on ProjectV2IterationField { id name dataType } "
-        "... on ProjectV2SingleSelectField { @@ } } } } } }".replace("@@", _FIELD)
+        "... on ProjectV2Field { id name dataType isIssueField } ... on ProjectV2IterationField { id name dataType } "
+        "... on ProjectV2SingleSelectField { @@ isIssueField } } } } } }".replace("@@", _FIELD)
     )
     return [f for f in core.graphql(q, {"id": project_id})["node"]["fields"]["nodes"] if f.get("id")]
 
@@ -33,13 +33,13 @@ def create_project_field(core, project_id, name, data_type, options=None):
 
 def set_options(core, project_id, field_id, names):
     """Make a single-select field's options exactly `names`, in order (a new project's Status starts as Todo/In Progress/Done).
-    Options kept by name keep their colour and description; whether GitHub keeps their ids is unproven (docs/v1/github-limits.md)."""
+    Options kept by name are sent with their id, so items keep their value; they keep their colour and description too."""
     field = next((f for f in list_project_fields(core, project_id) if f["id"] == field_id), None)
     if not field or field.get("dataType") != "SINGLE_SELECT":
         raise ValueError(f"{field_id} is not a single-select field of {project_id}")
     old = {o["name"]: o for o in field["options"]}
     want = [
-        {"name": n, "color": old[n]["color"], "description": old[n]["description"]}
+        {"id": old[n]["id"], "name": n, "color": old[n]["color"], "description": old[n]["description"]}
         if n in old
         else {"name": n, "color": "GRAY", "description": ""}
         for n in dict.fromkeys(names)
@@ -80,19 +80,54 @@ def set_item_value(core, project_id, item_id, field, value):
     return core.graphql(q, {"input": inp})["updateProjectV2ItemFieldValue"]["projectV2Item"]["id"]
 
 
-# Issue fields: org-level fields whose values sit on the issue itself. REST shape follows the call named in the D10 Promise;
-# it is unproven against live GitHub until D11's smoke (docs/v1/github-limits.md).
+def show_issue_field(core, project_id, issue_field_node_id):
+    """Put an org issue field on the project, so views can show, group and sort by it."""
+    q = "mutation ShowIssueField($input: CreateProjectV2IssueFieldInput!) { createProjectV2IssueField(input: $input) { clientMutationId } }"
+    return core.graphql(q, {"input": {"projectId": project_id, "issueFieldId": issue_field_node_id}})
+
+
+def clear_item_value(core, project_id, item_id, field):
+    """Empty one project field of an item."""
+    q = "mutation ClearValue($input: ClearProjectV2ItemFieldValueInput!) { clearProjectV2ItemFieldValue(input: $input) { projectV2Item { id } } }"
+    inp = {"projectId": project_id, "itemId": item_id, "fieldId": field["id"]}
+    return core.graphql(q, {"input": inp})["clearProjectV2ItemFieldValue"]["projectV2Item"]["id"]
+
+
+# Issue fields: org-level fields whose values sit on the issue itself (https://docs.github.com/en/rest/orgs/issue-fields).
+# Every option needs a colour and a priority (its place in the list, from 1); GitHub lists options by name, not by priority.
 
 
 def list_issue_fields(core, org):
     return paged(core, f"/orgs/{org}/issue-fields")
 
 
-def create_issue_field(core, org, name, data_type, options=None):
-    body = {"name": name, "data_type": data_type}
+def create_issue_field(core, org, name, data_type, options=None, description=""):
+    body = {"name": name, "data_type": data_type, "description": description}
     if options:
-        body["options"] = [{"name": o} for o in options]
+        body["options"] = [{"name": o, "color": "gray", "priority": i} for i, o in enumerate(options, 1)]
     return core.rest("POST", f"/orgs/{org}/issue-fields", body)
+
+
+def ordered(options):
+    """An issue field's options in the order people see them."""
+    return sorted(options, key=lambda o: o["priority"] or 0)
+
+
+def set_issue_field_options(core, org, field, names, renames=None):
+    """Make a single-select issue field's options exactly `names`, in order. `renames` maps an old option name to its new one.
+    Kept and renamed options are sent with their id, so issues keep their value."""
+    old = {(renames or {}).get(o["name"], o["name"]): o for o in field["options"]}
+    options = []
+    for i, n in enumerate(names, 1):
+        opt = {"name": n, "color": "gray", "priority": i}
+        if n in old:
+            opt |= {"id": old[n]["id"], "color": old[n]["color"] or "gray", "description": old[n]["description"]}
+        options.append(opt)
+    return core.rest("PATCH", f"/orgs/{org}/issue-fields/{field['id']}", {"options": options})
+
+
+def describe_issue_field(core, org, field, description):
+    return core.rest("PATCH", f"/orgs/{org}/issue-fields/{field['id']}", {"description": description})
 
 
 def set_issue_field_values(core, repo, number, values):
@@ -103,3 +138,19 @@ def set_issue_field_values(core, repo, number, values):
 
 def get_issue_field_values(core, repo, number):
     return core.rest("GET", f"/repos/{repo}/issues/{number}/issue-field-values")
+
+
+def by_name(values, known):
+    """{field name: value} of an issue's `values`, as get_issue_field_values or issues.list_all gives them; a single-select value is
+    the option's name. `known`: the org's fields, from list_issue_fields."""
+    names = {f["id"]: f["name"] for f in known}
+    out = {}
+    for v in values or []:
+        option = v.get("single_select_option")
+        out[names.get(v["issue_field_id"])] = option["name"] if option else v["value"]
+    return out
+
+
+def clear_issue_field_value(core, repo, number, field_id):
+    """Empty one issue field. GitHub answers 404 when it has no value."""
+    return core.rest("DELETE", f"/repos/{repo}/issues/{number}/issue-field-values/{field_id}")

@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Fail when a v1 module holds a value that belongs in the site config.
 
-Scans lib/v1/ and bin/factory only. Two things are flagged:
+Scans lib/v1/ and bin/factory only. Three things are flagged:
   - a number other than 0, 1, 2 (a limit, bar, count or interval), except inside a subscript or slice;
-  - a quoted ontology name (a state, job type, block reason, source or timer limit), which must come from the ontology.
+  - a quoted ontology name (a state, job type, block reason, source or timer limit), which must come from the ontology;
+  - a model name, an effort level on a line that says effort, or a `--model`/`--effort`/`--fallback-model` flag,
+    except in lib/v1/models.py (the config's `models` group holds them).
 A line that must keep one ends with `# lint: ok <why>`.
 usage: tools/lint_hardcoded.py [path ...]    exit 1 and one `file:line: why` per finding, else 0.
 """
 
 import ast
+import re
 import sys
 from pathlib import Path
 
@@ -18,6 +21,11 @@ from lib.v1 import ontology
 
 SMALL = (0, 1, 2)
 MARK = "# lint: ok"
+MODELS = ROOT / "lib" / "v1" / "models.py"
+MODEL = re.compile(
+    r"(?<![a-z])(?:opus(?:plan)?|sonnet|haiku|fable)(?![a-z])|claude-(?:[a-z]+-)?\d|--(?:effort|model|fallback-model)\b", re.IGNORECASE
+)
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 def ontology_names(ont):
@@ -38,6 +46,7 @@ def scan(path, names):
         for b in (getattr(n, "body", None) for n in ast.walk(tree))
         if b and isinstance(b, list) and isinstance(b[0], ast.Expr)
     }
+    models_file = Path(path).resolve() == MODELS
     found = []
     for n in ast.walk(tree):
         if not isinstance(n, ast.Constant) or id(n) in skip or id(n) in docs:
@@ -49,6 +58,8 @@ def scan(path, names):
             found.append((n.lineno, f"number {v!r} belongs in the site config"))
         elif isinstance(v, str) and v in names:
             found.append((n.lineno, f"ontology name {v!r} belongs in the ontology, not in code"))
+        elif isinstance(v, str) and not models_file and (MODEL.search(v) or (v in EFFORTS and "effort" in lines[n.lineno - 1].lower())):
+            found.append((n.lineno, f"{v!r}: models and effort come from lib/v1/models.py session_args()"))
     return found
 
 

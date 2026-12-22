@@ -1,10 +1,15 @@
 """The GitHub layer. One module per area in this folder (D09 onward), each with a fake in tests/v1/fakegh/.
 
-Code reaches GitHub only through `client()`. A client has:
+Code reaches an item's fields only through `client()`. A client has:
   get_fields(item) -> dict   the item's project fields (a missing Status means the item is new)
-  set_fields(item, fields)   write project fields
-Only lib/v1/status.py may write the Status field (tests/v1/test_skeleton.py scans for it). Tests call `use(fake)`.
+  set_fields(item, fields)   write project fields; a None value clears the field (set_status's undo needs this)
+`connect(core, org, project_title)` makes the real one (client.py) the client; tests call `use(fake)`.
+Only lib/v1/status.py may write the Status field (tests/v1/test_skeleton.py scans for it).
 """
+
+# Loading the client.py module sets this package's `client` name to the module. It must happen here, above `def client()`,
+# so that the function keeps the name.
+from lib.v1.gh.client import Client
 
 _client = None
 
@@ -14,7 +19,13 @@ def use(client):
     _client = client
 
 
+def connect(core, org, project_title):
+    """Use the real client: `core` is a core.Core, `project_title` the org project's title."""
+    use(Client(core, org, project_title))
+    return _client
+
+
 def client():
     if _client is None:
-        raise RuntimeError("no GitHub client set: the real one comes with D09; tests use tests/v1/fakegh")
+        raise RuntimeError("no GitHub client set: call gh.connect(core, org, project_title); tests use tests/v1/fakegh")
     return _client

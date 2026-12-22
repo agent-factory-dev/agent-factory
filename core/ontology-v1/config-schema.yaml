@@ -2,7 +2,7 @@
 # lib/v1/config.py checks a config against this file. No values here, only names, types and ranges.
 # Every key is required unless `optional: true` (absent or null). An unknown key, a wrong type or an unknown ontology name is an error.
 # Scalar types: bool, int, number, str, repo (org/name), and name:<kind> = a name from the ontology
-#   (kinds: state, jobtype, block-reason, source, limit). `enum` takes `values`. `list` takes `of` (a scalar type).
+#   (kinds: state, jobtype, block-reason, source, limit, size, confidence). `enum` takes `values`. `list` takes `of` (a scalar type).
 #   `map` takes `names` (a scalar type for its keys) and `values` (a scalar type); with `all-names: true` every known name must be present.
 #   `group` takes nested `keys`. `min` and `max` bound int and number; `pattern` is a regex for str.
 keys:
@@ -48,6 +48,11 @@ keys:
     type: int
     min: 0
     meaning: How often code clears Blocked (outside-down) itself before it becomes keeps-failing.
+  stuck_seconds:
+    type: int
+    min: 1
+    optional: true
+    meaning: How long an item may stay in one working state before it counts as stuck. It is reported, not moved; null reports none.
   shape_bar:
     type: number
     min: 0
@@ -56,18 +61,129 @@ keys:
     type: number
     min: 0
     meaning: Value below this is Parked; must be below the shape bar.
+  triage:
+    type: group
+    optional: true
+    meaning: Without it the triage stage does nothing but fail. How triage finds near items, turns scores into a Value and picks out nitpicks (lib/v1/triage.py).
+    keys:
+      at_once:
+        type: int
+        min: 1
+        meaning: Triage sessions running at the same time.
+      session_seconds:
+        type: int
+        min: 1
+        meaning: A triage session is ended after this long.
+      near_similarity:
+        type: number
+        min: 0
+        max: 1
+        meaning: An existing item at least this alike (0 to 1) is shown to the model.
+      near_count:
+        type: int
+        min: 1
+        meaning: At most this many near items are shown.
+      near_closed_seconds:
+        type: int
+        min: 0
+        meaning: A closed item still counts as an existing one for this long.
+      nitpick_value:
+        type: number
+        min: 0
+        meaning: A Value at or below this is a nitpick, when the Size is small enough too; must be below the shape bar.
+      nitpick_size:
+        type: name:size
+        meaning: The biggest Size a nitpick may have.
+      confidence_weight:
+        type: map
+        names: name:confidence
+        all-names: true
+        values: number
+        min: 0
+        meaning: What each Confidence counts for in Value = Impact x Confidence / Effort(Size).
+      effort:
+        type: map
+        names: name:size
+        all-names: true
+        values: number
+        min: 1
+        meaning: The effort each Size stands for in the same formula.
   models:
     type: group
-    meaning: Which model each kind of session uses (claude -p --model <name>).
+    meaning: The model, effort and fallback model of each role's sessions; lib/v1/models.py turns them into claude flags.
     keys:
-      triage:
-        type: str
-      shape:
-        type: str
-      build:
-        type: str
-      check:
-        type: str
+      builder:
+        type: group
+        meaning: Builds a ticket.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
+      reviewer:
+        type: group
+        meaning: Reviews a PR before merge.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
+      checker:
+        type: group
+        meaning: Judges a PR against its ticket.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
+      shaper:
+        type: group
+        meaning: Turns an Idea into a Ready ticket.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
+      triager:
+        type: group
+        meaning: Judges duplicates and scores Inbox items.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
+      researcher:
+        type: group
+        meaning: Works a Research ticket.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
   digest_weekday:
     type: enum
     values: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
@@ -80,6 +196,10 @@ keys:
     type: list
     of: repo
     meaning: Target repos whose tickets the factory works.
+  results_repo:
+    type: repo
+    optional: true
+    meaning: The repo whose RESULTS.md gets a section each week, through a PR; null means none. The page is as public as the repo.
   job_types:
     type: list
     of: name:jobtype

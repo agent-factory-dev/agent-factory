@@ -127,7 +127,6 @@ kcalls() { local c; c="$(grep -c '^cwd: .*/keeps-[^/]*/src$' "$LOG" 2>/dev/null)
 
 # ---- 1, 2. a plain run: prepare runs once, in the fresh clone of main, before the builder; output only in the log
 item one; : > "$EV"; main0="$(git -C "$REPO" rev-parse main)"
-keeps0="$(ls -d "$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)"/keeps-* 2>/dev/null)"
 UV_INDEX_URL=evil-index FACTORY_PREPARE="uv sync --upgrade" bin/site-run "$A" "$S/inbox/one.md" > "$H/o1" 2>&1; rc=$?
 [ $rc = 0 ] || cat "$H/o1"
 [ $rc = 0 ]; ok "run with prepare: done (exit 0)" $?
@@ -135,7 +134,8 @@ UV_INDEX_URL=evil-index FACTORY_PREPARE="uv sync --upgrade" bin/site-run "$A" "$
 grep -qx "args: sync --dev --frozen --no-install-workspace" "$LOG"; ok "uv got exactly the approved site file's args (plus --no-install-workspace; not the item's, not the env's)" $?
 UT="$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)"
 grep -q "^cwd: $UT/factory-prepare-[^/]*/src$" "$LOG" && grep -qx "env: UV_PROJECT_ENVIRONMENT=$(cd "$S" && pwd -P)/work/one/.venv" "$LOG"; ok "it ran in a staging clone under the per-user temp folder, installing into the work clone's .venv" $?
-[ -z "$(ls -d "$UT"/factory-prepare-* 2>/dev/null)" ]; ok "the staging clone is removed afterwards" $?
+mine="$(sed -n 's/^cwd: \(.*\)\/src$/\1/p' "$LOG" | head -1)"  # only this run's own staging clone: test_31b may hold another in the shared folder
+[ -n "$mine" ] && [ ! -e "$mine" ]; ok "the staging clone is removed afterwards" $?
 grep -qx "env: UV_NO_BUILD=1" "$LOG"; ok "wheels only: UV_NO_BUILD=1" $?
 awk '/^call$/{n++} n==1' "$LOG" > "$H/first-call"
 grep '^files: ' "$H/first-call" | grep -q 'README.md' && ! grep '^files: ' "$H/first-call" | grep -q 'built-'; ok "it saw main's files and none of the builder's" $?
@@ -157,7 +157,8 @@ awk '/^call$/{n++} n==2' "$LOG" > "$H/keeps-call"
   && grep -q "^env: UV_PROJECT_ENVIRONMENT=$UT/keeps-[^/]*/checkout/.venv$" "$H/keeps-call" && grep -qx "env: UV_CACHE_DIR=$S/cache/uv" "$H/keeps-call"; ok "keeps_working: its checkout of the checked commit was prepared once, same args and area cache, from a staging clone of that commit under the per-user temp folder" $?
 grep -q "^| prepare (keeps_working) |.*| ok |$" "$rec" && ls "$S/items/one/runs/"one-keeps-prepare-*.log >/dev/null 2>&1; ok "keeps_working: the record has its prepare row and the log is in runs/" $?
 grep -q "attempt 1: PASS" "$rec"; ok "keeps_working's \`test -f .venv/stub-ok\` passed in the prepared checkout (no send-back)" $?
-[ "$(ls -d "$UT"/keeps-* 2>/dev/null)" = "$keeps0" ]; ok "keeps_working's prepared checkout is removed afterwards" $?
+mine="$(sed -n 's/^env: UV_PROJECT_ENVIRONMENT=\(.*\)\/checkout\/\.venv$/\1/p' "$H/keeps-call")"  # only this run's own: another copy of this test (test_31c) may hold one
+[ -n "$mine" ] && [ ! -e "$mine" ]; ok "keeps_working's prepared checkout is removed afterwards" $?
 
 # ---- 1. a send-back in the same run reuses the clone: prepare is not run again after the builder wrote
 item two; : > "$LOG"; touch "$H/checker-fail-once"
@@ -365,7 +366,13 @@ for fam, addr in ((socket.AF_UNIX, {str(hid / 'a.sock')!r}), (socket.AF_INET, ('
         print('refused', addr, e.errno)
 """
 l443 = socket.socket(); l443.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-l443.bind(("0.0.0.0", 443)); l443.listen(5)  # macOS lets a user listen on 443 (0.0.0.0): strict, no skip
+import errno, time
+for left in range(240, -1, -1):  # another copy of this test (test_31c) may hold the port: wait up to 2 minutes for it
+    try:
+        l443.bind(("0.0.0.0", 443)); l443.listen(5); break  # macOS lets a user listen on 443 (0.0.0.0): strict, no skip
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE or not left: raise
+        time.sleep(0.5)
 threading.Thread(target=serve, args=(l443,), daemon=True).start()
 listed = {"127.0.0.1", "localhost", "::1", *own, "pypi.org"}  # even when uv.lock names them, the addresses decide
 with eg.Proxy(listed) as px:

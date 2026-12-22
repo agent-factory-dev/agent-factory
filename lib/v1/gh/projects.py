@@ -41,49 +41,145 @@ def add_item(core, project_id, content_node_id):
     return core.graphql(q, {"input": {"projectId": project_id, "contentId": content_node_id}})["addProjectV2ItemById"]["item"]["id"]
 
 
+_VALUES = (
+    "fieldValues(first: 50) { nodes { "
+    "... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } } "
+    "... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } } "
+    "... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } } "
+    "... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { name } } } } } "
+)
+
+
+def _values(nodes):
+    """{field name: value}; a single-select value is the option's name."""
+    out = {}
+    for v in nodes:
+        key = next((k for k in ("name", "text", "number", "date") if v.get(k) is not None), None)
+        if key:
+            out[v["field"]["name"]] = v[key]
+    return out
+
+
 def items(core, project_id):
     """Every item: {id, issue: {id, number, repo}, values: {field name: value}}. Single-select values are the option's name."""
     q = (
         "query ProjectItems($id: ID!, $after: String) { node(id: $id) { ... on ProjectV2 { items(first: 100, after: $after) { "
         "nodes { id content { ... on Issue { id number repository { nameWithOwner } } } "
-        "fieldValues(first: 50) { nodes { "
-        "... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } } "
-        "... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } } "
-        "... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } } "
-        "... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { name } } } } } } "
+        "@@ } "
         "pageInfo { hasNextPage endCursor } } } } }"
-    )
+    ).replace("@@", _VALUES)
     out, after = [], None
     while True:
         page = core.graphql(q, {"id": project_id, "after": after})["node"]["items"]
         for n in page["nodes"]:
             c = n.get("content") or {}
-            values = {}
-            for v in n["fieldValues"]["nodes"]:
-                key = next((k for k in ("name", "text", "number", "date") if v.get(k) is not None), None)
-                if key:
-                    values[v["field"]["name"]] = v[key]
             issue = {"id": c.get("id"), "number": c.get("number"), "repo": (c.get("repository") or {}).get("nameWithOwner")}
-            out.append({"id": n["id"], "issue": issue, "values": values})
+            out.append({"id": n["id"], "issue": issue, "values": _values(n["fieldValues"]["nodes"])})
         if not page["pageInfo"]["hasNextPage"]:
             return out
         after = page["pageInfo"]["endCursor"]
 
 
-LAYOUTS = ("BOARD_LAYOUT", "TABLE_LAYOUT", "ROADMAP_LAYOUT")
+def item_of_issue(core, project_id, repo, number):
+    """One issue's place on the project: {node_id, id, values}. `id` is None and `values` empty when it is not on it."""
+    q = (
+        "query IssueItem($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { "
+        "issue(number: $number) { id projectItems(first: 100, after: $after, includeArchived: true) { nodes { id project { id } @@ } "
+        "pageInfo { hasNextPage endCursor } } } } }"
+    ).replace("@@", _VALUES)
+    owner, name = repo.split("/")
+    after = None
+    while True:
+        issue = core.graphql(q, {"owner": owner, "name": name, "number": number, "after": after})["repository"]["issue"]
+        page = issue["projectItems"]
+        for n in page["nodes"]:
+            if n["project"]["id"] == project_id:
+                return {"node_id": issue["id"], "id": n["id"], "values": _values(n["fieldValues"]["nodes"])}
+        if not page["pageInfo"]["hasNextPage"]:
+            return {"node_id": issue["id"], "id": None, "values": {}}
+        after = page["pageInfo"]["endCursor"]
 
 
-def create_view(core, project_id, name, layout, filter=None):
-    """A project view. `filter` is the view's filter text (e.g. 'status:Ready'); whether GitHub honours it is unproven (docs/v1/github-limits.md)."""
+LAYOUTS = ("board", "table", "roadmap")
+_NAMES = "nodes { ... on ProjectV2FieldCommon { name } }"
+
+
+def field_ids(core, org, project):
+    """{field name: (database id, node id)} of every field a view can use. REST takes the database id, GraphQL the node id.
+    The node id is None for a field GraphQL does not list (Type): it can then only be set when a view is created, and never read back."""
+    q = (
+        "query FieldIds($id: ID!) { node(id: $id) { ... on ProjectV2 { fields(first: 100) { nodes { "
+        "... on ProjectV2FieldCommon { id name } } } } } }"
+    )
+    known = {f["name"]: f["id"] for f in core.graphql(q, {"id": project["id"]})["node"]["fields"]["nodes"] if f}
+    rows = core.rest("GET", f"/orgs/{org}/projectsV2/{project['number']}/fields?per_page=100")
+    return {f["name"]: (f["id"], known.get(f["name"])) for f in rows}
+
+
+def _layout(layout):
     if layout not in LAYOUTS:
         raise ValueError(f"layout must be one of {LAYOUTS}, not {layout!r}")
-    inp = {"projectId": project_id, "name": name, "layout": layout}
-    if filter:
-        inp["filter"] = filter
-    q = "mutation CreateView($input: CreateProjectV2ViewInput!) { createProjectV2View(input: $input) { projectV2View { id name layout filter } } }"
-    return core.graphql(q, {"input": inp})["createProjectV2View"]["projectV2View"]
+    return layout
+
+
+def create_view(core, org, project, name, view, ids):
+    """A project view (REST). `view`: {layout, filter, fields, sort: [(field, asc|desc)], group, columns}; `ids` is from field_ids.
+    Only this call can set sort, group and columns: GitHub has no way to change them on a view that exists. The fields show in the project's order."""
+
+    def db(field):
+        return ids[field][0]
+
+    body = {
+        "name": name,
+        "layout": _layout(view["layout"]),
+        "filter": view["filter"],
+        "visible_fields": [db(f) for f in view["fields"]],
+        "sort_by": [[db(f), direction] for f, direction in view["sort"]],
+    }
+    if view["group"]:
+        body["group_by"] = [db(view["group"])]
+    if view["columns"]:
+        body["vertical_group_by"] = [db(view["columns"])]
+    return core.rest("POST", f"/orgs/{org}/projectsV2/{project['number']}/views", body)
+
+
+def update_view(core, view_id, layout, filter, field_ids=None):
+    """Set an existing view's layout and filter, and its fields when `field_ids` (node ids) is given."""
+    q = "mutation UpdateView($input: UpdateProjectV2ViewInput!) { updateProjectV2View(input: $input) { projectV2View { id } } }"
+    inp = {"viewId": view_id, "layout": f"{_layout(layout).upper()}_LAYOUT", "filter": filter}
+    if field_ids:
+        inp["configuration"] = {"visibleFieldIds": field_ids}
+    return core.graphql(q, {"input": inp})["updateProjectV2View"]["projectV2View"]
 
 
 def views(core, project_id):
-    q = "query ProjectViews($id: ID!) { node(id: $id) { ... on ProjectV2 { views(first: 50) { nodes { id name layout filter } } } } }"
-    return core.graphql(q, {"id": project_id})["node"]["views"]["nodes"]
+    """Every view, in the shape create_view takes, with id, number and name. A field GraphQL does not list (Type) is left out."""
+    q = (
+        "query ProjectViews($id: ID!) { node(id: $id) { ... on ProjectV2 { views(first: 50) { nodes { id number name layout filter "
+        "configuration { visibleFields(first: 50) { @@ } } groupByFields(first: 5) { @@ } verticalGroupByFields(first: 5) { @@ } "
+        "sortByFields(first: 5) { nodes { direction field { ... on ProjectV2FieldCommon { name } } } } } } } } }"
+    ).replace("@@", _NAMES)
+
+    def first(connection):
+        return next((f["name"] for f in connection["nodes"] if f), None)
+
+    return [
+        {
+            "id": v["id"],
+            "number": v["number"],
+            "name": v["name"],
+            "layout": v["layout"].removesuffix("_LAYOUT").lower(),
+            "filter": v["filter"],
+            "fields": [f["name"] for f in v["configuration"]["visibleFields"]["nodes"] if f],
+            "sort": [(s["field"]["name"], s["direction"].lower()) for s in v["sortByFields"]["nodes"] if s["field"]],
+            "group": first(v["groupByFields"]),
+            "columns": first(v["verticalGroupByFields"]),
+        }
+        for v in core.graphql(q, {"id": project_id})["node"]["views"]["nodes"]
+    ]
+
+
+def workflows(core, project_id):
+    """The project's built-in workflows: {name, enabled}. GitHub lets a person turn one off, not the API."""
+    q = "query ProjectWorkflows($id: ID!) { node(id: $id) { ... on ProjectV2 { workflows(first: 50) { nodes { name enabled } } } } }"
+    return core.graphql(q, {"id": project_id})["node"]["workflows"]["nodes"]

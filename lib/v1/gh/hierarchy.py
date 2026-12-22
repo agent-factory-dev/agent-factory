@@ -4,11 +4,12 @@ MAX_ISSUE_TYPES = 25  # GitHub's limit per org  # lint: ok
 PER_PAGE = 100  # lint: ok
 
 
-def paged(core, path):
-    """Every row of a REST list: follows pages of PER_PAGE until one comes back short."""
+def paged(core, path, **query):
+    """Every row of a REST list: follows pages of PER_PAGE until one comes back short. `query`: more URL parameters."""
+    more = "".join(f"&{k}={v}" for k, v in query.items())
     out, page = [], 1
     while True:
-        rows = core.rest("GET", f"{path}?per_page={PER_PAGE}&page={page}")
+        rows = core.rest("GET", f"{path}?per_page={PER_PAGE}&page={page}{more}")
         out += rows
         if len(rows) < PER_PAGE:
             return out
@@ -25,6 +26,12 @@ def ensure_type(core, org, name, description="", color="gray"):
     return have or core.rest(
         "POST", f"/orgs/{org}/issue-types", {"name": name, "description": description, "color": color, "is_enabled": True}
     )
+
+
+def update_type(core, org, issue_type, description):
+    """Enable an org issue type and set its description; its name and colour stay."""
+    body = {"name": issue_type["name"], "description": description, "color": issue_type["color"], "is_enabled": True}
+    return core.rest("PUT", f"/orgs/{org}/issue-types/{issue_type['id']}", body)
 
 
 def add_sub_issue(core, repo, parent_number, child_id):

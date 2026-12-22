@@ -1,6 +1,7 @@
 """v1 ontology tests. Run: `uv run --with pytest pytest tests/v1/test_ontology.py`, or `tests/run-all.sh --noclaude v1_ontology`
 (tests/test_v1_ontology.sh runs this file as a script and prints one `ok` line per test)."""
 
+import hashlib
 import sys
 import tempfile
 from pathlib import Path
@@ -41,7 +42,7 @@ def test_every_topic_loads():
 def test_diagram2_rows_all_allowed_and_no_others():
     o = ont.load()
     rows = fixture_rows()
-    assert len([r for r in rows if r[0].isdigit()]) == 46  # the table's rows; the one extra is 22b
+    assert len([r for r in rows if r[0].isdigit()]) == 46  # the table's rows; the extras have a letter (22b)
     want = {(f, t, m) for _, f, t, m in rows}
     got = {(t["from"], t["to"], t["mover"]) for t in o.transitions}
     assert want - got == set(), f"in the diagram, not the ontology: {sorted(want - got)}"
@@ -114,12 +115,10 @@ def test_yaml_subset_reader():
 
 
 def test_prototype_ontology_untouched():
-    import subprocess
-
-    r = subprocess.run(["git", "diff", "main", "--", "core/ontology.yaml"], check=False, cwd=ROOT, capture_output=True, text=True)
-    if r.returncode != 0:  # no main ref (a shallow CI clone): nothing to compare
-        return
-    assert r.stdout == "", "core/ontology.yaml changed"
+    # sha256 of core/ontology.yaml at commit 33bdbea, the prototype's release. Pinned, not read from git: CI clones have no tags or main.
+    want = "2cce9ca7b8b0521737fd6ff351446acc11fa830c98b73d2a1a171f1f85eba70b"
+    got = hashlib.sha256((ROOT / "core" / "ontology.yaml").read_bytes()).hexdigest()
+    assert got == want, f"core/ontology.yaml is not the prototype's (commit 33bdbea): sha256 {got}, want {want}"
 
 
 if __name__ == "__main__":
