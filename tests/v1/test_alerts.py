@@ -134,6 +134,14 @@ def test_keeps_failing_links_the_last_failure():
         assert f"Last failure: <https://github.com/lab/work/issues/{contracts.key(item)[1]}#issuecomment-{last}>" in text, text
 
 
+def test_a_time_limit_links_no_older_failure():
+    with Bot() as w:
+        item = w.put(STATE.SENT_BACK)
+        contracts.block(w.ctx(), item, REASON.KEEPS_FAILING, "in Sent back longer than 4:00:00")
+        (text,) = w.said()
+        assert "Last failure" not in text and "PR: <" in text, text
+
+
 def test_rethink_alert_from_shaping_and_from_building():
     for state in (STATE.SHAPING, STATE.BUILDING):
         with Bot() as w:
@@ -269,7 +277,9 @@ def test_the_digest_has_every_section():
         assert parts[4].startswith("Parked: 1**\n- [Some day]"), parts
         assert parts[5].startswith("Claude usage:** 200 tokens, ") and "limits reached: 1; at the limit now, until 14:00" in parts[5], parts
         assert parts[6].startswith("Last 7 days:** 1 ticket done, 0 dropped. Merge rate: 100%."), parts
-        assert "\nMedian time: " in parts[6] and "\nPer job type: " in parts[6] and "1 done, 200 tokens" in parts[6], parts
+        assert "\nMedian time: " in parts[6] and "\nPer job type: " in parts[6] and "1 done, 200 tokens, $0.00 at API prices" in parts[6], (
+            parts
+        )
         assert w.said() == []
         w.until("tuesday", 11)  # late, and no Parked list on a Tuesday
         (text,) = w.said()
@@ -299,7 +309,10 @@ def test_a_missed_day_is_in_the_next_digest():
             w.ctx().move(ticket, to, "on it goes")
         w.until("friday", 9)
         (text,) = w.said()
-        assert "**Done since Tuesday " in text and "[Done on Tuesday]" in text, text
+        assert "**Done since Tuesday " in text and "[Done on Tuesday]" in text and "Parked" not in text, text
+        w.until("tuesday", 9)  # Monday was missed, so its weekly part is here
+        (text,) = w.said()
+        assert "**Parked:** none" in text and "**Last 7 days:**" in text, text
 
 
 def test_no_digest_before_the_factory_has_done_anything():
@@ -311,13 +324,17 @@ def test_no_digest_before_the_factory_has_done_anything():
 def test_a_long_digest_is_cut_to_one_message():
     with Bot() as w:
         w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        for _ in range(12):
+            contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_DECISION, "A or B?")
+        w.said()
         for n in range(30):
             w.put(STATE.PARKED, title=f"{n} " + "long_title " * 12)
         w.until("monday", 9)
         (text,) = w.said()
         assert len(text) <= digest.MAX and "**Parked: 30**" in text, text
-        listed = text.count("](<")
-        assert listed > 3 and f"- and {30 - listed} more on the board" in text and "Claude usage" in text, text
+        assert text.count(": needs-decision") == 12, text  # Parked is cut first
+        listed = text.count("](<") - 12
+        assert listed > 0 and f"- and {30 - listed} more on the board" in text and "Claude usage" in text, text
 
 
 if __name__ == "__main__":

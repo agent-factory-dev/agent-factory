@@ -52,7 +52,7 @@ def _alert(ctx, item, state, why, step):
         claim, failures = read_claim(ctx, item)[1], notes(ctx, item, "send-back")
     except GHError:
         claim = failures = None  # an alert without these links is better than none
-    if failures and why.startswith(REASON.KEEPS_FAILING):
+    if failures and why.startswith(REASON.KEEPS_FAILING) and failures[-1][1]["reasons"][0] in why:  # not an older one, for a time limit
         lines.append(f"Last failure: <{digest.issue_url(ctx, item)}#issuecomment-{failures[-1][0]}>")
     if claim and claim["pr"]:
         lines.append(f"PR: <{digest.pr_url(claim['pr'])}>")
@@ -81,7 +81,8 @@ def on_tick(ctx):
     last = max(sent, default=today - timedelta(days=1))
     if last >= today or not any(when(e["ts"]) < end for e in events):  # sent, or a factory younger than that
         return
-    weekly = telemetry.DAYS[today.weekday()] == ctx.cfg["digest_weekday"]
+    covered = [today - timedelta(days=n) for n in range((today - last).days)]  # a missed weekday counts
+    weekly = ctx.cfg["digest_weekday"] in [telemetry.DAYS[d.weekday()] for d in covered]
     _post(ctx, digest.text(ctx, _due(ctx, last), end, weekly), f"{name}{today}")  # from the last one, so a missed day is in it
     ctx.event(f"{name}{today}", DIGEST, "sent")
 

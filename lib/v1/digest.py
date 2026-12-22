@@ -63,8 +63,11 @@ def text(ctx, start, end, weekly):
         lists.append((STATE.PARKED, [c for c in cards if c.status == STATE.PARKED], lambda c: link(ctx, c.name)))
     made = [(heading, [line(x) for x in found[:SHOWN]], len(found)) for heading, found, line in lists]
     tail = [usage(ctx, day), *(metrics(telemetry.results(log, end - telemetry.WEEK, end)) if weekly else ())]
-    for shown in range(SHOWN, -1, -1):
-        out = "\n".join([f"**Factory digest, {end:%A %d %B}**", *(_list(*m, shown) for m in made), *tail])
+    cuts = [(SHOWN, n) for n in range(SHOWN, -1, -1)] + [(n, 0) for n in range(SHOWN, -1, -1)]
+    for shown, parked in cuts:  # the Parked list is cut first: nothing in it waits for anyone
+        out = "\n".join(
+            [f"**Factory digest, {end:%A %d %B}**", *(_list(*m, parked if m[0] == STATE.PARKED else shown) for m in made), *tail]
+        )
         if len(out) <= MAX:
             break
     return out
@@ -79,7 +82,7 @@ def _list(heading, lines, total, shown):
 
 
 def usage(ctx, day):
-    """One line. No dollars: the factory runs on a subscription, so the price Claude Code reports is not what is paid."""
+    """One line for the day."""
     tokens, seconds = (sum(kind[k] for kind in day["job_types"]) for k in ("tokens", "session_seconds"))
     line = f"**Claude usage:** {tokens:,} tokens, {telemetry.span(seconds)} of building and checking, limits reached: {day['usage_limits']}"
     until = limited_until(ctx)
@@ -92,5 +95,7 @@ def metrics(week):
     if week["states"]:
         lines.append("Median time: " + ", ".join(f"{s['state']} {telemetry.span(s['median_seconds'])}" for s in week["states"]))
     if week["job_types"]:
-        lines.append("Per job type: " + ", ".join(f"{k['job_type']} {k['done']} done, {k['tokens']:,} tokens" for k in week["job_types"]))
+        # the price Claude Code reports; a subscription does not pay it
+        kinds = (f"{k['job_type']} {k['done']} done, {k['tokens']:,} tokens, ${k['cost']:.2f} at API prices" for k in week["job_types"])
+        lines.append("Per job type: " + "; ".join(kinds))
     return lines

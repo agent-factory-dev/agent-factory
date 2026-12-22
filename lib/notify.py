@@ -198,7 +198,7 @@ def discord_call(method, url, payload, timeout=TIMEOUT, token=None):
     try:
         with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
             why = None if 200 <= r.status < 300 else f"HTTP {r.status}"
-            data = r.read(100000) if not why else b""
+            data = r.read(1_000_000) if not why else b""
     except urllib.error.HTTPError as e:
         why = f"HTTP {e.code}"
     except Exception as e:  # noqa: BLE001  the text of a URL error could hold the URL: keep only the class
