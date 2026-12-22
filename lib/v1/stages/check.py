@@ -1,0 +1,178 @@
+"""Check stage: a Claude session that only reads judges the PR's diff against the ticket, and code acts on its verdict.
+
+PASS -> CI. FAIL -> Sent back, Rounds + 1 (past max_rounds: Blocked). The verdict is kept as a comment on the issue.
+A session that was lost or gave no usable verdict is started once more in the same round; the workdir in the claim says which
+of the two it is, so a restarted loop knows it too.
+While the Claude login is at its usage limit nothing is started and the item waits. The Checking time limit and its one re-run belong to
+stages/timeouts.py: a checker it stopped is a lost one here, so the session gets no time limit of its own.
+The checker's brief is agents/v1/checker.md, which the session runner loads by role. The prompt made here adds what differs per
+ticket: its Done-when lines and the criteria of its job type (core/ontology-v1/jobtypes.yaml).
+"""
+
+import re
+
+from lib.v1.contracts import (  # fmt: skip
+    REASON,
+    ROUNDS,
+    STATE,
+    USAGE_LIMIT,
+    add_note,
+    block,
+    limited_until,
+    parse_note,
+    parse_ref,
+    read_claim,
+    send_back,
+    update_claim,
+)
+from lib.v1.gh import issues, pulls
+from lib.v1.gh.core import GHError
+from lib.v1.runner import SessionResult, poll_session, session_dir, session_of, start_session
+
+handles = [STATE.CHECKING]
+
+ROLE, NOTE = "checker", "checker-verdict"
+TOO_LARGE = 406  # GitHub's answer for a diff over its size limit  # lint: ok an HTTP status
+BAD_RESULT = "bad-result"
+RETRIED = ("lost", BAD_RESULT)
+BLOCKS = {USAGE_LIMIT: REASON.OUTSIDE_DOWN, "api-error": REASON.OUTSIDE_DOWN, "needs-login": REASON.NEEDS_ACCESS}  # others: keeps-failing
+
+
+def run(ctx, item):
+    claim = read_claim(ctx, item)[1]
+    if (claim["worker"], claim["host"]) != (ctx.worker, ctx.host):
+        return  # another loop is checking it
+    issue = issues.get(ctx.core, *ctx.issue(item))
+    rounds = int(ctx.fields(item).get(ROUNDS) or 0)
+    first, second = (session_dir(ctx, claim["run_id"], ROLE, n) for n in (rounds, f"{rounds}-1"))
+    retry = session_of(claim, second)
+    handle = retry or session_of(claim, first)
+    if handle is None:
+        _start(ctx, item, claim, issue, first)
+        return
+    got = poll_session(ctx, handle)
+    if got is None:
+        return
+    if got.ok and (missed := _missed(issue, got.result)):
+        got = SessionResult(ok=False, usage=got.usage, error=BAD_RESULT, why=missed)
+    if not got.ok and got.error in RETRIED and not retry:
+        if _start(ctx, item, claim, issue, second, retries=1):
+            ctx.event(item, "checker retry", f"{got.error}: {got.why}", **got.usage)
+    elif not got.ok:
+        why = f"checker session, {got.error}: {got.why}"
+        block(ctx, item, BLOCKS.get(got.error, REASON.KEEPS_FAILING), why, error=got.error, retry_at=got.retry_at, **got.usage)
+    else:
+        _keep(ctx, item, got.result, handle)
+        if got.verdict == "PASS":
+            ctx.move(item, STATE.CI, "checker PASS", **got.usage)
+        else:
+            send_back(ctx, item, ROLE, got.result["reasons"], **got.usage)
+
+
+def _start(ctx, item, claim, issue, workdir, retries=0):
+    """True when a session was started. Not at a usage limit (the item waits), and not for a ticket or diff nobody can judge (Blocked)."""
+    if limited_until(ctx):
+        return False
+    wanted = _done_when(issue)
+    if not wanted:
+        block(ctx, item, REASON.NEEDS_DECISION, "the ticket has no Done-when lines to check against; add them")
+        return False
+    kind = (issue["type"] or {}).get("name")
+    job = next((j for j in ctx.onto.jobtypes.values() if j["github-type"] == kind), None)
+    if job is None:
+        block(ctx, item, REASON.NEEDS_DECISION, f"the issue type is {kind or 'not set'}, which is not a job type; set it")
+        return False
+    try:
+        diff = pulls.diff(ctx.core, *parse_ref(claim["pr"]))
+    except GHError as e:
+        if e.status != TOO_LARGE:
+            raise
+        block(ctx, item, REASON.KEEPS_FAILING, "the PR is too large for GitHub to show its diff, so it cannot be checked; split the ticket")
+        return False
+    inputs = {
+        "files": {
+            "ticket.md": f"# {issue['title']}\n\n{issue['body']}",
+            "diff.patch": diff.strip() or "(this PR changes no file)",
+        },
+        "repo": parse_ref(claim["pr"])[0],
+        "branch": claim["branch"],
+    }
+    handle = start_session(ctx, ROLE, _prompt(kind, job, wanted), workdir, inputs)
+    counts = {**claim["counts"], "checker-retries": claim["counts"].get("checker-retries", 0) + retries}
+    update_claim(ctx, item, session=handle, step=ROLE, counts=counts)
+    return True
+
+
+def _prompt(kind, job, wanted):
+    criteria = "\n".join(f"- {c}" for c in job["checker-criteria"])
+    lines = "\n".join(f"{i}. {line}" for i, line in enumerate(wanted, 1))
+    return (
+        "Judge the change in diff.patch against the ticket in ticket.md.\n\n"
+        f"## The ticket's Done-when lines\n\n{lines}\n\n## Criteria for this job type ({kind})\n\n{criteria}\n"
+    )
+
+
+FENCE = re.compile(r" *(```+|~~~+)[^`]*")
+HEADING = re.compile(r"(?P<marks>#+) +(?P<title>.+)|\*\*(?P<bold>.+)\*\*:?")
+ITEM = re.compile(r"( *)(?:[-*+]|\d+[.)]) +(?:\[.\] +)?(.+)")
+
+
+def _done_when(issue):
+    """The ticket's Done-when lines: the list items of that section, each with its wrapped and nested lines, or the section's plain
+    lines when it has no list. Code blocks and headings inside it are left out."""
+    items, plain, own, fence, indent, open_item = [], [], None, None, 0, False
+    for line in (issue["body"] or "").splitlines():
+        text = line.strip()
+        if m := FENCE.fullmatch(line):
+            fence = m[1][0] if fence is None else None if m[1][0] == fence else fence
+            continue
+        if fence:
+            continue
+        if m := HEADING.fullmatch(text):
+            level = len(m["marks"]) if m["marks"] else float("inf")  # a bold line is the lowest heading
+            if own is not None and level <= own:
+                break
+            if own is None and (m["title"] or m["bold"]).strip(" :*#").lower() == "done when":
+                own = level
+            continue
+        if own is None or text == "_No response_":  # what GitHub writes for an empty form field
+            continue
+        m = ITEM.fullmatch(line.rstrip())
+        if m and (not items or len(m[1]) <= indent):
+            items.append(m[2])
+            indent, open_item = len(m[1]), True
+        elif items and text and (open_item or line.startswith(" ")):
+            items[-1] += f" {text}"
+        elif text:
+            plain.append(text)
+        else:
+            open_item = False
+    return items or plain
+
+
+def _missed(issue, result):
+    """Why a PASS does not count: it left out a line of the ticket. None when it judged them all."""
+    wanted = _done_when(issue)
+    left_out = [str(i) for i, line in enumerate(wanted, 1) if not any(_judges(x["line"].strip(), i, line) for x in result["lines"])]
+    if result["verdict"] == "PASS" and left_out:
+        return f"PASS, but Done-when line {', '.join(left_out)} of {len(wanted)} was not judged"
+    return None
+
+
+def _judges(entry, number, line):
+    """Is this entry of the verdict about that line? By its number, or without one by how it starts."""
+    m = re.match(r"(\d+)[.)] ", entry)
+    if m:
+        return int(m[1]) == number
+    return line.lower().startswith(entry.lower()) or entry.lower().startswith(line.lower())
+
+
+def _keep(ctx, item, result, handle):
+    """The verdict as a comment, once per session: a kill before the move brings the stage here again."""
+    mark = f"Session: {handle['workdir'].rpartition('/')[2]}"
+    for c in issues.comments(ctx.core, *ctx.issue(item)):
+        note = parse_note(c["body"])
+        if note and note[0] == NOTE and c["body"].endswith(mark):
+            return
+    lines = "\n".join(f"- {'met' if x['met'] else '**not met**'}: {x['line']} ({x['why']})" for x in result["lines"])
+    add_note(ctx, item, NOTE, result, f"**Checker: {result['verdict']}.** {result['summary']}\n\n{lines}\n\n{mark}")
