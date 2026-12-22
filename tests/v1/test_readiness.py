@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import cli, readiness, stages
+from lib.v1 import cli, contracts, readiness, stages
 from lib.v1.gh.core import GHError
 from tests.v1.fakegh import core as fake
 
@@ -156,10 +156,15 @@ def reads(server):
     return sum(path == f"/repos/{REPO}" for _, path, _ in server.requests)
 
 
+def hook(core, conf, now):
+    ctx = contracts.Ctx(org="lab", cfg=conf, core=core, read_board=list, host="mac", clock=lambda: now)
+    stages.discover()["readiness"].on_tick(ctx)
+
+
 def test_stage_measures_on_loop_start_and_once_a_day():
     readiness._measured.clear()
     core, server, state = setup()
-    tick = lambda now, c=None: stages.discover()["readiness"].on_tick(core, c or cfg(), now)  # a new module each time, as in the loop
+    tick = lambda now, c=None: hook(core, c or cfg(), now)  # a new module each time, as in the loop
     assert readiness.current(REPO, cfg()).level == 0  # nothing measured: a human merges
     tick(T0)
     assert reads(server) == 1 and readiness.current(REPO, cfg()).level == 1
@@ -176,36 +181,34 @@ def test_stage_measures_on_loop_start_and_once_a_day():
 def test_a_failed_measure_keeps_the_reading_and_is_retried_next_tick():
     readiness._measured.clear()
     core, server, _ = setup()
-    on_tick = stages.discover()["readiness"].on_tick
-    on_tick(core, cfg(), T0)
+    hook(core, cfg(), T0)
     server.fail_next(1, 502)
-    on_tick(core, cfg(), T0 + timedelta(days=1))
+    hook(core, cfg(), T0 + timedelta(days=1))
     assert readiness.current(REPO, cfg()).level == 1
     before = reads(server)
-    on_tick(core, cfg(), T0 + timedelta(days=1, minutes=5))
+    hook(core, cfg(), T0 + timedelta(days=1, minutes=5))
     assert reads(server) == before + 1
 
 
 def test_a_reading_that_cannot_be_renewed_is_dropped():
     readiness._measured.clear()
     core, server, _ = setup()
-    on_tick = stages.discover()["readiness"].on_tick
-    on_tick(core, cfg(), T0)
+    hook(core, cfg(), T0)
     server.fail_next(1, 403)
-    on_tick(core, cfg(), T0 + timedelta(days=2))
+    hook(core, cfg(), T0 + timedelta(days=2))
     assert readiness.current(REPO, cfg()).level == 0
 
 
 def test_repo_names_ignore_case():
     readiness._measured.clear()
-    stages.discover()["readiness"].on_tick(setup()[0], cfg(), T0)
+    hook(setup()[0], cfg(), T0)
     assert readiness.current(REPO.upper(), cfg()).level == 1
 
 
 def test_a_config_change_applies_without_a_new_measure():
     readiness._measured.clear()
     core, server, _ = setup()
-    stages.discover()["readiness"].on_tick(core, cfg(), T0)
+    hook(core, cfg(), T0)
     assert readiness.current(REPO, cfg(levels={REPO: 0})).level == 0 and reads(server) == 1
 
 

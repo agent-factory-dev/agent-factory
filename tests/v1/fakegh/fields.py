@@ -161,10 +161,19 @@ def install(server):
     def get_issue_values(srv, m, body, query, headers):
         if (m[1], int(m[2])) not in srv.issues:
             return 404, {"message": "Not Found"}
-        return 200, [{"field_id": k, "value": v} for k, v in srv.issue_field_values.get((m[1], int(m[2])), {}).items()]
+        return 200, [{"issue_field_id": k, "value": v} for k, v in srv.issue_field_values.get((m[1], int(m[2])), {}).items()]
+
+    def clear_issue_value(srv, m, body, query, headers):
+        store = srv.issue_field_values.get((m[1], int(m[2])), {})
+        hit = next((k for k in store if str(k) == m[3]), None)
+        if hit is None:
+            return 404, {"message": "Not Found"}
+        del store[hit]
+        return 204, {}
 
     server.route("GET", ORG + "/issue-fields", list_issue_fields)
     server.route("POST", ORG + "/issue-fields", create_issue_field)
     server.route("PATCH", ORG + r"/issue-fields/(\w+)", update_issue_field)
     server.route("POST", REPO + r"/issues/(\d+)/issue-field-values", set_issue_values)
     server.route("GET", REPO + r"/issues/(\d+)/issue-field-values", get_issue_values)
+    server.route("DELETE", REPO + r"/issues/(\d+)/issue-field-values/(\w+)", clear_issue_value)

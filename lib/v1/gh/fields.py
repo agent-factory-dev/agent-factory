@@ -138,3 +138,8 @@ def set_issue_field_values(core, repo, number, values):
 
 def get_issue_field_values(core, repo, number):
     return core.rest("GET", f"/repos/{repo}/issues/{number}/issue-field-values")
+
+
+def clear_issue_field_value(core, repo, number, field_id):
+    """Empty one issue field. GitHub answers 404 when it has no value."""
+    return core.rest("DELETE", f"/repos/{repo}/issues/{number}/issue-field-values/{field_id}")

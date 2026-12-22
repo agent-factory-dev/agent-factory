@@ -1,5 +1,7 @@
 """Fake issue and comment routes for FakeServer (in memory)."""
 
+from tests.v1.fakegh.hierarchy import page
+
 REPO = r"/repos/([\w.-]+/[\w.-]+)"
 
 
@@ -44,7 +46,7 @@ def install(server):
             return 404, {"message": "Not Found"}
         if body.get("state_reason") not in (None, "completed", "not_planned", "duplicate"):
             return 422, {"message": "Validation Failed"}
-        issue.update(body)
+        issue.update(body | ({"type": {"name": body["type"]}} if body.get("type") else {}))
         return 200, issue
 
     def comment(srv, m, body, query, headers):
@@ -54,6 +56,11 @@ def install(server):
         c = {"id": new_id(), "body": body["body"], "issue": issue["number"], "repo": m[1]}
         srv.comments[c["id"]] = c
         return 201, c
+
+    def list_comments(srv, m, body, query, headers):
+        if not find(srv, m):
+            return 404, {"message": "Not Found"}
+        return 200, page([c for c in srv.comments.values() if (c["repo"], c["issue"]) == (m[1], int(m[2]))], query)
 
     def edit_comment(srv, m, body, query, headers):
         c = srv.comments.get(int(m[2]))
@@ -71,9 +78,18 @@ def install(server):
                 issue["assignees"].append({"login": a})
         return 201, issue
 
+    def unassign(srv, m, body, query, headers):
+        issue = find(srv, m)
+        if not issue:
+            return 404, {"message": "Not Found"}
+        issue["assignees"] = [a for a in issue["assignees"] if a["login"] not in body["assignees"]]
+        return 200, issue
+
+    server.route("DELETE", REPO + r"/issues/(\d+)/assignees", unassign)
     server.route("POST", REPO + "/issues", create)
     server.route("GET", REPO + r"/issues/(\d+)", get)
     server.route("PATCH", REPO + r"/issues/(\d+)", edit)
     server.route("POST", REPO + r"/issues/(\d+)/comments", comment)
+    server.route("GET", REPO + r"/issues/(\d+)/comments", list_comments)
     server.route("PATCH", REPO + r"/issues/comments/(\d+)", edit_comment)
     server.route("POST", REPO + r"/issues/(\d+)/assignees", assign)
