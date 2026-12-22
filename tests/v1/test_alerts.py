@@ -19,7 +19,7 @@ time.tzset()
 from lib import notify
 from lib.v1 import contracts, digest, runner, stages, telemetry
 from lib.v1.contracts import CONFIDENCE, IMPACT, JOB, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, VALUE, WORKER
-from lib.v1.gh import hierarchy
+from lib.v1.gh import hierarchy, issues
 from tests.v1 import words
 from tests.v1.stubs import STAGES, TARGET, WORK, answer, failure
 from tests.v1.test_blocks import Site
@@ -422,6 +422,43 @@ def test_an_outage_is_over_when_only_others_are_at_work():
             w.put(state)
             answered(w, role)
             assert over(w), (role, state)
+
+
+def test_an_outage_is_over_when_the_ticket_that_met_it_can_no_longer_be_claimed():
+    for why in ("its repo is not enabled", "it waits on another ticket", "its issue is closed"):
+        with Bot() as w:
+            item = w.put(STATE.READY)
+            repo, number = w.ctx().issue(item)
+            answered(w, "builder", item)
+            assert not over(w), why
+            if why == "its repo is not enabled":
+                w.cfg["enabled_repos"] = []
+            elif why == "its issue is closed":
+                issues.close(w.core, repo, number, "completed")
+            else:
+                other = w.ctx().issue(w.put(STATE.BACKLOG))
+                hierarchy.add_blocked_by(w.core, repo, number, issues.get(w.core, *other)["id"])
+            assert over(w), why
+
+
+def test_an_outage_that_two_roles_met_waits_for_both():
+    with Bot() as w:
+        w.ctx().event(contracts.LOGIN, contracts.CLAUDE_DOWN, "x", to="shaper:r998-s")  # its Idea is dropped
+        building = w.put(STATE.BUILDING)
+        answered(w, "builder", building)
+        assert not over(w)
+        w.gh.items[building] |= {"Status": STATE.PARKED, "Code status": STATE.PARKED}
+        assert over(w)
+
+
+def test_an_idea_that_waits_for_triage_again_holds_an_outage_open():
+    for error in (contracts.CLAUDE_DOWN, "bad-result"):  # the second: triage gave up on it, and it stays in Inbox
+        with Bot() as w:
+            item, ctx = w.put(STATE.INBOX), w.ctx()
+            contracts.take_claim(ctx, item, "triage")
+            contracts.end(ctx, item, "failed", error=error)
+            answered(w, "triager", item)
+            assert over(w) == (error != contracts.CLAUDE_DOWN), error
 
 
 def test_an_outage_does_not_end_by_itself_in_a_paused_factory():

@@ -16,6 +16,7 @@ from datetime import date, datetime, time, timedelta
 from bot.core import ConfigError, config_path, escape, load_config
 from lib import notify
 from lib.v1 import buttons, digest, telemetry
+from lib.v1.blocks import end_outage
 from lib.v1.contracts import (
     CLAUDE_DOWN,
     LOGIN,
@@ -36,7 +37,6 @@ from lib.v1.contracts import (
     when,
 )
 from lib.v1.gh.core import GHError
-from lib.v1.runner import end_outage
 
 log = logging.getLogger("factory.alerts")
 

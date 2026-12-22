@@ -11,18 +11,26 @@ and its next run shows whether the outside is back. The count is `auto-clears` i
 
 from datetime import timedelta
 
+from lib.v1 import triage
+from lib.v1.claim import claimable
 from lib.v1.contracts import (
     BLOCK_REASON,
     CLAUDE_ANSWERS,
     CLAUDE_DOWN,
+    CLAUDE_WORKS,
     LIMIT,
     LOGIN,
     REASON,
     STATE,
+    TARGET_REPO,
     USAGE_LIMIT,
+    WORKER,
     ask_again_at,
     claude_down,
+    key,
     last_outage,
+    limits_seen,
+    outage_wait,
     plain,
     read_claim,
     session_failed,
@@ -35,6 +43,14 @@ from lib.v1.runner import QUESTION, poll_session, session_dir, start_session
 AUTO_CLEARS = "auto-clears"
 ASKER = "triager"  # it reads nothing and changes nothing
 PROMPT = "This only tests the connection; there is no Idea to judge. Answer with this JSON object and nothing else: {}"
+_BUILDS = (STATE.TAKEN, STATE.BUILDING, STATE.SENT_BACK)
+ON_THE_WAY = {  # role -> the states of an item at work that has a session of this role, or comes to one
+    "builder": _BUILDS,
+    "researcher": _BUILDS,
+    "checker": (*_BUILDS, STATE.CHECKING),
+    "shaper": (STATE.SHAPING,),
+    "triager": (STATE.INBOX,),
+}
 ANSWER = '{"matches": [], "impact": 1, "confidence": "low", "size": "S", "why": "connection test"}'
 
 
@@ -68,6 +84,38 @@ def ask_claude(ctx):
         ctx.event(
             LOGIN, CLAUDE_DOWN, got.why if got.error == CLAUDE_DOWN else f"Claude could not be asked: {session_failed(got.error, got.why)}"
         )
+
+
+def end_outage(ctx):
+    """End an outage that no session will end: Claude has answered, and after a wait nothing is left that would try a role that failed
+    again. Its item was dropped, say, or its stage switched off. While the factory is paused nothing can try, so nothing is decided."""
+    last = last_outage(ctx)
+    if ctx.cfg["paused"] or not last or not last.over or last.works:
+        return
+    free = max([last.over, *(end for _, end in limits_seen(ctx))])  # under a usage limit nothing could try
+    if ctx.awake_since(free) <= max(outage_wait(ctx), timedelta(seconds=ctx.cfg["limits_seconds"][LIMIT.LEASE])):
+        return
+    if not any(_will_try(ctx, last, card) for card in ctx.board()):
+        ctx.event(LOGIN, CLAUDE_WORKS, "it answered, and nothing is left that would try again")
+
+
+def _will_try(ctx, outage, card):
+    if card.status in (STATE.SHAPING, STATE.INBOX) and not triage.is_on(ctx.cfg):
+        return False  # its stage is switched off; a session's result waits there
+    if f"r{key(card.name)[1]}" in outage.met_by:  # does it wait for its turn?
+        if card.status == STATE.READY:
+            return card.fields.get(TARGET_REPO) in ctx.cfg["enabled_repos"] and claimable(ctx, card.name)
+        if card.status == STATE.SHAPING:
+            return True
+        if card.status == STATE.INBOX and (read_claim(ctx, card.name)[1] or {}).get("error") == CLAUDE_DOWN:
+            return True  # one that triage gave up on has another error, and stays there
+    roles = {role for role in outage.roles if card.status in ON_THE_WAY[role]}
+    if not roles or not card.fields.get(WORKER):
+        return False
+    if card.status != STATE.BUILDING or "checker" in roles:
+        return True
+    session = (read_claim(ctx, card.name)[1] or {}).get("session")
+    return not session or session["role"] in roles  # a builder at work says nothing about researchers
 
 
 def review(ctx, item):

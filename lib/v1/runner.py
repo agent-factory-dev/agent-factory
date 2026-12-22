@@ -23,27 +23,20 @@ returns the handle of the one already there. That is why workdir comes from the 
 
 import logging
 from dataclasses import dataclass, field
-from datetime import timedelta
 from pathlib import Path
 
-from lib.v1 import events, ontology, triage
+from lib.v1 import events, ontology
 from lib.v1.contracts import (
     CLAUDE_DOWN,
     CLAUDE_WORKS,
     ERRORS,
-    LIMIT,
     LOGIN,
-    STATE,
     USAGE_LIMIT,
-    WORKER,
     ContractError,
     back_off,
     backend,
-    key,
     last_outage,
     limits_seen,
-    outage_wait,
-    read_claim,
     read_events,
     session_name,
     validate,
@@ -58,14 +51,6 @@ RESULT_SHAPE = {  # role (the config's `models` has the same names) -> the shape
     "checker": "checker-verdict",
     "shaper": "shaper-result",
     "triager": "triage-result",
-}
-_BUILDS = (STATE.TAKEN, STATE.BUILDING, STATE.SENT_BACK)
-ON_THE_WAY = {  # role -> the states of an item at work that has a session of this role, or comes to one
-    "builder": _BUILDS,
-    "researcher": _BUILDS,
-    "checker": (*_BUILDS, STATE.CHECKING),
-    "shaper": (STATE.SHAPING,),
-    "triager": (STATE.INBOX,),
 }
 
 
@@ -149,32 +134,6 @@ def poll_session(ctx, handle):
     ):
         ctx.event(LOGIN, CLAUDE_WORKS, "a session ended well", to=session_name(handle))
     return got
-
-
-def end_outage(ctx):
-    """End an outage that no session will end: Claude has answered, and after a wait nothing is left that would try the role that failed
-    again. Its item was dropped, say, or its stage switched off. While the factory is paused nothing can try, so nothing is decided."""
-    last = last_outage(ctx)
-    if ctx.cfg["paused"] or not last or not last.over or last.works:
-        return
-    free = max([last.over, *(end for _, end in limits_seen(ctx))])  # under a usage limit nothing could try
-    if ctx.awake_since(free) <= max(outage_wait(ctx), timedelta(seconds=ctx.cfg["limits_seconds"][LIMIT.LEASE])):
-        return
-    if not any(_will_try(ctx, last, card) for card in ctx.board()):
-        ctx.event(LOGIN, CLAUDE_WORKS, "it answered, and nothing is left that would try again")
-
-
-def _will_try(ctx, outage, card):
-    if card.status in (STATE.SHAPING, STATE.INBOX) and not triage.is_on(ctx.cfg):
-        return False  # its stage is switched off; a session's result waits there
-    if card.status in (STATE.READY, STATE.SHAPING) and f"r{key(card.name)[1]}" in outage.met_by:
-        return True  # it waits for its turn
-    if card.status not in ON_THE_WAY[outage.role] or not card.fields.get(WORKER):
-        return False
-    if card.status != STATE.BUILDING or outage.role not in ("builder", "researcher"):
-        return True
-    session = (read_claim(ctx, card.name)[1] or {}).get("session")
-    return not session or session["role"] == outage.role  # a builder at work says nothing about researchers
 
 
 QUESTION = "claude-question"  # the run id of the sessions that ask whether Claude answers (blocks.ask_claude)

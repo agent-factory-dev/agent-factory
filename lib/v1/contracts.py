@@ -1021,13 +1021,14 @@ TOLD_DOWN, TOLD_WORKS = "claude-down-alert", "claude-works-alert"  # what stages
 class Outage:
     """From the first session that failed because of Claude until one of the same role has worked. A small question may be answered while
     real sessions still fail, so an answer only lets the next one try (`over`), and a failure after it is the same outage. When nothing
-    is left that would try, it ends a while after the answer (lib/v1/runner.py end_outage)."""
+    is left that would try, it ends a while after the answer (lib/v1/blocks.py end_outage)."""
 
     since: datetime
     seen: datetime = None  # the last time Claude did not answer
     why: str = ""
     repo: str = ""  # of the last session that failed: each repo's area may have its own login. "": a session without a repo
     role: str = ""  # of that session: another role may have another model
+    roles: set = field(default_factory=set)  # of all sessions that failed
     asked: int = 0  # how many questions it left unanswered
     met_by: set = field(default_factory=set)  # the items whose sessions failed
     over: datetime = None
@@ -1063,6 +1064,7 @@ def outages(ctx):
                 last = Outage(since=at)
                 found.append(last)
             role, _, name = e["to"].partition(":")
+            last.roles.add(role)
             last.met_by.add(name.partition("-")[0])  # a run id starts with the item's number (`new_claim`)
             if last.over or not last.seen:
                 last.over, last.seen, last.why, last.repo, last.role = None, at, e["why"], e["from"], role
