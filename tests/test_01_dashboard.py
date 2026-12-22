@@ -282,6 +282,66 @@ try:
     finally:
         server2.terminate()
         server2.wait(timeout=5)
+    # v1: the board factory's metrics come from events/v1.jsonl (tests/v1/test_telemetry.py checks the numbers)
+    check("no v1 events: no v1 section", st2.get("v1", "missing") is None, str(st2.get("v1", "missing")))
+    h4 = tmp / "h4"
+    (h4 / "events").mkdir(parents=True)
+    hours_ago = lambda h: time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - h * 3600))
+    v1ev = lambda h, item, frm, to, what="move", why="", tokens=0: json.dumps(
+        {"ts": hours_ago(h), "item": item, "who": "code", "what": what, "from": frm, "to": to, "why": why, "tokens": tokens, "cost": 0}
+    )
+    (h4 / "events" / "v1.jsonl").write_text(
+        "\n".join(
+            [
+                v1ev(9, "work.ticket.1", "Ready", "Taken"),
+                v1ev(9, "work.ticket.1", "", "", "job-type", "Fix"),
+                v1ev(8, "work.ticket.1", "Taken", "Building"),
+                v1ev(6, "work.ticket.1", "Building", "Checking", tokens=1200),
+                v1ev(5, "work.ticket.1", "Merging", "Done"),
+                v1ev(4, "work.ticket.2", "Taken", "Building"),
+                v1ev(1, "work.ticket.2", "", "", "stuck", "3 h 0 min in Building"),
+                "not json",
+            ]
+        )
+        + "\n"
+    )
+    port4 = _free_port()
+    server4 = subprocess.Popen(
+        [sys.executable, "-I", str(ROOT / "bin" / "factory-dashboard")],
+        env=dict(os.environ, AGENT_FACTORY_HOME=str(h4), FACTORY_PORT=port4),
+        cwd="/",
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        st4 = {}
+        for _ in range(50):
+            try:
+                st4 = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port4}/api/state", timeout=5).read().decode())
+                break
+            except OSError:
+                time.sleep(0.1)
+        v1 = st4.get("v1") or {"results": {}, "working": []}
+        fix = {k["job_type"]: k for k in v1["results"].get("job_types", [])}.get("Fix", {})
+        check(
+            "v1: done, merge rate, tokens per job type and time in state",
+            len(v1["results"].get("done", [])) == 1
+            and v1["results"]["merge_rate"] == 1
+            and fix.get("tokens") == 1200
+            and {"state": "Building", "times": 1, "median_seconds": 7200, "longest_seconds": 7200} in v1["results"]["states"],
+            str(v1),
+        )
+        check(
+            "v1: the item being worked, marked stuck",
+            [(w["item"], w["state"], w["stuck"]) for w in v1["working"]] == [("work.ticket.2", "Building", True)],
+            str(v1["working"]),
+        )
+        page4 = urllib.request.urlopen(f"http://127.0.0.1:{port4}/", timeout=5).read().decode()
+        check("page has the v1 section", 'id="v1"' in page4 and "Board factory: last 7 days" in page4)
+        check("v1: reading writes nothing", sorted(p.name for p in h4.rglob("*")) == ["events", "v1.jsonl"])
+    finally:
+        server4.terminate()
+        server4.wait(timeout=5)
     # Projects section: a fixture project (done, claimed, claimed with a lapsed lease, held) in a registry in a temp home
     h3 = tmp / "h3"
     pdir = tmp / "fixproj"

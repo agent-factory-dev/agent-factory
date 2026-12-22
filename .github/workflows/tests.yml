@@ -1,3 +1,4 @@
+# What runs when, and why: docs/ci.md. The full Mac suite on main is nightly.yml.
 name: tests
 
 on:
@@ -43,7 +44,8 @@ jobs:
         run: uv run --project bot pytest -q bot
 
   scope:
-    # `linux` when a PR changes only v1 code that Linux can test, else `full` (always full on main).
+    # `full` when a PR changes something only a Mac can test (tools/ci_scope.py has the list), else `linux`. Always `linux` on
+    # main: the nightly run tests main on a Mac.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -59,13 +61,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          scope=full
+          scope=linux
           if [ "$EVENT" = pull_request ]; then scope="$(python3 -I tools/ci_scope.py scope origin/main "$HEAD")"; fi
           echo "scope: $scope"
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
 
   linux:
-    # The v1 tests and the source scans need no sandbox-exec, so every PR gets them without a macOS runner.
+    # Every test that passes on Linux (tests/classes.txt), on every PR and every push to main.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -79,16 +81,10 @@ jobs:
         with:
           version: "0.10.7" # the same uv as the Mac (CLAUDE.md, "Run")
 
-      - name: v1 tests (red when none are found, or one skips that is not macOS-only)
+      - name: Linux tests (red when a test file has no class, or one skips that is not Mac-only)
         run: |
-          export TMPDIR="$RUNNER_TEMP/v1"; mkdir "$TMPDIR"
-          tests/run-all.sh --noclaude v1_
-          python3 -I tools/ci_scope.py skips "$TMPDIR"/factory-runall.*/logs
-
-      - name: Source scans of the whole repo
-        run: |
-          export TMPDIR="$RUNNER_TEMP/scans"; mkdir "$TMPDIR"
-          tests/run-all.sh --noclaude source_scans
+          export TMPDIR="$RUNNER_TEMP/linux"; mkdir "$TMPDIR"
+          tests/run-all.sh --noclaude -j 4 --class linux
           python3 -I tools/ci_scope.py skips "$TMPDIR"/factory-runall.*/logs
 
   shard:
