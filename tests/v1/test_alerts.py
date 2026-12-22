@@ -286,7 +286,10 @@ def test_the_digest_has_every_section():
         assert parts[3].startswith("Taking unusually long: ") and "[Slow one]" in parts[3] and ": being built for 3 h 1 min" in parts[3], (
             parts
         )
-        assert parts[3].endswith("You have nothing to do.") and parts[4] == "Ready, but needs something nobody works on:** none", parts
+        assert (
+            parts[3].endswith("stops it by itself and tells you.")
+            and parts[4] == "Ready, but needs another ticket that nobody works on:** none"
+        ), parts
         assert parts[5] == f"{digest.TO_PICK}:** none", parts
         assert parts[6].startswith("Set aside (Parked): 1**\n- [Some day]"), parts
         assert (
@@ -295,7 +298,7 @@ def test_the_digest_has_every_section():
         ), parts
         assert parts[8].startswith("Last 7 days:** 1 done, 0 given up."), parts
         assert (
-            "\nUsual time in each column" in parts[8]
+            "\nUsual time per ticket: about to be built " in parts[8]
             and "\nBy type of issue: " in parts[8]
             and "1 done, 200 tokens, would cost $0.00" in parts[8]
         ), parts
@@ -388,7 +391,8 @@ def test_the_weekly_digest_lists_the_ideas_only_a_person_can_move_on():
         w.put(STATE.SHAPING, title="Picked", **agents)
         w.until("monday", 9)
         (text,) = w.said()
-        rows = lines_under(text, heading)
+        *rows, scale = lines_under(text, heading)
+        assert "Value: all three in one number" in scale, scale
         assert [r.split("]")[0] for r in rows] == ["- [High one", "- [Too big", "- [Low one"], text
         assert rows[0].endswith(": Value 2.4, Impact 3, Confidence medium, Size S"), rows
         w.until("tuesday", 9)
@@ -407,7 +411,7 @@ def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on()
         w.put(STATE.READY, title="Waits on nothing")
         w.until("wednesday", 9)
         (text,) = w.said()
-        *rows, step = lines_under(text, "Ready, but needs something nobody works on: 3")
+        *rows, step = lines_under(text, "Ready, but needs another ticket that nobody works on: 3")
         assert step.startswith("To free one: drag what it needs to Shaping"), step
         assert [r.split("[")[1].split("]")[0] for r in rows] == ["Waits on Parked", "Waits on Backlog", "Waits on Dropped"], text
         assert rows[0].endswith(": needs #2 (Parked)") and rows[2].endswith(": needs #6 (Dropped)"), rows

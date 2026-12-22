@@ -231,7 +231,7 @@ def _apply(ctx, item, me, result, shown, usage):
             item,
             "scores",
             {**ours, "duplicates": note["duplicates"]},
-            f"**The factory scored this idea:** {text}. To change a score, change its field at the side of this issue: yours counts.\n\nWhy: {result['why']}",
+            f"**The factory scored this idea:** {text}. To change a score, change its field at the side of this issue: yours counts.\n\nWhy: {result['why']}\n\n{rules.SCALE}",
         )
     if ours:
         ctx.write_fields(item, {rules.SCORES[k]: v for k, v in ours.items()})

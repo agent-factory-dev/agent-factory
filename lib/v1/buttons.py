@@ -61,7 +61,7 @@ def press(ctx, name, item):
     if issues.get(ctx.core, *ctx.issue(item))["state"] == "closed":  # the card may not say so yet, as while paused
         return f"{link} is closed already, so nothing was changed. {NOTHING}"
     if card.get(STATUS) != card.get(CODE_STATUS):
-        return f"Someone has just moved {link} on the board, so nothing was changed. If you still want this, press again in a few minutes."
+        return f"Someone has just moved {link} on the board, so nothing was changed. If you still want this, press the button again in a few minutes."
     return (_retry if name == "retry" else _drop)(ctx, item, card.get(STATUS), link)
 
 
@@ -77,12 +77,13 @@ def _status(ctx):
     head = "**Paused.** When you press Start, work goes on where it stopped." if cfg["paused"] else "**Running.**"
     have = [f"{sum(count[s] for s in states)} {words}" for words, states in COUNTED if any(count[s] for s in states)]
     yours = [f"{count[s]} {words} ({named(s)})" for s, words in YOURS.items() if count[s]]
-    lines = [head, f"Tickets and ideas: {', '.join(have) or 'none'}.", f"Waiting for you: {', '.join(yours) or 'nothing'}."]
-    if stopped := count[STATE.BLOCKED]:  # some of these the factory clears by itself
-        lines[2:] = [
-            *(lines[2:] if yours else ()),
-            f"{STATE.BLOCKED}: {stopped} ({named(STATE.BLOCKED)}).",
-        ]
+    lines, stopped = [head], count[STATE.BLOCKED]
+    if have or not (yours or stopped):
+        lines.append(f"Tickets and ideas: {', '.join(have) or 'none'}.")
+    if yours or not stopped:
+        lines.append(f"Waiting for you: {', '.join(yours) or 'nothing'}.")
+    if stopped:  # not "waiting for you": some of these the factory clears by itself
+        lines.append(f"{STATE.BLOCKED}: {stopped} ({named(STATE.BLOCKED)}).")
     if yours or stopped:
         lines.append("The comments on each ticket say what to do.")
     return "\n".join(lines)

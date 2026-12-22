@@ -302,14 +302,14 @@ def _checked(item, claim, workdir, ref, texts=()):
         raise Refused(f"the work was not published, because it cannot be read: {e}") from None
     if bad:
         raise Refused(
-            f"the work was not published, and the next try starts without it, because it changes files that the factory may not change: {', '.join(f'{p!a} ({why})' for p, why in bad)}"
+            f"the work was not published and will not be used, because it touches files that are off limits to the factory. Say in this ticket how to do it without them: {', '.join(f'{p!a} ({why})' for p, why in bad)}"
         )
     if found:
-        raise Refused(
-            f"the work was not published, and the next try starts without it. Parts of it that must not become public: {len(found)}. They are: {'; '.join(found)}"[
-                :500
-            ]
+        what = (
+            "the work was not published and will not be used, because it holds something that must not become public. "
+            "If that is a real password or token, replace it with a new one. Then say in this ticket what to leave out. "
         )
+        raise Refused(f"{what}Found ({len(found)}): {'; '.join(found)}"[:700])
     return tip
 
 

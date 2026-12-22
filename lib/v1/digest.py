@@ -39,9 +39,10 @@ DOING = {  # the state of a ticket that is being worked on, in words
 }
 IN_FLIGHT = (*telemetry.WORKING, STATE.YOUR_MERGE)
 TO_PICK = f"Ideas that wait for you, highest Value first (to have one built, drag it to {STATE.SHAPING})"
-STUCK, HELD_UP = "Taking unusually long", f"{STATE.READY}, but needs something nobody works on"
-NOTES = {  # under a list that is not empty
-    STUCK: "If one hangs, the factory stops it by itself and tells you. You have nothing to do.",
+STUCK, HELD_UP = "Taking unusually long", f"{STATE.READY}, but needs another ticket that nobody works on"
+NOTES = {  # under a list that shows something
+    TO_PICK: f"{triage.SCALE} Value: all three in one number, higher is better.",
+    STUCK: "You have nothing to do for these: if one hangs, the factory stops it by itself and tells you.",
     HELD_UP: f'To free one: drag what it needs to {STATE.SHAPING}, or remove its link "blocked by" on GitHub.',
 }
 LATER = f"Set aside ({STATE.PARKED})"
@@ -150,13 +151,13 @@ def _list(heading, lines, total, shown):
     rows = [f"**{heading}: {total}**", *(f"- {line}" for line in lines[:shown])]
     left = total - len(lines[:shown])
     more = [f"- and {left} more on the board"] if left else []
-    return "\n".join([*rows, *more, *([NOTES[heading]] if heading in NOTES else [])])
+    return "\n".join([*rows, *more, *([NOTES[heading]] if heading in NOTES and lines[:shown] else [])])
 
 
 def usage(ctx, day):
     """One line for the day."""
     tokens, seconds = (sum(kind[k] for kind in day["job_types"]) for k in ("tokens", "session_seconds"))
-    line = f"**Claude:** {telemetry.span(seconds)} of building and checking, {tokens:,} tokens. Times the usage limit was reached: {day['usage_limits']}."
+    line = f"**Claude:** {telemetry.span(seconds)} of building and checking in sessions that ended, {tokens:,} tokens. Times the usage limit was reached: {day['usage_limits']}."
     if down := claude_down(ctx):
         return f"{line} Claude has not answered since {down.since.astimezone():%H:%M on %A}; the factory waits for it."
     until = limited_until(ctx)
@@ -170,8 +171,8 @@ def metrics(week):
         lines.append(f"Fixes needed per ticket, on average: {week['rounds_per_done']:.1f}")
     if week["states"]:
         lines.append(
-            "Usual time in each column of the board: "
-            + ", ".join(f"{s['state']} {telemetry.span(s['median_seconds'])}" for s in week["states"])
+            "Usual time per ticket: "
+            + ", ".join(f"{DOING.get(s['state'], s['state'])} {telemetry.span(s['median_seconds'])}" for s in week["states"])
         )
     if week["job_types"]:
         # the price Claude Code reports; a subscription does not pay it

@@ -347,7 +347,7 @@ def test_status_says_in_words_what_is_going_on():
         w.work.make_board(("Fix", STATE.BLOCKED), ("Idea", STATE.RETHINK), ("Fix", STATE.YOUR_MERGE))
         text = re.sub(r"\[(work#\d+)\]\(<https://github.com/lab/work/issues/\d+>\)", r"\1", w.press("status"))
         assert text.endswith(
-            "Tickets and ideas: none.\nWaiting for you: 1 to rethink (work#2), 1 with a pull request to merge (work#3).\n"
+            "**Running.**\nWaiting for you: 1 to rethink (work#2), 1 with a pull request to merge (work#3).\n"
             "Blocked: 1 (work#1).\nThe comments on each ticket say what to do."
         ), text
 

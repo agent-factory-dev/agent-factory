@@ -710,7 +710,7 @@ def claim_text(item, claim):
     else:
         text = f"**The factory is working on this.** Now: {STEPS.get(claim['step'], claim['step'])}. {NOTHING}"
         if claim.get("pr"):  # the claim does not know the Status, and in Your merge there is something to do
-            text = f"{text[:-1]}, unless its card is in {STATE.YOUR_MERGE}: then merge its pull request {claim['pr']}."
+            text = f"{text[:-1]}, unless its card is in the column {STATE.YOUR_MERGE}: then merge its pull request {claim['pr']}."
     branch = (
         f"\n\nBranch with its code: `{claim['branch']}`" if claim.get("branch") and claim.get("pr") else ""
     )  # else it may not be on GitHub
@@ -747,10 +747,11 @@ def _ended(item, claim):
         return f"**The factory scored this idea.** {SCORED[to]}"
     if claim["outcome"] == LOST_RACE:
         return f"**The factory is working on this already, on another machine.** {NOTHING}"
+    tried = f"**The last try ended without a result.** It had come to this point: {STEPS.get(claim['step'], claim['step'])}."
     if claim["outcome"] == CUT_SHORT:
-        return f"**The last try ended without a result.** The factory tries again by itself, in a new comment below. {NOTHING}"
+        return f"{tried} The factory tries again by itself now, and writes a new comment below. {NOTHING}"
     if claim.get("error"):
-        return f"**This try came to nothing. The factory waits, and starts another one by itself.** {NOTHING}\n\nWhy: {claim['outcome']}"
+        return f"{tried} The factory waits, then tries again by itself. {NOTHING}\n\nWhy: {claim['outcome']}"
     return f"**The factory stopped working on this:** {claim['outcome']}."
 
 

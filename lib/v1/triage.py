@@ -24,6 +24,9 @@ BRIEF = Path(__file__).resolve().parent.parent.parent / "agents" / "v1" / "triag
 SCORES = {"impact": IMPACT, "confidence": CONFIDENCE, "size": SIZE}  # key in the model's answer -> issue field
 WAITING = (STATE.INBOX, STATE.BACKLOG, STATE.PARKED)  # the states triage owns
 TOP_IMPACT = 5  # lint: ok the end of the Impact scale
+SCALE = (  # for a person who reads scores
+    f"Impact, 1 to {TOP_IMPACT}: how much it helps. Confidence: how sure that is. Size, {SIZES[0]} to {SIZES[-1]}: how much work it is."
+)
 
 _TAGS = re.compile(r"^\s*(\[[^\]]*\]\s*)+")  # [audit] in front of a title says who found it, not what it is
 _HIDDEN = re.compile(r"<!--.*?-->", re.DOTALL)  # marks that code left in the body

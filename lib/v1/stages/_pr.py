@@ -65,5 +65,5 @@ def block_closed(ctx, item, pr):
         ctx,
         item,
         contracts.REASON.NEEDS_DECISION,
-        f"its pull request {pr['html_url']} was closed without a merge. Reopen it, or close this ticket too",
+        f"its pull request {pr['html_url']} was closed without a merge. To go on, reopen it",
     )
