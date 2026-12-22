@@ -15,14 +15,27 @@ def is_research(ctx, issue):
     return (issue["type"] or {}).get("name") == ctx.onto.jobtypes[JOB.RESEARCH]["github-type"]
 
 
+def findings_file(ctx, item, name="*"):
+    return f"{FOLDER}/{ctx.issue(item)[1]}-{name}.md"
+
+
 def task(ctx, item):
     """The prompt lines only a researcher gets. A session that continues a ticket is told which follow-ups an earlier one gave."""
-    repo, number = ctx.issue(item)
-    text = [f"Write the findings to one file, {FOLDER}/{number}-<short-name>.md. A change outside {FOLDER}/ is refused."]
-    filed = [i["title"] for i in hierarchy.sub_issues(ctx.core, repo, number)]
+    text = [f"Write the findings to one file, {findings_file(ctx, item, '<short-name>')}. A change outside {FOLDER}/ is refused."]
+    filed = [i["title"] for i in hierarchy.sub_issues(ctx.core, *ctx.issue(item))]
     if filed:
         text += ["", "These follow-ups are filed already, leave them out of yours:", *(f"- {title}" for title in filed)]
     return text
+
+
+def new_ideas(ctx, item, session, ideas):
+    """The follow-ups without those an earlier session of this ticket gave. What this session's own drop file has filed so far does not
+    count (its name is in the mark lib/v1/filing.py leaves): a second try must write the same file, whose places the marks name."""
+    if not ideas:
+        return []
+    others = [i for i in hierarchy.sub_issues(ctx.core, *ctx.issue(item)) if session not in (i["body"] or "")]
+    filed = {i["title"].strip().casefold() for i in others}
+    return [idea for idea in ideas if idea["title"].strip().casefold() not in filed]
 
 
 def outside(read, base, tip):

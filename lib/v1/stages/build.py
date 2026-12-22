@@ -75,7 +75,7 @@ def run(ctx, item):
     state, last = ctx.gh.get_fields(item)[status.STATUS], feedback(ctx, item)
     retry = _retry_key(claim, last)
     n = f"{last['round'] if last else 0}" + ("-1" if claim["counts"].get(retry) else "")
-    role = _role(ctx, item, claim, state)
+    role = _role(ctx, item, claim, n)
     workdir = session_dir(ctx, claim["run_id"], role, n)
     handle = session_of(claim, workdir)
     if handle is None:
@@ -96,10 +96,11 @@ def run(ctx, item):
         _failed(ctx, item, claim, retry, got.error, got.why, got.usage, got.retry_at)
 
 
-def _role(ctx, item, claim, state):
-    """Who works this ticket. While Building it is who was started: an issue type changed meanwhile must not start a second session."""
-    if state == STATE.BUILDING and claim["session"]:
-        return claim["session"]["role"]
+def _role(ctx, item, claim, n):
+    """Who works this ticket: by its issue type, but a session already started for `n` keeps its role, so a changed type starts no other."""
+    role = (claim["session"] or {}).get("role")
+    if role and session_of(claim, session_dir(ctx, claim["run_id"], role, n)):
+        return role
     return _research.ROLE if _research.is_research(ctx, issues.get(ctx.core, *ctx.issue(item))) else "builder"
 
 
@@ -156,7 +157,7 @@ def prompt(ctx, item, issue, last):
     if job is None:
         raise Refused(f"the issue type is {name or 'not set'}, which is not a job type; set it", REASON.NEEDS_DECISION)
     text = [
-        f"Build ticket {item}. It is in ticket.md.",
+        f"Work on ticket {item}. It is in ticket.md.",
         "",
         f"Kind of ticket: {kind}. {job['meaning']}",
         f"Steps: {'; '.join(job['steps'])}.",
@@ -205,9 +206,11 @@ def _failed(ctx, item, claim, retry, error, why, usage, retry_at=None):
 
 
 def _follow_ups(ctx, item, claim, workdir, said):
-    if said["follow_ups"]:
-        source = SOURCE.RESEARCH_FACTORY if claim["session"]["role"] == _research.ROLE else SOURCE.AGENT_IN_WORK
-        ideas = {"kind": "ideas", "source": source, "parent": item, "ideas": said["follow_ups"]}
+    ideas, source = said["follow_ups"], SOURCE.AGENT_IN_WORK
+    if claim["session"]["role"] == _research.ROLE:
+        ideas, source = _research.new_ideas(ctx, item, workdir.name, ideas), SOURCE.RESEARCH_FACTORY
+    if ideas:
+        ideas = {"kind": "ideas", "source": source, "parent": item, "ideas": ideas}
         drop(ctx.home, workdir.name, ideas)
 
 
@@ -233,6 +236,10 @@ def _publish(ctx, item, claim, workdir, got):
         return None
     made = RESULT_REF if got.bundle else f"refs/heads/{claim['branch']}"
     tip = _checked(claim, workdir, made, (("PR title", title), ("PR body", body)))
+    if claim["session"]["role"] == _research.ROLE:
+        wanted = _research.findings_file(ctx, item)
+        if not out(origin, "diff", "--name-only", "--diff-filter=d", f"refs/heads/{default}...{tip}", "--", wanted):
+            raise Refused(f"not pushed, the change has no findings file {wanted}")
     if got.bundle:
         _push(ctx, repo, claim, workdir, tip)
     if claim["pr"] and pulls.get(ctx.core, *parse_ref(claim["pr"]))["state"] == "open":

@@ -8,13 +8,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, session, stages
+from lib.v1 import contracts, filing, session, stages
 from lib.v1.contracts import BLOCK_REASON, JOB, REASON, SOURCE, SOURCE_FIELD, STATE
 from lib.v1.gh import hierarchy
 from lib.v1.stages import _research
 from tests.v1.fakegh import changes
 from tests.v1.fakegh.hierarchy import page
-from tests.v1.stubs import GOOD, TARGET, WORK, StubRunner, World, answer, failed_check
+from tests.v1.stubs import GOOD, TARGET, WORK, StubRunner, World, answer, failed_check, failure
 
 FOUND = {name: mod for name, mod in stages.discover().items() if name in ("claim", "build", "check", "ci", "merge", "dropfolder")}
 FINDINGS = "docs/research/1-line-numbers.md"
@@ -119,15 +119,16 @@ def test_a_research_ticket_ends_with_a_merged_findings_pr_and_an_idea():
         assert "claims have sources" in w.runner.prompts("checker")[0]
 
 
-def test_a_second_session_is_told_what_is_filed_already():
+def test_a_second_session_files_no_follow_up_twice():
     with Site() as w:
         item = w.put(STATE.READY, JOB.RESEARCH)
-        w.runner.script("researcher", answer("researcher"), answer("researcher", follow_ups=[]))
+        again = [GOOD["idea"], {**GOOD["idea"], "title": "Check anchors"}]  # it repeats one all the same
+        w.runner.script("researcher", answer("researcher"), answer("researcher", follow_ups=again))
         w.runner.script("checker", failed_check("A claim has no source."))
         w.until(item, STATE.DONE)
         first, second = w.runner.prompts("researcher")
         assert IDEA[0] not in first and f"leave them out of yours:\n- {IDEA[0]}" in second and "- A claim has no source." in second
-        assert len(w.server.pulls) == 1 and w.ideas(item) == [IDEA]
+        assert len(w.server.pulls) == 1 and w.ideas(item) == [IDEA, ("Check anchors", *IDEA[1:])]
 
 
 def test_a_change_outside_the_findings_folder_blocks():
@@ -141,7 +142,26 @@ def test_a_change_outside_the_findings_folder_blocks():
         assert not w.server.pulls and git(w.bare, "branch", "--format=%(refname:short)") == "main"
 
 
-def test_a_changed_issue_type_starts_no_second_session():
+def test_a_ticket_whose_follow_ups_are_half_filed_files_them_all():
+    ideas = [GOOD["idea"], {**GOOD["idea"], "title": "Check anchors"}]
+    with Site() as w:
+        item, ctx = w.put(STATE.BUILDING, JOB.RESEARCH), w.ctx()
+        filing._open(ctx, JOB.IDEA, filing._idea_text(ideas[0], filing._mark("r1-researcher-0", 1)))
+        hierarchy.add_sub_issue(ctx.core, WORK, 1, w.server.issues[(WORK, 2)]["id"])
+        assert _research.new_ideas(ctx, item, "r1-researcher-0", ideas) == ideas
+        assert _research.new_ideas(ctx, item, "r1-researcher-1", ideas) == ideas[1:]
+
+
+def test_a_change_without_its_findings_file_blocks():
+    with Site() as w:
+        item = w.put(STATE.READY, JOB.RESEARCH)
+        w.runner.writes = ["docs/research/run.sh", "docs/research/2-other.md"]
+        w.until(item, STATE.CHECKING, STATE.BLOCKED)
+        assert (w.status(item), w.fields(item)[BLOCK_REASON]) == (STATE.BLOCKED, REASON.KEEPS_FAILING)
+        assert "no findings file docs/research/1-*.md" in w.events()[-1]["why"] and not w.server.pulls
+
+
+def test_a_changed_issue_type_counts_from_the_next_session():
     with Site() as w:
         item = w.put(STATE.READY, JOB.RESEARCH)
         w.runner.hold = True
@@ -152,6 +172,14 @@ def test_a_changed_issue_type_starts_no_second_session():
         w.runner.hold = False
         w.until(item, STATE.CHECKING)
         assert [role for role, _ in w.runner.started] == ["researcher"]
+    with Site() as w:
+        item = w.put(STATE.READY, JOB.RESEARCH)
+        w.runner.script("researcher", failure("bad-result"))
+        w.until(item, STATE.BUILDING)
+        w.server.issues[(WORK, 1)]["type"] = {"name": "Feature"}
+        w.tick(FOUND)
+        w.tick(FOUND)
+        assert [role for role, _ in w.runner.started] == ["researcher", "builder"]
 
 
 def test_the_brief_fits_the_contract():
