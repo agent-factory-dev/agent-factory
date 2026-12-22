@@ -74,7 +74,7 @@ def check_drop_filed(w):
     assert dump["body"].startswith("### Raw text\n\nline numbers would help\n")
     assert first["body"].startswith(f"### What\n\n{IDEA['what']}\n\n### Why\n\n{IDEA['why']}\n")
     assert children(w, 1) == [2, 3]
-    assert set(w.gh.items) == {"work.idea.2", "work.idea.3"}, "the Dump is off the board"
+    assert gh.client().get_fields("work.dump.1") == {}, "the Dump is off the board"
     assert w.ctx().fields("work.dump.1") == {SOURCE_FIELD: SOURCE.YOU}
     a, b = w.fields("work.idea.2"), w.fields("work.idea.3")
     assert a["Status"] == b["Status"] == a["Code status"] == STATE.INBOX and a[SOURCE_FIELD] == b[SOURCE_FIELD] == SOURCE.YOU
@@ -119,6 +119,8 @@ def test_a_parent_takes_a_hundred_ideas_and_no_more():
         w.gh.set_fields = real
         assert not tick(w).failed and names(w, "done") == ["b-one.json"], "its own Idea does not count against it"
         assert w.status("work.idea.101") == STATE.INBOX and len(opened(w)) == 101
+        code, _, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", "Y", "--parent", ticket)
+        assert code == 1 and "limit of 100" in err and len(opened(w)) == 101
 
 
 def test_an_answer_from_github_that_makes_no_sense_does_not_condemn_the_file():
@@ -151,6 +153,7 @@ def test_a_malformed_file_is_kept_in_bad_with_an_event():
         "text.json": {**DROP, "dump": {"title": "t", "text": "x" * 65536}},
         "many.json": {**DROP, "ideas": [IDEA] * 101},
         "deep.json": "[" * 200000,
+        "deep-closed.json": "[" * 100000 + "]" * 100000,
         "x.idea.7.json": "not json",
     }
     with world() as w:
@@ -188,35 +191,37 @@ def test_a_rethink_file_and_a_file_being_written_wait():
 
 
 def test_a_kill_after_any_write_files_nothing_twice():
-    """Stop the filing after its 1st, 2nd, ... write to GitHub, then tick again: always the same end."""
+    """On the real field client: the process dies after its 1st, 2nd, ... write to GitHub (no undo either), then ticks again."""
     stopped, n = True, 0
     while stopped:
+        n += 1
         with world() as w:
+            built(w)
+            gh.connect(w.core, ORG, board_fields.spec()["title"])
             contracts.drop(w.ctx().home, "talk-1", DROP)
-            left, rest, set_fields = [n], w.core.rest, w.gh.set_fields
+            left, send = [n], w.core._send
 
-            def spend(call, *args, _left=left, **kw):
-                done = call(*args, **kw)
+            def dying(*args, _left=left, _send=send, mutation=False, **kw):
+                if not mutation:
+                    return _send(*args, mutation=mutation, **kw)
                 _left[0] -= 1
-                if _left[0] < 0:
-                    raise KeyboardInterrupt  # GitHub has it, the answer is lost
-                return done
+                if _left[0] >= 0:
+                    done = _send(*args, mutation=mutation, **kw)
+                    if _left[0] > 0:
+                        return done
+                raise KeyboardInterrupt  # GitHub has the last one, its answer is lost
 
-            w.core.rest = lambda method, *a, _rest=rest, **kw: (
-                _rest(method, *a, **kw) if method == "GET" else spend(_rest, method, *a, **kw)
-            )
-            w.gh.set_fields = lambda *a, _set=set_fields: spend(_set, *a)
+            w.core._send = dying
             try:
                 tick(w)
                 stopped = False
             except KeyboardInterrupt:
                 pass
-            w.core.rest, w.gh.set_fields = rest, set_fields
-            assert not tick(w).failed
+            w.core._send = send
+            assert not tick(w).failed, n
             check_drop_filed(w)
             assert names(w, "done") == ["talk-1.json"], n
-        n += 1
-    assert n > 10, "the writes were not counted"
+    assert n > 15, "the writes were not counted"
 
 
 def test_a_github_failure_leaves_the_file_for_the_next_tick():

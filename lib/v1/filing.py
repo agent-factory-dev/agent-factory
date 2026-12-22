@@ -86,6 +86,15 @@ def _check_parent(ctx, parent):
     return number
 
 
+def _check_room(ctx, parent, count, marks):
+    """The parent's issue number. Raises ContractError when it cannot take `count` more Ideas; those with one of `marks` are part of them."""
+    number = _check_parent(ctx, parent)
+    others = [c for c in hierarchy.sub_issues(ctx.core, ctx.issue(parent)[0], number) if _place(marks, c) is None]
+    if len(others) + count > MAX_CHILDREN:
+        raise ContractError(f"{parent} has {len(others)} sub-issues; with {count} more it is over GitHub's limit of {MAX_CHILDREN}")
+    return number
+
+
 def _name(kind, issue):
     return ontology.full_name(work_repo(), kind, issue["number"])
 
@@ -127,9 +136,10 @@ def file_dump(ctx, title, text, source):
 
 
 def file_idea(ctx, idea, source, parent=None):
-    """File one checked Idea (call contracts.file_idea, which checks it) and return its full name."""
+    """File one checked Idea (call contracts.file_idea, which checks it) and return its full name.
+    Each call opens an issue. A stage that may be killed and called again uses a drop file (contracts.drop), which is filed once."""
     text = _idea_text(idea)
-    number = _check_parent(ctx, parent) if parent else None
+    number = _check_room(ctx, parent, 1, {}) if parent else None
     issue = _open(ctx, JOB.IDEA, text)
     item = _name("idea", issue)
     with _half_done(item, issue):
@@ -153,31 +163,24 @@ def _place(marks, issue):
     return marks.get((issue["body"] or "").rstrip().rpartition("\n")[2])
 
 
-def _check_room(ctx, path, data):
-    """Raise when the parent cannot take these Ideas. Those an earlier try put there do not count twice."""
-    others = 0
-    if data["parent"]:
-        number, marks = _check_parent(ctx, data["parent"]), _marks(path.stem, data)
-        children = hierarchy.sub_issues(ctx.core, ctx.issue(data["parent"])[0], number)
-        others = sum(_place(marks, child) is None for child in children)
-    if others + len(data["ideas"]) > MAX_CHILDREN:
-        raise ContractError(f"{others} sub-issues there and {len(data['ideas'])} Ideas here: GitHub takes {MAX_CHILDREN} per parent")
-
-
 def read_drop(ctx, path):
     """The checked contents of a drop file. ContractError: it can never be filed. Any other error: try again later."""
     text = path.read_bytes()
     try:
-        data = json.loads(text.decode("utf-8"))
+        data = contracts.validate("drop-file", json.loads(text.decode("utf-8")))
+    except ContractError:
+        raise
     except (ValueError, RecursionError) as e:
         raise ContractError(f"not JSON that can be read: {type(e).__name__}: {e}") from None
-    data = contracts.validate("drop-file", data)
     if data["kind"] == IDEAS:
         if data["dump"]:
             _dump_text(data["dump"], _mark(path.stem, 0))
         for place, idea in enumerate(data["ideas"], 1):
             _idea_text(idea, _mark(path.stem, place))
-        _check_room(ctx, path, data)
+        if data["parent"]:
+            _check_room(ctx, data["parent"], len(data["ideas"]), _marks(path.stem, data))
+        elif len(data["ideas"]) > MAX_CHILDREN:
+            raise ContractError(f"{len(data['ideas'])} Ideas: GitHub takes {MAX_CHILDREN} under one Dump")
     return data
 
 
@@ -213,7 +216,8 @@ def file_drop(ctx, name, data, written_at):
         if issue["id"] not in linked:
             hierarchy.add_sub_issue(ctx.core, repo, number, issue["id"])
         item = _name("idea", issue)
-        if ctx.gh.get_fields(item).get(status.STATUS) is None:
+        if ctx.gh.get_fields(item).get(status.CODE_STATUS) is None:
+            status.revert(item, "its move to Inbox was cut short")  # Status without the marker; does nothing when there is no Status
             _describe(ctx, item, idea, source)
             waiting.append(item)
     for item in waiting:
