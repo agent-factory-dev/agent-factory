@@ -65,7 +65,7 @@ def read(path):
         source = row.get("source") or SOURCE.AGENT_IN_WORK
         rated = idea["scores"] if source == SOURCE.YOU else {}  # as in filing: only the owner's scores count
         own = {triage.SCORES[k]: v for k, v in rated.items() if v is not None}
-        items.append(triage.Item(n, idea["title"], text, repo=idea["target_repo"], source=source, fields=own))
+        items.append(triage.Item(n, idea["title"], text, repo=idea["target_repo"], source=row.get("source"), fields=own))
     return items
 
 
@@ -108,7 +108,7 @@ def dry_run(cfg, new, ask, out):
 
 def _chores(items, me, last):
     title = triage.chores_title(me.repo)
-    found = next((i for i in items.values() if i.title == title and triage.takes_lines(i, me.source)), None)
+    found = next((i for i in items.values() if i.title == title and triage.takes_lines(i, me)), None)
     if found is None:
         number = max(last, *items) + 1
         found = items[number] = triage.Item(number, title, status=STATE.INBOX, repo=me.repo, source=me.source)

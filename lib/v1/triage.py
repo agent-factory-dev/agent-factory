@@ -206,14 +206,17 @@ def chores_repo(item):
     return m[1] if m and _NUMBERED.search(item.text) else None
 
 
-def takes_lines(item, source):
-    """May this Chores ticket get a line that comes from `source`? The owner's, until a shaping session has it; an agent's, until a
-    person moves it to Shaping, who picked only the lines it had."""
-    if item.closed or item.status is None:  # None: its filing was cut short
-        return not item.closed
-    if is_agents(item.source) != is_agents(source):
+def takes_lines(item, new):
+    """May this Chores ticket get a line for the nitpick `new`? The owner's, until a shaping session has it; an agent's, until a
+    person moves it to Shaping, who picked only the lines it had. One whose filing was cut short (no Status) is finished by the nitpick
+    it was filed for."""
+    if item.closed:
         return False
-    return item.status in WAITING or (item.status == STATE.SHAPING and not item.worker and not is_agents(source))
+    if item.status is None:
+        return has_line(item.text, new.number)
+    if is_agents(item.source) != is_agents(new.source):
+        return False
+    return item.status in WAITING or (item.status == STATE.SHAPING and not item.worker and not is_agents(new.source))
 
 
 def chores_line(item, value):

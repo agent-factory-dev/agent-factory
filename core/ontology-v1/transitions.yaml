@@ -14,7 +14,7 @@ transitions:
     from: Inbox
     to: Merged
     mover: code
-    trigger: Haiku verdict duplicate
+    trigger: Haiku verdict duplicate, on an agent's own Idea (the owner's is only linked)
     condition: code closes as duplicate; survivor gains Confidence
   - id: 3
     from: Inbox

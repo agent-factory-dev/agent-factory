@@ -235,6 +235,27 @@ def test_the_owners_nitpicks_go_into_a_ticket_of_their_own():
         assert len(chores(w)) == 3 and w.fields(owners)[VALUE] == 2
 
 
+def test_a_chores_ticket_cut_short_is_finished_by_its_own_nitpick():
+    with World() as w:
+        agents, owners = w.put(STATE.INBOX, title="Typo", **{TARGET_REPO: TARGET, **AGENT}), w.put(STATE.INBOX, **{TARGET_REPO: TARGET})
+        line = triage.chores_line(item(number(agents), "Typo"), 0.5)
+        half = issues.create(w.core, WORK, CHORES, line, "Idea")["number"]  # killed before it got a Source and a Status
+        w.gh.items[f"work.idea.{half}"] = {}
+        w.runner.script("triager", says(NITPICK), says(NITPICK))
+        for i in (owners, agents):  # the owner's is done first
+            STAGE["triage"].run(w.ctx(), i)
+        found = {w.fields(i)[SOURCE_FIELD]: triage.chores_lines(issue(w, i)["body"]) for i in chores(w)}
+        assert found == {SOURCE.YOU: {number(owners): 0.5}, SOURCE.AGENT_IN_WORK: {number(agents): 0.5}}, found
+
+
+def test_nitpicks_without_a_source_share_the_owners_ticket():
+    with World() as w:
+        for title in ("Typo", "Blank lines"):
+            triaged(w, says(NITPICK), title=title, ticks_=2, **{TARGET_REPO: TARGET, SOURCE_FIELD: None})
+        [ticket] = chores(w)
+        assert w.fields(ticket)[SOURCE_FIELD] == SOURCE.YOU and len(triage.chores_lines(issue(w, ticket)["body"])) == 2
+
+
 def test_a_nitpick_of_no_known_repo_is_routed_by_value():
     for repo in ({}, {TARGET_REPO: "no such repo"}):
         with World() as w:
@@ -606,6 +627,7 @@ def test_only_the_owners_scores_in_a_file_count():
         idea = {"title": "x", "what": "y", "why": "z", "scores": {"impact": 5, "confidence": None, "size": "S"}}
         path.write_text("".join(json.dumps(idea | s) + "\n" for s in ({"source": SOURCE.YOU}, {"source": SOURCE.AGENT_IN_WORK}, {})))
         assert [i.fields for i in CMD.read(path)] == [{IMPACT: 5, SIZE: "S"}, {}, {}]
+        assert [i.source for i in CMD.read(path)] == [SOURCE.YOU, SOURCE.AGENT_IN_WORK, None]  # None: as the owner's
 
 
 def test_dry_run_counts_an_invalid_answer_after_one_retry():

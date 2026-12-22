@@ -16,6 +16,7 @@ MAX = 1900  # lint: ok Discord takes 2000 characters; the rest is for a mention
 SHOWN = 20  # lint: ok more lines of one list would not fit; each may cost a read from GitHub
 TITLE = 80  # lint: ok characters of a title
 IN_FLIGHT = (*telemetry.WORKING, STATE.YOUR_MERGE)
+TO_PICK = f"Only you can move these to {STATE.SHAPING}"
 NOBODY_WORKS_ON = (STATE.PARKED, STATE.BACKLOG, STATE.DROPPED)
 
 
@@ -60,26 +61,27 @@ def text(ctx, start, end, weekly):
             [c for c in cards if limit is not None and stays.get(c.name, 0) >= limit],
             lambda c: f"{link(ctx, c.name)}: {telemetry.span(stays[c.name])} in {c.status}",
         ),
-        (f"{STATE.READY}, but waits on something nobody works on", _held_up(ctx, cards), lambda h: f"{link(ctx, h[0])}: waits on {h[1]}"),
+        (f"{STATE.READY}, but needs something nobody works on", _held_up(ctx, cards), lambda h: f"{link(ctx, h[0])}: needs {h[1]}"),
     ]
     if weekly and triage.is_on(ctx.cfg):
-        lists.append((f"Only you can move these to {STATE.SHAPING}", _to_pick(ctx, cards), lambda p: f"{link(ctx, p[0])}: {_scores(p[1])}"))
+        lists.append((TO_PICK, _to_pick(ctx, cards), lambda p: f"{link(ctx, p[0])}: {_scores(p[1])}"))
     if weekly:
         lists.append((STATE.PARKED, [c for c in cards if c.status == STATE.PARKED], lambda c: link(ctx, c.name)))
     made = [(heading, [line(x) for x in found[:SHOWN]], len(found)) for heading, found, line in lists]
     tail = [usage(ctx, day), *(metrics(telemetry.results(log, end - telemetry.WEEK, end)) if weekly else ())]
-    cuts = [(SHOWN, n) for n in range(SHOWN, -1, -1)] + [(n, 0) for n in range(SHOWN, -1, -1)]
-    for shown, parked in cuts:  # the Parked list is cut first: nothing in it waits for anyone
-        out = "\n".join(
-            [f"**Factory digest, {end:%A %d %B}**", *(_list(*m, parked if m[0] == STATE.PARKED else shown) for m in made), *tail]
-        )
+    down = range(SHOWN, -1, -1)
+    cuts = [(SHOWN, SHOWN, n) for n in down] + [(SHOWN, n, 0) for n in down] + [(n, 0, 0) for n in down]
+    for shown, to_pick, parked in cuts:  # the Parked list is cut first, then the Ideas to pick: no work stands still for them
+        most = {STATE.PARKED: parked, TO_PICK: to_pick}
+        out = "\n".join([f"**Factory digest, {end:%A %d %B}**", *(_list(*m, most.get(m[0], shown)) for m in made), *tail])
         if len(out) <= MAX:
             break
     return out
 
 
 def _held_up(ctx, cards):
-    """[(item, "#12 (Parked), ...")] of the Ready tickets with a blocked-by link to an item in one of those states."""
+    """[(item, "#12 (Parked), ...")] of the Ready tickets with a blocked-by link to an item in one of those states. A
+    Dropped one is closed, so the ticket may be claimed all the same, without what it needs."""
     states, found = {issue_url(ctx, c.name): c.status for c in cards}, []
     for c in cards:
         if c.status == STATE.READY:

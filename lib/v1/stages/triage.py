@@ -273,18 +273,18 @@ def _gain(ctx, survivor, me):
 def _fold(ctx, item, me, d, usage):
     """One line in the repo's Chores ticket, which is filed when there is none that takes it."""
     title, line = rules.chores_title(me.repo), rules.chores_line(me, d.value)
-    tickets = (i for i in _items(ctx, item).values() if rules.chores_repo(i) == me.repo and rules.takes_lines(i, me.source))
+    tickets = (i for i in _items(ctx, item).values() if rules.chores_repo(i) == me.repo and rules.takes_lines(i, me))
     ticket = next(tickets, None)
     if ticket:
         name = ticket.name
         if ticket.status is None:
-            ctx.write_fields(name, {SOURCE_FIELD: me.source or SOURCE.AGENT_IN_WORK, TARGET_REPO: me.repo})
+            ctx.write_fields(name, {SOURCE_FIELD: me.source or SOURCE.YOU, TARGET_REPO: me.repo})
             ctx.move(name, STATE.INBOX, "its filing was cut short")
             ctx.forget_board()
     else:
         why = "Small things, not worth a ticket each. The Value is the sum of the open lines."
         idea = {"title": title, "what": line, "why": why, "target_repo": me.repo}
-        name = file_idea(ctx, idea, me.source or SOURCE.AGENT_IN_WORK)
+        name = file_idea(ctx, idea, me.source or SOURCE.YOU)
         ctx.forget_board()  # the new ticket is on it now
     repo, number = ctx.issue(name)
     body = issues.get(ctx.core, repo, number)["body"] or ""

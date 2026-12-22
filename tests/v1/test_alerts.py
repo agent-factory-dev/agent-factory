@@ -277,7 +277,7 @@ def test_the_digest_has_every_section():
         assert parts[1].startswith("In flight: 3**") and "[Edit the workflow]" in parts[1] and ": Your merge" in parts[1], parts
         assert parts[2].startswith("Blocked: 1**\n- [Which one]") and parts[2].endswith(": needs-decision"), parts
         assert parts[3].startswith("Stuck: ") and "[Slow one]" in parts[3] and ": 3 h 1 min in Building" in parts[3], parts
-        assert parts[4] == "Ready, but waits on something nobody works on:** none", parts
+        assert parts[4] == "Ready, but needs something nobody works on:** none", parts
         assert parts[5] == "Only you can move these to Shaping:** none", parts
         assert parts[6].startswith("Parked: 1**\n- [Some day]"), parts
         assert parts[7].startswith("Claude usage:** 200 tokens, ") and "limits reached: 1; at the limit now, until 14:00" in parts[7], parts
@@ -329,9 +329,9 @@ def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on()
         w.put(STATE.READY, title="Waits on nothing")
         w.until("wednesday", 9)
         (text,) = w.said()
-        rows = lines_under(text, "Ready, but waits on something nobody works on: 3")
+        rows = lines_under(text, "Ready, but needs something nobody works on: 3")
         assert [r.split("[")[1].split("]")[0] for r in rows] == ["Waits on Parked", "Waits on Backlog", "Waits on Dropped"], text
-        assert rows[0].endswith(": waits on #2 (Parked)") and rows[2].endswith(": waits on #6 (Dropped)"), rows
+        assert rows[0].endswith(": needs #2 (Parked)") and rows[2].endswith(": needs #6 (Dropped)"), rows
 
 
 def test_a_failed_digest_comes_again():
@@ -381,6 +381,12 @@ def test_a_long_digest_is_cut_to_one_message():
         assert text.count(": needs-decision") == 12, text  # Parked is cut first
         listed = text.count("](<") - 12
         assert listed > 0 and f"- and {30 - listed} more on the board" in text and "Claude usage" in text, text
+        for n in range(25):
+            w.put(STATE.BACKLOG, title=f"{n} an agent's own Idea", **{SOURCE_FIELD: SOURCE.AGENT_IN_WORK})
+        w.until("monday", 9)
+        (text,) = w.said()
+        picks = lines_under(text, "Only you can move these to Shaping: 25")
+        assert len(text) <= digest.MAX and text.count(": needs-decision") == 12 and 0 < len(picks) < 21, text  # these are cut next
 
 
 if __name__ == "__main__":
