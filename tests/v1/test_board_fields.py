@@ -28,7 +28,7 @@ def factory(c, *args):
     out, err = io.StringIO(), io.StringIO()
     with redirect_stderr(err):
         code = cmd.run(["build", "lab", *args], core=c, out=out)
-    return code, out.getvalue(), err.getvalue()
+    return code, out.getvalue().partition("by hand")[0], err.getvalue()  # the steps by hand are test_board_views.py's
 
 
 def live(c):

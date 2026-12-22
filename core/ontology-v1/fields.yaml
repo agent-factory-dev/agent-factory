@@ -4,6 +4,9 @@
 project:
   title: Work
   meaning: The org's one project, for all project management. Found by this title. To rename it, change it on GitHub first and then here, or the next build makes a second project.
+work-repo:
+  name: work
+  meaning: The org's one central repo, which holds every Dump, Idea and ticket. The issue forms and their check are written there.
 project-fields:
   Since:
     type: date
