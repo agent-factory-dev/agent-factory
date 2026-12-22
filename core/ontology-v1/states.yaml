@@ -1,4 +1,4 @@
-# The one Status field. `side` = which board view shows it: funnel, factory, or shared (both).
+# The one Status field; the order below is the order of the board's columns. `side` = which board view shows it: funnel, factory, or shared (both).
 field: Status
 states:
   Inbox:
@@ -13,20 +13,12 @@ states:
   Shaping:
     side: funnel
     meaning: Value at or above the shape bar; waiting for a shaping session, or being shaped.
-  Ready:
-    side: shared
-    meaning: A shaped ticket that passed the Ready gate; the factory claims the top one.
   Rethink:
     side: shared
     meaning: Needs the owner's grilling session; every entry sends the Rethink alert.
-  Dropped:
+  Ready:
     side: shared
-    terminal: true
-    meaning: Closed as not planned.
-  Merged:
-    side: shared
-    terminal: true
-    meaning: Closed as a duplicate or folded into a Chores ticket.
+    meaning: A shaped ticket that passed the Ready gate; the factory claims the top one.
   Taken:
     side: factory
     meaning: A worker claimed it (assignee, claim comment, then Status); the sandbox build has not started.
@@ -36,25 +28,33 @@ states:
   Checking:
     side: factory
     meaning: The read-only checker is reviewing the result.
-  CI:
-    side: factory
-    meaning: Waiting for the required checks on the PR.
-  Merging:
-    side: factory
-    meaning: Code is rebasing and squash-merging the PR.
   Sent back:
     side: factory
     meaning: Checker FAIL, red CI or a merge conflict; the builder fixes it (Rounds + 1).
-  Blocked:
+  CI:
     side: factory
-    meaning: Stopped for one of the 4 block reasons; sends the Blocked alert.
+    meaning: Waiting for the required checks on the PR.
   Your merge:
     side: factory
     meaning: Readiness level 0, or the PR touches .github/, denied paths or the rules file; the owner merges.
+  Merging:
+    side: factory
+    meaning: Code is rebasing and squash-merging the PR.
+  Blocked:
+    side: factory
+    meaning: Stopped for one of the 4 block reasons; sends the Blocked alert.
   Done:
     side: factory
     terminal: true
     meaning: Merged and the issue closed as completed.
+  Merged:
+    side: shared
+    terminal: true
+    meaning: Closed as a duplicate or folded into a Chores ticket.
+  Dropped:
+    side: shared
+    terminal: true
+    meaning: Closed as not planned.
 # Not Status options: endpoints that appear in transitions.
 steps:
   New:

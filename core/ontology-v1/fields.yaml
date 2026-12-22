@@ -1,0 +1,54 @@
+# The board's own names: the org project and every field on it. `factory board build` makes GitHub match this file.
+# Status is in states.yaml; issue types are in jobtypes.yaml. `options` is a list of names, or `options-from` names the topic that holds them.
+# `was` maps an option name to the GitHub default it replaces: the option is renamed in place, so issues keep their value.
+project:
+  title: Work
+  meaning: The org's one project, for all project management. Found by this title. To rename it, change it on GitHub first and then here, or the next build makes a second project.
+project-fields:
+  Since:
+    type: date
+    meaning: The day Status last changed. Hours come from the event log.
+  Rounds:
+    type: number
+    meaning: Checker FAILs plus CI fixes so far.
+  Code status:
+    type: text
+    meaning: The last Status code wrote; a different Status means a human moved the item.
+  Worker:
+    type: text
+    meaning: The worker holding the item.
+  Target repo:
+    type: text
+    meaning: The repo the PR lands in, as org/name (GitHub reserves the name Repo).
+issue-fields:
+  Priority:
+    type: single_select
+    options: [p0, p1, p2, p3]
+    was:
+      p0: Urgent
+      p1: High
+      p2: Medium
+      p3: Low
+    meaning: Queue order, p0 first. Only the owner sets p0.
+  Size:
+    type: single_select
+    options: [S, M, L]
+    meaning: Effort. Anything bigger than L is split.
+  Block reason:
+    type: single_select
+    options-from: block-reasons
+    meaning: Why the item is Blocked; empty otherwise.
+  Source:
+    type: single_select
+    options-from: sources
+    meaning: Where the item came from.
+  Impact:
+    type: number
+    meaning: Score from triage, 1 (cosmetic) to 5 (critical).
+  Confidence:
+    type: single_select
+    options: [low, medium, high]
+    meaning: How sure we are the impact is real.
+  Value:
+    type: number
+    meaning: Impact x Confidence / Effort(Size). Written by code only, for sorting.
