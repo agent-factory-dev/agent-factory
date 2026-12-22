@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 
+from tests.v1 import words
 from tests.v1.fakegh.hierarchy import page
 
 REPO = r"/repos/([\w.-]+/[\w.-]+)"
@@ -73,6 +74,7 @@ def install(server):
             return 404, {"message": "Not Found"}
         c = {"id": new_id(), "body": body["body"], "issue": issue["number"], "repo": m[1]}
         srv.comments[c["id"]] = c
+        words.heard("ticket", c["body"])
         issue["updated_at"] = stamp(srv)
         return 201, c
 
@@ -86,6 +88,7 @@ def install(server):
         if not c or c["repo"] != m[1]:
             return 404, {"message": "Not Found"}
         c["body"] = body["body"]
+        words.heard("ticket", c["body"])
         return 200, c
 
     def assign(srv, m, body, query, headers):

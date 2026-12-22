@@ -104,7 +104,7 @@ def _check(ctx, item, row, limit, reset):
     if _waiting(ctx, state, claim, got) and counts.get(EXTRA_TICK, 0) < entered.timestamp():
         update_claim(ctx, item, counts={**counts, EXTRA_TICK: now})
         return
-    why = f"it was in {state} for longer than {telemetry.span(limit.total_seconds())}"
+    why = f"it stayed in {state} on the board for longer than {telemetry.span(limit.total_seconds())}"
     if got and (reason := blocks.reason_for(ctx, state, got.error)):
         block(ctx, item, reason, f"{session_failed(got.error, got.why)}; {why}", error=got.error, retry_at=got.retry_at, **got.usage)
         return

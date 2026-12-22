@@ -232,7 +232,7 @@ def _inputs(ctx, item):
     repo, number = ctx.issue(item)
     issue, have = issues.get(ctx.core, repo, number), ctx.fields(item).get(TARGET_REPO)
     comments, now = [c["body"] for c in issues.comments(ctx.core, repo, number)], gate.text_of(issue["body"])
-    kept = [c.removeprefix(BEFORE).strip() for c in comments if c.startswith(BEFORE)]
+    kept = [c.removeprefix(BEFORE).strip().removeprefix(KEPT).strip() for c in comments if c.startswith(BEFORE)]
     if gate.is_shaped(issue["body"]) and kept:
         idea = [kept[-1], "# The ticket made of it before, as it is now", f"Title: {issue['title']}", now]
     else:  # an Idea, a body the owner wrote anew, or a split's child

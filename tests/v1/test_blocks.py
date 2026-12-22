@@ -63,7 +63,7 @@ def times_out(state, limit, to, reason=None, windows=1):
         got, claim, event = w.fields(item), w.claim(item), w.events()[-1]
         assert (got["Status"], got.get(BLOCK_REASON), got.get(WORKER)) == (to, reason, None), got
         assert claim["outcome"] and claim["branch"] and claim["session"] is None
-        assert (event["from"], event["to"]) == (state, to) and event["why"].startswith(reason or "in ") and state in event["why"]
+        assert (event["from"], event["to"]) == (state, to) and event["why"].startswith(reason or "it stayed in ") and state in event["why"]
         return w
 
 

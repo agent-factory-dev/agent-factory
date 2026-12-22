@@ -204,14 +204,14 @@ def test_a_ticket_without_a_job_type_blocks():
             w.server.issues[("lab/work", contracts.key(item)[1])]["type"] = None
             w.once()
             assert (w.status(item), w.fields(item)[BLOCK_REASON]) == (STATE.BLOCKED, REASON.NEEDS_DECISION)
-            assert "issue type is not set" in w.events()[-1]["why"] and not (w.home / "v1" / "sessions").exists()
+            assert "type of this issue is not set" in w.events()[-1]["why"] and not (w.home / "v1" / "sessions").exists()
 
 
 def test_a_pr_that_github_refuses_blocks():
     for status, reason in ((403, REASON.NEEDS_ACCESS), (422, REASON.KEEPS_FAILING)):
         with Site() as w:
             w.server.routes.insert(0, ("POST", re.compile(rf"/repos/{TARGET}/pulls"), lambda *_, s=status: (s, {"message": "no"})))
-            assert "refused the PR" in blocked(w, w.ticket(STATE.TAKEN, "ideas"), reason) and "factory/1" in w.branches()
+            assert "refused to open a pull request" in blocked(w, w.ticket(STATE.TAKEN, "ideas"), reason) and "factory/1" in w.branches()
             assert list((w.home / "drop").glob("*.json"))  # its follow-ups are kept
 
 
@@ -268,7 +268,7 @@ def test_bad_answer_is_tried_once_more_on_the_same_branch():
         w.until(item, STATE.CHECKING)
         assert "stub: work-0.txt" in w.saw(1)["log"] and "builder-retry" in [e["what"] for e in w.events()]
     with Site() as w:
-        assert "committed nothing" in blocked(w, w.ticket(STATE.TAKEN, "nothing"), REASON.KEEPS_FAILING)
+        assert "saved no work" in blocked(w, w.ticket(STATE.TAKEN, "nothing"), REASON.KEEPS_FAILING)
 
 
 def test_blocked_and_usage_limit_keep_the_branch():

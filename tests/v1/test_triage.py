@@ -105,7 +105,7 @@ def test_duplicate_is_merged_and_the_survivor_gains_confidence():
         assert w.status(old) == STATE.BACKLOG
         new = triaged(w, says(SHAPE, _1="duplicate"), title="Requests have no timeout", **AGENT)
         assert w.status(new) == STATE.MERGED and issue(w, new)["state_reason"] == "duplicate"
-        assert comments(w, new) == ["Duplicate of #1."] and VALUE not in w.fields(new)
+        assert comments(w, new) == ["Duplicate of #1. This one is closed: follow #1 instead."] and VALUE not in w.fields(new)
         assert w.fields(old)[CONFIDENCE] == "medium" and notes(w, old)[-1]["duplicates"] == [2]
         ticks(w)
         assert w.fields(old)[VALUE] == 1.2 and w.status(old) == STATE.BACKLOG
@@ -134,7 +134,9 @@ def test_a_duplicate_of_a_merged_item_goes_to_its_survivor():
         w.runner.hold = False
         ticks(w)
         assert [w.status(i) for i in (second, third)] == [STATE.MERGED] * 2
-        assert comments(w, third) == ["Duplicate of #2, which went into #1."] and notes(w, first)[-1]["duplicates"] == [2, 3]
+        assert comments(w, third) == ["Duplicate of #2, which went into #1. This one is closed: follow #1 instead."] and notes(w, first)[
+            -1
+        ]["duplicates"] == [2, 3]
 
 
 def test_the_first_list_of_shown_items_is_kept():
@@ -155,7 +157,7 @@ def test_related_gets_a_link_and_goes_on():
         w.put(STATE.READY, title="Check anchors")
         w.put(STATE.DONE, title="Report the line")
         item = triaged(w, says(SHAPE, _1="related", _2="duplicate"))  # done before and back again: not a duplicate
-        assert w.status(item) == STATE.SHAPING and comments(w, item)[0] == "Related: #1, #2"
+        assert w.status(item) == STATE.SHAPING and comments(w, item)[0].startswith("Related: #1, #2. They look like")
 
 
 def test_a_dropped_item_takes_in_agents_but_not_the_owner():
@@ -171,7 +173,11 @@ def test_an_owners_idea_is_never_merged_as_a_duplicate():
         old = triaged(w, says(BACKLOG))
         for scores, state in ((SHAPE, STATE.SHAPING), (PARK, STATE.PARKED)):
             item = triaged(w, says(scores, _1="duplicate"))
-            assert w.status(item) == state and issue(w, item)["state"] == "open" and comments(w, item)[0] == "Related: #1"
+            assert (
+                w.status(item) == state
+                and issue(w, item)["state"] == "open"
+                and comments(w, item)[0].startswith("Related: #1. They look like")
+            )
         ticks(w)
         assert w.fields(old)[CONFIDENCE] == "high" and notes(w, old)[-1]["duplicates"] == [] and w.status(old) == STATE.BACKLOG
 
@@ -203,7 +209,9 @@ def test_nitpicks_fold_into_one_chores_ticket():
         first = triaged(w, says(NITPICK), title="Typo in README", ticks_=2, **near)
         [ticket] = chores(w)
         assert w.status(first) == STATE.MERGED and issue(w, first)["state_reason"] == "duplicate"
-        assert comments(w, first)[-1] == f"Folded into #{number(ticket)}, the {CHORES} ticket."
+        assert comments(w, first)[-1] == (
+            f"Folded into #{number(ticket)}, a list of small jobs for {TARGET}. This one is closed: follow #{number(ticket)} instead."
+        )
         assert w.filed[0][0]["target_repo"] == TARGET and w.filed[0][1:] == (SOURCE.AGENT_IN_WORK, None)
         assert (w.status(ticket), w.fields(ticket)[VALUE]) == (STATE.PARKED, 0.5) and len(w.runner.started) == 1  # no model for it
         second = triaged(w, says(NITPICK), title="Trailing spaces", ticks_=3, **near)
@@ -212,7 +220,9 @@ def test_nitpicks_fold_into_one_chores_ticket():
         assert (w.status(ticket), w.fields(ticket)[VALUE]) == (STATE.BACKLOG, 1)
         again = triaged(w, says(NITPICK, **{f"_{number(first)}": "duplicate"}), title="README typo", ticks_=2, **near)
         assert w.status(again) == STATE.MERGED and len(triage.chores_lines(issue(w, ticket)["body"])) == 2  # no line twice
-        assert comments(w, again) == [f"Duplicate of #{number(first)}, which went into #{number(ticket)}."]
+        assert comments(w, again) == [
+            f"Duplicate of #{number(first)}, which went into #{number(ticket)}. This one is closed: follow #{number(ticket)} instead."
+        ]
         triaged(w, says(NITPICK), title="Blank lines", ticks_=3, **near)
         assert (w.status(ticket), w.fields(ticket)[VALUE]) == (STATE.BACKLOG, 1.5)  # agents' own, so it waits for a person
         w.drag(ticket, STATE.SHAPING)
@@ -254,7 +264,11 @@ def test_a_repeated_nitpick_of_the_owner_is_linked_and_adds_no_line():
         [ticket] = chores(w)
         for _ in range(2):
             again = triaged(w, says(NITPICK, _1="duplicate"), title="README typo", ticks_=2, **{TARGET_REPO: TARGET})
-            assert w.status(again) == STATE.PARKED and issue(w, again)["state"] == "open" and comments(w, again)[0] == "Related: #1"
+            assert (
+                w.status(again) == STATE.PARKED
+                and issue(w, again)["state"] == "open"
+                and comments(w, again)[0].startswith("Related: #1. They look like")
+            )
         assert triage.chores_lines(issue(w, ticket)["body"]) == {number(first): 0.5}
         assert (w.status(ticket), w.fields(ticket)[VALUE]) == (STATE.PARKED, 0.5) and len(chores(w)) == 1
 
@@ -296,7 +310,7 @@ def test_an_issue_closed_by_hand_takes_nothing_in():
         item = w.put(STATE.INBOX, **AGENT)
         w.runner.script("triager", says(SHAPE, _1="duplicate"))
         STAGE["triage"].run(w.ctx(), item)
-        assert w.status(item) == STATE.BACKLOG and comments(w, item)[0] == "Related: #1"
+        assert w.status(item) == STATE.BACKLOG and comments(w, item)[0].startswith("Related: #1. They look like")
 
 
 def test_a_match_the_model_was_not_shown_is_ignored():
@@ -307,7 +321,7 @@ def test_a_match_the_model_was_not_shown_is_ignored():
         w.runner.script("triager", says(SHAPE, _1="related", **{f"_{number(unshown)}": "duplicate", "_99": "related"}))
         STAGE["triage"].run(w.ctx(), new)
         assert number(unshown) == len(olds) + 1 and len(w.runner.started) == 1
-        assert w.status(new) == STATE.BACKLOG and comments(w, new)[0] == "Related: #1"
+        assert w.status(new) == STATE.BACKLOG and comments(w, new)[0].startswith("Related: #1. They look like")
 
 
 def test_owner_scores_are_never_overwritten():
@@ -538,7 +552,7 @@ def test_a_kill_at_any_write_is_put_right():
         old = "work.idea.1"
         assert w.status(item) == STATE.MERGED and issue(w, item)["state_reason"] == "duplicate", n
         assert w.fields(old)[CONFIDENCE] == "medium" and notes(w, old)[-1]["duplicates"] == [2], n  # one step, once
-        assert comments(w, item) == ["Duplicate of #1."], n
+        assert comments(w, item) == ["Duplicate of #1. This one is closed: follow #1 instead."], n
 
     kill_everywhere(duplicate, is_merged)
 

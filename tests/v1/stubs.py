@@ -24,6 +24,7 @@ from lib.v1.contracts import CONFIDENCE, IMPACT, JOB, PRIORITY, REASON, SIZE, SO
 from lib.v1.gh import fields as gh_fields
 from lib.v1.gh import issues, pulls
 from lib.v1.runner import SessionResult
+from tests.v1 import words
 from tests.v1.fakegh import FakeGH
 from tests.v1.fakegh.core import make_core
 
@@ -189,6 +190,7 @@ class World:
         self._home = os.environ.get("AGENT_FACTORY_HOME")
         os.environ["AGENT_FACTORY_HOME"] = self._tmp.name  # the event log and ctx.home go there
         gh.use(self.gh)
+        words.forget()
         return self
 
     def __exit__(self, *exc):
@@ -197,6 +199,8 @@ class World:
         else:
             os.environ["AGENT_FACTORY_HOME"] = self._home
         self._tmp.cleanup()
+        if not any(exc):
+            assert not words.jargon(), words.jargon()
 
     def advance(self, seconds, asleep=False):
         self.offset += timedelta(seconds=seconds)

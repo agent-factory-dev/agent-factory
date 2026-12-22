@@ -29,7 +29,7 @@ COUNTED = (  # the words of the Status button for the cards the factory deals wi
     ("new or being made into a ticket", (STATE.INBOX, STATE.SHAPING)),
     ("kept for later", (STATE.BACKLOG, STATE.PARKED)),
 )
-YOURS = {STATE.BLOCKED: "blocked", STATE.RETHINK: "to rethink", STATE.YOUR_MERGE: "to merge"}
+YOURS = {STATE.RETHINK: "to rethink", STATE.YOUR_MERGE: "to merge"}
 COLOURS = {"pause": "grey", "start": "green", "status": "blue", "retry": "blue", "drop": "red"}
 
 
@@ -75,7 +75,10 @@ def _status(org):
     head = "**Paused.** It does no work until you press Start." if cfg["paused"] else "**Running.**"
     have = [f"{sum(count[s] for s in states)} {words}" for words, states in COUNTED if any(count[s] for s in states)]
     yours = [f"{count[s]} {words}" for s, words in YOURS.items() if count[s]]
-    return "\n".join([head, f"Tickets and ideas: {', '.join(have) or 'none'}.", f"Waiting for you: {', '.join(yours) or 'nothing'}."])
+    lines = [head, f"Tickets and ideas: {', '.join(have) or 'none'}.", f"Waiting for you: {', '.join(yours) or 'nothing'}."]
+    if stopped := count[STATE.BLOCKED]:  # some of these the factory clears by itself
+        lines[2:] = [*(lines[2:] if yours else ()), f"{STATE.BLOCKED}: {stopped}. The message about it here says what to do."]
+    return "\n".join(lines)
 
 
 def _short(item):

@@ -6,12 +6,12 @@ reasons:
     owner-step: Give the factory the access named above.
   needs-decision:
     in-words: it needs a decision from you
-    owner-step: Answer the question above in a comment on the ticket.
+    owner-step: Do what the line above asks for. Answer a question in a comment on the ticket.
   keeps-failing:
     in-words: it keeps failing
     owner-step: Read why it failed, and fix the cause or make the ticket clearer.
   outside-down:
-    in-words: something outside the factory is not working
+    in-words: it waits for something outside the factory
     owner-step: Nothing for now. The factory tries again by itself, and tells you if that does not help.
     code-may-clear: true
 rethink-reason: idea-invalid

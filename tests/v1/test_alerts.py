@@ -19,6 +19,7 @@ from lib import notify
 from lib.v1 import contracts, digest, runner, stages, telemetry
 from lib.v1.contracts import CONFIDENCE, IMPACT, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, VALUE
 from lib.v1.gh import hierarchy
+from tests.v1 import words
 from tests.v1.stubs import STAGES, TARGET, WORK, answer, failure
 from tests.v1.test_blocks import Site
 
@@ -42,6 +43,7 @@ class Discord(BaseHTTPRequestHandler):
         if s.down:
             return self._answer(500, {})
         if body["nonce"] not in [m["nonce"] for m in s.posts]:
+            words.heard("discord", body["content"])
             s.posts.append({"channel": self.path.split("/")[2], **body})
         return self._answer(200, {"id": "1"})
 
@@ -105,9 +107,10 @@ def test_blocked_alert_has_the_reason_the_link_and_the_step():
             (text,) = w.said()
             first, why, step, pr = text.split("\n")
             assert f"**Blocked** [Report \\[the\\] line](<https://github.com/lab/work/issues/{contracts.key(item)[1]}>)" in first, first
-            assert why.replace("\\", "").startswith(f"Why: {reason}: ask @") and "@everyone" not in why, why
-            assert step[len("Your step: ") :][:10] == w.ctx().onto.block_reasons[reason]["owner-step"][:10] and " N " not in step, step
-            assert pr == f"PR: <https://github.com/{TARGET}/pull/1>"
+            assert f": {contracts.reason_words(reason)}." in first and why.startswith("Why: ask @") and "@everyone" not in why, why
+            assert step.startswith("Your step: " + w.ctx().onto.block_reasons[reason]["owner-step"]), step
+            assert ("press Retry" in step) == (reason != REASON.OUTSIDE_DOWN), step
+            assert pr == f"Pull request: <https://github.com/{TARGET}/pull/1>"
             (post,) = w.discord.posts
             waits = reason != REASON.OUTSIDE_DOWN  # the owner is pinged only when something waits for them
             assert text.startswith(f"<@{OWNER}> ") == waits
@@ -123,7 +126,7 @@ def test_a_reason_is_one_line_and_a_cut_shows():
         contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_DECISION, "some_long_words " * 300)
         (text,) = w.said()
         why, step = text.split("\n")[1:3]
-        assert 1800 < len(text) <= 2000 and why.endswith("…") and step.startswith("Your step: Answer"), text
+        assert 1800 < len(text) <= 2000 and why.endswith("…") and step.startswith("Your step: Do"), text
 
 
 def test_keeps_failing_links_the_last_failure():
@@ -142,7 +145,7 @@ def test_a_time_limit_links_no_older_failure():
         item = w.put(STATE.SENT_BACK)
         contracts.block(w.ctx(), item, REASON.KEEPS_FAILING, "in Sent back longer than 4:00:00")
         (text,) = w.said()
-        assert "Last failure" not in text and "PR: <" in text, text
+        assert "Last failure" not in text and "Pull request: <" in text, text
 
 
 def test_rethink_alert_from_shaping_and_from_building():
@@ -163,14 +166,16 @@ def test_cleared_only_when_code_clears_outside_down():
         w.go(w.limit("lease") + 60, TIMEOUTS)
         assert w.status(item) == STATE.READY
         (text,) = w.said()
-        assert text.startswith("**Cleared: outside-down** [") and "<@" not in text, text
+        assert text.startswith("**Cleared** [") and text.endswith("You have nothing to do.") and "<@" not in text, text
         w.gh.items[item].update({"Status": STATE.BUILDING, "Code status": STATE.BUILDING})
         contracts.take_claim(w.ctx(), item, "again")
         contracts.block(w.ctx(), item, REASON.OUTSIDE_DOWN, "GitHub is down")
         assert len(w.said()) == 1
         w.go(w.limit("lease") + 60, TIMEOUTS)  # over the most clears by code: now it waits for the owner
         (text,) = w.said()
-        assert text.startswith(f"<@{OWNER}> **Blocked** [") and "keeps\\-failing: outside" in text, text
+        assert (
+            text.startswith(f"<@{OWNER}> **Blocked** [") and "it keeps failing" in text and "tried again by itself: 1, the most" in text
+        ), text
         w.drag(item, STATE.READY)
         contracts.status.accept_human_move(item)
         assert w.said() == []
@@ -236,7 +241,7 @@ def test_without_a_bot_nothing_fails_and_paused_still_alerts():
         w.setup({"token": TOKEN, "guild": 7})
         w.cfg["paused"] = True
         texts = w.said()
-        assert [t.split("**")[1].split(",")[0] for t in texts] == ["Factory digest", STATE.BLOCKED], texts
+        assert [t.split("**")[1].split(",")[0] for t in texts] == ["Daily summary", STATE.BLOCKED], texts
         assert "<@" not in "".join(texts)  # no owner is known, so nobody is pinged
 
 
@@ -269,26 +274,35 @@ def test_the_digest_has_every_section():
         w.until("monday", 8, 1)
         (text,) = w.said()
         head, *lines = text.split("\n")
-        assert head.startswith("**Factory digest, Monday "), head
+        assert head.startswith("**Daily summary, Monday "), head
         parts = "\n".join(lines).split("\n**")
         assert re.sub(r" \d\d \w+ ", " ", parts[0]).startswith(
-            "**Done since Sunday 08:00: 1**\n- [Fix the exit code](<https://github.com/lab/linkcheck/pull/1>)"
+            "**Done from Sunday 08:00 to Monday 08:00: 1**\n- [Fix the exit code](<https://github.com/lab/linkcheck/pull/1>)"
         ), parts
-        assert parts[1].startswith("In flight: 3**") and "[Edit the workflow]" in parts[1] and ": Your merge" in parts[1], parts
-        assert parts[2].startswith("Blocked: 1**\n- [Which one]") and parts[2].endswith(": needs-decision"), parts
-        assert parts[3].startswith("Stuck: ") and "[Slow one]" in parts[3] and ": 3 h 1 min in Building" in parts[3], parts
-        assert parts[4] == "Ready, but needs something nobody works on:** none", parts
-        assert parts[5] == "Only you can move these to Shaping:** none", parts
-        assert parts[6].startswith("Parked: 1**\n- [Some day]"), parts
-        assert parts[7].startswith("Claude usage:** 200 tokens, ") and "limits reached: 1; at the limit now, until 14:00" in parts[7], parts
-        assert parts[8].startswith("Last 7 days:** 1 ticket done, 0 dropped. Merge rate: 100%."), parts
-        assert "\nMedian time: " in parts[8] and "\nPer job type: " in parts[8] and "1 done, 200 tokens, $0.00 at API prices" in parts[8], (
+        assert (
+            parts[1].startswith("Being worked on now: 3**") and "[Edit the workflow]" in parts[1] and "waits for you to merge" in parts[1]
+        ), parts
+        assert parts[2].startswith("Blocked: 1**\n- [Which one]") and parts[2].endswith(": it needs a decision from you"), parts
+        assert parts[3].startswith("Taking unusually long: ") and "[Slow one]" in parts[3] and ": being built for 3 h 1 min" in parts[3], (
             parts
         )
+        assert parts[4] == "Cannot start, because it needs something nobody works on:** none", parts
+        assert parts[5] == f"{digest.TO_PICK}:** none", parts
+        assert parts[6].startswith("Set aside (Parked): 1**\n- [Some day]"), parts
+        assert (
+            parts[7].startswith("Claude:** ")
+            and " 200 tokens. Times the usage limit was reached: 1. It is reached now: work goes on after 14:00" in parts[7]
+        ), parts
+        assert parts[8].startswith("Last 7 days:** 1 done, 0 given up."), parts
+        assert (
+            "\nUsual time in each column" in parts[8]
+            and "\nBy kind of ticket: " in parts[8]
+            and "1 done, 200 tokens, would cost $0.00" in parts[8]
+        ), parts
         assert w.said() == []
         w.until("tuesday", 11)  # late, and no Parked list on a Tuesday
         (text,) = w.said()
-        assert "Parked" not in text and "Last 7 days" not in text and "08:00:** none" in text and "limits reached: 0" in text, text
+        assert "Parked" not in text and "Last 7 days" not in text and "08:00:** none" in text and "limit was reached: 0" in text, text
         w.until("tuesday", 23)
         assert w.said() == []
 
@@ -333,7 +347,7 @@ def test_one_alert_when_claude_goes_down_and_one_when_it_answers():
         assert w.status(again) == STATE.CI
         w.runner.hold = True
         (post,) = posts(2)
-        assert post["content"].startswith("**Claude works again** (lab)\nThe trouble began on Thursday 12:0"), post
+        assert post["content"].startswith("**Claude works again** (lab)\nIt had stopped answering on Thursday at 12:0"), post
         assert posts(2) == []
 
 
@@ -354,7 +368,7 @@ def test_an_outage_that_was_over_before_discord_could_be_reached_is_still_told()
             w.tick(ALERTS)
         w.discord.down = False
         (text,) = w.said()
-        assert text.startswith("**Claude works again** (lab)\nThe trouble began on ") and w.said() == []
+        assert text.startswith("**Claude works again** (lab)\nIt had stopped answering on ") and w.said() == []
 
 
 def lines_under(text, heading):
@@ -364,7 +378,7 @@ def lines_under(text, heading):
 
 def test_the_weekly_digest_lists_the_ideas_only_a_person_can_move_on():
     agents, research = {SOURCE_FIELD: SOURCE.AGENT_IN_WORK}, {SOURCE_FIELD: SOURCE.RESEARCH_FACTORY}
-    heading = "Only you can move these to Shaping"
+    heading = digest.TO_PICK
     with Bot() as w:
         w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
         w.put(STATE.BACKLOG, title="Low one", **agents, **{VALUE: 1})
@@ -393,7 +407,7 @@ def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on()
         w.put(STATE.READY, title="Waits on nothing")
         w.until("wednesday", 9)
         (text,) = w.said()
-        rows = lines_under(text, "Ready, but needs something nobody works on: 3")
+        rows = lines_under(text, "Cannot start, because it needs something nobody works on: 3")
         assert [r.split("[")[1].split("]")[0] for r in rows] == ["Waits on Parked", "Waits on Backlog", "Waits on Dropped"], text
         assert rows[0].endswith(": needs #2 (Parked)") and rows[2].endswith(": needs #6 (Dropped)"), rows
 
@@ -419,10 +433,10 @@ def test_a_missed_day_is_in_the_next_digest():
             w.ctx().move(ticket, to, "on it goes")
         w.until("friday", 9)
         (text,) = w.said()
-        assert "**Done since Tuesday " in text and "[Done on Tuesday]" in text and "Parked" not in text, text
+        assert "**Done from Tuesday " in text and " to Friday " in text and "[Done on Tuesday]" in text and "Parked" not in text, text
         w.until("tuesday", 9)  # Monday was missed, so its weekly part is here
         (text,) = w.said()
-        assert "**Parked:** none" in text and "**Last 7 days:**" in text, text
+        assert "**Set aside (Parked):** none" in text and "**Last 7 days:**" in text, text
 
 
 def test_no_digest_before_the_factory_has_done_anything():
@@ -441,16 +455,16 @@ def test_a_long_digest_is_cut_to_one_message():
             w.put(STATE.PARKED, title=f"{n} " + "long_title " * 12)
         w.until("monday", 9)
         (text,) = w.said()
-        assert len(text) <= digest.MAX and "**Parked: 30**" in text, text
-        assert text.count(": needs-decision") == 12, text  # Parked is cut first
+        assert len(text) <= digest.MAX and "**Set aside (Parked): 30**" in text, text
+        assert text.count(": it needs a decision") == 12, text  # Parked is cut first
         listed = text.count("](<") - 12
-        assert listed > 0 and f"- and {30 - listed} more on the board" in text and "Claude usage" in text, text
+        assert listed > 0 and f"- and {30 - listed} more on the board" in text and "**Claude:**" in text, text
         for n in range(25):
             w.put(STATE.BACKLOG, title=f"{n} an agent's own Idea", **{SOURCE_FIELD: SOURCE.AGENT_IN_WORK})
         w.until("monday", 9)
         (text,) = w.said()
-        picks = lines_under(text, "Only you can move these to Shaping: 25")
-        assert len(text) <= digest.MAX and text.count(": needs-decision") == 12 and 0 < len(picks) < 21, text  # these are cut next
+        picks = lines_under(text, f"{digest.TO_PICK}: 25")
+        assert len(text) <= digest.MAX and text.count(": it needs a decision") == 12 and 0 < len(picks) < 21, text  # these are cut next
 
 
 if __name__ == "__main__":

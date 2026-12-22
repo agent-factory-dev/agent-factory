@@ -641,7 +641,7 @@ STEPS = {  # a claim's `step`; another one is shown as it is
     "checker": "it is built, and is now being checked, tested and merged",
     "triage": "the idea is being scored",
     "being shaped": "the idea is being made into a ticket",
-    "at the Ready gate": "the factory looks whether the ticket is complete",
+    "at the Ready gate": "the factory is checking that the ticket is complete",
     "taken over": "the work goes on after an interruption",
 }
 SESSION_FAILED = {
@@ -695,7 +695,7 @@ def plain(why):
     """An event's `why` without the code words that `block` and the stages put in front."""
     first, _, rest = why.partition(": ")
     if first == IDEA_INVALID:
-        return f"the idea does not work as it is written. {rest}"
+        return f"the idea does not work as it is written: {rest}"
     return rest.removeprefix(f"{CLAUDE_DOWN}: ") if first in _ont.block_reasons else why
 
 

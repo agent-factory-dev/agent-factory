@@ -234,7 +234,7 @@ def test_a_scripted_rethink_sends_the_new_text_to_shaping():
         said = rethink(w, "shape", item)
         assert not tick(w).failed
         assert w.status(item) == STATE.SHAPING and issue(w, item)["body"] == said["body"] and issue(w, item)["state"] == "open"
-        assert comments(w, item)[-1].endswith(f"Rethought with the owner, verdict shape: {said['why']}")
+        assert comments(w, item)[-1].endswith(f"\n\nWhy: {said['why']}") and "it goes on" in comments(w, item)[-1]
         e = w.events()[-1]
         assert (e["item"], e["from"], e["to"], e["what"], e["why"]) == (item, "Rethink", "Shaping", "23", f"rethought: {said['why']}")
         assert names(w) == names(w, "bad") == [] and len(names(w, "done")) == 1
@@ -253,7 +253,7 @@ def test_a_scripted_rethink_drops_the_item():
         assert not tick(w).failed
         got = issue(w, item)
         assert w.status(item) == STATE.DROPPED and (got["state"], got["state_reason"], got["body"]) == ("closed", "not_planned", before)
-        assert comments(w, item)[-1].endswith(f"verdict drop: {said['why']}")
+        assert comments(w, item)[-1].endswith(f"\n\nWhy: {said['why']}") and "given up" in comments(w, item)[-1]
         assert [(e["from"], e["to"], e["what"]) for e in w.events()] == [("Rethink", "Dropped", "24")]
         assert not tick(w).failed and len(comments(w, item)) == 1 and len(names(w, "done")) == 1
 

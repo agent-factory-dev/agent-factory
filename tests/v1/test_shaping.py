@@ -99,7 +99,7 @@ def test_an_idea_becomes_a_ready_ticket():
         assert issue["type"]["name"] == "Bug" and issue["title"] == TICKET["title"]
         assert issue["body"].startswith("### Problem\n\nNo line number.\n\n### How to reproduce\n\n")
         assert "\n- [ ] The output names the line (verify: test: tests/test_lines.py)\n" in issue["body"]
-        assert kept(w, item) == [f"<!-- the issue before shaping -->\n# Report the line number\n\n{before}"]
+        assert kept(w, item) == [f"<!-- the issue before shaping -->\n{REAL['shaping'].KEPT}\n\n# Report the line number\n\n{before}"]
         assert "What text." not in contracts.pr_body(w.ctx(), item, issue["title"], issue["body"], "x")  # a PR is public
         assert (fields[PRIORITY], fields[SIZE], fields[TARGET_REPO]) == ("p2", "S", TARGET) and WORKER not in fields
         assert blockers(w, issue["number"]) == [contracts.key(near)[1]]
@@ -210,7 +210,7 @@ def test_a_timeout_gets_one_retry_then_rethink():
         assert w.status(item) == STATE.SHAPING and w.moves(item) == []
         w.go(2)
         assert w.status(item) == STATE.RETHINK and w.moves(item) == [("20", "Shaping", "Rethink")]
-        assert "failed twice" in w.events()[-1]["why"] and len(w.runner.started) == 2
+        assert "tried twice" in w.events()[-1]["why"] and len(w.runner.started) == 2
     with Shop() as w:  # the session hangs: the stage stops it itself
         item, w.runner.hold = w.put(STATE.SHAPING), True
         w.go(3)
