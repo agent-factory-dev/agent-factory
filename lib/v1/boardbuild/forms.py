@@ -11,7 +11,6 @@ from lib.v1 import ontology
 from lib.v1.gh import files
 
 TEMPLATES = Path(__file__).resolve().parent.parent.parent.parent / "templates" / "v1"
-WORK_REPO = "work"  # SPEC: one central repo per org
 
 
 def _fill(template, **values):
@@ -34,9 +33,9 @@ def render(onto=None):
     return out
 
 
-def build(core, org, apply, say=lambda line: None):
-    """One line per file that is missing or different; with apply=True they are written first, in one commit."""
-    repo, want = f"{org}/{WORK_REPO}", render()
+def build(core, repo, apply, say=lambda line: None):
+    """One line per file of `repo` (owner/name) that is missing or different; with apply=True they are written first, in one commit."""
+    want = render()
     branch, head, have = files.read(core, repo, list(want))
     changed = {path: text for path, text in want.items() if have[path] != text}
     if changed and apply:

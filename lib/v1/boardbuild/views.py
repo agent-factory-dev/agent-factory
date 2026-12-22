@@ -2,10 +2,11 @@
 
 `build(core, org, title, apply)` returns (changes, steps): one line per view made or updated, and one line per thing the API cannot
 do (the sort, group and columns of a view that exists, or its fields when one is Type; turning off a built-in workflow). Views it
-does not know stay. GitHub never reports the field Type in a view, so its presence is not compared, and neither is a group by Type.
+does not know stay. GitHub never reports the field Type in a view, so its presence is not compared, and a view that should be grouped by Type matches one with no group.
 """
 
 from lib.v1 import ontology
+from lib.v1.boardbuild import fields
 from lib.v1.boardbuild.fields import BoardError
 from lib.v1.gh import projects
 
@@ -24,19 +25,25 @@ def _sort(name, key):
 def spec(onto=None):
     """{view name: {layout, filter, fields, sort, group, columns}}, in tab order."""
     onto = onto or ontology.default()
-    status = onto.data["states"]["field"].lower()
+    data, board = ontology.parse(FILE.read_text(encoding="utf-8"), str(FILE)), fields.spec(onto)
+    status = board["status"][0]
+    known = {status, *data["built-in-fields"], *board["project-fields"], *board["issue-fields"]}
     out = {}
-    for name, v in ontology.parse(FILE.read_text(encoding="utf-8"), str(FILE))["views"].items():
+    for name, v in data["views"].items():
         states = [onto.state(s) for s in v["status"]]
         shown = ",".join(f'"{s}"' if " " in s else s for s in states)
         out[name] = {
             "layout": v["layout"],
-            "filter": " ".join(filter(None, [f"{status}:{shown}", v.get("filter")])),
+            "filter": " ".join(filter(None, [f"{status.lower()}:{shown}", v.get("filter")])),
             "fields": v["fields"],
             "sort": [_sort(name, key) for key in v["sort"]],
             "group": v.get("group"),
             "columns": v.get("columns"),
         }
+        onto._check(f"layout of view {name}", v["layout"], projects.LAYOUTS)
+        for f in (*v["fields"], *(f for f, _ in out[name]["sort"]), v.get("group"), v.get("columns")):
+            if f is not None:
+                onto._check(f"field of view {name}", f, known)
     return out
 
 
@@ -51,7 +58,7 @@ def _differs(live, want, readable):
     out = [k for k in ("layout", "filter", "sort", "columns") if live[k] != want[k]]
     if set(live["fields"]) != {f for f in want["fields"] if f in readable}:
         out.append("fields")
-    if live["group"] != want["group"] and (want["group"] is None or want["group"] in readable):
+    if live["group"] != (want["group"] if want["group"] in readable else None):  # a group GitHub cannot report reads as none
         out.append("group")
     return out
 

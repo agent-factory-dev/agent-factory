@@ -62,19 +62,25 @@ def test_a_build_makes_every_view_as_written():
     assert live["Factory"]["layout"] == "board" and live["Factory"]["columns"] == "Status"
 
 
-def test_a_view_naming_an_unknown_status_or_field_fails_loudly():
+def test_a_mistake_in_the_views_stops_build_and_check_before_any_write():
     good, real = views.FILE.read_text(encoding="utf-8"), views.FILE
+    wrong = (
+        ("[Ready]", "[Redy]", "'Redy'"),
+        ("Value desc", "Value down", "'Value down'"),
+        ("Rounds,", "Rnds,", "'Rnds'"),
+        ("board", "bord", "'bord'"),
+    )
     with tempfile.TemporaryDirectory() as d:
         views.FILE = Path(d) / "views.yaml"
         try:
-            for old, new, says in (
-                ("[Ready]", "[Redy]", "'Redy'"),
-                ("Value desc", "Value down", "'Value down'"),
-                ("Rounds,", "Rnds,", "Rnds"),
-            ):
-                views.FILE.write_text(good.replace(old, new), encoding="utf-8")
-                code, _, err = factory(setup()[0], "build")
-                assert code == 1 and says in err, err
+            for old, new, says in wrong:
+                views.FILE.write_text(
+                    good.replace(f"layout: {old}" if old == "board" else old, f"layout: {new}" if old == "board" else new)
+                )
+                for action in ("build", "check"):
+                    c, server = setup()
+                    code, _, err = factory(c, action)
+                    assert code == 1 and says in err and not server.projects, err
         finally:
             views.FILE = real
 
@@ -117,6 +123,14 @@ def test_a_changed_field_list_is_repaired_or_a_step_by_hand():
     assert "1. In " in out and "(view Queue), set the fields shown to Title, Type, Priority, Size," in out
     factory(c, "build")
     assert "Impact" in by_name["Refine"]["fields"] and by_name["Queue"]["fields"] == ["Title", "Type"]
+
+
+def test_a_wrong_group_is_seen_even_where_the_right_one_is_not_reported():
+    c, _, p = built()
+    done = next(v for v in p["views"] if v["name"] == "Done this week")
+    done["group"] = ["Status"]
+    code, out, _ = factory(c, "check")
+    assert code == 1 and "(view Done this week), set Group by to Type," in out
 
 
 def test_what_the_api_cannot_do_is_a_numbered_list():
@@ -205,8 +219,12 @@ def test_the_form_check_names_what_is_missing_once():
     assert "is filled in" in calls[0][-1]
 
 
-def test_the_form_check_does_not_count_another_sections_text():
-    assert form_check("Bug", "### Problem\nx\n### How to reproduce\ny\n### Done when\n\n### Notes\nz")[0] == "missing: Done when\n"
+def test_what_the_form_check_counts_as_text():
+    pasted = "### Raw text\n\n# My idea\n### Part one\nsome words"
+    assert form_check("Dump", pasted) == ("every section is filled in\n", [])
+    for empty in ("", "- [ ]", "- ", "<!-- write\nhere -->", "_No response_"):
+        body = f"### Problem\nx\n### Done when\n{empty}\n### How to reproduce\ny"
+        assert form_check("Bug", body)[0] == "missing: Done when\n", empty
     assert form_check("Task", "anything") == ("no form for the issue type Task\n", [])
 
 

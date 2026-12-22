@@ -14,10 +14,10 @@ help = "build <org> [--dry-run]: make the org's board match the ontology; check 
 
 def _run(core, org, apply, say):
     """(changes, steps by hand) of the whole build."""
-    want = fields.spec()
+    want, want_views = fields.spec(), views.spec()  # both read first: a mistake in them stops the build before it writes anything
     lines = fields.build(core, org, apply, want, say)
-    view_lines, steps = views.build(core, org, want["title"], apply, say=say)
-    return lines + view_lines + forms.build(core, org, apply, say), steps
+    view_lines, steps = views.build(core, org, want["title"], apply, want_views, say)
+    return lines + view_lines + forms.build(core, f"{org}/{want['work-repo']}", apply, say), steps
 
 
 def run(args, core=None, out=None):

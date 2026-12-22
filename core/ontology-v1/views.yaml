@@ -3,6 +3,7 @@
 # `sort` is `<field> asc|desc`, first key first. `columns` is the field a board's columns come from; `group` is the field a table's rows are grouped by.
 # GitHub's API sets sort, group and columns only when a view is created: changing one here later is a step by hand, which build and check print.
 # It cannot sort by Created, and shows fields in the project's order, whatever the order here.
+built-in-fields: [Title, Type, Assignees, Linked pull requests, Parent issue]   # GitHub's own; every other field is in fields.yaml or is Status
 views:
   Funnel:
     meaning: Ideas on their way to becoming tickets.

@@ -37,15 +37,14 @@ jobs:
 
 
           def filled(body, wanted):
-              """The wanted sections that have text. A section ends at the next heading of its own level or higher, or the next wanted one."""
-              got, now, level = set(), None, 0
-              for line in body.splitlines():
-                  h = re.match(r"(#{1,6})\s+(.+?)[\s#]*$", line)
-                  if h and h[2].lower() in wanted:
-                      now, level = h[2].lower(), len(h[1])
-                  elif h and len(h[1]) <= level:
-                      now = None
-                  elif now and line.strip() not in ("", "_No response_"):
+              """The wanted sections that have text. Only the next wanted heading ends a section: pasted text may hold headings of its own.
+              A hidden comment, an empty bullet and an empty checkbox are not text."""
+              got, now = set(), None
+              for line in re.sub(r"<!--.*?-->", "", body, flags=re.S).splitlines():
+                  h = re.match(r"#{1,6}\s+(.+?)[\s#]*$", line)
+                  if h and h[1].lower() in wanted:
+                      now = h[1].lower()
+                  elif now and not re.fullmatch(r"\s*([-*]\s*)?(\[[ xX]?\])?\s*|_No response_\s*", line):
                       got.add(now)
               return got
 
