@@ -20,6 +20,7 @@ import contextlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,7 @@ from lib.v1.github.owner import OwnerCore
 
 FIVE = ("config", "clears", "human-move", "killed-build", "dead-man")
 DEAD_MAN = "agent-factory-healthchecks"  # the keychain item with the ping address, as in templates/v1/site-config.yaml
+CHECK_DOWN = "“agent-factory-lab” is DOWN"  # what healthchecks.io writes about the check with that address
 PINGED = "dead-man ping: 200"
 IDLE = {None, STATE.BACKLOG, STATE.PARKED, STATE.DONE, STATE.DROPPED, STATE.MERGED}
 TICK = re.compile(r"^\S+Z loop: (paused, no work done|\d+ items on the board|tick failed).*", re.MULTILINE)
@@ -68,11 +70,12 @@ def need(true, why):
 
 
 def until(what, minutes, fn, every=5):
-    """The first true answer of fn()."""
+    """The first true answer of fn(). A call that the network lost is made again."""
     end = time.monotonic() + minutes * 60
     while time.monotonic() < end:
-        if got := fn():
-            return got
+        with contextlib.suppress(OSError):
+            if got := fn():
+                return got
         time.sleep(every)
     raise AssertionError(f"not within {minutes} minutes: {what}")
 
@@ -231,11 +234,9 @@ def check_clears(lab):
 
 def at_work(lab):
     """A ticket in Building whose session works for ever, with the loop between two ticks."""
-    item = next((i for i in lab.open if lab.moves(i)[-1]["to"] == STATE.BUILDING), None)
-    if item is None:
-        lab.sessions(builder="hang")
-        item = lab.ticket("Recovery test, no work wanted: its build is killed")
-        lab.reached(item, STATE.TAKEN, STATE.BUILDING, 6 * lab.poll)
+    lab.sessions(builder="hang")
+    item = lab.ticket("Recovery test, no work wanted: a build that does not end")
+    lab.reached(item, STATE.TAKEN, STATE.BUILDING, 6 * lab.poll)
     lab.next_tick()
     return item
 
@@ -255,6 +256,7 @@ def check_human_move(lab):
         said["body"],
     )
     lab.history(item)
+    lab.drop(item)
     return f'{said["html_url"]}: back in Building at the next tick. "{said["body"]}"'
 
 
@@ -291,12 +293,15 @@ def check_dead_man(lab):
     lab.stop()
     stopped = datetime.now(UTC)
     say("stopped the loop; waiting for healthchecks.io")
-    alert = until("an alert of healthchecks.io", 40, lambda: lab.discord("is DOWN", stopped, "Healthchecks.io"), every=30)
+    alert = until("an alert of healthchecks.io", 40, lambda: lab.discord(CHECK_DOWN, stopped, "Healthchecks.io"), every=30)
     return f"loop stopped {stopped:%H:%M:%SZ}, alert {alert[0]}"
 
 
 def check_claude_down(lab):
     """An Idea meets the outage first, because an Idea cannot be Blocked."""
+    last = contracts.last_outage(lab.ctx())
+    need(last is None or last.works, "an earlier outage has not ended (`clears` makes one): run this check without it")
+    lab.started = datetime.now(UTC)  # what other checks did is not counted
     lab.sessions(**dict.fromkeys(("builder", "checker", "shaper", "triager", "researcher"), "unreachable"))
     what, why = "Nothing: this Idea tests how the factory waits while Claude cannot be reached.", "It is closed after the test."
     scores = ("--impact", "2", "--confidence", "medium", "--size", "M")  # between the bars: it ends in Backlog
@@ -395,6 +400,7 @@ def main():
         p.error(f"no check named {unknown[0]}")
     wanted, lab, failed = [c for c in CHECKS if c in (a.checks or FIVE)], Lab(a.org), 0
     ready(lab)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that `finish` runs
     say(f"{a.org}: {', '.join(wanted)}; the loop's log: {lab.log}")
     try:
         lab.bot = "claude-down" in wanted
