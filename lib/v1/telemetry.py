@@ -1,5 +1,5 @@
 """Metrics from the event log (lib/v1/events.py) and nothing else, so the dashboard, `factory summary` and the weekly page
-say the same and need no GitHub.
+count the same way and need no GitHub.
 
 Three things a Status change does not say are events of their own, written by lib/v1/stages/weekly.py:
   JOB_TYPE   `why` is the ticket's job type
@@ -25,7 +25,7 @@ WEEK = timedelta(weeks=1)
 _ont = ontology.default()
 _views = ontology.parse(views.FILE.read_text(encoding="utf-8"), str(views.FILE))["views"]
 WORKING = tuple(_views["Stuck"]["status"])  # the states the board's Stuck view watches
-SESSIONS = (STATE.SHAPING, STATE.BUILDING, STATE.CHECKING)  # a Claude session works in these
+SESSIONS = (STATE.BUILDING, STATE.CHECKING)  # a Claude session works all through these; Shaping is also a queue
 _KINDS = {name.lower(): name for name in _ont.jobtypes}  # work.idea.7 is an Idea; work.ticket.7 does not say
 _OVER = re.compile(r"\bround \d+ of at most \d+")  # contracts.send_back's words when the last round is used up
 
@@ -60,6 +60,11 @@ def read():
     return read_events(events.path())[0]
 
 
+def is_move(e):
+    """Did an item change state? Not an undone human move: the item never left its state."""
+    return about_item(e) and e["to"] in _ont.states and e.get("what") != REVERT
+
+
 def _num(v):
     return v if isinstance(v, int | float) and not isinstance(v, bool) else 0
 
@@ -78,7 +83,7 @@ def replay(log):
             it.pr, _, it.title = why.partition(" ")
         elif what == STUCK:
             it.stuck = why
-        elif what != REVERT and e["to"] in _ont.states:  # an undone human move: the item never left its state
+        elif is_move(e):
             _move(it, e, at, why)
         if e.get("tokens") or e.get("cost"):
             it.spent.append((at, _num(e.get("tokens")), _num(e.get("cost"))))
@@ -104,9 +109,15 @@ def week(cfg, now):
     """(start, end) of the last full reporting week: 7 days, to the last `digest_weekday` at `digest_time`, local time."""
     local = now.astimezone().replace(tzinfo=None)
     back = (local.weekday() - DAYS.index(cfg["digest_weekday"])) % len(DAYS)
-    end = datetime.combine(local.date() - timedelta(days=back), time.fromisoformat(cfg["digest_time"]))
-    if end > local:
-        end -= WEEK
+    day = local.date() - timedelta(days=back)
+    if datetime.combine(day, time.fromisoformat(cfg["digest_time"])) > local:
+        day -= WEEK
+    return week_to(cfg, day)
+
+
+def week_to(cfg, day):
+    """(start, end) of the reporting week that ends on this date."""
+    end = datetime.combine(day, time.fromisoformat(cfg["digest_time"]))
     return (end - WEEK).astimezone(), end.astimezone()
 
 
@@ -125,7 +136,7 @@ def results(log, start, end):
     dropped = [it for it in ended if it.state == STATE.DROPPED]
     stays, kinds = {}, {}
     for it in items:
-        row = {"done": 0, "rounds": 0, "tokens": 0, "cost": 0, "session_seconds": 0}
+        row = {"done": int(it in done), "rounds": sum(map(within, it.rounds)), "tokens": 0, "cost": 0, "session_seconds": 0}
         for state, entered, left in it.stays:
             if within(left):
                 seconds = max(0, int((left - entered).total_seconds()))
@@ -135,8 +146,6 @@ def results(log, start, end):
             if within(at):
                 row["tokens"] += tokens
                 row["cost"] += cost
-        if it in done:
-            row["done"], row["rounds"] = 1, len(it.rounds)
         if any(row.values()):
             kinds.setdefault(it.kind, Counter()).update(row)
     whats = Counter(e.get("what") for e in log if within(when(e["ts"])))
@@ -201,7 +210,7 @@ def markdown(res, only_repo=None):
     lines.append(f"Stuck: {_count(res['stuck'], 'time')}. Claude usage limit reached: {_count(res['usage_limits'], 'time')}.")
     out = [" ".join(lines)]
     if done:
-        shown = [d for d in done if d["pr"] and only_repo in (None, parse_ref(d["pr"])[0])]
+        shown = [d for d in done if d["pr"] and (only_repo is None or parse_ref(d["pr"])[0].lower() == only_repo.lower())]
         out.append("\n".join(_done_line(d) for d in shown))
         if len(shown) < len(done):
             out.append(f"{len(done) - len(shown)} more without a PR to show here.")

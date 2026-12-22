@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib.v1 import cli, contracts, events, stages, telemetry
 from lib.v1.contracts import STATE
-from tests.v1.stubs import STAGES, TARGET, World, failed_check
+from tests.v1.stubs import STAGES, TARGET, World, failed_check, failure
 
 T0 = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
 WEEKLY = stages.discover()["weekly"]
@@ -91,11 +92,13 @@ def test_tokens_cost_and_usage_per_job_type():
     got = {k["job_type"]: k for k in r["job_types"]}
     assert set(got) == {"Fix", "Feature"}, got
     assert (got["Fix"]["tokens"], got["Fix"]["cost"], got["Fix"]["done"]) == (1700, 2.5, 1)  # shaping counts for what it became
-    assert got["Fix"]["session_seconds"] / 60 == 30 + 60 + 10 + 20 + 10
+    assert got["Fix"]["session_seconds"] / 60 == 60 + 10 + 20 + 10  # not Shaping, which is also a queue
     assert (got["Feature"]["tokens"], got["Feature"]["session_seconds"] / 60) == (0, 240)
     assert r["usage_limits"] == 1 and r["stuck"] == 1
     later = [e(600, C, "Shaping", "Rethink", tokens=7), e(700, D, "Building", "Checking", tokens=9)]
     more = {k["job_type"]: k["tokens"] for k in res(RUN + later)["job_types"]}
+    failing = [e(520, D, "Checking", "Blocked", why="keeps-failing: round 4 of at most 3: no test")]
+    assert {k["job_type"]: k["rounds"] for k in res(RUN + failing)["job_types"]}[telemetry.UNKNOWN] == 1  # not done, still a round
     assert more["Idea"] == 7 and more[telemetry.UNKNOWN] == 9  # nobody wrote ticket 4's job type down yet
 
 
@@ -142,12 +145,13 @@ def test_summary_command_prints_the_week():
         text = out.getvalue()
         assert text.startswith("1 ticket done, 1 dropped. Merge rate: 50%. Rounds of fixes per done ticket: 1.0. Stuck: 1 time."), text
         assert "- [linkcheck#5](https://github.com/lab/linkcheck/pull/5) Report \\[the\\] line (Fix, 1 round of fixes)" in text
-        assert "| Fix | 1 | 1 | 1,700 | $2.50 | 2 h 10 min |" in text and "| Building | 3 | 1 h 0 min | 4 h 0 min |" in text, text
+        assert "| Fix | 1 | 1 | 1,700 | $2.50 | 1 h 40 min |" in text and "| Building | 3 | 1 h 0 min | 4 h 0 min |" in text, text
 
 
 def test_a_public_page_names_no_pr_of_another_repo():
     text = telemetry.markdown(res(), only_repo="lab/public")
     assert "linkcheck" not in text and "Report" not in text and "1 more without a PR to show here" in text
+    assert "linkcheck#5" in telemetry.markdown(res(), only_repo="Lab/LinkCheck")  # GitHub names ignore case
     assert "work.ticket" not in telemetry.markdown(res())  # the work repo is private
 
 
@@ -158,7 +162,7 @@ def page_repo(w, page=None, checks="success"):
     """The routes of the target repo the weekly page needs. Returns its state: branches, and the files a PR changes."""
     s = w.server
     s.repos[TARGET] = {} if page is None else {"RESULTS.md": page}
-    state = {"branches": {}, "changed": ["RESULTS.md"], "fork": False}
+    state = {"branches": {}, "changed": ["RESULTS.md"], "how": "added", "fork": False}
 
     def ref(srv, m, body, query, headers):
         name = body["ref"].removeprefix("refs/heads/")
@@ -185,7 +189,9 @@ def page_repo(w, page=None, checks="success"):
     s.route("POST", f"/repos/{TARGET}/git/refs", ref)
     s.route("GET", rf"/repos/{TARGET}/git/ref/heads/(.+)", lambda srv, m, *_: (200, {"object": {"sha": state["branches"][m[1]]["sha"]}}))
     s.route("GET", f"/repos/{TARGET}/pulls", listed)
-    s.route("GET", rf"/repos/{TARGET}/pulls/\d+/files", lambda *_: (200, [{"filename": f} for f in state["changed"]]))
+    s.route(
+        "GET", rf"/repos/{TARGET}/pulls/\d+/files", lambda *_: (200, [{"filename": f, "status": state["how"]} for f in state["changed"]])
+    )
     s.graphql_handlers.insert(0, ("CommitFiles", commit))
     return state
 
@@ -225,9 +231,17 @@ def test_the_weekly_pr_is_opened_once_and_merged_on_green():
         assert page.startswith("# Results\n") and page.count("## Week to ") == 1
         assert "1 ticket done, 0 dropped. Merge rate: 100%. Rounds of fixes per done ticket: 1.0." in page, page
         assert f"- [linkcheck#1](https://github.com/{TARGET}/pull/1) Report the line number (Fix, 1 round of fixes)" in page
-        assert not pr["merged"]
+        w.runner.hold = True
+        for _ in range(2):
+            tick(w)
+        assert not pr["merged"]  # the checker still runs, and only one was started
+        assert [role for role, d in w.runner.started if "results-" in d] == ["checker"]
+        (given,) = (s["inputs"]["files"] for d, s in w.runner.sessions.items() if "results-" in d)
+        assert contracts.iso(telemetry.week(w.cfg, w.ctx().now())[1]) in given["ticket.md"] and "merged-pr" in given["events.jsonl"]
+        w.runner.hold = False
         tick(w)
         assert pr["merged"] and len(results_prs(w)) == 1
+        assert [x["why"] for x in w.events() if x["what"] == "results-merged"] == [f"{TARGET}#2"]
         tick(w)
         asked = len(w.server.requests)
         tick(w)
@@ -251,6 +265,53 @@ def test_a_person_merges_when_code_may_not():
         tick(w)
         tick(w)
         assert not results_prs(w)[0]["merged"]
+
+
+def test_no_merge_without_a_checkers_pass():
+    for answers, merged in (([failed_check()], False), ([failure("lost")], True), ([failure("lost"), failure("timeout")], False)):
+        with World(results_repo=TARGET) as w:
+            page_repo(w)
+            one_week_later(w)
+            w.runner.script("checker", *answers)
+            for _ in range(4):
+                tick(w)
+            assert results_prs(w)[0]["merged"] == merged, answers
+            assert len([1 for _, d in w.runner.started if "results-" in d]) == (1 if answers[0].ok else 2)
+    with World(results_repo=TARGET) as w:
+        state = page_repo(w)
+        one_week_later(w)
+        state["how"] = "renamed"  # another file became the page
+        for _ in range(3):
+            tick(w)
+        assert not results_prs(w)[0]["merged"]
+
+
+def test_an_earlier_weeks_pr_is_still_merged():
+    with World(results_repo=TARGET) as w:
+        page_repo(w)
+        one_week_later(w)
+        tick(w)
+        w.advance(7 * 86400)  # nothing merged it in time, and the new week has no work
+        tick(w)
+        assert [p["merged"] for p in results_prs(w)] == [True]
+        tick(w)
+        assert len(results_prs(w)) == 1
+
+
+def test_a_fact_github_never_gives_holds_the_page_for_a_day_only():
+    with World(results_repo=TARGET, digest_weekday=telemetry.DAYS[datetime.now().weekday()], digest_time="00:00") as w:
+        page_repo(w)
+        item = one_week_later(w)
+        w.server.routes.insert(
+            0, ("GET", re.compile(rf"/repos/lab/work/issues/{contracts.key(item)[1]}$"), lambda *_: (301, {"message": "Moved"}))
+        )
+        now = datetime.now()
+        w.advance(-(now - now.replace(hour=0, minute=0, second=0)).total_seconds() + 3600)  # one hour after the cut-off
+        tick(w)
+        assert results_prs(w) == []
+        w.advance(86400)
+        tick(w)
+        assert len(results_prs(w)) == 1
 
 
 def test_a_forks_branch_of_the_same_name_is_not_ours():
@@ -281,9 +342,14 @@ def test_no_page_without_work_without_a_repo_or_with_the_last_one_open():
     with World(results_repo=TARGET) as w:
         page_repo(w)
         WEEKLY._settled.clear()
+        ctx = w.ctx()
+        ctx.event("work.ticket.77", telemetry.STUCK, "3 h 0 min in Building")
+        w.advance(7 * 86400)
         tick(w)
-        assert results_prs(w) == []  # nothing happened that week
+        assert results_prs(w) == []  # nothing moved that week
+        w.offset = timedelta(0)
         one_week_later(w)
+        w.levels[TARGET] = 0
         w.server.pulls[(TARGET, 90)] = {
             "number": 90,
             "state": "open",
@@ -330,7 +396,7 @@ def test_job_type_and_pr_are_written_down_once():
 
 def test_stuck_is_reported_once_per_stay_at_the_threshold():
     stuck = lambda w: [x for x in w.events() if x["what"] == telemetry.STUCK]
-    with World(stuck_seconds=7200) as w:
+    with World(stuck_seconds=7200, results_repo=None) as w:
         w.runner.hold = True
         item, waiting = w.put(STATE.READY), w.put(STATE.BLOCKED)
         for _ in range(2):
@@ -350,7 +416,7 @@ def test_stuck_is_reported_once_per_stay_at_the_threshold():
         w.offset = timedelta(0)  # events carry the real time, so the new stay starts now
         tick(w)
         assert len(stuck(w)) == 1
-    with World(stuck_seconds=None) as w:
+    with World(stuck_seconds=None, results_repo=None) as w:
         w.put(STATE.BUILDING, Since="2026-01-01")
         tick(w)
         assert stuck(w) == []
