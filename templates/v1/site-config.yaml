@@ -80,7 +80,7 @@ digest_weekday: monday
 digest_time: "08:00"
 enabled_repos:
   - example-org/demo-repo   # replaced when the lab org's demo repo exists (D11)
-results_repo: example-org/demo-repo   # its RESULTS.md gets a section each week; null: none
+results_repo: example-org/demo-repo   # replace it: its RESULTS.md gets a section each week; null: none
 job_types: [Research, Fix, Feature]
 readiness_overrides:
 protected_paths: [CLAUDE.md, AGENTS.md, "factory/**"]   # .github/** is always protected, with these
