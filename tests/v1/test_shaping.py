@@ -624,9 +624,9 @@ def test_what_the_gate_refuses():
             assert len(got) == (how in needs_origin) and all("has no `origin` remote" in g for g in got), (how, got)
         assert found(good.replace("It works", "The README names origin/main")) == []  # only the check is run
         assert found(good.replace("\n", "\r\n") + "\r\n") == []  # saved in GitHub's web editor
-        assert "Priority is not set" in found(**{PRIORITY: None}) and "Size is not set" in found(**{SIZE: None})
+        assert "its field Priority is not set" in found(**{PRIORITY: None}) and "its field Size is not set" in found(**{SIZE: None})
         assert (
-            "Target repo is not set" in found(**{TARGET_REPO: None})
+            "its field Target repo is not set" in found(**{TARGET_REPO: None})
             and "does not work on lab/other" in found(**{TARGET_REPO: "lab/other"})[0]
         )
         assert "does not build an issue of the type Idea" in found(kind="Idea")[0] and "type is not set" in found(kind=None)[0]

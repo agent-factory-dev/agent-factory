@@ -308,7 +308,7 @@ def _fold(ctx, item, me, d, usage):
             ctx.move(name, STATE.INBOX, "its filing was cut short")
             ctx.forget_board()
     else:
-        why = "Small things, not worth a ticket each. The Value is the sum of the open lines."
+        why = "Small jobs, not worth a ticket each, so they are done together. Value says how much a job is worth doing. This ticket's Value is that of all the jobs not ticked yet, added up."
         idea = {"title": title, "what": line, "why": why, "target_repo": me.repo}
         name = file_idea(ctx, idea, me.source or SOURCE.YOU)
         ctx.forget_board()  # the new ticket is on it now

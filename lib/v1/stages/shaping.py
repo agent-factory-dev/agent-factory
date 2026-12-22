@@ -350,7 +350,7 @@ def _plan_problems(ctx, item, tickets):
     if len(tickets) - 1 > _most_children(ctx):
         found.append(f"it is split into {len(tickets) - 1} parts, and the most allowed is {_most_children(ctx)}")
     titles = [t["title"] for t in tickets]
-    found += [f"two tickets have the title '{t}'" for t in dict.fromkeys(titles) if titles.count(t) > 1]
+    found += [f"the split gives two tickets the title '{t}'" for t in dict.fromkeys(titles) if titles.count(t) > 1]
     repos = {t["target_repo"] for t in tickets} - {None, *ctx.cfg["enabled_repos"]}
     found += [f"the factory does not work on {r}, only on {', '.join(ctx.cfg['enabled_repos'])}" for r in sorted(repos)]
     return found + gate.link_problems(ctx, item, list(dict.fromkeys(n for t in tickets for n in t["blocked_by"])))

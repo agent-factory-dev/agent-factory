@@ -775,7 +775,7 @@ def _ended(item, claim):
         cause = f" Why it stopped: {why}." if claim.get("error") and frm != STATE.BLOCKED else ""
         return f"**The factory stopped before this was finished, and tries again when its turn comes.**{cause} {NOTHING}"
     if to == STATE.SHAPING and frm == STATE.SHAPING:
-        return f"**The first try to make a ticket of this failed.** The factory tries once more by itself. {NOTHING}\n\nWhy: {why}"
+        return f"**The first try to make a ticket of this failed.** The factory tries once more by itself, and takes the reason below into account. {NOTHING}\n\nWhy: {why}"
     if to in SCORED:
         return f"**The factory scored this idea.** {SCORED[to]}"
     if claim["outcome"] == NOT_BEGUN:

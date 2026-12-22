@@ -308,7 +308,7 @@ def _checked(item, claim, workdir, ref, texts=()):
         files = "; ".join(f"{', '.join(paths)} ({why})" for why, paths in files.items())
         raise Refused(
             "the work was not published and will not be used, because it touches files that are off limits to the factory: "
-            f"{files}. Say in a comment on this ticket how to do it without them"
+            f"{files}. Say in a comment on this ticket how to do the work without changing those files"
         )
     if found:
         what = (
