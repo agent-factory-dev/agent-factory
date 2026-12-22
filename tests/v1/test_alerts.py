@@ -6,7 +6,7 @@ import re
 import sys
 import threading
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -24,6 +24,7 @@ from tests.v1.test_blocks import Site
 ALERTS = {"alerts": stages.discover()["alerts"]}
 TIMEOUTS = {"timeouts": stages.discover()["timeouts"]}
 TOKEN, OWNER = "not-a-real-token", 42
+START = datetime(2026, 1, 8, 12, tzinfo=UTC)  # a Thursday noon: no test is near `digest_time` before it goes there with `until`
 
 
 class Discord(BaseHTTPRequestHandler):
@@ -54,9 +55,10 @@ class Discord(BaseHTTPRequestHandler):
 
 
 class Bot(Site):
-    """A site with a fake Discord whose bot is set up; the alerts have seen the event log up to now."""
+    """A site with a fake Discord whose bot is set up; the alerts have seen the event log up to now. Its clock starts at START."""
 
     def __enter__(self):
+        self.offset = START - contracts.utcnow()
         super().__enter__()
         self.discord = HTTPServer(("127.0.0.1", 0), Discord)
         self.discord.channels, self.discord.posts, self.discord.down = [{"id": "9", "type": 2, "name": "lab"}], [], False  # 2: voice
