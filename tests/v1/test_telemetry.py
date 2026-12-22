@@ -190,7 +190,7 @@ def page_repo(w, page=None, checks="success"):
 
     s.route("POST", f"/repos/{TARGET}/git/refs", ref)
     s.route("GET", rf"/repos/{TARGET}/git/ref/heads/(.+)", lambda srv, m, *_: (200, {"object": {"sha": state["branches"][m[1]]["sha"]}}))
-    s.route("GET", f"/repos/{TARGET}/pulls", listed)
+    s.routes.insert(0, ("GET", re.compile(f"/repos/{TARGET}/pulls$"), listed))  # before the fake's own, which knows one branch only
     s.route(
         "GET", rf"/repos/{TARGET}/pulls/\d+/files", lambda *_: (200, [{"filename": f, "status": state["how"]} for f in state["changed"]])
     )
