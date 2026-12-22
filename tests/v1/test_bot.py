@@ -537,13 +537,16 @@ def test_a_site_s_channels_are_made_once():
         w.discord.channels[:] = [c for c in w.discord.channels if c["name"] != "daily"]  # a person deleted it
         w.go(found=BOT)
         assert tree(w) == ours and len(w.discord.channels) == 4
+        w.discord.channels[-1]["parent_id"] = None  # a person dragged it out of the category
+        w.go(found=BOT)
+        assert tree(w) == ours | {"daily": None} and len(w.discord.channels) == 4
 
 
 def test_old_channels_move_into_the_archive_and_none_is_deleted():
     with Buttons() as w:
         old = [{"id": "1", "name": "Voice", "type": 4}, {"id": "2", "name": "general", "type": 2, "parent_id": "1"}]
         old += [{"id": "3", "name": "general", "type": 0, "parent_id": None}, {"id": "4", "name": "test", "type": 0, "parent_id": "1"}]
-        old += [{"id": "5", "name": "daily", "type": 0, "parent_id": None}, {"id": "6", "name": "mine", "type": 0, "parent_id": None}]
+        old += [{"id": "5", "name": "daily", "type": 0, "parent_id": "1"}, {"id": "6", "name": "mine", "type": 0, "parent_id": None}]
         w.discord.channels += old
         w.cfg["discord"] = w.cfg["discord"] | {"archive": ["general", "test", "daily", "not-there"]}
         w.go(found=BOT)
@@ -637,6 +640,7 @@ def test_down_so_long_that_discord_forgot_says_from_when_to_when():
         w.up()
         (text,) = until(w.said, "a line about the time it was down")
         assert text.startswith("The factory is back. It was off, or not connected to Discord, from <t:") and "press it again" in text
+        assert w.named(w.discord.posts[-1]) == "controls"
         assert w.discord.hellos == ["identify", "resume", "identify"] and "paused: false" in w.work.text
 
 

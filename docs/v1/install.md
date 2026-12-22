@@ -105,6 +105,7 @@ The bot makes the site's channels on its server, in one category named after the
 | `controls` | The buttons Pause, Start and Status, the replies to every button, "the factory is back" | no |
 
 - **Old channels.** The bot moves every text channel whose name is listed under `archive`, wherever it is outside the site's category, into the category `archive_category`. It never deletes one. To take a channel out again, remove its name from the list first.
+- **Dragged out.** A channel of the site that is in no category at all is still used. In another category it is not, and a new one is made.
 - **Permission.** The bot needs Manage Channels, which its invite link asks for. Without it, it says so on the message with the buttons and in the loop's log, and posts to the channels it finds.
 - **A config without `discord`** still works: one channel, named after the org, gets everything.
 

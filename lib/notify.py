@@ -408,10 +408,10 @@ class SiteChannels:
         return json.loads(discord_call(method, f"{BOT_API}{path}", payload, token=self.token))
 
     def _find(self, have, kind, name, category=None):
-        """`category` None: anywhere."""
-        return next(
-            (c for c in have if c["type"] == kind and _plain(c["name"]) == _plain(name) and category in (None, c.get("parent_id"))), None
-        )
+        """`category` None: anywhere. Else in it, or in none at all: a person dragged it out, and a second one would only confuse."""
+        named = [c for c in have if c["type"] == kind and _plain(c["name"]) == _plain(name)]
+        inside = [c for c in named if category in (None, c.get("parent_id"))]
+        return next(iter(inside or [c for c in named if not c.get("parent_id")]), None)
 
     def _found_or_made(self, have, kind, name, category=None):
         found = self._find(have, kind, name, category)
@@ -454,15 +454,9 @@ class SiteChannels:
         """Make the channels that are missing, and move the old ones that the settings name into the archive."""
         with self._changing:
             have = self._list()
-            for kind in CHANNELS:
-                self._places(have, kind)
-            ours = self.category and self._find(have, CATEGORY, self.category)
+            ours = [self._places(have, kind)[0] for kind in CHANNELS]
             names = [_plain(n) for n in self.settings.get("archive") or []]
-            old = [
-                c
-                for c in have
-                if c["type"] == TEXT_CHANNEL and _plain(c["name"]) in names and not (ours and c.get("parent_id") == ours["id"])
-            ]
+            old = [c for c in have if c["type"] == TEXT_CHANNEL and _plain(c["name"]) in names and c["id"] not in ours]
             for c in old:
                 try:
                     archive = self._found_or_made(have, CATEGORY, self.settings["archive_category"])

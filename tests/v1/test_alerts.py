@@ -168,6 +168,7 @@ def test_cleared_only_when_code_clears_outside_down():
         assert w.status(item) == STATE.READY
         (text,) = w.said()
         assert text.startswith("**Cleared** [") and text.endswith("You have nothing to do.") and "<@" not in text, text
+        assert len({m["channel"] for m in w.discord.posts}) == 1  # beside the alert it ends
         w.gh.items[item].update({"Status": STATE.BUILDING, "Code status": STATE.BUILDING})
         contracts.take_claim(w.ctx(), item, "again")
         contracts.block(w.ctx(), item, REASON.OUTSIDE_DOWN, "GitHub is down")
