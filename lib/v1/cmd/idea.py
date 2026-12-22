@@ -1,21 +1,32 @@
-"""`factory idea file <org> --title ... --what ... --why ...` files one Idea in the org's work repo, in Inbox.
+"""`factory idea file|search|show <org> ...`: one Idea into Inbox, the items like some new ideas, one item's text.
 
-Run by hand, as the caller's own `gh` login. A Claude session does not run it: it writes a drop file (lib/v1/stages/dropfolder.py)."""
+Run with the caller's own `gh` login, which stays inside `gh`. `search` and `show` only read, so a Claude session of the owner
+(skills/braindump, skills/rethink) may run them: it sees the answer, never a token. A session does not run `file`: it writes a drop
+file (lib/v1/cmd/drop.py)."""
 
 import argparse
+import json
+import re
 import sys
+from pathlib import Path
 
-from lib.v1 import contracts, filing, ontology
-from lib.v1.contracts import SOURCE
+from lib.v1 import config, contracts, filing, ontology, status, triage
+from lib.v1.boardbuild import fields as board_fields
+from lib.v1.cmd.readiness import site_config
+from lib.v1.contracts import SOURCE, TARGET_REPO
+from lib.v1.gh import issues, projects
 from lib.v1.gh.core import GHError
 from lib.v1.gh.owner import OwnerCore
 
-help = "file <org> --title T --what W --why Y: file one Idea into Inbox"
+help = "file | search | show <org> ...: file an Idea into Inbox, find items like new ideas, read one item"
+
+_HIDDEN = re.compile(r"<!--.*?-->\n?", re.DOTALL)  # the marks code leaves in texts
 
 
-def run(args, core=None, out=None):
+def _parser():
     p = argparse.ArgumentParser(prog="factory idea")
-    file = p.add_subparsers(dest="action", required=True).add_parser("file", help="file one Idea into Inbox")
+    actions = p.add_subparsers(dest="action", required=True)
+    file = actions.add_parser("file", help="file one Idea into Inbox")
     file.add_argument("org")
     for name in ("title", "what", "why"):
         file.add_argument(f"--{name}", required=True)
@@ -25,13 +36,86 @@ def run(args, core=None, out=None):
     file.add_argument("--impact", type=int, help="1 (cosmetic) to 5 (critical); scores are kept only with source `you`")
     file.add_argument("--confidence", choices=contracts.CONFIDENCES)
     file.add_argument("--size", choices=contracts.SIZES)
-    a = p.parse_args(args)
-    scores = {"impact": a.impact, "confidence": a.confidence, "size": a.size}
-    idea = {"title": a.title, "what": a.what, "why": a.why, "target_repo": a.target_repo, "scores": scores}
+    file.set_defaults(do=_file)
+    search = actions.add_parser("search", help="the existing items most like each Idea of a draft; reads only")
+    search.add_argument("org")
+    search.add_argument("draft", help="a JSON file with `ideas`, as for `factory drop`")
+    search.set_defaults(do=_search)
+    show = actions.add_parser("show", help="one item: its Status, why it is there, its text and comments; reads only")
+    show.add_argument("org")
+    show.add_argument("number", type=int, help="the issue's number in the work repo")
+    show.set_defaults(do=_show)
+    return p
+
+
+def run(args, core=None, out=None):
+    a = _parser().parse_args(args)
     try:
-        item = contracts.file_idea(filing.by_hand(a.org, core or OwnerCore()), idea, a.source, a.parent)
-    except (GHError, LookupError, ValueError) as e:
+        text = a.do(filing.by_hand(a.org, core or OwnerCore()), a)
+    except (GHError, LookupError, OSError, ValueError) as e:
         print("\n".join([f"factory idea: {e}", *getattr(e, "__notes__", [])]), file=sys.stderr)
         return 1
-    print(item, file=out or sys.stdout)
+    print(text, file=out or sys.stdout)
     return 0
+
+
+def _file(ctx, a):
+    scores = {"impact": a.impact, "confidence": a.confidence, "size": a.size}
+    idea = {"title": a.title, "what": a.what, "why": a.why, "target_repo": a.target_repo, "scores": scores}
+    return contracts.file_idea(ctx, idea, a.source, a.parent)
+
+
+def _search(ctx, a):
+    """The rule is triage's (`near`), so the owner sees the items that triage will compare the idea with."""
+    cfg = site_config(ctx.core, ctx.org)
+    if not cfg or not cfg["triage"]:
+        raise config.ConfigError(f"the site config of {ctx.org} is missing or has no `triage` group, which says what counts as alike")
+    draft = json.loads(Path(a.draft).read_text(encoding="utf-8"))
+    if not isinstance(draft, dict) or not isinstance(draft.get("ideas"), list):
+        raise contracts.ContractError(f"{a.draft} has no list of `ideas`")
+    ideas = [contracts.validate("idea", i) for i in draft["ideas"]]
+    items, now = _items(ctx), ctx.now()
+    out = []
+    for idea in ideas:
+        new = triage.Item(max(items, default=0) + 1, idea["title"], f"{idea['what']}\n\n{idea['why']}")
+        out.append(idea["title"])
+        found = triage.near(cfg, new, items, now)
+        out += [f"  #{i.number} ({i.status}, {triage.similarity(new, i):.0%} alike) {i.title}" for i in found]
+        out += [] if found else ["  nothing like it"]
+    return "\n".join(out)
+
+
+def _items(ctx):
+    """{number: Item} of the work repo's issues that have a Status: the ones triage compares with."""
+    repo, title = f"{ctx.org}/{filing.work_repo()}", board_fields.spec()["title"]
+    board = next((p for p in projects.list_projects(ctx.core, ctx.org) if p["title"] == title and not p["closed"]), None)
+    if board is None:
+        raise LookupError(f"org {ctx.org} has no open project titled {title!r}")
+    states = {
+        c["issue"]["number"]: c["values"].get(status.STATUS) for c in projects.items(ctx.core, board["id"]) if c["issue"]["repo"] == repo
+    }
+    return {
+        i["number"]: triage.Item(i["number"], i["title"], i["body"] or "", status=states[i["number"]], closed=i["closed_at"])
+        for i in issues.list_all(ctx.core, repo)
+        if states.get(i["number"])
+    }
+
+
+def _show(ctx, a):
+    issue = issues.get(ctx.core, f"{ctx.org}/{filing.work_repo()}", a.number)
+    kind = ((issue["type"] or {}).get("name") or "").lower()
+    item = ontology.full_name(filing.work_repo(), kind if kind in ctx.onto.objects else "ticket", a.number)
+    ending = (contracts.read_claim(ctx, item)[1] or {}).get("ending")
+    fields = ctx.gh.get_fields(item)
+    out = [f"{item}  {fields.get(status.STATUS) or 'not on the board'}", f"Target repo: {fields.get(TARGET_REPO) or 'not set'}"]
+    if ending and ending["why"]:
+        out.append(f"Last step: {ending['why']}")
+    out += [f"# {issue['title']}", _plain(issue["body"])]
+    for c in issues.comments(ctx.core, *ctx.issue(item)):
+        if not contracts.parse_note(c["body"]):  # the factory's own records
+            out.append(f"--- comment ---\n{_plain(c['body'])}")
+    return "\n\n".join(out)
+
+
+def _plain(text):
+    return _HIDDEN.sub("", text or "").strip() or "No text."

@@ -1,0 +1,15 @@
+{
+  "owner": [
+    "ok so the link checker. it tells me a link is broken but not WHERE, i had to grep a 900 line file yesterday",
+    "also it's slow. one link after the other, why not ask several at once",
+    "hm and maybe a dark theme for the report?? \"nice to have\", don't care much",
+    "oh and it dies with a traceback when the file isn't there. that one is important. done"
+  ],
+  "split": [
+    {"title": "Report the line number of a broken link", "what": "Say on which line of the file a broken link is.", "why": "A 900 line file had to be searched by hand."},
+    {"title": "Check several links at once", "what": "Ask for several links at the same time.", "why": "One after the other is slow."},
+    {"title": "Dark theme for the report", "what": "Give the report a dark theme.", "why": "Nice to have."},
+    {"title": "Say so when a file is missing", "what": "Print one clear line when the file to check does not exist.", "why": "It ends in a traceback now.", "scores": {"impact": 4}}
+  ],
+  "keep": [1, 2, 4]
+}
