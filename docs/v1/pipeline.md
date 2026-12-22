@@ -96,7 +96,9 @@ An Idea that is shaped keeps its issue but its name changes from `work.idea.7` t
 workdir = session_dir(ctx, claim["run_id"], "checker", rounds)
 handle = session_of(claim, workdir)
 if handle is None:
-    handle = start_session(ctx, "checker", prompt, workdir, {"files": {"ticket.md": ticket, "diff.patch": diff}, "repo": repo, "branch": claim["branch"]})
+    handle = start_session(
+        ctx, "checker", prompt, workdir, {"files": {"ticket.md": ticket, "diff.patch": diff}, "repo": repo, "branch": claim["branch"]}
+    )
     update_claim(ctx, item, session=handle)
 result = poll_session(ctx, handle)
 if result is None:

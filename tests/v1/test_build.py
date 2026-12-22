@@ -407,16 +407,16 @@ def test_the_sweep_leaves_a_persons_shell_alone():
         os.waitpid(shell, 0)
 
 
-def test_the_same_runner_serves_a_read_only_role():
+def test_the_same_runner_serves_other_roles_with_and_without_a_repo():
     with Site() as w:
-        ctx = w.ctx()
-        for n, repo in enumerate((TARGET, None)):
-            handle = start_session(
-                ctx, "shaper", "look", session_dir(ctx, "r1", "shaper", n), {"files": {"ticket.md": "stub: check"}, "repo": repo}
-            )
-            wait(ctx, handle)
-            args = w.saw(n)["args"]
-            assert args[args.index("--tools") + 1] == "Read,Grep,Glob" and "Bash" not in args[args.index("--allowedTools") + 1]
+        ctx, files = w.ctx(), {"ticket.md": "stub: check"}
+        for n, (role, repo) in enumerate((("shaper", TARGET), ("shaper", None), ("checker", None))):
+            handle = start_session(ctx, role, "look", session_dir(ctx, "r1", role, n), {"files": files, "repo": repo})
+            got, args = wait(ctx, handle), w.saw(n)["args"]
+            if role == "checker":  # the weekly results page is checked without a clone
+                assert got.ok and got.verdict == "PASS" and got.bundle is None, got
+            else:
+                assert args[args.index("--tools") + 1] == "Read,Grep,Glob" and "Bash" not in args[args.index("--allowedTools") + 1]
 
 
 def check(w, mode):
