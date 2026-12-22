@@ -1,5 +1,7 @@
 """Issues and comments. Every function takes a `Core` first and a repo as "owner/name". No labels: factory signals live in fields."""
 
+from lib.v1.gh.hierarchy import paged
+
 CLOSE_REASONS = ("completed", "not_planned", "duplicate")
 
 
@@ -21,9 +23,18 @@ def edit_body(core, repo, number, body):
     return core.rest("PATCH", f"/repos/{repo}/issues/{number}", {"body": body})
 
 
+def set_type(core, repo, number, issue_type):
+    return core.rest("PATCH", f"/repos/{repo}/issues/{number}", {"type": issue_type})
+
+
 def comment(core, repo, number, body):
     """Add a comment; returns it (its `id` is what edit_comment needs)."""
     return core.rest("POST", f"/repos/{repo}/issues/{number}/comments", {"body": body})
+
+
+def comments(core, repo, number):
+    """The issue's comments, oldest first."""
+    return paged(core, f"/repos/{repo}/issues/{number}/comments")
 
 
 def edit_comment(core, repo, comment_id, body):
@@ -32,6 +43,10 @@ def edit_comment(core, repo, comment_id, body):
 
 def assign(core, repo, number, assignees):
     return core.rest("POST", f"/repos/{repo}/issues/{number}/assignees", {"assignees": list(assignees)})
+
+
+def unassign(core, repo, number, assignees):
+    return core.rest("DELETE", f"/repos/{repo}/issues/{number}/assignees", {"assignees": list(assignees)})
 
 
 def close(core, repo, number, reason):

@@ -14,6 +14,7 @@ from pathlib import Path
 DIR = Path(__file__).resolve().parent.parent.parent / "core" / "ontology-v1"
 TOPICS = ("objects", "states", "transitions", "timeouts", "blocks", "jobtypes", "human-moves", "sources", "events")
 MOVERS = ("code", "human")
+USAGE_OUTCOMES = ("wait", "block")
 EVENT_FIELDS = ("who", "what", "from", "to", "why", "tokens", "cost", "duration")
 
 
@@ -145,7 +146,9 @@ class Ontology:
         self.block_reasons = data["blocks"]["reasons"]
         self.jobtypes = data["jobtypes"]["jobtypes"]
         self.actions = data["jobtypes"]["actions"]
+        self.usage_limits = {u["state"]: u for u in data["blocks"]["usage-limit"]}
         self.human_moves = data["human-moves"]["moves"]
+        self.invalid_move = data["human-moves"]["invalid-move"]
         self.sources = data["sources"]["sources"]
         self.event_fields = data["events"]["fields"]
         self._pairs = {(t["from"], t["to"], t["mover"]) for t in self.transitions}
@@ -185,6 +188,21 @@ class Ontology:
             return (frm, to, mover) in self._pairs
         return any((frm, to, m) in self._pairs for m in MOVERS)
 
+    def usage_limit(self, state):
+        """What a Claude usage limit does to an item in `state`: {outcome: wait} or {outcome: block, reason, transition}."""
+        return self.usage_limits[self._check("state that runs a session", state, self.usage_limits)]
+
+    def move(self, frm, to, mover, via=None):
+        """The row for this change, or None when it is not allowed. `via` names a step (Gate) the change goes through: both halves must be rows."""
+        if via is not None:
+            self._check("step", via, self.steps)
+            if not self.allowed(frm, via, mover):
+                return None
+            frm = via
+        if not self.allowed(frm, to, mover):
+            return None
+        return next(t for t in self.transitions if (t["from"], t["to"], t["mover"]) == (frm, to, mover))
+
     def validate(self):
         ends = {**self.states, **self.steps}
         ids = set()
@@ -204,6 +222,16 @@ class Ontology:
         for name, mv in self.human_moves.items():
             for tid in mv.get("transitions") or []:
                 self._check("transition id", str(tid), ids)  # (37, merge: the human acts on the PR, code writes Done)
+        self._check("state", self.human_moves["close"]["mirrored-as"], self.states)
+        self._check("invalid-move action", self.invalid_move["action"], ("revert",))
+        by_id = {t["id"]: t for t in self.transitions}
+        for name, u in self.usage_limits.items():
+            self._check("state", name, self.states)
+            if self._check("usage-limit outcome", u["outcome"], USAGE_OUTCOMES) == "block":
+                self.block_reason(u["reason"])
+                self._check("transition id", str(u["transition"]), ids)
+                if by_id[str(u["transition"])]["from"] != name:
+                    raise OntologyError(f"blocks: usage-limit {name} names transition {u['transition']}, which does not start there")
         for name, jt in self.jobtypes.items():
             for a in jt["allowed-actions"]:
                 self._check("action", a, self.actions)

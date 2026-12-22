@@ -30,7 +30,7 @@ objects:
       status: one Status option (states.yaml); project field
       since: when Status last changed; project field
       rounds: checker FAILs plus CI fixes so far; project field
-      repo: target repo the PR lands in; project field
+      repo: target repo the PR lands in; Target repo project field (GitHub reserves the name Repo)
       job-type: one job type (jobtypes.yaml); the issue type
       priority: p0 to p3; issue field
       size: effort size; issue field

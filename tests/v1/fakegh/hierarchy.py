@@ -37,6 +37,15 @@ def install(server):
         have.append(t)
         return 201, t
 
+    def put_type(srv, m, body, query, headers):
+        t = next((t for t in srv.issue_types.get(m[1], []) if t["id"] == m[2]), None)
+        if not t:
+            return 404, {"message": "Not Found"}
+        if not body.get("name") or "is_enabled" not in body:
+            return 422, {"message": "Validation Failed"}
+        t.update(body)
+        return 200, t
+
     def issue(srv, repo, number):
         return srv.issues.get((repo, int(number)))
 
@@ -95,6 +104,7 @@ def install(server):
 
     server.route("GET", ORG + "/issue-types", types)
     server.route("POST", ORG + "/issue-types", new_type)
+    server.route("PUT", ORG + r"/issue-types/(\w+)", put_type)
     server.route("POST", REPO + r"/issues/(\d+)/sub_issues", add_sub)
     server.route("GET", REPO + r"/issues/(\d+)/sub_issues", list_sub)
     server.route("DELETE", REPO + r"/issues/(\d+)/sub_issue", rm_sub)

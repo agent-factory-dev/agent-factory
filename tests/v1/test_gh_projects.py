@@ -107,13 +107,27 @@ def test_set_options_replaces_the_list_and_paging_covers_lists():
     assert len(hierarchy.blocked_by(c, REPO, parent["number"])) == 105
 
 
-def test_views_created_and_listed():
+def test_views_are_made_read_back_and_updated():
     c, _, p = setup()
-    v = projects.create_view(c, p["id"], "Factory", "BOARD_LAYOUT", filter="status:Ready")
-    projects.create_view(c, p["id"], "Queue", "TABLE_LAYOUT")
-    assert v["layout"] == "BOARD_LAYOUT" and v["filter"] == "status:Ready"
-    assert [(x["name"], x["layout"]) for x in projects.views(c, p["id"])] == [("Factory", "BOARD_LAYOUT"), ("Queue", "TABLE_LAYOUT")]
-    raises(ValueError, projects.create_view, c, p["id"], "Bad", "KANBAN")
+    ids = projects.field_ids(c, "lab", p)
+    assert ids["Type"][1] is None and ids["Title"][1]  # GraphQL does not list Type
+    view = {
+        "layout": "board",
+        "filter": "status:Ready",
+        "fields": ["Title", "Type"],
+        "sort": [("Status", "asc")],
+        "group": None,
+        "columns": "Status",
+    }
+    projects.create_view(c, "lab", p, "Factory", view, ids)
+    got = projects.views(c, p["id"])
+    assert [{k: v[k] for k in view} for v in got] == [{**view, "fields": ["Title"]}] and got[0]["name"] == "Factory"
+    projects.update_view(c, got[0]["id"], "table", "status:Done", [ids["Status"][1]])
+    now = projects.views(c, p["id"])[0]
+    assert (now["layout"], now["filter"], now["fields"], now["sort"]) == ("table", "status:Done", ["Status"], view["sort"])
+    projects.update_view(c, got[0]["id"], "board", "status:Ready")  # no fields given: they stay
+    assert projects.views(c, p["id"])[0]["fields"] == ["Status"]
+    raises(ValueError, projects.create_view, c, "lab", p, "Bad", {**view, "layout": "kanban"}, ids)
 
 
 def test_issue_fields_keep_values_per_issue():
@@ -124,7 +138,7 @@ def test_issue_fields_keep_values_per_issue():
     a, b = (issues.create(c, REPO, t, "b")["number"] for t in "ab")
     fields.set_issue_field_values(c, REPO, a, {prio["id"]: "p0", impact["id"]: 3})
     fields.set_issue_field_values(c, REPO, a, {prio["id"]: "p1"})  # changes one, keeps the other
-    assert {v["field_id"]: v["value"] for v in fields.get_issue_field_values(c, REPO, a)} == {prio["id"]: "p1", impact["id"]: 3}
+    assert {v["issue_field_id"]: v["value"] for v in fields.get_issue_field_values(c, REPO, a)} == {prio["id"]: "p1", impact["id"]: 3}
     assert fields.get_issue_field_values(c, REPO, b) == []
     assert raises(ghcore.GHError, fields.set_issue_field_values, c, REPO, a, {prio["id"]: "p9"}).status == 422
     assert raises(ghcore.GHError, fields.set_issue_field_values, c, REPO, a, {"IF_none": 1}).status == 422
