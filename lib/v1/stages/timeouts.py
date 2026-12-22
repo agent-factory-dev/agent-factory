@@ -82,9 +82,9 @@ def _note_sleep(ctx):
         last = None
     if last:
         awake = up - last["up"] if up >= last["up"] else up  # less than before: it was started again
-        asleep = now - last["at"] - awake
-        if asleep >= timedelta(minutes=1).total_seconds():  # less is only the two clocks drifting
-            ctx.event(f"site.machine.{ctx.host}", ASLEEP, "this machine was asleep or off", duration=int(asleep))
+        asleep = int(now - last["at"] - awake)
+        if asleep > 0:
+            ctx.event(f"site.machine.{ctx.host}", ASLEEP, "this machine was asleep or off", duration=asleep)
     file.parent.mkdir(parents=True, exist_ok=True)
     tmp = file.with_suffix(".tmp")
     tmp.write_text(json.dumps({"at": now, "up": up}), encoding="utf-8")

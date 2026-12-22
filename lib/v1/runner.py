@@ -25,7 +25,7 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lib.v1 import ontology
+from lib.v1 import events, ontology
 from lib.v1.contracts import (
     CLAUDE_DOWN,
     ERRORS,
@@ -34,8 +34,9 @@ from lib.v1.contracts import (
     ContractError,
     back_off,
     backend,
-    last_outage,
+    claude_down,
     limits_seen,
+    read_events,
     validate,
     when,
 )
@@ -111,10 +112,10 @@ def poll_session(ctx, handle):
                 got.retry_at = None
         if got.error == USAGE_LIMIT and not any(seen >= when(handle["started_at"]) for seen, _ in limits_seen(ctx)):
             ctx.event(LOGIN, got.error, got.retry_at or back_off(ctx))  # it holds the whole login, not this item only
-        if got.error == CLAUDE_DOWN:
-            last = last_outage(ctx)
-            if last is None or last.seen < when(handle["started_at"]):  # else this session is old news
-                ctx.event(LOGIN, got.error, got.why, frm=got.repo or "")
+        if got.error == CLAUDE_DOWN and not claude_down(ctx):
+            found_by = f"{handle['role']}:{Path(handle['workdir']).name}"
+            if not any(e.get("what") == CLAUDE_DOWN and e["to"] == found_by for e in read_events(events.path())[0]):  # else it is old news
+                ctx.event(LOGIN, got.error, got.why, frm=got.repo or "", to=found_by)
         return got
     try:
         got.result = validate(RESULT_SHAPE[handle["role"]], got.result)

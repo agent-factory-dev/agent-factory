@@ -112,12 +112,14 @@ def _retry_key(claim, last):
 
 
 def _start(ctx, item, claim, state, last, role, workdir):
-    """Start the session (or find the one this workdir has) and put it in the claim. None: not now, and the item has moved on."""
+    """Start the session (or find the one this workdir has) and put it in the claim. None: not now; the item has moved on, or waits in Sent back while Claude is down."""
     until = limited_until(ctx)
     if until and not workdir.exists():  # one that was started before a kill is only found again
         down = claude_down(ctx)
         error = CLAUDE_DOWN if down else USAGE_LIMIT
         why = f"no answer from Claude since {iso(down.since)}" if down else f"the Claude login is at its usage limit until {iso(until)}"
+        if down and state == STATE.SENT_BACK:
+            return None  # it waits where it is: its timer stands still, and nothing of it has failed
         if state == STATE.TAKEN:  # Taken cannot be Blocked
             end(ctx, item, error, STATE.READY, why, error=error, retry_at=iso(until))
         else:

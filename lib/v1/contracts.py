@@ -274,7 +274,9 @@ class Ctx:
         if self._slept is None:
             log = read_events(events.path())[0]
             self._slept = [(when(e["ts"]), timedelta(seconds=e["duration"])) for e in log if e.get("what") == ASLEEP]
-        return max(timedelta(0), self.now() - start - sum((slept for at, slept in self._slept if at > start), timedelta(0)))
+        # no more of a sleep than fits between `start` and its end: a start in the middle of one is possible (a card moved on another device)
+        asleep = sum((min(slept, at - start) for at, slept in self._slept if at > start), timedelta(0))
+        return max(timedelta(0), self.now() - start - asleep)
 
 
 def read_events(path, offset=0, limit=None):
@@ -523,6 +525,8 @@ SHAPES = {
     "session-inputs": _shape(
         files=(_map(_text), dict),  # name -> text, put beside the session for it to read (ticket.md, diff.patch, ...)
         repo=(_repo, _none),  # clone this repo for the session
+        area=(_repo, _none),  # without `repo`: run with the login of this repo's area, but without its code
+        model_of=(_text, _none),  # use this role's model
         branch=(_text, _none),  # work on this branch: continued when it exists, else made from the default branch
         seconds=(_number, _none),  # the runner ends the session after this long (error "timeout")
     ),
@@ -826,8 +830,8 @@ def limits_seen(ctx):
 def limited_until(ctx):
     """When Claude may be used again, or None: now. Until then nothing new may start: check it before a claim or a session.
     lib/v1/runner.py writes the event when a session reports a usage limit or that Claude is down; a new machine learns it from its
-    own first session. A limit ends at its reset. Claude being down ends only when it answers (blocks.ask_claude): the time given for
-    it is the earliest it can be over."""
+    own first session. A limit ends at its reset. Claude being down ends only when it answers (lib/v1/blocks.py ask_claude): the time
+    given for it is the earliest it can be over."""
     ends, down = [end for _, end in limits_seen(ctx)], claude_down(ctx)
     if down:
         ends.append(max(ask_again_at(ctx, down), ctx.now() + timedelta(seconds=ctx.cfg["poll_seconds"])))
@@ -845,15 +849,23 @@ TOLD_DOWN, TOLD_ANSWERS = "claude-down-alert", "claude-answers-alert"  # what st
 @dataclass
 class Outage:
     since: datetime
-    seen: datetime  # the last session that got no answer
+    seen: datetime  # the last time it did not answer
     why: str
-    repo: str  # whose session it was: each repo's area may have its own login. "": a session without a repo
+    repo: str  # of the session that found it: each repo's area may have its own login. "": a session without a repo
+    role: str  # of that session: another role may have another model
+    asked: int = 0  # how often it was asked and did not answer
     over: datetime = None
     told: set = field(default_factory=set)
 
+    @property
+    def confirmed(self):
+        """Asked by itself, Claude did not answer either. Until then the failure may be the ticket's own (a prompt too long)."""
+        return self.asked > 0
+
 
 def last_outage(ctx):
-    """The last time Claude was down, from the event log, or None. `over` is None while it is."""
+    """The last time Claude was down, from the event log, or None. `over` is None while it is. Its first event is the session that
+    found it (`from`: its repo, `to`: "<role>:<session>"), each other one a question without an answer."""
     last = None
     for e in read_events(events.path())[0]:
         if e["item"] != LOGIN:
@@ -861,8 +873,9 @@ def last_outage(ctx):
         what, at = e.get("what"), when(e["ts"])
         if what == CLAUDE_DOWN:
             if last is None or last.over:
-                last = Outage(since=at, seen=at, why="", repo="")
-            last.seen, last.why, last.repo = at, e["why"], e["from"]
+                last = Outage(since=at, seen=at, why=e["why"], repo=e["from"], role=e["to"].partition(":")[0])
+            else:
+                last.seen, last.why, last.asked = at, e["why"], last.asked + 1
         elif last and what == CLAUDE_ANSWERS:
             last.over = last.over or at
         elif last and what in (TOLD_DOWN, TOLD_ANSWERS):
@@ -877,9 +890,13 @@ def claude_down(ctx):
 
 
 def ask_again_at(ctx, down):
-    """When Claude is asked again: `outage_retry_seconds` after the last time it did not answer; not set: one lease."""
-    wait = ctx.cfg["outage_retry_seconds"] or ctx.cfg["limits_seconds"][LIMIT.LEASE]
-    return down.seen + timedelta(seconds=wait)
+    """When Claude is asked: at once to confirm it, then `outage_wait` after each time it did not answer."""
+    return down.seen + outage_wait(ctx) if down.confirmed else down.since
+
+
+def outage_wait(ctx):
+    """`outage_retry_seconds`; not set: one lease."""
+    return timedelta(seconds=ctx.cfg["outage_retry_seconds"] or ctx.cfg["limits_seconds"][LIMIT.LEASE])
 
 
 # ---- what other modules provide ----

@@ -305,6 +305,7 @@ def test_one_alert_when_claude_goes_down_and_one_when_it_answers():
                 w.go(seconds, found)
             return w.discord.posts[n:]
 
+        assert posts(2) == [] and contracts.claude_down(w.ctx())  # one failed session is not an outage yet
         w.discord.down = True
         for _ in range(3):
             w.tick(found)  # a post that fails comes again
@@ -313,7 +314,7 @@ def test_one_alert_when_claude_goes_down_and_one_when_it_answers():
         assert [w.status(i) for i in checking] == [STATE.BLOCKED] * 2
         assert post["content"].startswith(f"<@{OWNER}> **Claude is down** (lab)\nWhy: stub: claude"), post
         assert "every 15 min" in post["content"] and "\nYour step: " in post["content"], post
-        assert posts(6, 600) == []  # asked in vain, 3 times
+        assert posts(4, 600) == [] and len([r for r, _ in w.runner.started if r == "triager"]) == 3  # asked in vain
         w.runner.hold = True
         w.runner.scripts["triager"] = []
         assert posts(1, 1000) == [] and contracts.claude_down(w.ctx())
@@ -325,6 +326,18 @@ def test_one_alert_when_claude_goes_down_and_one_when_it_answers():
         (post,) = w.discord.posts[1:]
         assert post["content"].startswith("**Claude answers again** (lab)\nIt was down since Thursday 12:0"), post
         assert STATE.BLOCKED not in [w.status(i) for i in checking] and posts(2) == []
+
+
+def test_an_outage_that_was_over_before_discord_could_be_reached_is_still_told():
+    with Bot() as w:
+        w.discord.down = True
+        for what in (contracts.CLAUDE_DOWN, contracts.CLAUDE_DOWN, contracts.CLAUDE_ANSWERS):
+            w.ctx().event(contracts.LOGIN, what, "no network")
+            assert not w.discord.posts
+            w.tick(ALERTS)
+        w.discord.down = False
+        (text,) = w.said()
+        assert text.startswith("**Claude answers again** (lab)\nIt was down since ") and w.said() == []
 
 
 def test_a_failed_digest_comes_again():

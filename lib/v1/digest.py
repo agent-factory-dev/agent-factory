@@ -39,7 +39,7 @@ def text(ctx, start, end, weekly):
     """The digest of the time from `start` to `end`. `weekly`: with the Parked list and the metrics of the last 7 days."""
     log = telemetry.read()
     day, cards = telemetry.results(log, start, end), ctx.board()
-    stays = {c.name: (ctx.now() - ctx.entered(c.name, c.status)).total_seconds() for c in cards if c.status in telemetry.WORKING}
+    stays = {c.name: ctx.awake_since(ctx.entered(c.name, c.status)).total_seconds() for c in cards if c.status in telemetry.WORKING}
     limit = ctx.cfg["stuck_seconds"]
     lists = [
         (

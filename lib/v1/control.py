@@ -18,6 +18,7 @@ from lib.v1.gh import core
 ROOT = Path(__file__).resolve().parent.parent.parent
 LABEL = "com.agent-factory.loop"
 TEMPLATE = ROOT / "templates" / "launchd" / f"{LABEL}.plist"
+PROGRAM = "bin/factory"  # always started with -I
 PATHS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
 
 
@@ -110,19 +111,19 @@ def code_of(commit=None):
         new = Path(tempfile.mkdtemp(prefix=".new-", dir=code_home()))
         with tarfile.open(fileobj=io.BytesIO(_git("archive", "--format=tar", sha))) as tar:
             tar.extractall(new, filter="data")
-        if not (new / "bin" / "factory").is_file():
+        if not (new / PROGRAM).is_file():
             raise site.SiteError(f"commit {sha[:12]} has no bin/factory")
         new.rename(folder)  # whole or not at all
     return folder
 
 
 def _python():
-    """This Python; from inside a virtual environment the one it was made from, for it may be a worktree's and go away with it."""
-    return sys.executable if sys.prefix == sys.base_prefix else sys._base_executable
+    """This Python, with -I; from inside a virtual environment the one it was made from, for it may be a worktree's and go away with it."""
+    return [sys.executable if sys.prefix == sys.base_prefix else sys._base_executable, "-I"]
 
 
 def render_plist(org, code):
-    command = [_python(), "-I", str(code / "bin" / "factory"), "run", org]
+    command = [*_python(), str(code / PROGRAM), "run", org]
     values = {
         "LABEL": LABEL,
         "USER_HOME": str(Path.home()),

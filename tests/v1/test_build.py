@@ -306,7 +306,7 @@ def test_a_dead_claude_is_asked_again_with_the_login_that_was_dead():
                 assert w.claim(item)["error"] == contracts.CLAUDE_DOWN and ("factory-login" in why) == ("login" in said), why
 
                 def ask(n, w=w):
-                    """Wait for the next try, and for what it found."""
+                    """Wait for the next question, and for what came of it."""
                     w.advance(w.cfg["outage_retry_seconds"] + 1)
                     end = time.monotonic() + 60
                     while len(found := [e["what"] for e in w.events() if e["item"] == contracts.LOGIN]) < n:
@@ -320,7 +320,9 @@ def test_a_dead_claude_is_asked_again_with_the_login_that_was_dead():
                 assert ask(3) == contracts.CLAUDE_ANSWERS and w.status(item) == STATE.READY
                 first, *tries = (w.saw(n) for n in range(3))
                 assert [t["env"]["CLAUDE_CONFIG_DIR"] for t in tries] == [first["env"]["CLAUDE_CONFIG_DIR"]] * 2
-                assert tries[1]["args"][tries[1]["args"].index("--tools") + 1] == "Read"
+                args = [s["args"] for s in (first, *tries)]
+                assert len({a[a.index("--model") + 1] for a in args}) == 1 and args[1][args[1].index("--tools") + 1] == "Read"
+                assert not list((w.home / "v1" / "sessions").glob("claude-check-*/origin.git"))  # GitHub is not needed for it
             finally:
                 events.datetime = real
 

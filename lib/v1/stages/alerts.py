@@ -15,7 +15,7 @@ from datetime import date, datetime, time, timedelta
 from bot.core import ConfigError, config_path, escape, load_config
 from lib import notify
 from lib.v1 import buttons, digest, telemetry
-from lib.v1.contracts import CLAUDE_DOWN, LOGIN, REASON, STATE, TOLD_ANSWERS, TOLD_DOWN, ask_again_at, last_outage, notes, read_claim, when
+from lib.v1.contracts import CLAUDE_DOWN, LOGIN, REASON, STATE, TOLD_ANSWERS, TOLD_DOWN, last_outage, notes, outage_wait, read_claim, when
 from lib.v1.gh.core import GHError
 
 log = logging.getLogger("factory.alerts")
@@ -51,19 +51,19 @@ def on_event(ctx, event):
 
 
 def _outage(ctx):
-    """Tell the owner once that Claude is down, and once that it answers again."""
+    """Tell the owner once that Claude is down, and once that it answers again; the second also when the first could not be sent."""
     last = last_outage(ctx)
-    if last is None:
+    if last is None or not last.confirmed:
         return
     if not last.over and TOLD_DOWN not in last.told:
         what, ping = TOLD_DOWN, True
-        minutes = (ask_again_at(ctx, last) - last.seen) // timedelta(minutes=1)
+        minutes = outage_wait(ctx) // timedelta(minutes=1)
         text = (
             f"**Claude is down** ({ctx.org})\nWhy: {escape(' '.join(last.why.split()))[: digest.MAX // 2]}\n"
             f"The factory starts nothing new. It asks again every {minutes} min and goes on by itself once Claude answers.\n"
             "Your step: nothing for an outage. If the login has ended, renew it."
         )
-    elif last.over and TOLD_DOWN in last.told and TOLD_ANSWERS not in last.told:
+    elif last.over and TOLD_ANSWERS not in last.told:
         what, ping = TOLD_ANSWERS, False
         text = f"**Claude answers again** ({ctx.org})\nIt was down since {last.since.astimezone():%A %H:%M}. Nothing to do: the factory goes on."
     else:

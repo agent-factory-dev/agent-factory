@@ -109,7 +109,7 @@ if result is None:
 |---|---|---|
 | lost | the process is gone and left no result | Building: nothing; the heartbeat has stopped, the lease runs out and the item is taken again. Other states: start once more with a new `n`, then as for timeout |
 | usage-limit | the Claude login is at its limit; `retry_at` when known | `block(..., REASON.OUTSIDE_DOWN, why, error=..., retry_at=...)`; cleared after the reset, and not counted as an auto-clear. Inbox and Shaping cannot be Blocked: `end(ctx, item, how, error=..., retry_at=...)` and stay (`blocks.yaml`, D51); `take_claim` waits until `retry_at`, or one lease |
-| claude-down | Claude is down for every session: an outage, an API error or a dead login | `block` with outside-down; Inbox and Shaping: as for usage-limit. Cleared once Claude answers, and counted as an auto-clear |
+| claude-down | Claude is down for every session: an outage, an API error or a dead login | `block` with outside-down; Inbox and Shaping: as for usage-limit. Cleared once Claude answers (below) |
 | api-error | GitHub did not give the code of the target repo | `block` with outside-down; Inbox and Shaping: as for usage-limit |
 | needs-login | GitHub refused the code of the target repo | `block` with needs-access; Inbox and Shaping: as for usage-limit |
 | timeout | the runner ended it after `seconds` | `block` with keeps-failing; Shaping: Rethink |
@@ -117,7 +117,14 @@ if result is None:
 
 ### While Claude is down
 
-The first session that reports `claude-down` writes an event about the login, and from then on `limited_until` holds every new claim and session. The queue is not touched: only tickets whose session was running go to Blocked. Every `outage_retry_seconds` one small session, with the triager's model and the login of the session that failed, asks Claude again (`blocks.ask_claude`). Its first answer ends the outage, code clears those tickets, and the claims go on. The event log is the only record: on a new machine the first session that fails starts it again.
+The first session that reports `claude-down` writes an event about the login, and from then on `limited_until` holds every new claim and session. The queue is not touched: only tickets whose session was running go to Blocked, and one in Sent back or Checking waits there.
+
+One small session then asks Claude, with the model and the login of the session that failed (`ask_claude` in `lib/v1/blocks.py`):
+
+- **It answers the first question:** Claude was not down, the ticket's own session failed. No alert; the ticket is cleared, which counts towards `max_auto_clears`.
+- **It does not answer:** the outage is confirmed and the owner is told once. Claude is asked again every `outage_retry_seconds`. Its first answer ends the outage, the owner is told once more, and the tickets are cleared without a count.
+
+The event log is the only record: on a new machine the first session that fails starts it again.
 
 ## Data the stages leave
 

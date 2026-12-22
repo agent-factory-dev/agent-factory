@@ -92,7 +92,7 @@ def note_stuck(ctx, events):
     for card in ctx.board():
         if card.status not in telemetry.WORKING or card.human_moved:
             continue
-        item, seconds = known.get(key(card.name)), (ctx.now() - ctx.entered(card.name, card.status)).total_seconds()
+        item, seconds = known.get(key(card.name)), ctx.awake_since(ctx.entered(card.name, card.status)).total_seconds()
         if seconds >= limit and not (item and item.stuck):
             ctx.event(card.name, telemetry.STUCK, f"{telemetry.span(seconds)} in {card.status}")
 

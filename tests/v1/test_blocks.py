@@ -260,6 +260,10 @@ def test_a_restart_of_the_mac_counts_as_sleep_until_it_was_on_again():
         w.advance(9 * 3600)
         r = stages.tick(w.ctx(uptime=lambda: 60), TIMEOUTS)  # switched on a minute ago
         assert r.failed == [] and w.status(item) == STATE.CI
+        entered = w.ctx().now() - timedelta(minutes=5)  # it cannot have slept longer than it was there
+        ctx = w.ctx()
+        w.advance(60)
+        assert abs(ctx.awake_since(entered) - timedelta(minutes=1)) < timedelta(seconds=5)
         assert round(w.events()[-1]["duration"], -1) == 9 * 3600 - 60
 
 
@@ -420,13 +424,12 @@ def test_a_dead_claude_uses_up_one_ticket_not_the_queue():
         for _ in range(3):
             line(w)
         assert (w.status(first), w.reason(first), w.claim(first)["error"]) == (STATE.BLOCKED, REASON.OUTSIDE_DOWN, down)
-        assert nine_untouched()
-        line(w, 1100)
-        assert asked(w) == []  # the wait is the config's
-        for n in (1, 2, 3):
-            line(w, 1201 if n > 1 else 101)
-            line(w)
+        assert nine_untouched() and asked(w) == [] and not contracts.claude_down(w.ctx()).confirmed
+        for n in (1, 2, 3):  # asked at once, then after the config's wait each time
+            line(w, 1201 if n > 1 else 0)
+            line(w, 1100)
             assert len(asked(w)) == n and w.status(first) == STATE.BLOCKED and nine_untouched(), n
+            w.advance(-1100)
         assert len(w.runner.started) == 4  # nothing but the questions was started
         w.cfg["paused"] = True
         line(w, 1201)
@@ -438,7 +441,7 @@ def test_a_dead_claude_uses_up_one_ticket_not_the_queue():
         w.runner.hold = False
         line(w)
         w.runner.hold = True
-        assert contracts.claude_down(w.ctx()) is None and w.claim(first)["counts"]["auto-clears"] == 1
+        assert contracts.claude_down(w.ctx()) is None and w.claim(first)["counts"] == {}  # the ticket did nothing wrong
         for _ in range(2):
             line(w)
         assert w.status(first) == STATE.BUILDING and nine_untouched()  # the ticket that met the outage goes on first
@@ -449,13 +452,14 @@ def test_while_claude_is_down_waiting_work_waits_and_no_timer_runs_out():
     with Site() as w:
         w.runner.hold = False
         w.runner.script("triager", *[failure("claude-down")] * 100)
-        w.ctx().event(contracts.LOGIN, contracts.CLAUDE_DOWN, "no answer", frm=TARGET)
+        w.ctx().event(contracts.LOGIN, contracts.CLAUDE_DOWN, "no answer", frm=TARGET, to="builder:s1")
         checking, sent_back = w.put(STATE.CHECKING), w.put(STATE.SENT_BACK)
         for _ in range(5):
             line(w, 3600)
-        assert w.status(checking) == STATE.CHECKING and {role for role, _ in w.runner.started} == {"triager"}
-        assert (w.status(sent_back), w.claim(sent_back)["error"]) == (STATE.BLOCKED, contracts.CLAUDE_DOWN)
-        assert w.runner.sessions[asked(w)[0]]["inputs"]["repo"] == TARGET  # with the login that was found dead
+        assert (w.status(checking), w.status(sent_back)) == (STATE.CHECKING, STATE.SENT_BACK) and w.claim(sent_back)["counts"] == {}
+        assert {role for role, _ in w.runner.started} == {"triager"} and len(asked(w)) == 5
+        inputs = w.runner.sessions[asked(w)[0]]["inputs"]
+        assert (inputs["area"], inputs["repo"], inputs["model_of"]) == (TARGET, None, "builder")  # the login and model that failed
         w.runner.scripts["triager"] = [failure("usage-limit", contracts.iso(w.ctx().now() + timedelta(hours=9)))]
         line(w, 3600)
         assert contracts.claude_down(w.ctx()) is None and contracts.limited_until(w.ctx())  # it answers, with a limit
@@ -466,12 +470,27 @@ def test_a_ticket_that_claude_always_fails_on_ends_blocked():
     with Site(max_auto_clears=1) as w:
         w.runner.hold = False
         w.runner.script("builder", *[failure("claude-down")] * 2)
-        bad, good = w.put(STATE.READY), w.put(STATE.READY)
+        bad = w.put(STATE.READY)
         for _ in range(12):
             line(w, 300)
-            if w.reason(bad) == REASON.KEEPS_FAILING:
-                break
-        assert (w.status(bad), w.reason(bad)) == (STATE.BLOCKED, REASON.KEEPS_FAILING) and w.status(good) in (STATE.READY, STATE.TAKEN)
+        assert (w.status(bad), w.reason(bad), w.claim(bad)["counts"]) == (STATE.BLOCKED, REASON.KEEPS_FAILING, {"auto-clears": 1})
+        assert len(asked(w)) == 2 and not contracts.last_outage(w.ctx()).confirmed  # Claude itself was never down
+
+
+def test_an_outage_found_by_a_session_older_than_the_last_one():
+    with Site() as w:
+        old = w.session(w.put(STATE.CHECKING), "checker")
+        w.runner.hold = False
+        for n in (1, 2):
+            w.advance(60)
+            w.ctx().event(contracts.LOGIN, contracts.CLAUDE_DOWN, "x", to=f"builder:s{n}")
+            w.ctx().event(contracts.LOGIN, contracts.CLAUDE_ANSWERS, "y")
+        w.runner.sessions[old["workdir"]]["result"] = failure("claude-down")
+        runner.poll_session(w.ctx(), old)
+        assert contracts.claude_down(w.ctx()).role == "checker"
+        w.ctx().event(contracts.LOGIN, contracts.CLAUDE_ANSWERS, "y")
+        runner.poll_session(w.ctx(), old)  # the same session, read again
+        assert contracts.claude_down(w.ctx()) is None
 
 
 if __name__ == "__main__":

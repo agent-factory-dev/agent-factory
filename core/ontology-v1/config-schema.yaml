@@ -99,7 +99,7 @@ keys:
     type: int
     min: 1
     optional: true
-    meaning: While Claude is down (an outage, an API error, a dead login) nothing new starts, and one small session asks it again this long after the last try; null means one lease.
+    meaning: While Claude is down (an outage, an API error, a dead login) nothing new starts. One small session asks it at once, then again this long after each time it did not answer; null means one lease.
   stuck_seconds:
     type: int
     min: 1
