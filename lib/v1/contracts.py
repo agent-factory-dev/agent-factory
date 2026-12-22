@@ -842,43 +842,59 @@ def limited_until(ctx):
 # ---- Claude is down: an outage, an API error or a dead login ----
 
 LOGIN = "site.login.claude"  # the item of the events about Claude itself
-CLAUDE_ANSWERS = "claude-answers"
-TOLD_DOWN, TOLD_ANSWERS = "claude-down-alert", "claude-answers-alert"  # what stages/alerts.py has sent
+CLAUDE_ANSWERS, CLAUDE_WORKS = "claude-answers", "claude-works"
+TOLD_DOWN, TOLD_WORKS = "claude-down-alert", "claude-works-alert"  # what stages/alerts.py has sent
 
 
 @dataclass
 class Outage:
+    """From the first session that failed because of Claude until one of the same role has worked. A small question may be answered while
+    real sessions still fail, so an answer only lets the next one try (`over`), and a failure after it is the same outage."""
+
     since: datetime
-    seen: datetime  # the last time it did not answer
-    why: str
-    repo: str  # of the session that found it: each repo's area may have its own login. "": a session without a repo
-    role: str  # of that session: another role may have another model
-    asked: int = 0  # how often it was asked and did not answer
+    seen: datetime = None  # the last time Claude did not answer
+    why: str = ""
+    repo: str = ""  # of the last session that failed: each repo's area may have its own login. "": a session without a repo
+    role: str = ""  # of that session: another role may have another model
+    asked: int = 0  # how many questions it left unanswered
+    met_by: set = field(default_factory=set)  # the items whose sessions failed
     over: datetime = None
+    works: bool = False
     told: set = field(default_factory=set)
 
     @property
     def confirmed(self):
-        """Asked by itself, Claude did not answer either. Until then the failure may be the ticket's own (a prompt too long)."""
-        return self.asked > 0
+        """Claude left a question unanswered too, or failed on two items. Until then it may be the ticket's own fault (a prompt too long)."""
+        return self.asked > 0 or len(self.met_by) > 1
+
+
+def session_name(handle):
+    """How the events name a session: "<role>:<its folder>"."""
+    return f"{handle['role']}:{Path(handle['workdir']).name}"
 
 
 def last_outage(ctx):
-    """The last time Claude was down, from the event log, or None. `over` is None while it is. Its first event is the session that
-    found it (`from`: its repo, `to`: "<role>:<session>"), each other one a question without an answer."""
+    """The last Outage in the event log, or None. A `claude-down` event with a `to` is a session that failed (`from`: its repo), one
+    without is a question without an answer."""
     last = None
     for e in read_events(events.path())[0]:
         if e["item"] != LOGIN:
             continue
         what, at = e.get("what"), when(e["ts"])
-        if what == CLAUDE_DOWN:
-            if last is None or last.over:
-                last = Outage(since=at, seen=at, why=e["why"], repo=e["from"], role=e["to"].partition(":")[0])
-            else:
-                last.seen, last.why, last.asked = at, e["why"], last.asked + 1
+        if what == CLAUDE_DOWN and e["to"]:
+            if last is None or last.works:
+                last = Outage(since=at)
+            role, _, name = e["to"].partition(":")
+            last.met_by.add(name.partition("-")[0])  # a run id starts with the item's number (`new_claim`)
+            if last.over or not last.seen:
+                last.over, last.seen, last.why, last.repo, last.role = None, at, e["why"], e["from"], role
+        elif last and what == CLAUDE_DOWN:
+            last.seen, last.why, last.asked = at, e["why"], last.asked + 1
         elif last and what == CLAUDE_ANSWERS:
-            last.over = last.over or at
-        elif last and what in (TOLD_DOWN, TOLD_ANSWERS):
+            last.over = at
+        elif last and what == CLAUDE_WORKS:
+            last.works = True
+        elif last and what in (TOLD_DOWN, TOLD_WORKS):
             last.told.add(what)
     return last
 
@@ -890,8 +906,8 @@ def claude_down(ctx):
 
 
 def ask_again_at(ctx, down):
-    """When Claude is asked: at once to confirm it, then `outage_wait` after each time it did not answer."""
-    return down.seen + outage_wait(ctx) if down.confirmed else down.since
+    """When Claude is asked: at once while it is not confirmed, else `outage_wait` after the last time it did not answer."""
+    return down.seen + outage_wait(ctx) if down.confirmed else down.seen
 
 
 def outage_wait(ctx):

@@ -15,7 +15,7 @@ rethink-reason: idea-invalid
 # wait = Status stays as it is: Blocked is a factory state, and Blocked to Ready would skip triage and the Ready gate. Code releases the
 #   claim and starts no session until the reset; the try does not count as Shaping's one retry, and the Shaping timer starts at the next claim.
 # While Claude is down (an outage, an API error, a dead login) Building and Checking are blocked the same way and the others wait.
-# Code clears it once Claude answers. That counts toward the N clears only when Claude answered the first question: the ticket itself failed.
+# Code clears it once Claude answers. That counts toward the N clears only while the outage is not confirmed: the ticket itself may be at fault.
 usage-limit:
   - state: Inbox
     outcome: wait

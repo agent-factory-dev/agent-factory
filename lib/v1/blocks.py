@@ -1,8 +1,8 @@
 """Why an item is Blocked, and when code may unblock it (core/ontology-v1/blocks.yaml). Only outside-down is cleared by code:
 
   usage limit      after the reset; never counted
-  Claude is down   once it answers (`ask_claude`); counted only when it answered the first question, for then the failure was the ticket's
-                   own (a prompt too long, say), and that ticket must not go round for ever
+  Claude is down   once it answers (`ask_claude`); counted only while the outage is not confirmed, for then the failure may be the
+                   ticket's own (a prompt too long, say), and that ticket must not go round for ever
   any other cause  after `retry_at`, or one lease; at most `max_auto_clears` times per item, then the reason becomes keeps-failing
 
 Only Claude is asked first: a session of its own does that, so no ticket is used up to find out. For the others the item goes to Ready
@@ -23,17 +23,16 @@ from lib.v1.contracts import (
     ask_again_at,
     claude_down,
     last_outage,
-    outage_wait,
     read_claim,
     settle,
     update_claim,
     when,
 )
-from lib.v1.runner import poll_session, session_dir, start_session
+from lib.v1.runner import QUESTION, poll_session, session_dir, start_session
 
 AUTO_CLEARS = "auto-clears"
 ASKER = "triager"  # it reads nothing and changes nothing
-QUESTION = "This only tests the connection; there is no Idea to judge. Answer with this JSON object and nothing else: {}"
+PROMPT = "This only tests the connection; there is no Idea to judge. Answer with this JSON object and nothing else: {}"
 ANSWER = '{"matches": [], "impact": 1, "confidence": "low", "size": "S", "why": "connection test"}'
 
 
@@ -45,15 +44,19 @@ def reason_for(ctx, state, error):
 
 
 def ask_claude(ctx):
-    """While Claude is down one small session asks it, with the login and the model of the session that found it: at once, then
-    `outage_retry_seconds` after each time it did not answer. Any answer ends the outage, also that the usage limit is reached (which
-    then holds by itself)."""
+    """While Claude is down one small session asks it, with the login and the model of the last session that failed: at once, and once
+    the outage is confirmed `outage_retry_seconds` after each time it did not answer. An answer, also that the usage limit is reached,
+    lets the next session try."""
     down = claude_down(ctx)
     if down is None or ctx.now() < ask_again_at(ctx, down):
         return
-    workdir = session_dir(ctx, "claude-check", ASKER, f"{down.since:%Y%m%d%H%M%S}-{down.asked}")  # the next tick finds it again
-    inputs = {"area": down.repo or None, "model_of": down.role or None, "seconds": int(outage_wait(ctx).total_seconds())}
-    got = poll_session(ctx, start_session(ctx, ASKER, QUESTION.format(ANSWER), workdir, inputs))
+    workdir = session_dir(ctx, QUESTION, ASKER, f"{down.seen:%Y%m%d%H%M%S}-{down.asked}")  # the next tick finds it again
+    inputs = {"area": down.repo or None, "model_of": down.role or None, "seconds": ctx.cfg["limits_seconds"][LIMIT.LEASE]}
+    try:
+        got = poll_session(ctx, start_session(ctx, ASKER, PROMPT.format(ANSWER), workdir, inputs))
+    except Exception as e:  # noqa: BLE001 the owner must hear of it: nothing starts until this works
+        ctx.event(LOGIN, CLAUDE_DOWN, f"it could not be asked, {type(e).__name__}: {e}")
+        return
     if got is None:
         return
     answered = got.ok or got.error == USAGE_LIMIT or got.usage.get("tokens")
@@ -92,7 +95,7 @@ def review(ctx, item):
         why = f"{reason} cleared by code, {cleared + 1} of at most {most}{f': {CLAUDE_DOWN} is over' if outage else ''}"
     # the count and the move are recorded in one write, so a kill neither counts twice nor loses the move
     ending = {"from": STATE.BLOCKED, "to": STATE.READY, "why": why, "fields": {BLOCK_REASON: None}}
-    update_claim(ctx, item, counts=counts, ending=ending)
+    update_claim(ctx, item, counts=counts, ending=ending, retry_at=None)  # it has its place in the queue again at once
     settle(ctx, item)
 
 

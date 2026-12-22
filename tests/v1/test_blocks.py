@@ -452,7 +452,7 @@ def test_while_claude_is_down_waiting_work_waits_and_no_timer_runs_out():
     with Site() as w:
         w.runner.hold = False
         w.runner.script("triager", *[failure("claude-down")] * 100)
-        w.ctx().event(contracts.LOGIN, contracts.CLAUDE_DOWN, "no answer", frm=TARGET, to="builder:s1")
+        w.ctx().event(contracts.LOGIN, contracts.CLAUDE_DOWN, "no answer", frm=TARGET, to="builder:r9-s1")
         checking, sent_back = w.put(STATE.CHECKING), w.put(STATE.SENT_BACK)
         for _ in range(5):
             line(w, 3600)
@@ -477,6 +477,32 @@ def test_a_ticket_that_claude_always_fails_on_ends_blocked():
         assert len(asked(w)) == 2 and not contracts.last_outage(w.ctx()).confirmed  # Claude itself was never down
 
 
+def test_a_claude_that_only_answers_the_question_does_not_use_up_the_queue():
+    with Site() as w:
+        w.runner.hold = False
+        w.runner.script("builder", *[failure("claude-down")] * 500)
+        items = [w.put(STATE.READY) for _ in range(10)]
+        for _ in range(200):  # 16 hours
+            line(w, 300)
+        assert w.reason(items[0]) == REASON.KEEPS_FAILING  # it may have been its own fault
+        assert w.claim(items[1])["counts"] == {} and w.reason(items[1]) != REASON.KEEPS_FAILING  # then the outage was plain
+        assert not any(w.claim(i) for i in items[2:]) and contracts.last_outage(w.ctx()).confirmed
+        assert len([e for e in w.events() if e["what"] == contracts.CLAUDE_WORKS]) == 0
+
+
+def test_a_question_that_cannot_be_asked_is_an_outage_too():
+    with Site() as w:
+        w.ctx().event(contracts.LOGIN, contracts.CLAUDE_DOWN, "x", to="builder:r1-s")
+
+        def broken(*args):
+            raise RuntimeError("no room on the disk")
+
+        w.runner.start = broken
+        w.go()
+        down = contracts.claude_down(w.ctx())
+        assert down.confirmed and "no room on the disk" in down.why
+
+
 def test_an_outage_found_by_a_session_older_than_the_last_one():
     with Site() as w:
         old = w.session(w.put(STATE.CHECKING), "checker")
@@ -485,6 +511,7 @@ def test_an_outage_found_by_a_session_older_than_the_last_one():
             w.advance(60)
             w.ctx().event(contracts.LOGIN, contracts.CLAUDE_DOWN, "x", to=f"builder:s{n}")
             w.ctx().event(contracts.LOGIN, contracts.CLAUDE_ANSWERS, "y")
+            w.ctx().event(contracts.LOGIN, contracts.CLAUDE_WORKS, "z")
         w.runner.sessions[old["workdir"]]["result"] = failure("claude-down")
         runner.poll_session(w.ctx(), old)
         assert contracts.claude_down(w.ctx()).role == "checker"

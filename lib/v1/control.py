@@ -108,12 +108,13 @@ def code_of(commit=None):
     folder = code_home() / f"agent-factory-{sha[:12]}"  # lib/v1/session.py reads the commit from the name
     if not folder.exists():
         code_home().mkdir(parents=True, exist_ok=True)
-        new = Path(tempfile.mkdtemp(prefix=".new-", dir=code_home()))
-        with tarfile.open(fileobj=io.BytesIO(_git("archive", "--format=tar", sha))) as tar:
-            tar.extractall(new, filter="data")
-        if not (new / PROGRAM).is_file():
-            raise site.SiteError(f"commit {sha[:12]} has no bin/factory")
-        new.rename(folder)  # whole or not at all
+        with tempfile.TemporaryDirectory(prefix=".new-", dir=code_home()) as tmp:
+            new = Path(tmp) / folder.name
+            with tarfile.open(fileobj=io.BytesIO(_git("archive", "--format=tar", sha))) as tar:
+                tar.extractall(new, filter="data")
+            if not (new / PROGRAM).is_file():
+                raise site.SiteError(f"commit {sha[:12]} has no bin/factory")
+            new.rename(folder)  # whole or not at all
     return folder
 
 

@@ -61,7 +61,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | rethink | on_tick | applies `rethink` drop files | Rethink -> Shaping, Rethink -> Dropped |
 | triage | on_tick | keeps the Value of waiting Shaping items right | |
 | weekly | on_tick | the weekly results PR | |
-| alerts | on_event, on_tick (when_paused) | one alert per event into Blocked or Rethink; one when Claude goes down and one when it answers again, and none for the items that waited for it; the daily digest | |
+| alerts | on_event, on_tick (when_paused) | one alert per event into Blocked or Rethink; one when Claude is down and one when it works again, and none for the items that waited for it; the daily digest | |
 
 `on_event(ctx, event)` gets each event about an item once, in order. If it raises, it gets the same event again next tick, so return normally for an event you do not care about, such as one whose `what` is `contracts.REVERT` (an undone drag; the item never left its state). A new module starts at the end of the log.
 
@@ -121,8 +121,10 @@ The first session that reports `claude-down` writes an event about the login, an
 
 One small session then asks Claude, with the model and the login of the session that failed (`ask_claude` in `lib/v1/blocks.py`):
 
-- **It answers the first question:** Claude was not down, the ticket's own session failed. No alert; the ticket is cleared, which counts towards `max_auto_clears`.
-- **It does not answer:** the outage is confirmed and the owner is told once. Claude is asked again every `outage_retry_seconds`. Its first answer ends the outage, the owner is told once more, and the tickets are cleared without a count.
+- **It answers at once, and only one ticket has failed:** the failure may be the ticket's own. No alert; the ticket is cleared, which counts towards `max_auto_clears`, and tried again before any other.
+- **It does not answer, or a second ticket fails before a session has worked:** the outage is confirmed and the owner is told once. Claude is asked every `outage_retry_seconds`, and each answer lets the tickets that failed try again, without a count.
+
+The outage ends when a session of the role that failed has worked; the owner is told that once too.
 
 The event log is the only record: on a new machine the first session that fails starts it again.
 

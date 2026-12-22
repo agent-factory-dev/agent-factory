@@ -322,7 +322,7 @@ def test_a_dead_claude_is_asked_again_with_the_login_that_was_dead():
                 assert [t["env"]["CLAUDE_CONFIG_DIR"] for t in tries] == [first["env"]["CLAUDE_CONFIG_DIR"]] * 2
                 args = [s["args"] for s in (first, *tries)]
                 assert len({a[a.index("--model") + 1] for a in args}) == 1 and args[1][args[1].index("--tools") + 1] == "Read"
-                assert not list((w.home / "v1" / "sessions").glob("claude-check-*/origin.git"))  # GitHub is not needed for it
+                assert not list((w.home / "v1" / "sessions").glob("claude-question-*/origin.git"))  # GitHub is not needed for it
             finally:
                 events.datetime = real
 

@@ -28,15 +28,17 @@ from pathlib import Path
 from lib.v1 import events, ontology
 from lib.v1.contracts import (
     CLAUDE_DOWN,
+    CLAUDE_WORKS,
     ERRORS,
     LOGIN,
     USAGE_LIMIT,
     ContractError,
     back_off,
     backend,
-    claude_down,
+    last_outage,
     limits_seen,
     read_events,
+    session_name,
     validate,
     when,
 )
@@ -112,16 +114,33 @@ def poll_session(ctx, handle):
                 got.retry_at = None
         if got.error == USAGE_LIMIT and not any(seen >= when(handle["started_at"]) for seen, _ in limits_seen(ctx)):
             ctx.event(LOGIN, got.error, got.retry_at or back_off(ctx))  # it holds the whole login, not this item only
-        if got.error == CLAUDE_DOWN and not claude_down(ctx):
-            found_by = f"{handle['role']}:{Path(handle['workdir']).name}"
-            if not any(e.get("what") == CLAUDE_DOWN and e["to"] == found_by for e in read_events(events.path())[0]):  # else it is old news
-                ctx.event(LOGIN, got.error, got.why, frm=got.repo or "", to=found_by)
+        if got.error == CLAUDE_DOWN and not is_question(handle):
+            name = session_name(handle)
+            if not any(e.get("what") == CLAUDE_DOWN and e["to"] == name for e in read_events(events.path())[0]):  # once per session
+                ctx.event(LOGIN, got.error, got.why, frm=got.repo or "", to=name)
         return got
     try:
         got.result = validate(RESULT_SHAPE[handle["role"]], got.result)
     except ContractError as e:
         return SessionResult(ok=False, usage=got.usage, error="bad-result", why=str(e))
+    last = last_outage(ctx)
+    if (
+        last
+        and last.over
+        and not last.works
+        and handle["role"] == last.role
+        and not is_question(handle)
+        and when(handle["started_at"]) >= last.over
+    ):
+        ctx.event(LOGIN, CLAUDE_WORKS, "a session ended well", to=session_name(handle))
     return got
+
+
+QUESTION = "claude-question"  # the run id of the sessions that ask whether Claude answers (blocks.ask_claude)
+
+
+def is_question(handle):
+    return Path(handle["workdir"]).name.startswith(QUESTION)
 
 
 def stop_session(ctx, handle):

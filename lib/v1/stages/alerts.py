@@ -2,7 +2,7 @@
 
   an item enters Blocked or Rethink   one alert: why, the link, the owner's one step, and its buttons (lib/v1/buttons.py)
   outside-down is cleared by code     "cleared"
-  Claude is down, Claude answers      one alert each for the whole outage; the items it blocks and frees get none of their own
+  Claude is down, Claude works again  one alert each for the whole outage; the items it blocks and frees get none of their own
   once a day at `digest_time`         the digest (lib/v1/digest.py); on `digest_weekday` with the Parked list and the week's metrics
 
 It posts as the Discord bot, to the channel named after the org. The bot's home (bot/README.md) holds the token; without one, an
@@ -15,7 +15,7 @@ from datetime import date, datetime, time, timedelta
 from bot.core import ConfigError, config_path, escape, load_config
 from lib import notify
 from lib.v1 import buttons, digest, telemetry
-from lib.v1.contracts import CLAUDE_DOWN, LOGIN, REASON, STATE, TOLD_ANSWERS, TOLD_DOWN, last_outage, notes, outage_wait, read_claim, when
+from lib.v1.contracts import CLAUDE_DOWN, LOGIN, REASON, STATE, TOLD_DOWN, TOLD_WORKS, last_outage, notes, outage_wait, read_claim, when
 from lib.v1.gh.core import GHError
 
 log = logging.getLogger("factory.alerts")
@@ -51,21 +51,21 @@ def on_event(ctx, event):
 
 
 def _outage(ctx):
-    """Tell the owner once that Claude is down, and once that it answers again; the second also when the first could not be sent."""
+    """Tell the owner once that Claude is down, and once that a session has worked again; the second also when the first could not be sent."""
     last = last_outage(ctx)
     if last is None or not last.confirmed:
         return
-    if not last.over and TOLD_DOWN not in last.told:
+    if not last.works and TOLD_DOWN not in last.told:
         what, ping = TOLD_DOWN, True
         minutes = outage_wait(ctx) // timedelta(minutes=1)
         text = (
-            f"**Claude is down** ({ctx.org})\nWhy: {escape(' '.join(last.why.split()))[: digest.MAX // 2]}\n"
-            f"The factory starts nothing new. It asks again every {minutes} min and goes on by itself once Claude answers.\n"
+            f"**No answer from Claude** ({ctx.org})\nWhy: {escape(' '.join(last.why.split()))[: digest.MAX // 2]}\n"
+            f"The factory starts nothing new. It asks again every {minutes} min and goes on by itself once sessions work.\n"
             "Your step: nothing for an outage. If the login has ended, renew it."
         )
-    elif last.over and TOLD_ANSWERS not in last.told:
-        what, ping = TOLD_ANSWERS, False
-        text = f"**Claude answers again** ({ctx.org})\nIt was down since {last.since.astimezone():%A %H:%M}. Nothing to do: the factory goes on."
+    elif last.works and TOLD_WORKS not in last.told:
+        what, ping = TOLD_WORKS, False
+        text = f"**Claude works again** ({ctx.org})\nThe trouble began on {last.since.astimezone():%A %H:%M}. Nothing to do: the factory goes on."
     else:
         return
     if notify.bot_ready():
