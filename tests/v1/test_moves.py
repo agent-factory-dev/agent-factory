@@ -1,15 +1,22 @@
 """Human card moves (lib/v1/stages/moves.py): allowed ones kept, the rest put back with a comment, a close mirrored as Dropped.
 Run: `tests/run-all.sh --noclaude v1_moves` (tests/test_v1_moves.sh runs this file)."""
 
+import json
+import os
+import signal
 import sys
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, ontology, runner, stages
+from lib.v1 import contracts, events, gh, ontology, runner, stages, status
+from lib.v1.boardbuild import fields as board_fields
 from lib.v1.contracts import BLOCK_REASON, PRIORITY, ROUNDS, STATE, WORKER
+from lib.v1.gh import fields as gh_fields
 from lib.v1.gh import issues, pulls
-from tests.v1.stubs import CLAIMED, STAGES, WORK, World
+from tests.v1.stubs import CLAIMED, ORG, STAGES, WORK, World
+from tests.v1.test_filing import built
 
 ONTO = ontology.default()
 FOUND = {"moves": stages.discover()["moves"]}
@@ -274,6 +281,246 @@ def test_a_kill_at_any_write_is_put_right_by_the_next_tick():
     for w, item in killed_at_each_write(STATE.BLOCKED, lambda w, item: w.drag(item, STATE.READY)):
         assert w.status(item) == marker(w, item) == STATE.READY
         assert not w.fields(item).get(BLOCK_REASON) and said(w, item) == []
+
+
+# ---- a move cut short between its own writes ----
+
+
+def die_in(item, client, steps, act):
+    """Run `act` in a process of its own that is killed (SIGKILL) after `steps` steps; a step is one field written to GitHub, or the
+    event. Returns (was it killed, the project fields GitHub then holds). The fake GitHub is in memory, so the child hands them over."""
+    left, note = [steps], events.path().parent.parent / "github.json"
+
+    def counted(real):
+        def step(*a, **k):
+            if left[0] == 0:
+                note.write_text(json.dumps(client.get_fields(item)))
+                os.kill(os.getpid(), signal.SIGKILL)
+            left[0] -= 1
+            return real(*a, **k)
+
+        return step
+
+    pid = os.fork()
+    if pid == 0:
+        try:
+            for module, name in ((gh_fields, "set_item_value"), (gh_fields, "clear_item_value"), (events, "write")):
+                setattr(module, name, counted(getattr(module, name)))
+            act()
+            counted(lambda: None)()  # killed after the last step too, before `act`'s caller goes on
+            os._exit(0)
+        finally:
+            os._exit(1)
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    assert code in (0, -signal.SIGKILL), code
+    return code != 0, json.loads(note.read_text()) if code else None
+
+
+def after_a_kill(steps, start, act, closed=False, then=lambda w, item: None, found=FOUND):
+    """(world, item, was it killed) after `act` was killed at that step, `then` happened, and the factory started again."""
+    w = World()
+    with w:
+        built(w)
+        client = gh.connect(w.core, ORG, board_fields.spec()["title"])
+        item = f"work.ticket.{issues.create(w.core, WORK, 'Lines', 'text', 'Bug')['number']}"
+        client.set_fields(item, {"Since": "2026-12-01", **start})
+        w.board = lambda: [contracts.BoardItem(item, client.get_fields(item))]
+        if closed:
+            close(w, item)
+        killed, left = die_in(item, client, steps, lambda: act(item))
+        if killed:
+            client.set_fields(item, {f: left.get(f) for f in ("Status", "Code status", "Since")})
+            then(w, item)
+        assert stages.start(w.ctx(), found).failed == []
+        for _ in range(3):
+            assert stages.tick(w.ctx(), found).failed == [], steps
+        yield w, item, client.get_fields(item), killed
+
+
+TODAY = lambda: contracts.utcnow().date().isoformat()
+
+
+def moving(frm, to):
+    """The moves stage, and a stage that makes this move again when the board still says `frm`."""
+    again = types.SimpleNamespace(handles=[frm], run=lambda ctx, item: ctx.move(item, to, "test"))
+    return FOUND | {"again": again}
+
+
+def test_a_move_killed_between_its_writes_is_completed_once():
+    # the second move is also one that a person may make: it must not be logged as theirs
+    for frm, to in ((STATE.READY, STATE.TAKEN), (STATE.INBOX, STATE.BACKLOG)):
+        start = {"Status": frm, "Code status": frm}
+        for steps in range(5):  # before Status, Code status, Since and the event, and after the event
+            act = lambda item, to=to: status.set_status(item, to, "test")
+            for w, item, got, killed in after_a_kill(steps, start, act, found=moving(frm, to)):
+                assert killed and (got["Status"], got["Code status"], got["Since"]) == (to, to, TODAY()), (steps, got)
+                assert said(w, item) == [], (steps, said(w, item))
+                assert [(who, a, b) for who, _, a, b in moves(w)] == [("code", frm, to)], (steps, moves(w))
+
+
+def test_the_other_status_writes_killed_between_their_writes_are_completed_once():
+    dragged = {"Status": STATE.BUILDING, "Code status": STATE.DONE}
+    kept = {"Status": STATE.PARKED, "Code status": STATE.READY}
+    open_ = {"Status": STATE.BUILDING, "Code status": STATE.BUILDING}
+    cases = [  # (board, call, is the issue closed, its steps, the state it ends in, the event)
+        (dragged, status.revert, False, 2, STATE.DONE, ("code", "revert", STATE.BUILDING, STATE.DONE)),
+        (kept, status.accept_human_move, False, 3, STATE.PARKED, ("human", STATE.READY, STATE.PARKED)),
+        (open_, status.mirror_close, True, 4, STATE.DROPPED, ("human", "close", STATE.BUILDING, STATE.DROPPED)),
+    ]
+    for start, act, closed, count, end, event in cases:
+        for steps in range(count + 1):
+            for w, item, got, killed in after_a_kill(steps, start, act, closed):
+                assert killed and got["Status"] == got["Code status"] == end, (end, steps, got)
+                ((who, what, a, b),) = moves(w)
+                assert (who, what, a, b) == event or (who, a, b) == event, (end, steps, moves(w))
+                assert len(said(w, item)) == (act is status.revert and steps == 0), (end, steps)
+
+
+def test_a_person_who_moves_the_card_while_the_factory_is_down_is_still_heard():
+    start = {"Status": STATE.INBOX, "Code status": STATE.INBOX}
+    act = lambda item: status.set_status(item, STATE.BACKLOG, "test")
+    for steps in range(5):
+        drag = lambda w, item: gh.client().set_fields(item, {"Status": STATE.PARKED})
+        for w, item, got, killed in after_a_kill(steps, start, act, then=drag):
+            assert killed and got["Status"] == got["Code status"] == STATE.PARKED and said(w, item) == [], (steps, got)
+            whole = [("code", STATE.INBOX, STATE.BACKLOG), ("human", STATE.BACKLOG, STATE.PARKED)]  # the marker had landed
+            cut = [("human", STATE.INBOX, STATE.PARKED)]  # GitHub shows no trace of the code's move
+            assert [(who, a, b) for who, _, a, b in moves(w)] == (whole if steps >= 2 else cut), (steps, moves(w))
+
+
+def test_a_move_another_process_is_writing_is_left_to_it():
+    with World() as w:
+        item = w.put(STATE.READY)
+        write, seen = w.gh.set_fields, []
+
+        def halfway(name, fields):
+            w.gh.set_fields = write
+            write(name, {"Status": fields["Status"]})
+            tick(w)  # the loop, while the other process is between two writes
+            seen.append((w.status(item), marker(w, item), said(w, item)))
+            write(name, fields)
+
+        w.gh.set_fields = halfway
+        status.set_status(item, STATE.TAKEN, "test")
+        assert seen == [(STATE.TAKEN, STATE.READY, [])]
+        tick(w)
+        assert w.status(item) == marker(w, item) == STATE.TAKEN and len(moves(w)) == 1
+
+
+def cut_after_status(w, item, to, stop=KeyboardInterrupt):
+    """The factory's move of the item to `to`, stopped after its first field. The undo does not come either."""
+    write, frm = w.gh.set_fields, w.status(item)
+
+    def dies(name, fields):
+        if fields.get("Status") == to:
+            write(name, {"Status": to})
+        raise stop("stopped")
+
+    w.gh.set_fields = dies
+    try:
+        status.set_status(item, to, "test")
+        raise AssertionError("not stopped")
+    except stop:
+        pass
+    w.gh.set_fields = write
+    assert (w.status(item), marker(w, item)) == (to, frm)
+
+
+def test_a_cut_move_that_cannot_be_finished_yet_waits_and_the_other_cards_go_on():
+    with World() as w:
+        cut, dragged = w.put(STATE.READY), w.put(STATE.BUILDING)
+        cut_after_status(w, cut, STATE.TAKEN)
+        w.drag(dragged, STATE.DONE)
+        write = w.gh.set_fields
+
+        def down(name, fields):
+            if name == cut:
+                raise RuntimeError("GitHub is down")
+            write(name, fields)
+
+        w.gh.set_fields = down
+        assert len(w.tick(FOUND).failed) == 1
+        assert w.status(dragged) == STATE.BUILDING and w.status(cut) == STATE.TAKEN and said(w, cut) == []
+        w.gh.set_fields = write
+        tick(w)
+        assert w.status(cut) == marker(w, cut) == STATE.TAKEN and said(w, cut) == []
+        assert [(who, a, b) for who, _, a, b in moves(w)] == [("code", STATE.DONE, STATE.BUILDING), ("code", STATE.READY, STATE.TAKEN)]
+
+
+def test_a_failed_move_whose_undo_failed_is_undone_at_the_next_tick():
+    with World() as w:
+        item = w.put(STATE.BLOCKED)
+        before = dict(w.gh.items[item])
+        cut_after_status(w, item, STATE.READY, RuntimeError)
+        tick(w)
+        assert w.gh.items[item] == before and w.fields(item)[BLOCK_REASON] and moves(w) == [] and said(w, item) == []
+
+
+def test_a_failed_gate_killed_at_any_step_is_logged_once():
+    """Shaping stays Shaping: the ending in the claim makes the move again (contracts.settle), the moves stage must not make it too."""
+    for steps in range(5):
+        with World() as w:
+            item, ctx = w.put(STATE.SHAPING), w.ctx()
+            w.gh.items[item]["Since"] = "2026-12-01"
+            contracts.take_claim(ctx, item, "shaping")
+            left, write, log = [steps], w.gh.set_fields, events.write
+
+            def step(real, *a, left=left):
+                if left[0] == 0:
+                    raise KeyboardInterrupt
+                left[0] -= 1
+                return real(*a)
+
+            def one_by_one(name, fields, write=write, step=step):
+                for f, v in fields.items():
+                    step(write, name, {f: v})
+
+            w.gh.set_fields, events.write = one_by_one, lambda *a, log=log, step=step: (step(log, *a), step(lambda: None))[0]
+            try:
+                contracts.end(ctx, item, "the gate refused it", STATE.SHAPING, "the gate refused it", via="Gate")
+                raise AssertionError("not killed")
+            except KeyboardInterrupt:
+                pass
+            finally:
+                w.gh.set_fields, events.write = write, log
+            for paused in (True, False, False):
+                w.cfg["paused"] = paused
+                tick(w)
+            assert w.status(item) == marker(w, item) == STATE.SHAPING and not w.gh.items[item].get(WORKER)
+            assert moves(w) == [("code", "17", STATE.SHAPING, STATE.SHAPING)], (steps, moves(w))
+
+
+def test_a_cut_move_is_finished_at_the_restart_of_a_paused_factory():
+    with World(paused=True) as w:
+        item = w.put(STATE.READY)
+        cut_after_status(w, item, STATE.TAKEN)
+        dragged = w.put(STATE.BUILDING)
+        w.drag(dragged, STATE.DONE)
+        tick(w)
+        assert w.status(item) == marker(w, item) == STATE.TAKEN and len(moves(w)) == 1
+        assert w.status(dragged) == STATE.DONE  # judged once the factory runs again
+
+
+def test_the_records_of_another_org_are_left_alone():
+    with World() as w:
+        item = w.put(STATE.READY)
+        cut_after_status(w, item, STATE.TAKEN)
+        w.gh.org = "other"
+        assert status.unfinished() == [] and status.finish(item) is None
+        w.gh.org = ORG
+        tick(w)
+        assert w.status(item) == marker(w, item) == STATE.TAKEN and len(moves(w)) == 1
+
+
+def test_a_damaged_record_does_not_stop_the_other_cards():
+    with World() as w:
+        dragged = w.put(STATE.BUILDING)
+        cut_after_status(w, w.put(STATE.READY), STATE.TAKEN)
+        (record,) = events.path().parent.rglob("card-*.json")
+        record.write_text("")
+        w.drag(dragged, STATE.DONE)
+        tick(w)
+        assert w.status(dragged) == STATE.BUILDING and status.unfinished() == []
 
 
 if __name__ == "__main__":

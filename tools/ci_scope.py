@@ -42,6 +42,7 @@ MAC_FILES = {
     # the v1 session runner
     "agents/v1/builder.md",
     "lib/v1/contracts.py",
+    "lib/v1/control.py",  # installs the launchd job
     "lib/v1/models.py",
     "lib/v1/runner.py",
     "lib/v1/session.py",

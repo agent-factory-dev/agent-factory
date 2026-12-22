@@ -344,13 +344,22 @@ def test_ping_uses_the_keychain_url_and_never_shows_it():
 DRIVER = f"""
 import json, os, signal, sys, types
 sys.path.insert(0, {str(ROOT)!r})
-from lib.v1 import contracts, gh, loop, status
+from lib.v1 import contracts, events, gh, loop, stages, status
+from lib.v1.gh import issues
 from tests.v1.fakegh import FakeGH
 board, kill_at = sys.argv[1], sys.argv[2]
 class FileGH(FakeGH):
     def set_fields(self, item, fields):
-        super().set_fields(item, fields)
-        json.dump(self.items, open(board, "w"))
+        for f, v in fields.items():  # one by one, as GitHub takes them
+            super().set_fields(item, {{f: v}})
+            with open(board, "w") as out: json.dump(self.items, out)
+            if kill_at == f + " of " + item: os.kill(os.getpid(), signal.SIGKILL)
+write = events.write
+def logged(item, *a):
+    write(item, *a)
+    if kill_at == "event of " + item: os.kill(os.getpid(), signal.SIGKILL)
+events.write = logged
+issues.get = lambda *a: {{"state": "open", "state_reason": None}}
 gh.use(FileGH(json.load(open(board))))
 gh.connect = lambda *a: None  # keep the file-backed client
 loop.board = lambda s, cfg: [contracts.BoardItem(i, dict(f)) for i, f in gh.client().items.items()]
@@ -364,7 +373,7 @@ def take(ctx, item):
     status.set_status(item, "Taken", "test")
     if kill_at == "after " + item: os.kill(os.getpid(), signal.SIGKILL)
 once = kill_at != "stay"
-sys.exit(loop.run("lab", once=once, site_=Site(), found={{"s": types.SimpleNamespace(handles=["Ready"], run=take)}}))
+sys.exit(loop.run("lab", once=once, site_=Site(), found={{"moves": stages.discover()["moves"], "s": types.SimpleNamespace(handles=["Ready"], run=take)}}))
 """
 
 
@@ -373,7 +382,8 @@ def drive(board, kill_at):
 
 
 def test_kill_mid_tick_and_restart_loses_and_repeats_nothing():
-    for kill_at in ("before b.ticket.2", "after b.ticket.2"):
+    places = ("before", "Status of", "Code status of", "Since of", "event of", "after")
+    for kill_at in (f"{place} b.ticket.2" for place in places):
         with factory_home() as h:
             board = h / "board.json"
             names = [f"b.ticket.{n}" for n in (1, 2, 3)]

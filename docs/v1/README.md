@@ -10,7 +10,7 @@ Each later deliverable adds its own files and edits no one else's.
 | Contracts | `lib/v1/contracts.py`, `lib/v1/runner.py`, stubs in `tests/v1/stubs.py` | What a stage is called with, the data it leaves for the next, and how it runs a Claude session. |
 | GitHub areas | `lib/v1/gh/<area>.py`, fake in `tests/v1/fakegh/<area>.py` | One module per area. Code reaches GitHub only through `gh.client()`. |
 | Ontology | `core/ontology-v1/<topic>.yaml`, read by `lib/v1/ontology.py` | Names come from here. |
-| Status | `lib/v1/status.py` | `set_status(item, to, why)` is the only code that writes Status. It checks the move against the ontology, writes Status, Since and `Code status`, and writes one event. An illegal move raises. |
+| Status | `lib/v1/status.py` | `set_status(item, to, why)` is the only code that writes Status. It checks the move against the ontology, writes Status, `Code status` and Since, and writes one event. An illegal move raises. While it writes, a record of the move is in `$AGENT_FACTORY_HOME/events/v1.moving/<org>/`; the loop finishes a move that a kill cut short from it. |
 | Site | `lib/v1/site.py` | `Site(org)`: the config in `<org>/work` at `factory/config.yaml`, and `core(cfg)`, the GitHub client signed in as it says. |
 | Loop | `lib/v1/loop.py`, `lib/v1/control.py` | See below. |
 | Triage | rules in `lib/v1/triage.py`, stage in `lib/v1/stages/triage.py`, prompt in `agents/v1/triager.md` | The model judges and scores; code computes Value and routes. `factory triage --dry-run --from-file ideas.jsonl` shows where the ideas of a file would go and writes nothing; use it to tune the `triage` group of the site config. |
@@ -31,7 +31,7 @@ Each later deliverable adds its own files and edits no one else's.
 
 `<org>` may be left out once this Mac knows one org.
 
-- **State.** All of it is on GitHub. `$AGENT_FACTORY_HOME/v1/config/<org>.yaml` is a copy of the last good config, needed because the sign-in settings are in the config itself. With no copy, the first read uses the `gh` login. If the copy's sign-in stops working, `factory service install <org>` makes it again.
+- **State.** All of it is on GitHub. `$AGENT_FACTORY_HOME/v1/config/<org>.yaml` is a copy of the last good config, needed because the sign-in settings are in the config itself. With no copy, the first read uses the `gh` login. If the copy's sign-in stops working, `factory service install <org>` makes it again. The event log, and the record of a Status move while it is being written, are on this Mac only.
 - **A kill anywhere is safe if stages are.** The next loop reads the board again and calls the stage again, so a stage must be safe to call twice on one item.
 - **Which cards.** Only issues of the work repo. The board may hold other repos' issues; the loop leaves them alone.
 - **When a tick fails.** A config that does not validate, a new sign-in that does not work, or a board that cannot be read: no item is worked and no ping is sent, so the dead-man check raises the alert. (With an unreadable board the `on_tick` hooks still run.) One failing item is logged and the others go on.
