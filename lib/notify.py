@@ -20,6 +20,7 @@ sends again what was left "sending" (site-run --all, each pass).
 
 import contextlib
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -37,6 +38,8 @@ from pathlib import Path
 STATES = ("held", "needs-approval", "amber-done", "time-limit", "unreadable", "test")
 KINDS = ("discord", "ntfy", "log")
 NTFY_URL = "https://ntfy.sh/"
+BOT_API = "https://discord.com/api/v10"
+TEXT_CHANNEL = 0  # Discord's channel type
 TIMEOUT = 5
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 WORD = re.compile(r"[a-z][a-z-]{0,39}")
@@ -182,19 +185,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a redirect is a failure, never a second host
 
 
-def discord_call(method, url, payload, timeout=TIMEOUT):
-    """The one HTTP call to a webhook: method (POST or PATCH) with a JSON body, no redirects. Returns the response
-    body (bytes). Raises OSError("discord push failed: <HTTP code or error class>") on anything but 2xx; the URL is
-    never in the error. It does not check the URL (discord_url_ok does, when the config is loaded)."""
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=body, method=method,
-        headers={"Content-Type": "application/json", "User-Agent": "agent-factory"})  # fmt: skip
+def discord_call(method, url, payload, timeout=TIMEOUT, token=None):
+    """The one HTTP call to Discord: a webhook, or with `token` the bot's API. A JSON body (None: no body), no redirects.
+    Returns the response body (bytes). Raises OSError("discord push failed: <HTTP code or error class>") on anything but 2xx;
+    neither the URL nor the token is in the error. It does not check the URL (discord_url_ok does, when the config is loaded)."""
+    body = None if payload is None else json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json", "User-Agent": "agent-factory"}
+    if token:
+        headers |= {"Authorization": f"Bot {token}", "User-Agent": "DiscordBot (agent-factory, 1.0)"}
+    req = urllib.request.Request(url, data=body, method=method, headers=headers)
     data = b""
     try:
         with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
             why = None if 200 <= r.status < 300 else f"HTTP {r.status}"
-            data = r.read(100000) if not why else b""
+            data = r.read(1_000_000) if not why else b""
     except urllib.error.HTTPError as e:
         why = f"HTTP {e.code}"
     except Exception as e:  # noqa: BLE001  the text of a URL error could hold the URL: keep only the class
@@ -376,6 +380,41 @@ class BotNotifier:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump({"text": text, "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, fh)
         os.replace(tmp, self.outbox / name)
+
+
+class BotChannel:
+    """One text channel of the bot's Discord server, reached over HTTPS with the bot's token (bot/core.py load_config): no
+    bot process has to run. A channel of that name is reused, whatever its case and dashes; when there is none it is made."""
+
+    def __init__(self, token, guild, name):
+        self.token, self.guild, self.name = token, guild, name
+
+    def _call(self, method, path, payload=None):
+        return json.loads(discord_call(method, f"{BOT_API}{path}", payload, token=self.token))
+
+    def _id(self):
+        def plain(name):
+            return re.sub(r"[-_\s]+", "", name).lower()
+
+        path = f"/guilds/{self.guild}/channels"
+        for c in self._call("GET", path):
+            if c["type"] == TEXT_CHANNEL and plain(c["name"]) == plain(self.name):
+                return c["id"]
+        return self._call("POST", path, {"name": self.name, "type": TEXT_CHANNEL})["id"]
+
+    def send(self, text, key, ping=None):
+        """Post `text`. `key` names the message: Discord drops a second one with the same key within a few minutes, so a retry
+        after a lost answer is not seen twice. `ping`: the id of the user to mention; nothing in the text can ping anyone."""
+        self._call(
+            "POST",
+            f"/channels/{self._id()}/messages",
+            {
+                "content": f"<@{ping}> {text}" if ping else text,
+                "allowed_mentions": {"users": [str(ping)]} if ping else {"parse": []},
+                "nonce": hashlib.sha256(key.encode("utf-8")).hexdigest()[:24],
+                "enforce_nonce": True,
+            },
+        )
 
 
 def notifier(cfg):

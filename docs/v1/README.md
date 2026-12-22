@@ -17,6 +17,7 @@ Each later deliverable adds its own files and edits no one else's.
 | Owner's skills | `skills/braindump/`, `skills/rethink/`; `factory idea search`, `factory idea show`, `factory drop` | The session sees what the commands print and hands over one drop file. It never holds a token and never writes to GitHub. |
 | Events | `lib/v1/events.py` | `write(...)` appends one event per call to `$AGENT_FACTORY_HOME/events/v1.jsonl` in the ontology's event schema. |
 | Telemetry | `lib/v1/telemetry.py` | Metrics from the events, for the dashboard, `factory summary --week` and the weekly results page. See [telemetry.md](telemetry.md). |
+| Discord | stage in `lib/v1/stages/alerts.py`, digest in `lib/v1/digest.py` | Posts one alert per entry into Blocked or Rethink, a "cleared" when code clears outside-down, and a digest each day at `digest_time` (with the Parked list and the week's metrics on `digest_weekday`); nothing else. It uses the token in the bot's home (`$AGENT_FACTORY_HOME/bot`, which may be a link to it; the launchd job does not pass `FACTORY_BOT_HOME`; see `bot/README.md`) and the channel named after the org, which it makes when there is none. Without a bot, alerts are only in the loop's log. The bot itself need not run. |
 
 ## The loop
 

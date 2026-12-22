@@ -46,6 +46,7 @@ linux test_33_projects.py
 linux test_34_starter.py
 linux test_ci_scope.sh
 linux test_source_scans.sh
+linux test_v1_alerts.sh
 linux test_v1_blocks.sh
 linux test_v1_board_fields.sh
 linux test_v1_board_views.sh

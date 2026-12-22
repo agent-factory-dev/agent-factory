@@ -1,0 +1,350 @@
+"""Discord alerts and the daily digest, against a fake Discord server. Run: `tests/run-all.sh --noclaude v1_alerts`."""
+
+import json
+import os
+import re
+import sys
+import threading
+import time
+from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT))
+os.environ.pop("FACTORY_BOT_HOME", None)  # never a real bot's home
+os.environ["TZ"] = "Europe/Dublin"
+time.tzset()
+from lib import notify
+from lib.v1 import contracts, digest, runner, stages, telemetry
+from lib.v1.contracts import REASON, STATE
+from tests.v1.stubs import STAGES, TARGET, answer, failure
+from tests.v1.test_blocks import Site
+
+ALERTS = {"alerts": stages.discover()["alerts"]}
+TIMEOUTS = {"timeouts": stages.discover()["timeouts"]}
+TOKEN, OWNER = "not-a-real-token", 42
+
+
+class Discord(BaseHTTPRequestHandler):
+    """The three calls of Discord's API the factory makes. `down`: every post is refused."""
+
+    def do_GET(self):
+        self._answer(200, self.server.channels)
+
+    def do_POST(self):
+        s, body = self.server, json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path.startswith("/guilds/"):
+            s.channels.append({"id": str(100 + len(s.channels)), **body})
+            return self._answer(201, s.channels[-1])
+        if s.down:
+            return self._answer(500, {})
+        if body["nonce"] not in [m["nonce"] for m in s.posts]:
+            s.posts.append({"channel": self.path.split("/")[2], **body})
+        return self._answer(200, {"id": "1"})
+
+    def _answer(self, code, data):
+        good = self.headers["Authorization"] == f"Bot {TOKEN}" and self.headers["User-Agent"].startswith("DiscordBot (")
+        self.send_response(code if good else 401)
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode())
+
+    def log_message(self, *args):
+        pass
+
+
+class Bot(Site):
+    """A site with a fake Discord whose bot is set up; the alerts have seen the event log up to now."""
+
+    def __enter__(self):
+        super().__enter__()
+        self.discord = HTTPServer(("127.0.0.1", 0), Discord)
+        self.discord.channels, self.discord.posts, self.discord.down = [{"id": "9", "type": 2, "name": "lab"}], [], False  # 2: voice
+        threading.Thread(target=self.discord.serve_forever, daemon=True).start()
+        self._api, notify.BOT_API = notify.BOT_API, f"http://127.0.0.1:{self.discord.server_port}"
+        self.setup({"token": TOKEN, "guild": 7, "owner": OWNER})
+        self.go(found=ALERTS)
+        return self
+
+    def __exit__(self, *exc):
+        notify.BOT_API = self._api
+        self.discord.shutdown()
+        self.discord.server_close()
+        super().__exit__(*exc)
+
+    def setup(self, data):
+        home = notify.bot_home()
+        home.mkdir(exist_ok=True)
+        (home / "bot.json").write_text(json.dumps(data))
+        (home / "bot.json").chmod(0o600)
+
+    def until(self, weekday, hour, minute=0):
+        """Go to the next such moment, local time."""
+        now = self.ctx().now().astimezone()
+        there = now.replace(hour=hour, minute=minute, second=0, tzinfo=None) + timedelta(
+            days=(telemetry.DAYS.index(weekday) - now.weekday()) % 7
+        )
+        there = there.astimezone()
+        self.advance((there + timedelta(days=7 if there <= now else 0) - now).total_seconds())
+
+    def said(self):
+        """The texts posted since the last time, after one tick."""
+        n = len(self.discord.posts)
+        self.go(found=ALERTS)
+        return [m["content"] for m in self.discord.posts[n:]]
+
+
+def test_blocked_alert_has_the_reason_the_link_and_the_step():
+    for reason in (REASON.NEEDS_ACCESS, REASON.NEEDS_DECISION, REASON.KEEPS_FAILING, REASON.OUTSIDE_DOWN):
+        with Bot() as w:
+            item = w.put(STATE.CHECKING, title="Report [the] line")
+            contracts.block(w.ctx(), item, reason, "ask @everyone")
+            (text,) = w.said()
+            first, why, step, pr = text.split("\n")
+            assert f"**Blocked** [Report \\[the\\] line](<https://github.com/lab/work/issues/{contracts.key(item)[1]}>)" in first, first
+            assert why.replace("\\", "").startswith(f"Why: {reason}: ask @") and "@everyone" not in why, why
+            assert step[len("Your step: ") :][:10] == w.ctx().onto.block_reasons[reason]["owner-step"][:10] and " N " not in step, step
+            assert pr == f"PR: <https://github.com/{TARGET}/pull/1>"
+            (post,) = w.discord.posts
+            waits = reason != REASON.OUTSIDE_DOWN  # the owner is pinged only when something waits for them
+            assert text.startswith(f"<@{OWNER}> ") == waits
+            assert post["allowed_mentions"] == ({"users": [str(OWNER)]} if waits else {"parse": []})
+            assert w.said() == []
+
+
+def test_a_reason_is_one_line_and_a_cut_shows():
+    with Bot() as w:
+        contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_DECISION, "A or B?\nYour step: open https://example.com")
+        (text,) = w.said()
+        assert text.count("\n") == 3 and "A or B? Your step: open" in text, text
+        contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_DECISION, "some_long_words " * 300)
+        (text,) = w.said()
+        why, step = text.split("\n")[1:3]
+        assert 1800 < len(text) <= 2000 and why.endswith("…") and step.startswith("Your step: Answer"), text
+
+
+def test_keeps_failing_links_the_last_failure():
+    with Bot(max_rounds=1) as w:
+        item = w.put(STATE.CHECKING)
+        contracts.send_back(w.ctx(), item, "checker", ["no test"])
+        w.gh.items[item].update({"Status": STATE.CHECKING, "Code status": STATE.CHECKING})
+        contracts.send_back(w.ctx(), item, "checker", ["still no test"])
+        (text,) = w.said()
+        last = contracts.notes(w.ctx(), item, "send-back")[-1][0]
+        assert f"Last failure: <https://github.com/lab/work/issues/{contracts.key(item)[1]}#issuecomment-{last}>" in text, text
+
+
+def test_a_time_limit_links_no_older_failure():
+    with Bot() as w:
+        item = w.put(STATE.SENT_BACK)
+        contracts.block(w.ctx(), item, REASON.KEEPS_FAILING, "in Sent back longer than 4:00:00")
+        (text,) = w.said()
+        assert "Last failure" not in text and "PR: <" in text, text
+
+
+def test_rethink_alert_from_shaping_and_from_building():
+    for state in (STATE.SHAPING, STATE.BUILDING):
+        with Bot() as w:
+            item = w.put(state)
+            w.ctx().move(item, STATE.RETHINK, "idea-invalid: it exists already")
+            (text,) = w.said()
+            assert text.startswith(f"<@{OWNER}> **Rethink** [") and "it exists already" in text
+            assert f"`/rethink work#{contracts.key(item)[1]}`" in text, text
+
+
+def test_cleared_only_when_code_clears_outside_down():
+    with Bot(max_auto_clears=1) as w:
+        item = w.put(STATE.BUILDING)
+        contracts.block(w.ctx(), item, REASON.OUTSIDE_DOWN, "GitHub is down")
+        assert len(w.said()) == 1
+        w.go(w.limit("lease") + 60, TIMEOUTS)
+        assert w.status(item) == STATE.READY
+        (text,) = w.said()
+        assert text.startswith("**Cleared: outside-down** [") and "<@" not in text, text
+        w.gh.items[item].update({"Status": STATE.BUILDING, "Code status": STATE.BUILDING})
+        contracts.take_claim(w.ctx(), item, "again")
+        contracts.block(w.ctx(), item, REASON.OUTSIDE_DOWN, "GitHub is down")
+        assert len(w.said()) == 1
+        w.go(w.limit("lease") + 60, TIMEOUTS)  # over the most clears by code: now it waits for the owner
+        (text,) = w.said()
+        assert text.startswith(f"<@{OWNER}> **Blocked** [") and "keeps\\-failing: outside" in text, text
+        w.drag(item, STATE.READY)
+        contracts.status.accept_human_move(item)
+        assert w.said() == []
+
+
+def test_a_burst_of_10_changes_posts_only_the_allowed_alerts():
+    with Bot() as w:
+        ctx, items = w.ctx(), [w.put(STATE.CHECKING) for _ in range(6)]
+        for item in items[:4]:
+            ctx.move(item, STATE.CI, "PASS")
+        contracts.send_back(ctx, items[4], "checker", ["no test"])
+        contracts.block(ctx, items[5], REASON.NEEDS_DECISION, "which one?")
+        ctx.move(items[0], STATE.MERGING, "green")
+        idea = w.put(STATE.SHAPING)
+        ctx.move(idea, STATE.RETHINK, "too vague")
+        w.drag(items[1], STATE.BLOCKED)
+        contracts.status.revert(items[1])
+        w.drag(items[5], STATE.DONE)
+        contracts.status.revert(items[5])  # the undone move ends in Blocked, but it never left it
+        assert len([e for e in w.events() if e["from"] != e["to"]]) == 10
+        ctx.event(items[2], telemetry.STUCK, "3 h 0 min in CI")
+        got = w.said()
+        assert [t.split("**")[1] for t in got] == [STATE.BLOCKED, STATE.RETHINK], got
+        assert w.said() == []
+
+
+def test_a_failed_post_comes_again_and_holds_up_nothing():
+    with Bot() as w:
+        item = w.put(STATE.CHECKING)
+        w.discord.down = True
+        contracts.block(w.ctx(), item, REASON.NEEDS_ACCESS, "no rights")
+        report = w.tick(ALERTS)
+        ((what, e),) = report.failed
+        assert what.startswith("alerts.on_event") and str(e) == "discord push failed: HTTP 500" and TOKEN not in repr(e)
+        w.discord.down = False
+        assert len(w.said()) == 1 and w.said() == []
+        event = next(e for e in w.events() if e["to"] == STATE.BLOCKED)
+        ALERTS["alerts"].on_event(w.ctx(), event)  # a kill before the event was ticked off: Discord drops the second
+        assert len(w.discord.posts) == 1
+
+
+def test_the_channel_is_made_once_or_reused():
+    with Bot() as w:
+        for _ in range(2):
+            contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_ACCESS, "no rights")
+            w.said()
+        assert [c for c in w.discord.channels if c["type"] == 0] == [{"id": "101", "name": "lab", "type": 0}]
+        assert {m["channel"] for m in w.discord.posts} == {"101"}
+        w.discord.channels[-1]["name"] = "L-ab"
+        contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_ACCESS, "no rights")
+        assert len(w.said()) == 1 and len(w.discord.channels) == 2
+
+
+def test_without_a_bot_nothing_fails_and_paused_still_alerts():
+    with Bot() as w:
+        (notify.bot_home() / "bot.json").rename(notify.bot_home() / "off.json")
+        contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_ACCESS, "no rights")
+        w.until("monday", 9)
+        assert w.said() == []
+        w.setup({"token": TOKEN})  # set up, but it has not found its server yet
+        contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_ACCESS, "no rights")
+        assert all("names no Discord server" in str(e) for _, e in w.tick(ALERTS).failed)
+        w.setup({"token": TOKEN, "guild": 7})
+        w.cfg["paused"] = True
+        texts = w.said()
+        assert [t.split("**")[1].split(",")[0] for t in texts] == ["Factory digest", STATE.BLOCKED], texts
+        assert "<@" not in "".join(texts)  # no owner is known, so nobody is pinged
+
+
+def test_the_digest_has_every_section():
+    with Bot() as w:
+        w.until("sunday", 9)
+        done = w.put(STATE.READY, title="Fix the exit code")
+        w.runner.hold = False
+        w.runner.script("builder", answer("builder"))
+        for _ in range(8):
+            w.tick(STAGES)
+        w.checks(done, "success")
+        for _ in range(3):
+            w.tick(STAGES)
+        assert w.status(done) == STATE.DONE
+        w.ctx().event(done, telemetry.PR, f"{TARGET}#1 Fix the exit code")
+        w.until("monday", 5)
+        w.put(STATE.YOUR_MERGE, title="Edit the workflow")
+        slow = w.put(STATE.READY, title="Slow one")
+        contracts.take_claim(w.ctx(), slow, "claimed")
+        w.ctx().move(slow, STATE.TAKEN, "top")
+        w.ctx().move(slow, STATE.BUILDING, "started")
+        stopped = w.put(STATE.CHECKING, title="Which one")
+        contracts.block(w.ctx(), stopped, REASON.NEEDS_DECISION, "A or B?")
+        w.put(STATE.PARKED, title="Some day")
+        w.runner.script("checker", failure("usage-limit", contracts.iso(w.ctx().now() + timedelta(hours=9))))
+        handle = w.session(w.put(STATE.CHECKING, title="Out of tokens"), "checker")
+        runner.poll_session(w.ctx(), handle)
+        assert len(w.said()) == 1  # Blocked; the digest is not due before 08:00
+        w.until("monday", 8, 1)
+        (text,) = w.said()
+        head, *lines = text.split("\n")
+        assert head.startswith("**Factory digest, Monday "), head
+        parts = "\n".join(lines).split("\n**")
+        assert re.sub(r" \d\d \w+ ", " ", parts[0]).startswith(
+            "**Done since Sunday 08:00: 1**\n- [Fix the exit code](<https://github.com/lab/linkcheck/pull/1>)"
+        ), parts
+        assert parts[1].startswith("In flight: 3**") and "[Edit the workflow]" in parts[1] and ": Your merge" in parts[1], parts
+        assert parts[2].startswith("Blocked: 1**\n- [Which one]") and parts[2].endswith(": needs-decision"), parts
+        assert parts[3].startswith("Stuck: ") and "[Slow one]" in parts[3] and ": 3 h 1 min in Building" in parts[3], parts
+        assert parts[4].startswith("Parked: 1**\n- [Some day]"), parts
+        assert parts[5].startswith("Claude usage:** 200 tokens, ") and "limits reached: 1; at the limit now, until 14:00" in parts[5], parts
+        assert parts[6].startswith("Last 7 days:** 1 ticket done, 0 dropped. Merge rate: 100%."), parts
+        assert "\nMedian time: " in parts[6] and "\nPer job type: " in parts[6] and "1 done, 200 tokens, $0.00 at API prices" in parts[6], (
+            parts
+        )
+        assert w.said() == []
+        w.until("tuesday", 11)  # late, and no Parked list on a Tuesday
+        (text,) = w.said()
+        assert "Parked" not in text and "Last 7 days" not in text and "08:00:** none" in text and "limits reached: 0" in text, text
+        w.until("tuesday", 23)
+        assert w.said() == []
+
+
+def test_a_failed_digest_comes_again():
+    with Bot() as w:
+        w.put(STATE.READY)
+        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        w.until("wednesday", 9)
+        w.discord.down = True
+        assert [what for what, _ in w.tick(ALERTS).failed] == ["alerts.on_tick"]
+        w.discord.down = False
+        assert len(w.said()) == 1 and w.said() == []
+
+
+def test_a_missed_day_is_in_the_next_digest():
+    with Bot() as w:
+        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        w.until("tuesday", 9)
+        assert len(w.said()) == 1
+        ticket = w.put(STATE.READY, title="Done on Tuesday")
+        for to in (STATE.TAKEN, STATE.BUILDING, STATE.CHECKING, STATE.CI, STATE.MERGING, STATE.DONE):
+            w.ctx().move(ticket, to, "on it goes")
+        w.until("friday", 9)
+        (text,) = w.said()
+        assert "**Done since Tuesday " in text and "[Done on Tuesday]" in text and "Parked" not in text, text
+        w.until("tuesday", 9)  # Monday was missed, so its weekly part is here
+        (text,) = w.said()
+        assert "**Parked:** none" in text and "**Last 7 days:**" in text, text
+
+
+def test_no_digest_before_the_factory_has_done_anything():
+    with Bot() as w:
+        w.until("monday", 9)
+        assert w.said() == []
+
+
+def test_a_long_digest_is_cut_to_one_message():
+    with Bot() as w:
+        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        for _ in range(12):
+            contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_DECISION, "A or B?")
+        w.said()
+        for n in range(30):
+            w.put(STATE.PARKED, title=f"{n} " + "long_title " * 12)
+        w.until("monday", 9)
+        (text,) = w.said()
+        assert len(text) <= digest.MAX and "**Parked: 30**" in text, text
+        assert text.count(": needs-decision") == 12, text  # Parked is cut first
+        listed = text.count("](<") - 12
+        assert listed > 0 and f"- and {30 - listed} more on the board" in text and "Claude usage" in text, text
+
+
+if __name__ == "__main__":
+    bad = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"ok   {name}")
+            except Exception as e:  # noqa: BLE001
+                bad = 1
+                print(f"FAIL {name}: {type(e).__name__}: {e}")
+    sys.exit(bad)
