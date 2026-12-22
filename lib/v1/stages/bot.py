@@ -210,13 +210,14 @@ class Bot:
     def post_owed(self):
         """Post the replies nobody has seen yet. A failure raises and leaves the rest for the next time."""
         with self.posting:
+            channels = self._channels()
             for what in self.memory.get("owed", {}):
                 if what in self.busy:
                     continue
                 text = self.memory.get("owed").get(what)  # read now: a moment ago it may have been answered, or got its result
                 if text is None:
                     continue
-                self._channels().send("controls", text, f"owed {what}")
+                channels.send("controls", text, f"owed {what}")
                 self.memory.paid(what)
 
     def _try_post_owed(self):

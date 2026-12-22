@@ -394,7 +394,7 @@ class SiteChannels:
     """The channels of one v1 site on the bot's Discord server, reached over HTTPS with the bot's token (bot/core.py load_config): no bot
     process has to run. `names` is the site config's `discord`: a category with one channel per kind of message (CHANNELS). Without it one
     channel, named after the org, gets them all. A channel is found by its name, whatever the case and dashes, and made when there is
-    none. An old one is only ever moved."""
+    none. An old one is only ever moved. Make a new object for each tick: it asks Discord for the channels once."""
 
     _changing = threading.Lock()  # or two threads could both find a channel missing and make it
 
@@ -402,6 +402,7 @@ class SiteChannels:
         self.token, self.guild, self.settings = token, guild, names or {}
         self.category = (names["category"] or org) if names else None
         self.names = {kind: names[kind] if names else bot_channel_name(org) for kind in CHANNELS}
+        self._have = None  # the server's channels
         self.lacks = None  # what the bot was not allowed to do, and the permission it needs for that
 
     def _call(self, method, path, payload=None):
@@ -448,7 +449,9 @@ class SiteChannels:
             return self._places(self._list(), kind)
 
     def _list(self):
-        return self._call("GET", f"/guilds/{self.guild}/channels")
+        if self._have is None:
+            self._have = self._call("GET", f"/guilds/{self.guild}/channels")  # Discord answers this 10 times in a short while, then 429
+        return self._have
 
     def tidy(self):
         """Make the channels that are missing, and move the old ones that the settings name into the archive."""

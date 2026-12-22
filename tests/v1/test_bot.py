@@ -56,6 +56,7 @@ class Api(BaseHTTPRequestHandler):
         d = self.server.discord
         if self.path == "/gateway/bot":
             return self._answer(200, {"url": d.url, "session_start_limit": {"remaining": d.starts_left}})
+        d.listed += 1
         return self._answer(200, d.channels)
 
     def do_POST(self):
@@ -120,7 +121,7 @@ class Discord:
         self.events, self.session, self.sessions, self.hellos, self.live, self.beats = [], None, 0, [], None, 0
         self.every, self.answers_beats, self.close_with, self.fresh, self.pongs = 60_000, True, None, set(), []
         self.lock = threading.Lock()
-        self.made = 0  # channels and categories
+        self.made = self.listed = 0  # channels and categories made; times the list of them was asked for
         self.may_not = set()  # what Discord refuses: "make" or "move" a channel, or anything in the channel of this id
         self.slow = 0  # seconds before a new session is ready
         self.before_beat_answer = []  # called once, between a heartbeat and its answer
@@ -532,8 +533,9 @@ def test_a_site_s_channels_are_made_once():
     with Buttons() as w:
         ours = {"needs-you": "lab", "daily": "lab", "controls": "lab"}
         assert tree(w) == ours and w.named(w.discord.posts[0]) == "controls"
+        n = w.discord.listed
         w.go(found=BOT)
-        assert tree(w) == ours and len(w.discord.channels) == 4
+        assert tree(w) == ours and len(w.discord.channels) == 4 and w.discord.listed == n + 1
         w.discord.channels[:] = [c for c in w.discord.channels if c["name"] != "daily"]  # a person deleted it
         w.go(found=BOT)
         assert tree(w) == ours and len(w.discord.channels) == 4
