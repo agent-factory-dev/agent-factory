@@ -145,6 +145,7 @@ def test_a_close_wins_over_a_drag_and_other_closes_are_not_mirrored():
         tick(w)
         assert w.status(dragged) == marker(w, dragged) == STATE.DROPPED and said(w, dragged) == []
         assert moves(w)[:2] == [("code", "revert", STATE.DONE, STATE.BUILDING), ("human", "close", STATE.BUILDING, STATE.DROPPED)]
+        assert "closed" in w.events()[0]["why"]
         assert w.status(done) == w.status(dup) == STATE.BUILDING
         assert w.status(dropped) == STATE.DROPPED and len(said(w, dropped)) == 1
 

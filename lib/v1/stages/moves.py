@@ -33,7 +33,7 @@ def _settle(ctx, card):
     if not _is_end(ctx, marker) and _closed_as_not_planned(ctx, card.name):
         _let_go(ctx, card.name, marker, "a person closed the issue")
         if card.human_moved:
-            status.revert(card.name)  # so the log says which state the item really left
+            status.revert(card.name, "dragged, then closed: only the close counts")  # so the log says which state it really left
         status.mirror_close(card.name)
     elif not card.human_moved:
         return
