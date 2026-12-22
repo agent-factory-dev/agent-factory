@@ -1,8 +1,8 @@
 """Claim, lease and heartbeat: which Ready ticket is taken next, and how a dead worker's ticket comes back.
 
 A claim is written in this order: Worker field, assignee, claim comment, Status (lib/v1/contracts.py take_claim, then the move).
-Status is last, so a Taken ticket always has a claim. What a kill part-way leaves on a ticket that is not Taken yet is taken off at
-the next tick, and the ticket queues again. All of it is on GitHub; nothing is kept between ticks.
+Status is last, so a Taken ticket always has a claim. A claim that a kill cut short goes on, in the same comment, when the ticket is
+next at the top; it is taken off when the ticket leaves the queue or the lease ends. All of it is on GitHub; nothing is kept between ticks.
 """
 
 from lib.v1 import contracts, status
@@ -16,6 +16,7 @@ PRIORITIES = board_fields.spec()["issue-fields"][PRIORITY]["options"]  # p0 firs
 RETAKE = (STATE.TAKEN, STATE.BUILDING)  # an expired lease sends these back to Ready
 LATER = (STATE.SENT_BACK, STATE.CHECKING, STATE.CI, STATE.MERGING)
 BUSY = RETAKE + LATER  # a worker has it; in Your merge it waits for a person, so the worker is free
+CLAIMED = (*BUSY, STATE.YOUR_MERGE)  # always has a claim
 STAGE_CLAIMS = (STATE.INBOX, STATE.SHAPING)  # triage and shaping hold a claim while their session runs, and replace a dead one
 
 
@@ -58,8 +59,15 @@ def claim_top(ctx):
             queue.append((place, key(name)[1], name, priority or "no priority"))
 
     def take(name, why):
-        if len(taken) < free and _take(ctx, name, why):
-            taken.append(name)
+        if len(taken) == free or not _claimable(ctx, name):
+            return
+        claim = contracts.take_claim(ctx, name, "claimed", assignee=_login(ctx))
+        if claim or not contracts.read_claim(ctx, name)[1]["outcome"]:
+            taken.append(name)  # by this loop, also when the rest fails, or by another one: a worker has it
+        if claim:
+            if not claim["branch"]:  # a ticket that came back keeps the branch it had
+                contracts.update_claim(ctx, name, branch=f"factory/{key(name)[1]}")
+            ctx.move(name, STATE.TAKEN, why)
 
     ready = [c for c in ctx.board() if c.status == STATE.READY and not c.human_moved]
     _each([(c.name, c) for c in ready if c.fields.get(TARGET_REPO) in ctx.cfg["enabled_repos"]], rank, failed)
@@ -67,18 +75,9 @@ def claim_top(ctx):
     _report(failed)
 
 
-def _take(ctx, item, why):
-    """Claim one ticket. True when this loop has it and it is Taken."""
-    repo, number = ctx.issue(item)
-    if any(b["state"] == "open" for b in hierarchy.blocked_by(ctx.core, repo, number)) or contracts.is_split_parent(ctx, item):
-        return False
-    claim = contracts.take_claim(ctx, item, "claimed", assignee=_login(ctx))
-    if claim is None:
-        return False
-    if not claim["branch"]:  # a ticket that came back keeps the branch it had
-        contracts.update_claim(ctx, item, branch=f"factory/{number}")
-    ctx.move(item, STATE.TAKEN, why)
-    return True
+def _claimable(ctx, item):
+    waits = any(b["state"] == "open" for b in hierarchy.blocked_by(ctx.core, *ctx.issue(item)))
+    return not waits and not contracts.is_split_parent(ctx, item)
 
 
 def _login(ctx):
@@ -94,7 +93,7 @@ def _login(ctx):
 
 def tend(ctx):
     """Each tick: extend the lease of every claim whose work goes on, then deal with the claims nobody extends (not while paused)."""
-    cards = [c for c in ctx.board() if c.fields.get(WORKER) or c.fields.get(status.CODE_STATUS) in RETAKE]
+    cards = [c for c in ctx.board() if c.fields.get(WORKER) or c.fields.get(status.CODE_STATUS) in CLAIMED]
     failed = []
     _each([(c.name, c) for c in cards], lambda name, card: _tend(ctx, name, card), failed)
     _report(failed)
@@ -104,11 +103,10 @@ def _tend(ctx, item, card):
     state = card.fields.get(status.CODE_STATUS)  # not the Status: a card a human dragged is still being worked on
     claim = contracts.read_claim(ctx, item)[1]
     held = claim is not None and not claim["outcome"]
-    working = state in (*BUSY, *STAGE_CLAIMS, STATE.YOUR_MERGE)
-    if held and working and beating(ctx, claim):
+    if held and state in (*CLAIMED, *STAGE_CLAIMS) and beating(ctx, claim):
         _beat(ctx, item, claim)
         return
-    if ctx.cfg["paused"] or card.human_moved:
+    if ctx.cfg["paused"] or card.human_moved or _is_ending(claim, state, card):
         return
     ours = held and (claim["worker"], claim["host"]) == (ctx.worker, ctx.host)
     expired = held and when(claim["lease_until"]) <= ctx.now()
@@ -117,10 +115,16 @@ def _tend(ctx, item, card):
     elif state in RETAKE and expired:
         why = f"no heartbeat from {claim['worker']}, lease ended {claim['lease_until']}; branch {claim['branch'] or 'none yet'} kept"
         contracts.end(ctx, item, "the lease ran out", STATE.READY, why)
-    elif held and not working and (ours or expired):
+    elif state in CLAIMED and (not held or (expired and not ours)):  # not back to Ready from here: this loop goes on with it
+        contracts.take_claim(ctx, item, claim["step"] if claim else "taken over", assignee=_login(ctx))
+    elif held and state not in (*CLAIMED, *STAGE_CLAIMS) and (expired or (ours and state != STATE.READY)):
         contracts.end(ctx, item, "stopped before the work began")
-    elif state in (*LATER, STATE.YOUR_MERGE) and expired and not ours:  # another machine's: these states do not go back to Ready
-        contracts.take_claim(ctx, item, claim["step"], assignee=_login(ctx))
+
+
+def _is_ending(claim, state, card):
+    """The claim is over, but its move (to Blocked, say) failed so far: `contracts.settle` tries again at the start of each tick."""
+    ending = claim and claim["outcome"] and claim["ending"]
+    return bool(ending and ending["to"] and ending["from"] == state and card.fields.get(WORKER))
 
 
 def _beat(ctx, item, claim):

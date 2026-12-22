@@ -9,7 +9,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib.v1 import contracts, stages
-from lib.v1.contracts import LIMIT, LOST_RACE, PRIORITY, STATE, TARGET_REPO, WORKER
+from lib.v1.contracts import LIMIT, LOST_RACE, PRIORITY, REASON, STATE, TARGET_REPO, WORKER
 from lib.v1.gh import hierarchy, issues
 from tests.v1.stubs import GOOD, STAGES, TARGET, WORK, World, failure
 
@@ -253,7 +253,77 @@ def test_two_loops_race():
     assert not interrupted and {"one", "two"} == set(winners) and lost, winners
 
 
+def test_the_loser_of_a_race_does_not_take_another_ticket():
+    with world() as w:
+        first, second = w.put(STATE.READY), w.put(STATE.READY)
+        two = w.ctx(worker="two", host="b")
+        real = two.write_fields
+
+        def slow(item, fields):  # loop one claims while this loop is between its check and its comment
+            two.write_fields = real
+            assert stages.dispatch(w.ctx(worker="one", host="a"), CLAIM).failed == []
+            real(item, fields)
+
+        two.write_fields = slow
+        assert stages.dispatch(two, CLAIM).failed == []
+        assert taken(w) == [first] and w.claim(first)["worker"] == "one" and claims(w, second) == []
+
+
+def test_a_status_write_that_keeps_failing_makes_one_comment():
+    with world() as w:
+        first, second = w.put(STATE.READY), w.put(STATE.READY)
+        write = w.gh.set_fields
+
+        def refuse(item, fields):
+            if fields.get("Status") == STATE.TAKEN:
+                raise RuntimeError("no permission")
+            return write(item, fields)
+
+        w.gh.set_fields = refuse
+        for _ in range(8):
+            assert "no permission" in str(stages.tick(w.ctx(), CLAIM).failed)
+            w.advance(w.cfg["poll_seconds"])
+        assert len(claims(w, first)) == 1 and claims(w, second) == []
+        w.gh.set_fields = write
+        tick(w)
+        assert taken(w) == [first] and len(claims(w, first)) == 1
+
+
+def test_a_claim_cut_short_ends_with_its_lease():
+    with world() as w:
+        item = w.put(STATE.READY)
+        contracts.take_claim(w.ctx(), item, "claimed", assignee=LOGIN)
+        w.gh.items[item][TARGET_REPO] = "lab/not-enabled"  # not claimed again
+        tick(w)
+        assert open_claims(w, item)
+        w.advance(lease_seconds(w) + 1)
+        tick(w)
+        assert w.status(item) == STATE.READY and not open_claims(w, item) and assignees(w, item) == [] and WORKER not in w.fields(item)
+
+
 # ---- the lease ----
+
+
+def test_a_block_that_could_not_be_written_is_still_a_block():
+    with world() as w:
+        item = w.put(STATE.BUILDING)
+        ctx, real = w.ctx(), contracts.Ctx.write_fields
+
+        def down(self, item, fields):
+            raise RuntimeError("GitHub is down")
+
+        contracts.Ctx.write_fields = down
+        try:
+            try:
+                contracts.block(ctx, item, REASON.NEEDS_ACCESS, "private repo")
+                raise AssertionError("did not fail")
+            except RuntimeError:
+                pass
+            assert len(stages.tick(w.ctx(), CLAIM).failed) == 1 and w.status(item) == STATE.BUILDING
+        finally:
+            contracts.Ctx.write_fields = real
+        tick(w)
+        assert w.status(item) == STATE.BLOCKED and w.fields(item)[contracts.BLOCK_REASON] == REASON.NEEDS_ACCESS
 
 
 def test_the_heartbeat_edits_the_comment():
@@ -364,6 +434,35 @@ def test_a_later_state_of_another_machine_changes_hands():
             new = w.claim(item)
             assert (w.status(item), new["host"], new["pr"], new["branch"]) == (state, "mac", old["pr"], old["branch"]), state
             assert new["run_id"] != old["run_id"] and len(open_claims(w, item)) == 1
+
+
+def test_a_takeover_cut_short_is_finished():
+    with world() as w:
+        item = w.put(STATE.CHECKING)
+        contracts.update_claim(w.ctx(), item, host="old-mac")
+        old = w.claim(item)
+        w.advance(lease_seconds(w) + 1)
+        real, left = contracts.save_claim, [2]
+
+        def dies(*a):  # after the old claim is closed, before the new one is written
+            left[0] -= 1
+            if left[0] == 0:
+                raise KeyboardInterrupt
+            return real(*a)
+
+        contracts.save_claim = dies
+        try:
+            tick(w)
+            raise AssertionError("not killed")
+        except KeyboardInterrupt:
+            pass
+        finally:
+            contracts.save_claim = real
+        assert not open_claims(w, item)
+        tick(w)
+        new = w.claim(item)
+        assert w.status(item) == STATE.CHECKING and not new["outcome"] and (new["host"], new["pr"]) == ("mac", old["pr"])
+        assert w.fields(item)[WORKER] == "factory"
 
 
 def test_a_taken_ticket_without_a_claim_goes_back():
