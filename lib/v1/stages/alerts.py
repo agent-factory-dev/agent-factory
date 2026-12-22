@@ -25,9 +25,10 @@ from lib.v1.contracts import (
     TOLD_DOWN,
     TOLD_WORKS,
     brief,
-    last_outage,
+    iso,
     notes,
     outage_wait,
+    outages,
     owner_step,
     plain,
     read_claim,
@@ -35,6 +36,7 @@ from lib.v1.contracts import (
     when,
 )
 from lib.v1.gh.core import GHError
+from lib.v1.runner import end_outage
 
 log = logging.getLogger("factory.alerts")
 
@@ -48,7 +50,7 @@ def on_event(ctx, event):
         return
     item, to, why, names = event["item"], event["to"], event["why"], ()
     if why.startswith(REASON.OUTSIDE_DOWN) and CLAUDE_DOWN in why:  # contracts.block and blocks.review put it there
-        _outage(ctx)
+        _outages(ctx)
         return
     if to == STATE.BLOCKED:
         reason = why.partition(":")[0]
@@ -71,10 +73,17 @@ def on_event(ctx, event):
         log.warning("no Discord bot is set up in %s, so this alert is only here: %s", notify.bot_home(), text)
 
 
-def _outage(ctx):
-    """Tell the owner once that Claude is down, and once that a session has worked again; the second also when the first could not be sent."""
-    last = last_outage(ctx)
-    if last is None or not last.confirmed:
+def _outages(ctx):
+    """What there is to say about the last outage, and about an older one that was alerted but whose end could not be sent before the next began."""
+    found = outages(ctx)
+    for outage in found:
+        if outage is found[-1] or TOLD_DOWN in outage.told:
+            _outage(ctx, outage)
+
+
+def _outage(ctx, last):
+    """Tell the owner once that Claude is down, and once that it works again; the second also when the first could not be sent."""
+    if not last.confirmed:
         return
     if not last.works and TOLD_DOWN not in last.told:
         what, ping = TOLD_DOWN, True
@@ -93,7 +102,7 @@ def _outage(ctx):
         _post(ctx, text, f"{LOGIN} {last.since} {what}", ping)
     else:
         log.warning("no Discord bot is set up in %s, so this alert is only here: %s", notify.bot_home(), text)
-    ctx.event(LOGIN, what, "sent")
+    ctx.event(LOGIN, what, "sent", to=iso(last.since))
 
 
 def _alert(ctx, item, state, why, step, what):
@@ -125,7 +134,8 @@ def _post(ctx, text, key, ping=False, components=None):
 
 def on_tick(ctx):
     """What there is to say about Claude, and the digest, once it is time. One that is late (the Mac was off) still goes out the same day."""
-    _outage(ctx)
+    end_outage(ctx)
+    _outages(ctx)
     today = ctx.now().astimezone().date()
     end = _due(ctx, today)
     if ctx.now() < end or not notify.bot_ready():

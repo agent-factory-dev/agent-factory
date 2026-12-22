@@ -23,20 +23,25 @@ returns the handle of the one already there. That is why workdir comes from the 
 
 import logging
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 
-from lib.v1 import events, ontology
+from lib.v1 import events, ontology, triage
 from lib.v1.contracts import (
     CLAUDE_DOWN,
     CLAUDE_WORKS,
     ERRORS,
+    LIMIT,
     LOGIN,
+    STATE,
     USAGE_LIMIT,
+    WORKER,
     ContractError,
     back_off,
     backend,
     last_outage,
     limits_seen,
+    outage_wait,
     read_events,
     session_name,
     validate,
@@ -51,6 +56,14 @@ RESULT_SHAPE = {  # role (the config's `models` has the same names) -> the shape
     "checker": "checker-verdict",
     "shaper": "shaper-result",
     "triager": "triage-result",
+}
+_BUILDS = (STATE.TAKEN, STATE.BUILDING, STATE.SENT_BACK)
+WORKS_IN = {  # role -> the states in which its sessions run
+    "builder": _BUILDS,
+    "researcher": _BUILDS,
+    "checker": (STATE.CHECKING,),
+    "shaper": (STATE.SHAPING,),
+    "triager": (STATE.INBOX,),
 }
 
 
@@ -134,6 +147,22 @@ def poll_session(ctx, handle):
     ):
         ctx.event(LOGIN, CLAUDE_WORKS, "a session ended well", to=session_name(handle))
     return got
+
+
+def end_outage(ctx):
+    """End an outage that no session will end: Claude has answered, and since then none of the role that failed has tried. Its item
+    was dropped, say, or its stage switched off. The wait lets the items that failed start again; one at work decides it instead."""
+    last = last_outage(ctx)
+    if not last or not last.over or last.works:
+        return
+    free = max([last.over, *(end for _, end in limits_seen(ctx))])  # under a usage limit nothing could try
+    if ctx.awake_since(free) <= max(outage_wait(ctx), timedelta(seconds=ctx.cfg["limits_seconds"][LIMIT.LEASE])):
+        return
+    states = WORKS_IN[last.role]
+    if set(states) <= {STATE.SHAPING, STATE.INBOX} and not triage.is_on(ctx.cfg):
+        states = ()  # switched off: a session's result waits there
+    if not any(card.status in states and card.fields.get(WORKER) for card in ctx.board()):
+        ctx.event(LOGIN, CLAUDE_WORKS, "it answered, and no session has tried since")
 
 
 QUESTION = "claude-question"  # the run id of the sessions that ask whether Claude answers (blocks.ask_claude)

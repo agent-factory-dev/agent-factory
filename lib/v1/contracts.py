@@ -1020,7 +1020,8 @@ TOLD_DOWN, TOLD_WORKS = "claude-down-alert", "claude-works-alert"  # what stages
 @dataclass
 class Outage:
     """From the first session that failed because of Claude until one of the same role has worked. A small question may be answered while
-    real sessions still fail, so an answer only lets the next one try (`over`), and a failure after it is the same outage."""
+    real sessions still fail, so an answer only lets the next one try (`over`), and a failure after it is the same outage. When none
+    tries, it ends a while after the answer (lib/v1/runner.py end_outage)."""
 
     since: datetime
     seen: datetime = None  # the last time Claude did not answer
@@ -1045,9 +1046,14 @@ def session_name(handle):
 
 
 def last_outage(ctx):
-    """The last Outage in the event log, or None. A `claude-down` event with a `to` is a session that failed (`from`: its repo), one
-    without is a question without an answer."""
-    last = None
+    """The last Outage in the event log, or None."""
+    return next(reversed(outages(ctx)), None)
+
+
+def outages(ctx):
+    """Every Outage in the event log, oldest first. A `claude-down` event with a `to` is a session that failed (`from`: its repo), one
+    without is a question without an answer. The `to` of an alert's event is the `since` of its outage; without one it is the last."""
+    found, last = [], None
     for e in read_events(events.path())[0]:
         if e["item"] != LOGIN:
             continue
@@ -1055,6 +1061,7 @@ def last_outage(ctx):
         if what == CLAUDE_DOWN and e["to"]:
             if last is None or last.works:
                 last = Outage(since=at)
+                found.append(last)
             role, _, name = e["to"].partition(":")
             last.met_by.add(name.partition("-")[0])  # a run id starts with the item's number (`new_claim`)
             if last.over or not last.seen:
@@ -1066,8 +1073,8 @@ def last_outage(ctx):
         elif last and what == CLAUDE_WORKS:
             last.works = True
         elif last and what in (TOLD_DOWN, TOLD_WORKS):
-            last.told.add(what)
-    return last
+            next((o for o in found if iso(o.since) == e["to"]), last).told.add(what)
+    return found
 
 
 def claude_down(ctx):

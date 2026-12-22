@@ -17,7 +17,7 @@ os.environ["TZ"] = "Europe/Dublin"
 time.tzset()
 from lib import notify
 from lib.v1 import contracts, digest, runner, stages, telemetry
-from lib.v1.contracts import CONFIDENCE, IMPACT, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, VALUE
+from lib.v1.contracts import CONFIDENCE, IMPACT, JOB, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, VALUE, WORKER
 from lib.v1.gh import hierarchy
 from tests.v1 import words
 from tests.v1.stubs import STAGES, TARGET, WORK, answer, failure
@@ -352,6 +352,89 @@ def test_one_alert_when_claude_goes_down_and_one_when_it_answers():
         (post,) = posts(2)
         assert post["content"].startswith("**Claude works again** (lab)\nIt had stopped answering on Thursday at 12:0"), post
         assert posts(2) == []
+
+
+def test_every_outage_is_told_also_when_nothing_tried_again_after_the_last():
+    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "claim", "build", "shaping")}
+    down, works = ["No answer from Claude"], ["Claude works again"]
+    dropped, off, off_at_work = "dropped", "shaping switched off", "shaping switched off while its session is at work"
+    for role, gone in (("researcher", dropped), ("shaper", dropped), ("shaper", off), ("shaper", off_at_work)):
+        with Bot() as w:
+
+            def told(ticks, seconds, w=w):
+                n = len(w.discord.posts)
+                for _ in range(ticks):
+                    w.go(seconds, found)
+                heads = [m["content"].partition("**")[2].partition("**")[0] for m in w.discord.posts[n:]]
+                return [h for h in heads if h in down + works]
+
+            for _ in range(2):
+                w.runner.hold, w.cfg["refinement"] = False, "on"
+                w.runner.script(role, failure("claude-down"))
+                w.runner.script("triager", failure("claude-down"))
+                item = w.put(STATE.READY, JOB.RESEARCH) if role == "researcher" else w.put(STATE.SHAPING)
+                assert told(5, 60) == down, (role, gone)
+                if gone == off_at_work:
+                    w.go(900, found)
+                    w.runner.hold = True
+                    w.go(0, found)
+                    w.go(0, found)
+                    assert w.fields(item)[WORKER] and contracts.last_outage(w.ctx()).over
+                if gone != dropped:
+                    w.cfg["refinement"] = "off"
+                    assert told(12, 300) == works, (role, gone)
+                w.gh.items[item] |= {"Status": STATE.DROPPED, "Code status": STATE.DROPPED}
+                assert told(12, 300) == (works if gone == dropped else []), (role, gone)
+                w.advance(30 * 24 * 3600)
+
+
+def test_an_outage_is_not_over_while_a_session_that_tries_again_is_at_work():
+    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "check")}
+    with Bot() as w:
+        item = w.put(STATE.CHECKING)
+        w.tick(found)
+        for what, to in ((contracts.CLAUDE_DOWN, "checker:r1-s"), (contracts.CLAUDE_DOWN, ""), (contracts.CLAUDE_ANSWERS, "")):
+            w.ctx().event(contracts.LOGIN, what, "x", to=to)
+        assert len(w.said()) == 1
+        w.go(1700, found)
+        assert not contracts.last_outage(w.ctx()).works and w.said() == []
+        w.gh.items[item] |= {"Status": STATE.CI, "Code status": STATE.CI}
+        (text,) = w.said()
+        assert text.startswith("**Claude works again**")
+
+
+def test_a_claude_that_fails_every_build_but_answers_the_question_is_one_outage():
+    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "claim", "build")}
+    with Bot() as w:
+        w.runner.hold = False
+        w.runner.script("builder", *[failure("claude-down")] * 500)
+        items = [w.put(STATE.READY) for _ in range(5)]
+        for _ in range(200):  # 16 hours
+            w.go(300, found)
+        said = [m["content"] for m in w.discord.posts if "Claude" in m["content"].partition("\n")[0]]
+        assert len(said) == 1 and "**No answer from Claude**" in said[0], said
+        assert not any(w.claim(i) for i in items[2:])
+
+
+def test_the_end_of_an_outage_is_told_once_also_after_the_next_one_began():
+    with Bot() as w:
+        began = [(contracts.CLAUDE_DOWN, "builder:r1-s"), (contracts.CLAUDE_DOWN, "")]
+        ended = [(contracts.CLAUDE_ANSWERS, ""), (contracts.CLAUDE_WORKS, "")]
+
+        def log(events):
+            for what, to in events:
+                w.ctx().event(contracts.LOGIN, what, "x", to=to)
+
+        log(began)
+        assert len(w.said()) == 1
+        w.advance(3600)
+        log(ended + began)
+        first, second = w.said()
+        assert first.startswith("**Claude works again**") and "**No answer from Claude**" in second
+        w.advance(3600)
+        log(ended)
+        (text,) = w.said()
+        assert text.startswith("**Claude works again**") and "at 13:0" in text and w.said() == []
 
 
 def test_a_single_failed_session_is_no_alert():
