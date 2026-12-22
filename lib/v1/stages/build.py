@@ -38,7 +38,9 @@ from lib.v1.contracts import (
     parse_ref,
     pr_body,
     read_claim,
+    session_failed,
     timers,
+    type_missing,
     update_claim,
 )
 from lib.v1.gh import issues, pulls
@@ -117,7 +119,11 @@ def _start(ctx, item, claim, state, last, role, workdir):
     if until and not workdir.exists():  # one that was started before a kill is only found again
         down = claude_down(ctx)
         error = CLAUDE_DOWN if down else USAGE_LIMIT
-        why = f"no answer from Claude since {iso(down.since)}" if down else f"the Claude login is at its usage limit until {iso(until)}"
+        why = (
+            f"Claude has not answered since {down.since.astimezone():%H:%M on %A}"
+            if down
+            else f"the Claude usage limit is reached until {until.astimezone():%H:%M on %A}"
+        )
         if down and state == STATE.SENT_BACK:
             return None  # it waits where it is: its timer stands still, and nothing of it has failed
         if state == STATE.TAKEN:  # Taken cannot be Blocked
@@ -162,7 +168,7 @@ def prompt(ctx, item, issue, last):
     name = (issue["type"] or {}).get("name")
     kind, job = next(((k, j) for k, j in ctx.onto.jobtypes.items() if j["github-type"] == name), (None, None))
     if job is None:
-        raise Refused(f"the issue type is {name or 'not set'}, which is not a job type; set it", REASON.NEEDS_DECISION)
+        raise Refused(type_missing(ctx, name), REASON.NEEDS_DECISION)
     text = [
         f"Work on ticket {item}. It is in ticket.md.",
         "",
@@ -192,7 +198,7 @@ def _finish(ctx, item, claim, retry, workdir, got):
             block(ctx, item, e.reason, str(e), **got.usage)
             return
         if pr is None:
-            _failed(ctx, item, claim, retry, "bad-result", "the session said done but committed nothing", got.usage)
+            _failed(ctx, item, claim, retry, "bad-result", "the session said that it was done, but it saved no work", got.usage)
             return
         update_claim(ctx, item, pr=pr, step="built, waits for the checker")
         ctx.move(item, STATE.CHECKING, f"built: {pr}", **got.usage)
@@ -209,7 +215,7 @@ def _failed(ctx, item, claim, retry, error, why, usage, retry_at=None):
         ctx.event(item, "builder-retry", why, **usage)
         update_claim(ctx, item, counts={**claim["counts"], retry: 1})  # the next tick starts another session
         return
-    block(ctx, item, FAILED[error], why, error=error, retry_at=retry_at, **usage)
+    block(ctx, item, FAILED[error], session_failed(error, why), error=error, retry_at=retry_at, **usage)
 
 
 def _follow_ups(ctx, item, claim, workdir, said):
@@ -245,7 +251,7 @@ def _publish(ctx, item, claim, workdir, got):
     tip = _checked(item, claim, workdir, made, (("PR title", title), ("PR body", body)))
     left = out(origin, "diff", "--name-only", "--diff-filter=d", f"refs/heads/{default}...{tip}")
     if claim["session"]["role"] == _research.ROLE and not left:  # _checked let through nothing but findings
-        raise Refused(f"not pushed, the change has no findings file {_research.findings_file(key(item)[1])}")
+        raise Refused(f"the work was not published: it has no file with the findings, {_research.findings_file(key(item)[1])}")
     if got.bundle:
         _push(ctx, repo, claim, workdir, tip)
     if claim["pr"] and pulls.get(ctx.core, *parse_ref(claim["pr"]))["state"] == "open":
@@ -257,8 +263,11 @@ def _publish(ctx, item, claim, workdir, got):
         except GHError as e:
             if e.status not in (HTTPStatus.FORBIDDEN, HTTPStatus.UNPROCESSABLE_ENTITY) or "rate limit" in e.message.lower():
                 raise  # the next tick tries again
-            reason = REASON.NEEDS_ACCESS if e.status == HTTPStatus.FORBIDDEN else REASON.KEEPS_FAILING
-            raise Refused(f"the branch {claim['branch']} is pushed, but GitHub refused the PR: {e.message}", reason) from None
+            no_access = e.status == HTTPStatus.FORBIDDEN
+            why = f"the work is on the branch {claim['branch']}, but GitHub refused to open a pull request for it: {e.message}"
+            if no_access:
+                why += ". The access it needs is the right to write pull requests"
+            raise Refused(why, REASON.NEEDS_ACCESS if no_access else REASON.KEEPS_FAILING) from None
     return f"{repo}#{pr['number']}"
 
 
@@ -291,11 +300,22 @@ def _checked(item, claim, workdir, ref, texts=()):
         public = out(origin, "for-each-ref", "--format=%(objectname)", "refs/heads").split()
         found = scan.findings(read, tip, public, extra=texts)
     except (denypaths.DenyError, scan.ScanError) as e:
-        raise Refused(f"the change cannot be read, so it is not pushed: {e}") from None
+        raise Refused(f"the work was not published, because it cannot be read: {e}") from None
     if bad:
-        raise Refused(f"not pushed, the change touches denied paths: {', '.join(f'{p!a} ({why})' for p, why in bad)}")
+        files = {}
+        for path, why in bad:
+            files.setdefault(why, []).append(f"{path!a}")
+        files = "; ".join(f"{', '.join(paths)} ({why})" for why, paths in files.items())
+        raise Refused(
+            "the work was not published and will not be used, because it touches files that are off limits to the factory: "
+            f"{files}. Say in a comment on this ticket how to do the work without changing those files"
+        )
     if found:
-        raise Refused(f"not pushed, {len(found)} thing(s) in it must not go public: {'; '.join(found)}"[:500])
+        what = (
+            "the work was not published and will not be used, because it holds something that must not become public. "
+            "If that is a real password or token, switch it off where it was made, and make a new one. Then say in a comment on this ticket what to leave out. "
+        )
+        raise Refused(f"{what}Found ({len(found)}): {'; '.join(found)}"[:700])
     return tip
 
 
@@ -307,10 +327,12 @@ def _push(ctx, repo, claim, workdir, tip):
     if r.returncode == 0:
         return
     said = (r.stdout + r.stderr).decode("utf-8", "replace")
+    needs = f". The access it needs is the right to write to {repo}, its workflow files too"
     refused = re.search(r"^!.*\[(?:remote )?rejected\].*", said, re.MULTILINE)
     if refused:
         access = "permission" in refused[0] or "refusing to allow" in refused[0]
-        raise Refused(f"GitHub refused the push: {refused[0].strip()}"[:300], REASON.NEEDS_ACCESS if access else REASON.KEEPS_FAILING)
+        why = f"GitHub did not take the work: {refused[0].strip()}"[:300]
+        raise Refused(why + needs if access else why, REASON.NEEDS_ACCESS if access else REASON.KEEPS_FAILING)
     if NO_ACCESS.search(said):
-        raise Refused(f"GitHub refused the push: {said.strip()[-300:]}", REASON.NEEDS_ACCESS)
+        raise Refused(f"GitHub did not take the work: {said.strip()[-300:]}{needs}", REASON.NEEDS_ACCESS)
     raise RuntimeError(f"the push failed, the next tick tries again: {said.strip()[-300:]}")

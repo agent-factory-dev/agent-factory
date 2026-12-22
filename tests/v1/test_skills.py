@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, gh, stages
+from lib.v1 import contracts, filing, gh, stages
 from lib.v1.boardbuild import fields as board_fields
 from lib.v1.cmd import drop as drop_cmd
 from lib.v1.cmd import idea as idea_cmd
@@ -236,7 +236,7 @@ def test_a_scripted_rethink_sends_the_new_text_to_shaping():
         said = rethink(w, "shape", item)
         assert not tick(w).failed
         assert w.status(item) == STATE.SHAPING and issue(w, item)["body"] == said["body"] and issue(w, item)["state"] == "open"
-        assert comments(w, item)[-1].endswith(f"Rethought with the owner, verdict shape: {said['why']}")
+        assert comments(w, item)[-1].endswith(f"\n\nWhy: {said['why']}") and "it goes on" in comments(w, item)[-1]
         e = w.events()[-1]
         assert (e["item"], e["from"], e["to"], e["what"], e["why"]) == (item, "Rethink", "Shaping", "23", f"rethought: {said['why']}")
         assert names(w) == names(w, "bad") == [] and len(names(w, "done")) == 1
@@ -255,9 +255,19 @@ def test_a_scripted_rethink_drops_the_item():
         assert not tick(w).failed
         got = issue(w, item)
         assert w.status(item) == STATE.DROPPED and (got["state"], got["state_reason"], got["body"]) == ("closed", "not_planned", before)
-        assert comments(w, item)[-1].endswith(f"verdict drop: {said['why']}")
+        assert comments(w, item)[-1].endswith(f"\n\nWhy: {said['why']}") and "given up" in comments(w, item)[-1]
         assert [(e["from"], e["to"], e["what"]) for e in w.events()] == [("Rethink", "Dropped", "24")]
         assert not tick(w).failed and len(comments(w, item)) == 1 and len(names(w, "done")) == 1
+
+
+def test_a_verdict_whose_comment_has_the_old_words_is_not_posted_again():
+    with World() as w:
+        item = w.put(STATE.RETHINK)
+        said = rethink(w, "drop", item)
+        [name] = names(w)
+        mark = filing.verdict_comment(Path(name).stem, said).partition("\n")[0]
+        issues.comment(w.core, WORK, 1, f"{mark}\nRethought with the owner, verdict drop: {said['why']}")
+        assert not tick(w).failed and w.status(item) == STATE.DROPPED and len(comments(w, item)) == 1
 
 
 def test_a_shape_verdict_opens_an_issue_that_was_closed():

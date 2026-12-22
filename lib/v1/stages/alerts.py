@@ -16,13 +16,31 @@ from datetime import date, datetime, time, timedelta
 from bot.core import ConfigError, config_path, escape, load_config
 from lib import notify
 from lib.v1 import buttons, digest, telemetry
-from lib.v1.contracts import CLAUDE_DOWN, LOGIN, REASON, STATE, TOLD_DOWN, TOLD_WORKS, last_outage, notes, outage_wait, read_claim, when
+from lib.v1.contracts import (
+    CLAUDE_DOWN,
+    LOGIN,
+    NOTHING,
+    REASON,
+    STATE,
+    TOLD_DOWN,
+    TOLD_WORKS,
+    brief,
+    last_outage,
+    notes,
+    outage_wait,
+    owner_step,
+    plain,
+    read_claim,
+    reason_words,
+    when,
+)
 from lib.v1.gh.core import GHError
 
 log = logging.getLogger("factory.alerts")
 
 when_paused = True
 DIGEST = "digest"  # the event of a digest that was sent
+GO_ON = f"Then press Retry, or drag the ticket to {STATE.READY} on the board. To give the ticket up, press Drop."
 
 
 def on_event(ctx, event):
@@ -34,15 +52,17 @@ def on_event(ctx, event):
         return
     if to == STATE.BLOCKED:
         reason = why.partition(":")[0]
-        known = ctx.onto.block_reasons.get(reason, {})
-        step = known.get("owner-step", "Read the ticket.").replace("N times", f"{ctx.cfg['max_auto_clears']} times")
-        text, ping, names = _alert(ctx, item, to, why, step), not known.get("code-may-clear"), ("retry", "drop")
+        ping, names = not ctx.onto.block_reasons.get(reason, {}).get("code-may-clear"), ("retry", "drop")
+        text = _alert(ctx, item, to, why, owner_step(reason, GO_ON), reason_words(reason))
     elif to == STATE.RETHINK:
         repo, number = ctx.issue(item)
-        step = f"In Claude Code, run `/rethink {repo.split('/')[1]}#{number}`. To drop it, close the issue as not planned."
-        text, ping, names = _alert(ctx, item, to, why, step), True, ("drop",)
+        step = f"In Claude Code, run `/rethink {repo.split('/')[1]}#{number}` and decide what to do. To give it up, press Drop."
+        text, ping, names = _alert(ctx, item, to, why, step, "the factory needs you to think this through again"), True, ("drop",)
     elif (event["from"], to) == (STATE.BLOCKED, STATE.READY) and event["what"] == ctx.onto.move(STATE.BLOCKED, to, "code")["id"]:
-        text, ping = f"**Cleared: {REASON.OUTSIDE_DOWN}** {digest.link(ctx, item)}\nNothing to do: it is in {to} again.", False
+        text, ping = (
+            f"**Cleared** {digest.link(ctx, item)}\nIt waited for something outside the factory. The factory now tries it again by itself. {NOTHING}",
+            False,
+        )
     else:
         return
     if notify.bot_ready():
@@ -60,13 +80,13 @@ def _outage(ctx):
         what, ping = TOLD_DOWN, True
         minutes = outage_wait(ctx) // timedelta(minutes=1)
         text = (
-            f"**No answer from Claude** ({ctx.org})\nWhy: {escape(' '.join(last.why.split()))[: digest.MAX // 2]}\n"
-            f"The factory starts nothing new. It asks again every {minutes} min and goes on by itself once sessions work.\n"
-            "Your step: nothing for an outage. If the login has ended, renew it."
+            f"**No answer from Claude** ({ctx.org})\nWhy: {escape(brief(' '.join(last.why.split())))[: digest.MAX // 2]}\n"
+            f"The factory starts nothing new. It asks Claude again every {minutes} min, and goes on by itself when Claude answers.\n"
+            "Your step: nothing, if Claude has an outage. If the lines above say that a login has ended, run the command they name in a terminal, on the Mac that runs the factory."
         )
     elif last.works and TOLD_WORKS not in last.told:
         what, ping = TOLD_WORKS, False
-        text = f"**Claude works again** ({ctx.org})\nThe trouble began on {last.since.astimezone():%A %H:%M}. Nothing to do: the factory goes on."
+        text = f"**Claude works again** ({ctx.org})\nIt had stopped answering on {last.since.astimezone():%A at %H:%M}. The factory goes on by itself. {NOTHING}"
     else:
         return
     if notify.bot_ready():
@@ -76,8 +96,8 @@ def _outage(ctx):
     ctx.event(LOGIN, what, "sent")
 
 
-def _alert(ctx, item, state, why, step):
-    head, lines = f"**{state}** {digest.link(ctx, item)}\nWhy: ", [f"Your step: {step}"]
+def _alert(ctx, item, state, why, step, what):
+    head, lines = f"**{state}** {digest.link(ctx, item)}: {what}.\nWhy: ", [f"Your step: {step}"]
     try:
         claim, failures = read_claim(ctx, item)[1], notes(ctx, item, "send-back")
     except GHError:
@@ -85,9 +105,12 @@ def _alert(ctx, item, state, why, step):
     if failures and why.startswith(REASON.KEEPS_FAILING) and failures[-1][1]["reasons"][0] in why:  # not an older one, for a time limit
         lines.append(f"Last failure: <{digest.issue_url(ctx, item)}#issuecomment-{failures[-1][0]}>")
     if claim and claim["pr"]:
-        lines.append(f"PR: <{digest.pr_url(claim['pr'])}>")
+        lines.append(f"Pull request: <{digest.pr_url(claim['pr'])}>")
     end = "\n" + "\n".join(lines)
-    why, room = escape(" ".join(why.split())), digest.MAX - len(head) - len(end)  # one line: a session wrote it, so it may not add lines
+    why, room = (
+        escape(" ".join(plain(why).split())),
+        digest.MAX - len(head) - len(end),
+    )  # one line: a session wrote it, so it may not add lines
     if len(why) > room:
         why = why[: room - 1].rstrip("\\") + "…"
     return head + why + end

@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import control, gh, loop, site
+from lib.v1 import control, gh, loop, ontology, site
 from lib.v1.boardbuild.fields import spec
 from lib.v1.gh import fields, issues, projects
 from lib.v1.gh.core import GHError
@@ -95,7 +95,7 @@ class Work:
         """A board titled as the ontology says; cards are (issue type, Status or None)."""
         pid = projects.create(self.core, ORG, spec()["title"])["id"]
         f = next(f for f in fields.list_project_fields(self.core, pid) if f["name"] == "Status")
-        f = fields.set_options(self.core, pid, f["id"], ["Inbox", "Ready", "Taken", "Building"])
+        f = fields.set_options(self.core, pid, f["id"], list(ontology.default().states))
         marker = fields.create_project_field(self.core, pid, "Code status", "TEXT")
         for kind, status in cards:
             issue = issues.create(self.core, f"{ORG}/work", "x", "", issue_type=kind)
@@ -238,7 +238,7 @@ def test_pause_and_start_commit_to_work_and_the_next_tick_obeys():
         go = lambda: loop.tick(w.site, stage("Ready", run=seen.append), ping=pings.append)
         go()
         cli = w.new_site()  # `factory pause` is another process: its own Site
-        assert "paused" in control.set_paused(ORG, True, cli) and w.commits == ["factory pause"]
+        assert control.set_paused(ORG, True, cli).startswith("Paused. ") and w.commits == ["factory pause"]
         assert w.text == edited("paused: false", "paused: true")  # only that value changed, comments kept
         assert go() == "paused, no work done, 0 failed" and len(seen) == 1 and len(pings) == 2
         assert "already" in control.set_paused(ORG, True, cli) and len(w.commits) == 1

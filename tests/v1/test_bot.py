@@ -6,11 +6,13 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import socket
 import struct
 import sys
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
@@ -24,6 +26,8 @@ from lib import notify
 from lib.v1 import buttons, contracts, control, site, stages
 from lib.v1.contracts import BLOCK_REASON, REASON, STATE
 from lib.v1.gh import issues
+from lib.v1.stages import bot
+from tests.v1 import words
 from tests.v1.stubs import ORG
 from tests.v1.test_blocks import Site
 from tests.v1.test_loop import Work
@@ -31,6 +35,7 @@ from tests.v1.test_loop import Work
 FOUND = stages.discover()
 BOT, ALERTS, MOVES = ({name: FOUND[name]} for name in ("bot", "alerts", "moves"))
 TOKEN, OWNER, GUILD = "not-a-real-token", 42, 7
+PAUSED = "Paused. It stops within about 5 minutes. A Claude session that is running finishes, and its result waits until the next start."
 gateway.FIRST_WAIT = 0.02
 
 
@@ -63,6 +68,7 @@ class Api(BaseHTTPRequestHandler):
         if d.down:
             return self._answer(500, {})
         if body["nonce"] not in [m["nonce"] for m in d.posts]:
+            words.heard("discord", body["content"])
             d.posts.append({"id": str(500 + len(d.posts)), "channel_id": parts[2], **body})
         return self._answer(200, d.posts[-1])
 
@@ -71,6 +77,7 @@ class Api(BaseHTTPRequestHandler):
         if parts[1] == "webhooks":
             if d.down:
                 return self._answer(500, {})
+            words.heard("discord", body["content"])
             d.answers[parts[3].removeprefix("token-")] = body["content"]
             return self._answer(200, {})
         found = [m for m in d.posts if m["id"] == parts[4]]
@@ -215,6 +222,8 @@ class Discord:
             return False
         self.fresh.remove(press_id)
         self.replies[press_id] = body
+        if "data" in body:
+            words.heard("discord", body["data"]["content"])
         return True
 
 
@@ -277,7 +286,10 @@ class Buttons(Site):
         press_id = self.discord.press(custom_id(name, item), **who)
         if item:
             self.queued(1)
-            assert self.discord.replies[press_id]["type"] == 4 and "next tick" in self.discord.replies[press_id]["data"]["content"]
+            assert (
+                self.discord.replies[press_id]["type"] == 4
+                and "within about 5 minutes" in self.discord.replies[press_id]["data"]["content"]
+            )
             self.go(found=BOT)
         until(lambda: press_id in self.discord.answers and not self.bot.memory.get("owed"), f"an answer to {name}")
         assert item or self.discord.replies[press_id] == {"type": 5}
@@ -309,9 +321,9 @@ def pressable(message):
 
 def test_pause_does_what_the_command_does():
     with Buttons() as w:
-        assert w.press("pause") == "lab: paused; the loop obeys at its next tick"
+        assert w.press("pause") == PAUSED
         assert "paused: true" in w.work.text and w.work.commits == ["factory pause"]
-        assert w.press("pause") == control.set_paused(ORG, True) == "lab: already paused" and len(w.work.commits) == 1
+        assert w.press("pause") == control.set_paused(ORG, True) == "It was paused already." and len(w.work.commits) == 1
 
 
 def test_start_works_while_paused():
@@ -320,14 +332,39 @@ def test_start_works_while_paused():
         w.cfg["paused"] = True
         w.kill()
         w.up()  # a loop that starts paused hears the button too
-        assert w.press("start") == "lab: started; the loop obeys at its next tick"
+        assert w.press("start") == "Started. It picks up work within about 5 minutes."
         assert "paused: false" in w.work.text
 
 
-def test_status_is_the_command_s_output():
+def test_status_says_in_words_what_is_going_on():
     with Buttons() as w:
-        got, want = w.press("status"), "\n".join(control.status(ORG))
-        assert got == f"```\n{want.replace('`', chr(39))}\n```" and "paused: false" in got, got
+        assert "cannot read its settings or its board" in w.press("status")  # there is no board yet
+        w.work.make_board(("Fix", STATE.DONE), ("Fix", STATE.DONE), ("Fix", STATE.CI), ("Idea", STATE.PARKED), ("Fix", STATE.DROPPED))
+        assert w.press("status") == "**Running.**\nTickets and ideas: 2 done, 1 being tested, 1 kept for later.\nWaiting for you: nothing."
+        control.set_paused(ORG, True)
+        assert w.press("status").startswith("**Paused.** When you press Start, work goes on where it stopped.\n")
+    with Buttons() as w:
+        w.work.make_board(("Fix", STATE.BLOCKED), ("Idea", STATE.RETHINK), ("Fix", STATE.YOUR_MERGE))
+        text = re.sub(r"\[(work#\d+)\]\(<https://github.com/lab/work/issues/\d+>\)", r"\1", w.press("status"))
+        assert text.endswith(
+            "**Running.**\nWaiting for you: 1 to rethink (work#2), 1 with a pull request to merge (work#3).\n"
+            "Blocked: 1 (work#1).\nThe comments on each ticket say what to do."
+        ), text
+
+
+def test_status_says_when_claude_cannot_be_used():
+    with Buttons() as w:
+        w.work.make_board(("Fix", STATE.READY))
+        ctx = w.ctx()
+        ctx.event(contracts.LOGIN, contracts.USAGE_LIMIT, contracts.iso(ctx.now() + contracts.timedelta(hours=2)))
+        assert "usage limit is reached.** Nothing new starts until " in w.press("status")
+        ctx.event(contracts.LOGIN, contracts.CLAUDE_DOWN, "x", to="builder:r1-s")
+        assert "Claude does not answer.** Nothing new starts" in w.press("status")
+
+
+def test_every_state_is_counted_for_the_status_button_or_is_over():
+    counted = [s for _, states in buttons.COUNTED for s in states] + [*buttons.YOURS, STATE.BLOCKED]
+    assert sorted(counted) == sorted({*contracts.ontology.default().states} - {STATE.MERGED, STATE.DROPPED})
 
 
 def test_retry_unblocks_as_a_person_does():
@@ -369,7 +406,7 @@ def test_a_retry_that_fails_keeps_the_block_reason():
             real(name, fields)
 
         w.gh.set_fields = refuses
-        assert "failed. OSError: GitHub is down" in w.press("retry", item)
+        assert "did not work. Press it again in a minute.\nThe error: OSError: GitHub is down" in w.press("retry", item)
         assert w.status(item) == STATE.BLOCKED and w.fields(item)[BLOCK_REASON] == REASON.NEEDS_DECISION
 
 
@@ -412,7 +449,7 @@ def test_a_closed_or_dragged_item_is_not_retried():
         assert "is closed already" in w.press("retry", item) and w.status(item) == STATE.BLOCKED
         item = w.blocked()
         w.drag(item, STATE.PARKED)
-        assert "moved by hand" in w.press("retry", item) and "moved by hand" in w.press("drop", item)
+        assert "has just moved" in w.press("retry", item) and "has just moved" in w.press("drop", item)
         assert w.status(item) == STATE.PARKED and issues.get(w.core, *w.ctx().issue(item))["state"] == "open"
 
 
@@ -421,7 +458,10 @@ def test_a_button_that_fails_says_so():
         w.work.make_core_error = OSError("no network")
         w.work.site._settings = None
         got = w.press("pause")
-        assert got.startswith("**Pause** failed. OSError: no network") and "paused: false" in w.work.text, got
+        assert (
+            got.startswith("**Pause** did not work. Press it again in a minute.\nThe error: OSError: no network")
+            and "paused: false" in w.work.text
+        ), got
 
 
 def test_alerts_carry_the_buttons_that_fit():
@@ -474,15 +514,12 @@ def test_a_press_while_the_loop_is_down_is_answered_at_the_next_start_and_not_do
         until(lambda: len(w.said()) == 2, "two replies")
         assert w.discord.hellos == ["identify", "resume"]
         for text, what in zip(w.said(), ("**Pause**", f"**Retry** on work#{contracts.key(item)[1]}"), strict=True):
-            assert (
-                text.startswith(f"<@{OWNER}> The factory was down or not connected and did not answer {what}, pressed <t:")
-                and "press it again" in text
-            )
+            assert text.startswith(f"<@{OWNER}> The factory did not answer {what}, which you pressed <t:") and "press it again" in text
         assert "paused: false" in w.work.text and w.status(item) == STATE.BLOCKED
         assert abs(int(w.said()[0].split("<t:")[1].split(":")[0]) - (time.time() - 20)) < 5
         w.kill()
         w.up()
-        assert len(w.said()) == 2 and "paused; " in w.press("pause")
+        assert len(w.said()) == 2 and w.press("pause") == PAUSED
 
 
 def test_down_so_long_that_discord_forgot_says_from_when_to_when():
@@ -492,7 +529,7 @@ def test_down_so_long_that_discord_forgot_says_from_when_to_when():
         w.discord.session = None
         w.up()
         (text,) = until(w.said, "a line about the time it was down")
-        assert text.startswith("The factory was down or not connected from <t:") and "did nothing: press it again" in text
+        assert text.startswith("The factory is back. It was off, or not connected to Discord, from <t:") and "press it again" in text
         assert w.discord.hellos == ["identify", "resume", "identify"] and "paused: false" in w.work.text
 
 
@@ -505,7 +542,13 @@ def test_a_heartbeat_before_the_session_is_ready_does_not_hide_the_gap():
         w.up()
         assert w.discord.beats > beats
         (text,) = until(w.said, "a line about the time it was down")
-        assert "from <t:1700000000> to" in text, text
+        assert "from <t:1700000000:f> to" in text, text
+
+
+def test_the_time_it_was_off_has_a_date_only_when_it_began_on_another_day():
+    noon = int(datetime(2026, 1, 12, 12, 17).timestamp())
+    assert f"from <t:{noon}:t> to <t:{noon + 28 * 60}:t> (28 min)." in bot.back(noon, noon + 28 * 60)
+    assert f"from <t:{noon}:f> to <t:{noon + 24 * 3600}:f> (24 h 0 min)." in bot.back(noon, noon + 24 * 3600)
 
 
 def test_a_first_start_says_nothing():
@@ -567,7 +610,7 @@ def test_an_answer_that_cannot_be_sent_is_posted_later():
         w.discord.down = False
         w.go(found=BOT)
         w.go(found=BOT)
-        assert w.said() == [f"<@{OWNER}> lab: paused; the loop obeys at its next tick"]  # it was done, so not "press it again"
+        assert w.said() == [f"<@{OWNER}> {PAUSED}"]  # it was done, so not "press it again"
 
 
 # ---- the connection ----
@@ -607,7 +650,7 @@ def test_a_new_owner_or_no_bot_counts_from_the_next_tick():
         until(lambda: w.discord.hellos == ["identify", "resume"] and w.discord.live, "connected again")
         press_id = w.discord.press(custom_id("pause"))
         assert "Only the owner" in until(lambda: w.discord.replies.get(press_id), "a refusal")["data"]["content"]
-        assert "paused; " in w.press("pause", user=43)
+        assert w.press("pause", user=43) == PAUSED
         (notify.bot_home() / "bot.json").rename(notify.bot_home() / "off.json")
         w.go(found=BOT)
         until(lambda: w.discord.live is None, "the connection is closed")

@@ -19,6 +19,8 @@ from lib.v1 import triage as rules
 from lib.v1.contracts import (  # fmt: skip
     CLAUDE_DOWN,
     CONFIDENCE,
+    COVERED_BY,
+    NOTHING,
     SOURCE,
     SOURCE_FIELD,
     STATE,
@@ -34,7 +36,9 @@ from lib.v1.contracts import (  # fmt: skip
     key,
     limited_until,
     notes,
+    quiet,
     read_claim,
+    session_failed,
     take_claim,
     timers,
     update_claim,
@@ -49,6 +53,7 @@ handles = list(rules.WAITING)
 
 TRIES = "triage-tries"  # in the claim's counts: sessions that gave no usable answer
 WAIT = (USAGE_LIMIT, CLAUDE_DOWN, "needs-login", "api-error")  # not the item's fault: no try is used up
+INTO = re.compile(r"(?:Duplicate of|Folded into) .*#(\d+)")  # the last number: where it went in the end
 MERGED_INTO = re.compile(r"(?:Duplicate of|Folded into) #(\d+)")
 
 _read = {}  # the issues as this tick read them: {"ctx": ctx, "items": {number: Item}}
@@ -128,7 +133,9 @@ def _inbox(ctx, item, me):
     claim = read_claim(ctx, item)[1]
     held = claim is not None and not claim["outcome"]
     if me.closed:  # by a person, or by `_close` before a kill. As not planned: stages/moves.py has dropped it already
-        why, to = f"closed as {me.closed_as}", STATE.MERGED if me.closed_as == "duplicate" else None
+        why, to = f"a person closed it as {me.closed_as.replace('_', ' ')}", STATE.MERGED if me.closed_as == "duplicate" else None
+        if to and (by := _followed(ctx, item)):
+            why = f"{COVERED_BY}#{by}"
         if held:
             _let_go(ctx, item, why, to)
         elif to:
@@ -154,7 +161,7 @@ def _inbox(ctx, item, me):
     if got.ok:
         _apply(ctx, item, me, got.result, json.loads(_shown_file(Path(handle["workdir"])).read_text(encoding="utf-8")), got.usage)
     elif got.error in WAIT:
-        end(ctx, item, f"triage waits: {got.why}", error=got.error, retry_at=got.retry_at)
+        end(ctx, item, session_failed(got.error, got.why), error=got.error, retry_at=got.retry_at)
     else:
         claim = read_claim(ctx, item)[1]
         update_claim(ctx, item, session=None, error=got.error, counts={**claim["counts"], TRIES: tries + 1})
@@ -162,6 +169,12 @@ def _inbox(ctx, item, me):
             _give_up(ctx, item, f"{got.error}: {got.why}", **got.usage)
         else:
             ctx.event(item, "triage-retry", f"{got.error}: {got.why}", **got.usage)
+
+
+def _followed(ctx, item):
+    """The number `_close` named before a kill, or None: a person closed it."""
+    said = [INTO.match(c["body"]) for c in issues.comments(ctx.core, *ctx.issue(item))]
+    return next((m[1] for m in said if m), None)
 
 
 def _start(ctx, item, me, claim, tries):
@@ -201,7 +214,11 @@ def _keep_shown(workdir, numbers):
 
 def _give_up(ctx, item, why, **usage):
     ctx.event(item, "triage-failed", f"stays in {STATE.INBOX}, twice no usable answer: {why}", **usage)
-    end(ctx, item, "triage failed twice")
+    end(
+        ctx,
+        item,
+        f"it could not score this idea, in two tries. To have it built without a score, drag it to {STATE.BACKLOG} on the board, and then to {STATE.SHAPING}",
+    )
 
 
 def _apply(ctx, item, me, result, shown, usage):
@@ -219,11 +236,17 @@ def _apply(ctx, item, me, result, shown, usage):
         _merge(ctx, item, me, d, usage)
         return
     if d.related:
-        _say(ctx, item, "Related: " + ", ".join(f"#{n}" for n in d.related))
+        _say(ctx, item, f"Related: {', '.join(f'#{n}' for n in d.related)}. They look like this one. {NOTHING}")
     ours = {k: v for k, v in d.scores.items() if me.scores[k] is None}
     if ours and not scored:
         text = ", ".join(f"{rules.SCORES[k]} {v}" for k, v in d.scores.items())
-        add_note(ctx, item, "scores", {**ours, "duplicates": note["duplicates"]}, f"Triage: {text}. {result['why']}")
+        add_note(
+            ctx,
+            item,
+            "scores",
+            {**ours, "duplicates": note["duplicates"]},
+            f"**The factory scored this idea:** {text}. To change a score, change its field at the side of this issue: yours counts.\n\nWhy: {quiet(result['why'])}\n\n{rules.SCALE}",
+        )
     if ours:
         ctx.write_fields(item, {rules.SCORES[k]: v for k, v in ours.items()})
     if d.nitpick:
@@ -251,10 +274,10 @@ def _merge(ctx, item, me, d, usage):
     """`me` says the same as `d.twin`: the survivor `d.into` gains Confidence, unless it is a Chores ticket or was dropped."""
     text = f"Duplicate of #{d.twin.number}"
     if d.into is not d.twin:
-        text += f", which went into #{d.into.number}"
+        text += f", which is covered by #{d.into.number}"
     if d.into.status != STATE.DROPPED and not rules.chores_repo(d.into):
         _gain(ctx, d.into, me)
-    _close(ctx, item, f"{text}.", d.why, usage)
+    _close(ctx, item, f"{text}. This one is closed: follow #{d.into.number} instead.", d.into.number, d.why, usage)
 
 
 def _gain(ctx, survivor, me):
@@ -265,7 +288,9 @@ def _gain(ctx, survivor, me):
     if me.number not in note["duplicates"]:
         ours = note["confidence"] is not None and have.get(CONFIDENCE) == note["confidence"]
         note = {**note, "confidence": rules.more(note["confidence"]) if ours else None, "duplicates": [*note["duplicates"], me.number]}
-        add_note(ctx, survivor.name, "scores", note, f"#{me.number} asks for the same: {me.title}")
+        add_note(
+            ctx, survivor.name, "scores", note, f"#{me.number} asks for the same, so it was closed as a duplicate of this one. {NOTHING}"
+        )
     if note["confidence"] in (None, have.get(CONFIDENCE)) or have.get(CONFIDENCE) not in [n["confidence"] for n in found]:
         return
     ctx.write_fields(survivor.name, {CONFIDENCE: note["confidence"]})
@@ -283,7 +308,7 @@ def _fold(ctx, item, me, d, usage):
             ctx.move(name, STATE.INBOX, "its filing was cut short")
             ctx.forget_board()
     else:
-        why = "Small things, not worth a ticket each. The Value is the sum of the open lines."
+        why = "Small jobs, not worth a ticket each, so they are done together. Value says how much a job is worth doing. This ticket's Value is that of all the jobs not ticked yet, added up."
         idea = {"title": title, "what": line, "why": why, "target_repo": me.repo}
         name = file_idea(ctx, idea, me.source or SOURCE.YOU)
         ctx.forget_board()  # the new ticket is on it now
@@ -291,13 +316,20 @@ def _fold(ctx, item, me, d, usage):
     body = issues.get(ctx.core, repo, number)["body"] or ""
     if not rules.has_line(body, me.number):
         issues.edit_body(ctx.core, repo, number, rules.add_line(body, line))
-    _close(ctx, item, f"Folded into #{number}, the {title} ticket.", d.why, usage)
+    _close(
+        ctx,
+        item,
+        f"Folded into #{number}, a list of small jobs for {me.repo}. This one is closed: follow #{number} instead.",
+        number,
+        d.why,
+        usage,
+    )
 
 
-def _close(ctx, item, text, why, usage):
+def _close(ctx, item, text, into, why, usage):
     _say(ctx, item, text)
     issues.close(ctx.core, *ctx.issue(item), "duplicate")
-    end(ctx, item, "merged", STATE.MERGED, why, **usage)
+    end(ctx, item, f"{COVERED_BY}#{into}", STATE.MERGED, why, **usage)
     _read.clear()
 
 

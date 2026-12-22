@@ -15,7 +15,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 
-from lib.v1 import blocks, events
+from lib.v1 import blocks, events, telemetry
 from lib.v1.contracts import (
     ASLEEP,
     LIMIT,
@@ -26,6 +26,7 @@ from lib.v1.contracts import (
     limits_seen,
     parse_ref,
     read_claim,
+    session_failed,
     timers,
     update_claim,
 )
@@ -103,9 +104,17 @@ def _check(ctx, item, row, limit, reset):
     if _waiting(ctx, state, claim, got) and counts.get(EXTRA_TICK, 0) < entered.timestamp():
         update_claim(ctx, item, counts={**counts, EXTRA_TICK: now})
         return
-    why = f"in {state} longer than {limit}"
+    why = f"it stayed in {state} on the board for longer than {telemetry.span(limit.total_seconds())}"
     if got and (reason := blocks.reason_for(ctx, state, got.error)):
-        block(ctx, item, reason, f"{got.why} ({why})", error=got.error, retry_at=got.retry_at, **got.usage)
+        block(
+            ctx,
+            item,
+            reason,
+            f"{why}. The reason: {session_failed(got.error, got.why)}",
+            error=got.error,
+            retry_at=got.retry_at,
+            **got.usage,
+        )
         return
     if state == STATE.CHECKING:
         again = counts.get(RECHECK, 0)

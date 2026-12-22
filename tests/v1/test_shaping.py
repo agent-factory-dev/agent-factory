@@ -100,7 +100,7 @@ def test_an_idea_becomes_a_ready_ticket():
         assert issue["type"]["name"] == "Bug" and issue["title"] == TICKET["title"]
         assert issue["body"].startswith("### Problem\n\nNo line number.\n\n### How to reproduce\n\n")
         assert "\n- [ ] The output names the line (verify: test: tests/test_lines.py)\n" in issue["body"]
-        assert kept(w, item) == [f"<!-- the issue before shaping -->\n# Report the line number\n\n{before}"]
+        assert kept(w, item) == [f"<!-- the issue before shaping -->\n{REAL['shaping'].KEPT}\n\n# Report the line number\n\n{before}"]
         assert "What text." not in contracts.pr_body(w.ctx(), item, issue["title"], issue["body"], "x")  # a PR is public
         assert (fields[PRIORITY], fields[SIZE], fields[TARGET_REPO]) == ("p2", "S", TARGET) and WORKER not in fields
         assert blockers(w, issue["number"]) == [contracts.key(near)[1]]
@@ -139,8 +139,18 @@ def test_a_title_is_all_some_ideas_have():
         w.issue(item)["body"] = None
         w.runner.script("shaper", refused())
         w.go(4)
-        assert w.inputs()["files"]["idea.md"].startswith("# Line numbers please\n\nNo text.")
+        assert w.inputs()["files"]["idea.md"].startswith("# Line numbers please\n\n(It had a title only.)")
         assert w.status(item) == STATE.READY and len(kept(w, item)) == 1
+
+
+def test_the_kept_text_is_found_with_and_without_the_line_above_it():
+    for line in ("", f"{REAL['shaping'].KEPT}\n\n"):
+        with Shop() as w:
+            item = w.put(STATE.SHAPING)
+            w.issue(item)["body"] = f"### Problem\n\nx\n\n{contracts.SHAPED}"
+            issues.comment(w.core, WORK, contracts.key(item)[1], f"{contracts.BEFORE_SHAPING}\n{line}# The first title\n\nThe first text.")
+            w.go(2)
+            assert w.inputs()["files"]["idea.md"].startswith("# The first title\n\nThe first text."), line
 
 
 def test_the_target_repo():
@@ -227,7 +237,7 @@ def test_a_timeout_gets_one_retry_then_rethink():
         assert w.status(item) == STATE.SHAPING and w.moves(item) == []
         w.go(2)
         assert w.status(item) == STATE.RETHINK and w.moves(item) == [("20", "Shaping", "Rethink")]
-        assert "failed twice" in w.events()[-1]["why"] and len(w.runner.started) == 2
+        assert "tried twice" in w.events()[-1]["why"] and len(w.runner.started) == 2
     with Shop() as w:  # the session hangs: the stage stops it itself
         item, w.runner.hold = w.put(STATE.SHAPING), True
         w.go(3)
@@ -381,7 +391,7 @@ def test_a_split_makes_at_most_the_configured_number_of_children():
             assert f"Children of a split: at most {most or 0}." in w.inputs()["files"]["shapes.md"]
             assert (w.status(item) == STATE.READY) == ready, most
             if not ready:
-                assert len(w.server.issues) == 1 and f"at most {most or 0} children" in w.claim(item)["outcome"], w.claim(item)
+                assert len(w.server.issues) == 1 and f"the most allowed is {most or 0}" in w.claim(item)["outcome"], w.claim(item)
 
 
 def test_a_split_parent_that_comes_back_is_not_shaped_again():
@@ -614,12 +624,12 @@ def test_what_the_gate_refuses():
             assert len(got) == (how in needs_origin) and all("has no `origin` remote" in g for g in got), (how, got)
         assert found(good.replace("It works", "The README names origin/main")) == []  # only the check is run
         assert found(good.replace("\n", "\r\n") + "\r\n") == []  # saved in GitHub's web editor
-        assert "Priority is not set" in found(**{PRIORITY: None}) and "Size is not set" in found(**{SIZE: None})
+        assert "its field Priority is not set" in found(**{PRIORITY: None}) and "its field Size is not set" in found(**{SIZE: None})
         assert (
-            "Target repo is not set" in found(**{TARGET_REPO: None})
+            "its field Target repo is not set" in found(**{TARGET_REPO: None})
             and "does not work on lab/other" in found(**{TARGET_REPO: "lab/other"})[0]
         )
-        assert "issue type Idea is not a job type" in found(kind="Idea")[0] and "issue type None" in found(kind=None)[0]
+        assert "does not build an issue of the type Idea" in found(kind="Idea")[0] and "type is not set" in found(kind=None)[0]
 
 
 def test_a_section_may_hold_headings_of_its_own():

@@ -93,10 +93,11 @@ def test_building_to_done_says_what_is_allowed():
         (STATE.BUILDING, STATE.DONE), (STATE.READY, STATE.TAKEN), (STATE.YOUR_MERGE, STATE.DONE), (STATE.DONE, STATE.BUILDING)
     )
     assert building == (
-        "Moved back to Building: a person cannot move a card from Building to Done. Allowed here: close the issue as not planned."
+        "The factory moved this card back to Building, because a card cannot go from Building to Done by hand. "
+        "What you can do from here: close the issue as not planned."
     )
     assert "move it to Backlog, or move it to Parked, or close" in ready
-    assert "merge the PR" in merge and "end state" in done
+    assert "merge the PR" in merge and "is final" in done
 
 
 def test_in_flight_to_ready_is_put_back():
@@ -116,7 +117,7 @@ def test_a_status_set_or_cleared_by_hand():
         w.gh.items[untouched] = {}  # another team's issue on the same board
         close(w, untouched)
         tick(w)
-        assert (w.status(new), marker(w, new)) == (None, None) and "cleared" in said(w, new)[0]
+        assert (w.status(new), marker(w, new)) == (None, None) and "took this card out of Ready again" in said(w, new)[0]
         assert w.status(cleared) == STATE.BUILDING and "no Status" in said(w, cleared)[0]
         assert w.gh.items[untouched] == {} and said(w, untouched) == []
 

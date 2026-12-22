@@ -30,6 +30,7 @@ from lib.v1.contracts import (
     IDEA_INVALID,
     IMPACT,
     JOB,
+    NOTHING,
     PRIORITY,
     SHAPER_PRIORITIES,
     SIZE,
@@ -49,6 +50,7 @@ from lib.v1.contracts import (
     notes,
     parse_note,
     read_claim,
+    session_failed,
     take_claim,
     timers,
     update_claim,
@@ -65,6 +67,7 @@ PROMPT = Path(__file__).resolve().parents[3] / "agents" / "v1" / "shaper.md"  # 
 AT_WORK, GATE_ONLY = "being shaped", "at the Ready gate"  # claim steps
 NOT_A_TRY = (USAGE_LIMIT, CLAUDE_DOWN, "needs-login", "api-error")  # nothing is wrong with the item
 PASSED = "passed the Ready gate"
+KEPT = "**The factory rewrote this issue as a ticket.** This is what it said before, the title first:"
 ERROR_AT = "shaping-error-at"  # in the claim's counts: when a step first failed (epoch seconds)
 TITLE_MAX = 256  # lint: ok GitHub's limit
 
@@ -117,12 +120,12 @@ def _step(ctx, item, claim):
     if got is None:
         return
     if got.error in NOT_A_TRY:
-        why = f"waiting, {got.error}: {got.why}"
+        why = session_failed(got.error, got.why)
         if got.usage:
             ctx.event(item, got.error, why, **got.usage)
         end(ctx, item, why, error=got.error, retry_at=got.retry_at)
     elif not got.ok:
-        _failed(ctx, item, f"{got.error}: {got.why}", error=got.error, **got.usage)
+        _failed(ctx, item, session_failed(got.error, got.why), error=got.error, **got.usage)
     elif got.verdict == IDEA_INVALID:
         why = f"{IDEA_INVALID}: {got.result['summary']}"
         end(ctx, item, why, STATE.RETHINK, why, **got.usage)
@@ -155,7 +158,7 @@ def _check_timer(ctx, item, claim):
         return
     if poll_session(ctx, handle) is None:
         stop_session(ctx, handle)
-        _failed(ctx, item, f"no result after {_limit(ctx)} seconds", error="timeout")
+        _failed(ctx, item, session_failed("timeout", f"no result after {_limit(ctx)} seconds"), error="timeout")
 
 
 def _claim_waiting(ctx, failed):
@@ -200,7 +203,15 @@ def _failed(ctx, item, why, error=None, via=None, **usage):
     if _failures(ctx, item):
         if not via:
             usage["what"] = str(timers(ctx, STATE.SHAPING)[0][0]["transition"])  # not idea-invalid's row, which has the same ends
-        end(ctx, item, f"failed twice, {why}", STATE.RETHINK, f"shaping failed twice: {why}", via=via, **usage)
+        end(
+            ctx,
+            item,
+            f"failed twice, {why}",
+            STATE.RETHINK,
+            f"the factory tried twice to make a ticket of it, and failed. The last time: {why}",
+            via=via,
+            **usage,
+        )
     elif via:
         end(ctx, item, why, STATE.SHAPING, why, via=via, **usage)
     else:
@@ -212,7 +223,7 @@ def _gate(ctx, item, passed, found=None, **usage):
     """Through the Ready gate: Ready, or a failed try. `found`: problems known already."""
     found = found or gate.problems(ctx, item)
     if found:
-        _failed(ctx, item, f"the Ready gate refused it: {'; '.join(found)}", via=gate.STEP, **usage)
+        _failed(ctx, item, f"the ticket is not complete yet: {'; '.join(found)}", via=gate.STEP, **usage)
     else:
         end(ctx, item, passed, STATE.READY, passed, via=gate.STEP, **usage)
 
@@ -222,7 +233,7 @@ def _inputs(ctx, item):
     repo, number = ctx.issue(item)
     issue, have = issues.get(ctx.core, repo, number), ctx.fields(item).get(TARGET_REPO)
     comments, now = [c["body"] for c in issues.comments(ctx.core, repo, number)], gate.text_of(issue["body"])
-    kept = [c.removeprefix(BEFORE).strip() for c in comments if c.startswith(BEFORE)]
+    kept = [c.removeprefix(BEFORE).strip().removeprefix(KEPT).strip() for c in comments if c.startswith(BEFORE)]
     if gate.is_shaped(issue["body"]) and kept:
         idea = [kept[-1], "# The ticket made of it before, as it is now", f"Title: {issue['title']}", now]
     else:  # an Idea, a body the owner wrote anew, or a split's child
@@ -313,7 +324,9 @@ def _apply(ctx, item, result):
     _wait_for(ctx, item, blockers)
     if tickets[1:]:  # only now is the split complete on GitHub, so from here on it is finished, never made again
         if not is_split_parent(ctx, item):
-            text = f"{passed[0].upper()}{passed[1:]}. This ticket is never built itself; it closes when they are done."
+            text = (
+                f"**This work is {passed}.** Those are built instead of this ticket, which closes by itself when they are done. {NOTHING}"
+            )
             add_note(ctx, item, "split", {"children": numbers}, text)
         _enter_children(ctx, item, numbers)
     return passed, None
@@ -322,7 +335,7 @@ def _apply(ctx, item, result):
 def _keep_before(ctx, repo, number):
     """Save the title and text the shaper worked from, once, before they are replaced."""
     issue = issues.get(ctx.core, repo, number)
-    text = f"{BEFORE}\n# {issue['title']}\n\n{gate.text_of(issue['body']) or 'No text.'}"
+    text = f"{BEFORE}\n{KEPT}\n\n# {issue['title']}\n\n{gate.text_of(issue['body']) or '(It had a title only.)'}"
     if not gate.is_shaped(issue["body"]) and text not in [c["body"] for c in issues.comments(ctx.core, repo, number)]:
         issues.comment(ctx.core, repo, number, text)
 
@@ -335,9 +348,9 @@ def _plan_problems(ctx, item, tickets):
     """What would stop the writes half-way, checked for the ticket and its children before the first one."""
     found = [f"the title is longer than {TITLE_MAX} characters: {t['title']}" for t in tickets if len(t["title"]) > TITLE_MAX]
     if len(tickets) - 1 > _most_children(ctx):
-        found.append(f"a split may have at most {_most_children(ctx)} children, not {len(tickets) - 1}")
+        found.append(f"it is split into {len(tickets) - 1} parts, and the most allowed is {_most_children(ctx)}")
     titles = [t["title"] for t in tickets]
-    found += [f"two tickets have the title '{t}'" for t in dict.fromkeys(titles) if titles.count(t) > 1]
+    found += [f"the split gives two tickets the title '{t}'" for t in dict.fromkeys(titles) if titles.count(t) > 1]
     repos = {t["target_repo"] for t in tickets} - {None, *ctx.cfg["enabled_repos"]}
     found += [f"the factory does not work on {r}, only on {', '.join(ctx.cfg['enabled_repos'])}" for r in sorted(repos)]
     return found + gate.link_problems(ctx, item, list(dict.fromkeys(n for t in tickets for n in t["blocked_by"])))

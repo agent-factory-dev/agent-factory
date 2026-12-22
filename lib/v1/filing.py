@@ -171,7 +171,11 @@ def _place(marks, issue):
 
 def verdict_comment(name, data):
     """The comment that a rethink file leaves on its item."""
-    return f"{_mark(name, 0)}\nRethought with the owner, verdict {data['verdict']}: {data['why'].strip()}"
+    if data["verdict"] == SHAPE:
+        head = f"**Rethought with the owner: it goes on.** The text of this issue is new, and the factory makes a ticket of it next. {contracts.NOTHING}"
+    else:
+        head = f"**Rethought with the owner: it is given up.** This issue is closed. {contracts.NOTHING}"
+    return f"{_mark(name, 0)}\n{head}\n\nWhy: {contracts.quiet(data['why'].strip())}"
 
 
 def check_drop(name, data):

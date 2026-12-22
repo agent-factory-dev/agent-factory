@@ -21,7 +21,7 @@ DONE_WHEN = "Done when"
 VERIFY = ("test", "command", "file", "url", "review")  # how a Done-when line can be checked
 BY_RUNNING = VERIFY[:2]
 GONE = (HTTPStatus.NOT_FOUND, HTTPStatus.GONE)
-NO_ORIGIN = "the builder's clone has no `origin` remote: name the default branch itself, as in `git diff main...HEAD`, and fetch, pull or push nothing"
+NO_ORIGIN = "the copy of the code that the factory works in has no `origin` remote. The check must name the default branch itself, as in `git diff main...HEAD`, and not fetch, pull or push"
 _LINE = re.compile(r"- \[ \] \S.* \(verify: (\w+)(\W+\w.*)\)")
 _ORIGIN = re.compile(  # the remote or a branch of it, not a folder with that name or a text to search for
     r"""(?<!['"])\bgit\ (?!grep)(?:(?!\ --\ )[^`|;&,])*?(?:[\s'"^:]|\.\.|remotes/)origin(?=/|\.\.|\.?(?:[\s`'");&|,]|$))  # in a git command
@@ -96,11 +96,12 @@ def problems(ctx, item):
 def check(ctx, kind, body, fields):
     """`kind`: the issue type's name. `fields`: Priority, Size and Target repo, by name."""
     job = next((n for n, j in ctx.onto.jobtypes.items() if j["github-type"] == kind), None)
-    found = [f"{f} is not set" for f in (PRIORITY, SIZE, TARGET_REPO) if not fields.get(f)]
+    found = [f"its field {f} is not set" for f in (PRIORITY, SIZE, TARGET_REPO) if not fields.get(f)]
     if fields.get(TARGET_REPO) and fields[TARGET_REPO] not in ctx.cfg["enabled_repos"]:
         found.append(f"the factory does not work on {fields[TARGET_REPO]}, only on {', '.join(ctx.cfg['enabled_repos'])}")
     if job not in ctx.cfg["job_types"]:
-        return [*found, f"issue type {kind} is not a job type the factory works ({', '.join(ctx.cfg['job_types'])})"]
+        what = f"the factory does not build an issue of the type {kind}" if kind else "the issue type is not set"
+        return [*found, f"{what}. Set it to one of: {', '.join(ctx.cfg['job_types'])}"]
     wanted = ctx.onto.jobtypes[job]["required-sections"]
     texts = sections(body, wanted)
     found += [f"section '{n}' is missing or empty" for n in wanted if n != DONE_WHEN and not texts.get(n)]
@@ -117,10 +118,10 @@ def link_problems(ctx, item, numbers):
         except GHError as e:
             if e.status not in GONE:
                 raise
-            found.append(f"blocked_by #{n}: there is no such issue")
+            found.append(f"this ticket waits for #{n}, but there is no such issue")
             continue
         if me in _waits_for(ctx, repo, n):
-            found.append(f"blocked_by #{n}: that one waits for #{key(item)[1]}, so neither could start")
+            found.append(f"this ticket waits for #{n}, and #{n} waits for #{key(item)[1]}, so neither could start")
     return found
 
 

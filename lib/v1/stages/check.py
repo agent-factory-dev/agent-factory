@@ -22,8 +22,11 @@ from lib.v1.contracts import (  # fmt: skip
     limited_until,
     parse_note,
     parse_ref,
+    quiet,
     read_claim,
     send_back,
+    session_failed,
+    type_missing,
     update_claim,
 )
 from lib.v1.gh import issues, pulls
@@ -65,7 +68,7 @@ def run(ctx, item):
         if _start(ctx, item, claim, issue, second, retries=1):
             ctx.event(item, "checker retry", f"{got.error}: {got.why}", **got.usage)
     elif not got.ok:
-        why = f"checker session, {got.error}: {got.why}"
+        why = f"the work could not be checked: {session_failed(got.error, got.why)}"
         block(ctx, item, BLOCKS.get(got.error, REASON.KEEPS_FAILING), why, error=got.error, retry_at=got.retry_at, **got.usage)
     else:
         _keep(ctx, item, got.result, handle)
@@ -81,19 +84,24 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
         return False
     wanted = _done_when(issue)
     if not wanted:
-        block(ctx, item, REASON.NEEDS_DECISION, "the ticket has no Done-when lines to check against; add them")
+        block(ctx, item, REASON.NEEDS_DECISION, "the ticket has no list under `Done when`, so nobody can check the work. Add one")
         return False
     kind = (issue["type"] or {}).get("name")
     job = next((j for j in ctx.onto.jobtypes.values() if j["github-type"] == kind), None)
     if job is None:
-        block(ctx, item, REASON.NEEDS_DECISION, f"the issue type is {kind or 'not set'}, which is not a job type; set it")
+        block(ctx, item, REASON.NEEDS_DECISION, type_missing(ctx, kind))
         return False
     try:
         diff = pulls.diff(ctx.core, *parse_ref(claim["pr"]))
     except GHError as e:
         if e.status != TOO_LARGE:
             raise
-        block(ctx, item, REASON.KEEPS_FAILING, "the PR is too large for GitHub to show its diff, so it cannot be checked; split the ticket")
+        block(
+            ctx,
+            item,
+            REASON.KEEPS_FAILING,
+            "the change is too large for GitHub to show, so it cannot be checked. Make this ticket smaller, and give the factory the rest as new ideas, with `/braindump` in Claude Code",
+        )
         return False
     inputs = {
         "files": {
@@ -175,10 +183,17 @@ def _judges(entry, number, line):
 
 def _keep(ctx, item, result, handle):
     """The verdict as a comment, once per session: a kill before the move brings the stage here again."""
-    mark = f"Session: {handle['workdir'].rpartition('/')[2]}"
+    mark = f"Session: {handle['workdir'].rpartition('/')[2]}"  # hidden; older comments show it as their last line
     for c in issues.comments(ctx.core, *ctx.issue(item)):
         note = parse_note(c["body"])
-        if note and note[0] == NOTE and c["body"].endswith(mark):
+        if note and note[0] == NOTE and c["body"].removesuffix(" -->").endswith(mark):
             return
-    lines = "\n".join(f"- {'met' if x['met'] else '**not met**'}: {x['line']} ({x['why']})" for x in result["lines"])
-    add_note(ctx, item, NOTE, result, f"**Checker: {result['verdict']}.** {result['summary']}\n\n{lines}\n\n{mark}")
+    lines = "\n".join(f"- {'met' if x['met'] else '**not met**'}: {quiet(x['line'])} ({quiet(x['why'])})" for x in result["lines"])
+    head = "The work passed the check." if result["verdict"] == "PASS" else "The check found something to fix."
+    then = (
+        f"Next come the automatic tests and the merge. If the merge is yours to do, the card moves to {STATE.YOUR_MERGE}."
+        if result["verdict"] == "PASS"
+        else "The next comment says what happens now."
+    )
+    text = f"**{head}** A second Claude session compared it with this ticket. {then}\n\n{quiet(result['summary'])}\n\n{lines}"
+    add_note(ctx, item, NOTE, result, f"{text}\n\n<!-- {mark} -->")

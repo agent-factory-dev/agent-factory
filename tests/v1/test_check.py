@@ -85,6 +85,18 @@ def test_the_session_gets_the_ticket_the_diff_and_the_criteria():
             assert (s["inputs"]["repo"], s["inputs"]["branch"]) == (TARGET, w.claim(item)["branch"])
 
 
+def test_a_verdict_whose_comment_shows_its_session_is_not_posted_again():
+    with World() as w:
+        item, verdict = w.put(STATE.CHECKING), answer("checker").result
+        old = contracts.render_note("checker-verdict", verdict, "**Checker: PASS.** All met.\n\nSession: r7-1-checker-0")
+        contracts.issues.comment(w.core, *w.ctx().issue(item), old)
+        CHECK["check"]._keep(w.ctx(), item, verdict, {"workdir": "/x/r7-1-checker-0"})
+        assert len(verdicts(w, item)) == 1
+        for _ in range(2):
+            CHECK["check"]._keep(w.ctx(), item, verdict, {"workdir": "/x/r7-1-checker-0-1"})
+        assert len(verdicts(w, item)) == 2
+
+
 def test_a_running_session_is_left_alone():
     with World() as w:
         item = w.put(STATE.CHECKING)
@@ -146,7 +158,7 @@ def test_what_nobody_can_judge_is_blocked_with_the_reason():
         item = w.put(STATE.CHECKING)
         w.server.issues[("lab/work", 1)]["type"] = None
         ticks(w, 1)
-        assert blocked(w, item) == (STATE.BLOCKED, REASON.NEEDS_DECISION, None) and "issue type" in w.events()[-1]["why"]
+        assert blocked(w, item) == (STATE.BLOCKED, REASON.NEEDS_DECISION, None) and "cannot build an issue" in w.events()[-1]["why"]
     for status, want in ((406, (STATE.BLOCKED, REASON.KEEPS_FAILING, None)), (502, STATE.CHECKING)):
         with World() as w:
             item, real = w.put(STATE.CHECKING), pulls.diff

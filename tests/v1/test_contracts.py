@@ -1,5 +1,6 @@
 """The contracts between v1's stages. Run: `tests/run-all.sh --noclaude v1_contracts` (tests/test_v1_contracts.sh runs this file)."""
 
+import ast
 import sys
 import tempfile
 from pathlib import Path
@@ -25,6 +26,7 @@ from lib.v1.contracts import (  # fmt: skip
     WORKER,
     ContractError,
 )
+from tests.v1 import words
 from tests.v1.stubs import BAD, GOOD, STAGES, TARGET, World, failed_check, failure
 
 DOC = ROOT / "docs" / "v1" / "pipeline.md"
@@ -254,6 +256,123 @@ def test_notes_survive_the_trip_through_a_comment():
     assert contracts.parse_note(body) == ("send-back", tricky)
     assert contracts.parse_note("> " + body) is None and contracts.parse_note("hello") is None and contracts.parse_note(None) is None
     assert contracts.parse_note('<!-- factory:claim {"worker": 1} -->') is None
+
+
+OLD = [  # the visible texts before D63, as they are on tickets
+    (
+        "claim",
+        {"step": "at the Ready gate"},
+        "**The factory has this** (factory, run r7-1). Step: at the Ready gate. Lease until 2026-12-21T12:15:00.",
+    ),
+    ("claim", {"outcome": "passed the Ready gate"}, "The factory let go of this: passed the Ready gate."),
+    ("claim", {"outcome": "blocked, needs-decision"}, "The factory let go of this: blocked, needs-decision. Branch: `factory/7`."),
+    ("send-back", {}, "Sent back by checker, round 1:\n- No test covers the bug."),
+    ("split", {}, "Split into #8, #9. This ticket is never built itself; it closes when they are done."),
+    ("checker-verdict", {}, "**Checker: PASS.** All met.\n\n- met: a line (why)\n\nSession: r7-1-checker-0"),
+    ("scores", {}, "Triage: Impact 3, Confidence medium, Size S. Many files."),
+]
+
+
+def test_the_comments_that_are_on_tickets_already_still_count():
+    for kind, changes, text in OLD:
+        want = contracts.validate(kind, {**GOOD[kind], **changes})
+        assert contracts.parse_note(contracts.render_note(kind, want, text)) == (kind, want), text
+    with World() as w:
+        item = w.put(STATE.BUILDING)
+        comment, claim = contracts.read_claim(w.ctx(), item)
+        old = contracts.render_note("claim", claim, OLD[0][2])
+        contracts.issues.edit_comment(w.core, w.ctx().issue(item)[0], comment, old.replace("Lease until", "Until"))
+        assert contracts.read_claim(w.ctx(), item) == (comment, claim)
+        assert contracts.update_claim(w.ctx(), item, step="taken over") == {**claim, "step": "taken over"}
+
+
+def test_a_claim_comment_says_what_happens_and_what_to_do():
+    claim = contracts.validate("claim", GOOD["claim"])
+
+    def text(outcome=None, frm=None, to=None, why="", fields=None, **changes):
+        ending = {"from": frm, "to": to, "why": why, "fields": fields or {}, "via": None} if outcome else None
+        return contracts.claim_text("work.ticket.7", {**claim, "outcome": outcome, "ending": ending, **changes})
+
+    for step in contracts.STEPS:
+        assert "**The factory is working on this.** Now: " in text(step=step) and not words.JARGON.search(text(step=step))
+    blocked = text("x", STATE.BUILDING, STATE.BLOCKED, "needs-decision: A or B?", {BLOCK_REASON: REASON.NEEDS_DECISION})
+    assert "it needs a decision from you.**\n\nWhy: A or B?\n\nYour step: " in blocked and "to Ready on the board" in blocked, blocked
+    assert "Why: too big\n" in text("x", STATE.BUILDING, STATE.BLOCKED, "outside-down: claude-down: too big")
+    rethink = text("x", STATE.SHAPING, STATE.RETHINK, "idea-invalid: it exists already")
+    assert "it exists already" in rethink and "idea-invalid" not in rethink and "`/rethink work#7`" in rethink
+    assert "ready to build" in text("passed the Ready gate", STATE.SHAPING, STATE.READY, "passed the Ready gate")
+    assert "is split into #8, #9.**" in text("split into #8, #9", STATE.SHAPING, STATE.READY)
+    assert "tries again" in text("the lease ran out", STATE.BUILDING, STATE.READY, "no heartbeat") and "Done" in text("done", to=STATE.DONE)
+    assert "tries once more" in text("no title", STATE.SHAPING, STATE.SHAPING, "no title")
+    for to in contracts.SCORED:
+        assert "scored this idea" in text("triaged", STATE.INBOX, to)
+    assert "waits" in text("Claude did not answer", STATE.SHAPING, error="claude-down")
+    assert "Follow #3 instead" in text("merged into #3", STATE.INBOX, STATE.MERGED)
+    assert "by a person" in text("a person closed it as duplicate", STATE.INBOX, STATE.MERGED)
+    assert "a new comment below" in text(contracts.CUT_SHORT)
+    assert "then merge its pull request lab/linkcheck#3." in text(step="checker", pr="lab/linkcheck#3")
+    assert "merge" not in text(step="the builder is working", pr="lab/linkcheck#3")
+    waits = text("the factory has no access to the code on GitHub (403)", STATE.SHAPING, error="needs-login")
+    assert "the right to read the code" in waits and "nothing to do" not in waits, waits
+    ended = f"Claude did not answer (OAuth token has expired; {contracts.LOG_IN}factory-login /x)"
+    for said in (
+        text(ended, STATE.SHAPING, error="claude-down"),
+        text("x", STATE.BUILDING, STATE.BLOCKED, f"outside-down: claude-down: {ended}", {BLOCK_REASON: REASON.OUTSIDE_DOWN}),
+    ):
+        assert "Your step: Run the command" in said and "Nothing for now" not in said and "nothing to do" not in said, said
+    raw = 'the session ended with an API error (exit 1, is_error \'True\', status 529): {"type": "result"}'
+    assert contracts.brief(raw).endswith("status 529)") and contracts.brief(f"log: {Path.home()}/x") == "log: ~/x"
+    assert contracts.brief(f"not logged in (exit 1); {contracts.LOG_IN}factory-login /x").endswith("factory-login /x")
+    assert "starts again by itself" in text(contracts.NOT_BEGUN) and "stopped working" not in text(contracts.NOT_BEGUN)
+    assert "<short" not in text(
+        "x", STATE.BUILDING, STATE.BLOCKED, "keeps-failing: a/<short-name>.md", {BLOCK_REASON: REASON.KEEPS_FAILING}
+    )
+    assert "@someone" not in text("x", STATE.BUILDING, STATE.BLOCKED, "needs-decision: ask @someone", {BLOCK_REASON: REASON.NEEDS_DECISION})
+    assert f"(its Worker): `{claim['worker']}`" in text()
+    assert text("a person closed the issue").startswith("**The factory stopped working on this:** a person closed the issue.")
+
+
+NOT_SAID = (  # strings in those files that no person is told: errors for the loop's log, and a claim's outcome
+    "a stage module",
+    "not filed yet, next tick",
+    "a reply waits for the next tick",
+    "the push failed, the next tick",
+    "passed the Ready gate",
+    "the lease ran out",
+    ", lease ended ",
+    "another loop had it first",
+    "at the Ready gate",
+)
+
+
+def test_no_template_of_a_message_has_a_word_of_the_codes_own():
+    lib = ROOT / "lib" / "v1"
+    found = []
+    files = ("contracts", "buttons", "digest", "filing", "blocks", "claim", "gate", "config", "session")
+    for path in [*(lib / f"{name}.py" for name in files), *(lib / "stages").glob("*.py")]:
+        nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+        docs = {id(n.value) for n in nodes if isinstance(n, ast.Expr)}
+        texts = [
+            n.value for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str) and " " in n.value and id(n) not in docs
+        ]
+        found += [(path.name, t) for t in texts if words.JARGON.search(t) and not any(s in t for s in NOT_SAID)]
+    assert not found, found
+    made = [
+        contracts.NOTHING,
+        contracts.RUN_LOGIN,
+        contracts.LET_IT_READ,
+        *contracts.STEPS.values(),
+        *contracts.SESSION_FAILED.values(),
+        *contracts.FOUND_BY.values(),
+    ]
+    made += [r[k] for r in ontology.default().block_reasons.values() for k in ("in-words", "owner-step")]
+    assert not [t for t in made if words.JARGON.search(t)]
+
+
+def test_every_session_error_and_send_back_has_words():
+    assert set(contracts.SESSION_FAILED) == set(contracts.ERRORS) and set(contracts.FOUND_BY) == set(contracts.SEND_BACK_BY)
+    assert all(r["in-words"] and r["owner-step"] for r in ontology.default().block_reasons.values())
+    assert [contracts.soon(s) for s in (5, 60, 300)] == ["within about a minute"] * 2 + ["within about 5 minutes"]
 
 
 def test_pr_body_closes_only_its_ticket():

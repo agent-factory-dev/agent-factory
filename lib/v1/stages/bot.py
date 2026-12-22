@@ -16,16 +16,22 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 from bot import gateway
 from bot.core import ConfigError, config_path, escape, load_config
 from lib import notify
-from lib.v1 import buttons, digest
+from lib.v1 import buttons, digest, telemetry
+from lib.v1.contracts import soon
 
 log = logging.getLogger("factory.bot")
 
 when_paused = True  # or nobody could press Start
-CONTROLS = "**Factory controls** for {org}. An alert has its own buttons."
+CONTROLS = (
+    "**Factory controls** for {org}\n"
+    "Pause: it starts no new work. Start: it works again. Status: what it is doing now.\n"
+    "A message about one ticket has its own buttons."
+)
 DISCORD_EPOCH_MS = 1420070400000  # lint: ok an id holds the time it was made
 LATER = {"type": 5}  # lint: ok "the answer follows"
 NOT_YOURS = {"type": 4, "data": {"content": "Only the owner can use these buttons.", "flags": 64}}  # lint: ok 64: only they see it
@@ -40,6 +46,17 @@ def on_tick(ctx):
     if ctx.org not in _bots:
         _bots[ctx.org] = Bot(ctx)
     _bots[ctx.org].tick(ctx)
+
+
+def back(since, now):
+    """Discord never tells which buttons were pressed in the gap. The date is left out when it is today's."""
+    today = datetime.fromtimestamp(since).date() == datetime.fromtimestamp(now).date()
+    frm, to = (f"<t:{t}:{'t' if today else 'f'}>" for t in (since, now))  # Discord shows it in the reader's own time
+    gap = telemetry.span(max(60, now - since))  # lint: ok at least a minute
+    return (
+        f"The factory is back. It was off, or not connected to Discord, from {frm} to {to} ({gap}). "
+        "If you pressed a button in that time, press it again."
+    )
 
 
 class Bot:
@@ -113,11 +130,7 @@ class Bot:
 
     def connected(self, down_since):
         if down_since:
-            text = (
-                f"The factory was down or not connected from <t:{down_since}> to <t:{int(time.time())}>. "
-                "A button pressed in that time did nothing: press it again."
-            )
-            self.memory.owe(f"down-{down_since}", text)
+            self.memory.owe(f"down-{down_since}", back(down_since, int(time.time())))
         self._try_post_owed()
 
     def pressed(self, interaction):
@@ -136,10 +149,11 @@ class Bot:
         self.busy.add(press_id)  # before it is owed, or a tick could post the reply now
         self.memory.owe(
             press_id,
-            f"The factory was down or not connected and did not answer {name}, pressed <t:{at}:R>. If you still want it, press it again.",
+            f"The factory did not answer {name}, which you pressed <t:{at}:R>. It was off, or not connected to Discord. If you still want it, press it again.",
         )
         now = found[0] in buttons.SITE
-        first = LATER if now else {"type": 4, "data": {"content": f"{name}: at the loop's next tick."}}  # lint: ok "this is the answer"
+        wait = f"{name}: noted. It will be done {soon(self.ctx.cfg['poll_seconds'])}, and the result then shows here."
+        first = LATER if now else {"type": 4, "data": {"content": wait}}  # lint: ok "this is the answer"
         try:
             self._call("POST", answer, first)  # Discord takes it for 3 seconds only, so nothing is ever done for an old press
         except OSError as e:
@@ -160,7 +174,7 @@ class Bot:
                 text = buttons.press(ctx, name, item)
             except Exception as e:  # noqa: BLE001 the owner gets to read it
                 log.warning("%s %s failed: %s: %s", name, item, type(e).__name__, e)
-                text = f"{buttons.label(name, item)} failed. {escape(f'{type(e).__name__}: {e}')[: digest.MAX]}"
+                text = f"{buttons.label(name, item)} did not work. Press it again in a minute.\nThe error: {escape(f'{type(e).__name__}: {e}')[: digest.MAX]}"
             self.memory.owe(interaction["id"], text)  # it is done: if the answer cannot be sent, this is what the channel gets
             path = f"/webhooks/{interaction['application_id']}/{interaction['token']}/messages/@original"
             self._call("PATCH", path, {"content": text, "allowed_mentions": {"parse": []}})
