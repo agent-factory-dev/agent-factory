@@ -61,10 +61,10 @@ def _values(nodes):
 
 
 def items(core, project_id):
-    """Every item: {id, issue: {id, number, repo}, values: {field name: value}}. Single-select values are the option's name."""
+    """Every item: {id, issue: {id, number, repo, type}, values: {field name: value}}. Single-select values are the option's name."""
     q = (
         "query ProjectItems($id: ID!, $after: String) { node(id: $id) { ... on ProjectV2 { items(first: 100, after: $after) { "
-        "nodes { id content { ... on Issue { id number repository { nameWithOwner } } } "
+        "nodes { id content { ... on Issue { id number issueType { name } repository { nameWithOwner } } } "
         "@@ } "
         "pageInfo { hasNextPage endCursor } } } } }"
     ).replace("@@", _VALUES)
@@ -74,6 +74,7 @@ def items(core, project_id):
         for n in page["nodes"]:
             c = n.get("content") or {}
             issue = {"id": c.get("id"), "number": c.get("number"), "repo": (c.get("repository") or {}).get("nameWithOwner")}
+            issue["type"] = (c.get("issueType") or {}).get("name")
             out.append({"id": n["id"], "issue": issue, "values": _values(n["fieldValues"]["nodes"])})
         if not page["pageInfo"]["hasNextPage"]:
             return out

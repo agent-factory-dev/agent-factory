@@ -5,6 +5,18 @@ paused: false
 identity: machine-user      # app | machine-user (SPEC: try the App first, the machine user is the fallback)
 app_id: null
 installation_id: null
+github:                     # how code reaches GitHub; the keychain values are item names, not secrets
+  api_url: https://api.github.com
+  api_version: 2022-11-28
+  user_agent: agent-factory
+  keychain_app_key: agent-factory-app-key
+  keychain_token: agent-factory-machine-user
+  jwt_ttl_s: 540
+  token_refresh_margin_s: 300
+  retries: 3
+  retry_base_s: 2
+  min_mutation_spacing_s: 1
+dead_man_keychain_item: agent-factory-healthchecks   # its ping URL; write null for no ping
 workers: 1
 poll_seconds: 300           # 5 min
 heartbeat_seconds: 300      # 5 min
