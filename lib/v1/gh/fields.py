@@ -140,6 +140,17 @@ def get_issue_field_values(core, repo, number):
     return core.rest("GET", f"/repos/{repo}/issues/{number}/issue-field-values")
 
 
+def by_name(values, known):
+    """{field name: value} of an issue's `values`, as get_issue_field_values or issues.list_all gives them; a single-select value is
+    the option's name. `known`: the org's fields, from list_issue_fields."""
+    names = {f["id"]: f["name"] for f in known}
+    out = {}
+    for v in values or []:
+        option = v.get("single_select_option")
+        out[names.get(v["issue_field_id"])] = option["name"] if option else v["value"]
+    return out
+
+
 def clear_issue_field_value(core, repo, number, field_id):
     """Empty one issue field. GitHub answers 404 when it has no value."""
     return core.rest("DELETE", f"/repos/{repo}/issues/{number}/issue-field-values/{field_id}")

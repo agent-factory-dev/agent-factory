@@ -20,8 +20,9 @@ def get(core, repo, number):
 
 
 def list_all(core, repo):
-    """Every issue of the repo, open and closed, oldest first, each with its `issue_field_values`. PRs are in it too (`pull_request`)."""
-    return paged(core, f"/repos/{repo}/issues", state="all", sort="created", direction="asc")
+    """Every issue of the repo, open and closed, oldest first, each with its `issue_field_values` (fields.by_name reads them)."""
+    rows = paged(core, f"/repos/{repo}/issues", state="all", sort="created", direction="asc")
+    return [r for r in rows if not r.get("pull_request")]  # GitHub lists PRs as issues
 
 
 def edit_body(core, repo, number, body):

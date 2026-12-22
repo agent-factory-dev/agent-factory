@@ -1,6 +1,7 @@
 """v1 config tests. Run: `tests/run-all.sh --noclaude v1_config` (tests/test_v1_config.sh runs this file as a script)."""
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,11 +57,23 @@ def test_rejects_unknown_key_wrong_type_unknown_name():
     assert config.parse(edited("readiness_overrides:\n", "readiness_overrides:\n  a/b: 0\n"))["readiness_overrides"] == {"a/b": 0}
 
 
-def test_triage_group_names_every_confidence_and_size():
+def test_triage_group():
     t, fields = config.load(TEMPLATE)["triage"], ontology.parse((ontology.DIR / "fields.yaml").read_text())["issue-fields"]
     assert list(t["confidence_weight"]) == fields["Confidence"]["options"] and list(t["effort"]) == fields["Size"]["options"]
-    assert t["nitpick_size"] in t["effort"] and t["near_similarity"] == 0.35
-    assert "triage.effort.L: required" in raises(config.parse, edited("    L: 4\n", ""))
+    assert "missing L" in raises(config.parse, edited("    L: 4\n", ""))
+    assert "'XL'" in raises(config.parse, edited("nitpick_size: S", "nitpick_size: XL"))
+    assert "nitpick_value" in raises(config.parse, edited("nitpick_value: 1 ", "nitpick_value: 1.5 "))
+    without = re.sub(r"(?m)^triage:.*\n(  .*\n)+", "", TEMPLATE.read_text())
+    assert config.parse(without)["triage"] is None  # an older site config still loads
+
+
+def test_telemetry_keys_may_be_left_out():
+    c = config.load(TEMPLATE)
+    assert c["stuck_seconds"] == 7200 and c["results_repo"] == "example-org/demo-repo"
+    without = "\n".join(x for x in TEMPLATE.read_text().splitlines() if not x.startswith(("stuck_seconds:", "results_repo:")))
+    c = config.parse(without)
+    assert c["stuck_seconds"] is None and c["results_repo"] is None
+    assert "results_repo" in raises(config.parse, edited("results_repo: example-org/demo-repo", "results_repo: demo-repo"))
 
 
 def test_load_same_object_until_content_changes_and_one_event():

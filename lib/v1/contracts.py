@@ -180,12 +180,8 @@ class Ctx:
 
     def fields(self, item):
         """The item's fields as GitHub has them now: project fields and issue fields, by name. One that is not set is absent."""
-        names = {f["id"]: name for name, f in self._issue_field_defs().items()}
         out = {k: v for k, v in self.gh.get_fields(item).items() if v is not None and k not in ISSUE_FIELDS}
-        for v in gh_fields.get_issue_field_values(self.core, *self.issue(item)):
-            option = v.get("single_select_option")
-            out[names.get(v["issue_field_id"])] = option["name"] if option else v["value"]
-        return out
+        return out | gh_fields.by_name(gh_fields.get_issue_field_values(self.core, *self.issue(item)), self._issue_field_defs().values())
 
     def _issue_field_defs(self):
         if self._issue_fields is None:
@@ -499,7 +495,7 @@ SHAPES = {
         size=_one_of(*SIZES),
         why=_text,
     ),
-    "scores": _shape(  # on an Idea: the scores triage wrote, so that one the owner set is never overwritten
+    "scores": _shape(  # on an Idea: the scores triage writes, saved before the fields. A field with another value was set by the owner
         impact=(_impact, _none),  # null: triage did not write it (the owner had)
         confidence=(_one_of(*CONFIDENCES), _none),
         size=(_one_of(*SIZES), _none),

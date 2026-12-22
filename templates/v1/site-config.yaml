@@ -20,15 +20,16 @@ limits_seconds:
   parked-archive: 7776000   # 90 days
 max_rounds: 3
 max_auto_clears: 3          # outside-down clears by code before keeps-failing (builder's call)
+stuck_seconds: 7200         # 2 h in one working state (not in SPEC; builder's call); null: report none
 shape_bar: 1.5
 park_bar: 0.75
 triage:                     # Value = Impact x Confidence / Effort(Size); starting numbers, tune with `factory triage --dry-run`
   at_once: 3
   session_seconds: 300      # 5 min
-  near_similarity: 0.35     # 0 to 1, shared letter triples
+  near_similarity: 0.1      # 0 to 1, shared letter triples; low on purpose: the best near_count go to the model, which judges
   near_count: 5
   near_closed_seconds: 7776000   # 90 days
-  nitpick_value: 1          # a cosmetic item (Impact 1) of Size S folds into Chores, however sure we are of it
+  nitpick_value: 1          # with Size S: Impact 1, however sure we are of it, or Impact 2 with low Confidence
   nitpick_size: S
   confidence_weight:
     low: 0.5
@@ -67,6 +68,7 @@ digest_weekday: monday
 digest_time: "08:00"
 enabled_repos:
   - example-org/demo-repo   # replaced when the lab org's demo repo exists (D11)
+results_repo: example-org/demo-repo   # its RESULTS.md gets a section each week; null: none
 job_types: [Research, Fix, Feature]
 readiness_overrides:
 protected_paths: [CLAUDE.md, AGENTS.md, "factory/**"]   # .github/** is always protected, with these

@@ -8,8 +8,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
+from lib.v1 import contracts
 from lib.v1.gh import core as ghcore
-from lib.v1.gh import issues, pulls
+from lib.v1.gh import fields, issues, pulls
 from tests.v1.fakegh import core as fake
 
 REPO = "lab/work"
@@ -225,11 +226,18 @@ def test_list_all_has_open_and_closed_with_their_issue_fields():
     for i in range(101):  # two pages
         issues.create(c, REPO, f"t{i}", "b")
     issues.close(c, REPO, 1, "completed")
-    server.issue_field_values[(REPO, 2)] = {"IF_1": "medium"}
+    fields.create_issue_field(c, "lab", "Confidence", "single_select", ["low", "medium"])
+    known = fields.list_issue_fields(c, "lab")
+    fields.set_issue_field_values(c, REPO, 2, {known[0]["id"]: "medium"})
+    pulls.open_pr(c, REPO, "b", "main", "a PR", "x")
     rows = issues.list_all(c, REPO)
-    assert [r["number"] for r in rows] == list(range(1, 102))
+    assert [r["number"] for r in rows] == list(range(1, 102)) and not any(r["title"] == "a PR" for r in rows)
     assert rows[0]["state"] == "closed" and rows[0]["closed_at"] and rows[1]["closed_at"] is None and rows[1]["updated_at"]
-    assert rows[1]["issue_field_values"] == [{"issue_field_id": "IF_1", "value": "medium"}] and rows[2]["issue_field_values"] == []
+    assert fields.by_name(rows[1]["issue_field_values"], known) == {"Confidence": "medium"} and rows[2]["issue_field_values"] == []
+    closed = rows[0]["closed_at"]
+    server.now = lambda: contracts.when("2030-01-01T00:00:00+00:00")
+    issues.edit_body(c, REPO, 1, "edited after it was closed")
+    assert issues.list_all(c, REPO)[0]["closed_at"] == closed
 
 
 def test_pulls():
