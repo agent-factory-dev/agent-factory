@@ -92,6 +92,7 @@ def test_an_idea_becomes_a_ready_ticket():
         item = w.put(STATE.SHAPING)
         before = w.issue(item)["body"]
         issues.comment(w.core, WORK, contracts.key(item)[1], "Only for Markdown files, please.")
+        issues.comment(w.core, WORK, contracts.key(item)[1], "<!-- issue-form-check -->\nThe Idea form asks for more.")
         w.runner.script("shaper", answer("shaper", ticket=ticket(blocked_by=[contracts.key(near)[1]])))
         w.go(2)
         issue, fields = w.issue(item), w.fields(item)
@@ -108,7 +109,7 @@ def test_an_idea_becomes_a_ready_ticket():
         got = w.inputs()
         assert got["repo"] == TARGET and got["seconds"] == w.cfg["limits_seconds"]["shaping"] and "last-try.md" not in got["files"]
         assert "What text." in got["files"]["idea.md"] and "Only for Markdown" in got["files"]["idea.md"]
-        assert "factory:claim" not in got["files"]["idea.md"]
+        assert "factory:claim" not in got["files"]["idea.md"] and "form asks for" not in got["files"]["idea.md"]
         lines = got["files"]["related.md"].splitlines()
         assert len(lines) == 2 and lines[0].startswith(f"- #{contracts.key(near)[1]} (Idea) Report the line number in JSON")
         for name in w.cfg["job_types"]:

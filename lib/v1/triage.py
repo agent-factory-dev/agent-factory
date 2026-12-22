@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lib.v1.contracts import CONFIDENCE, CONFIDENCES, IMPACT, SIZE, SIZES, SOURCE, STATE, when
+from lib.v1.contracts import CONFIDENCE, CONFIDENCES, IMPACT, SIZE, SIZES, SOURCE, STATE, when, without_marks
 
 ROLE = "triager"
 BRIEF = Path(__file__).resolve().parent.parent.parent / "agents" / "v1" / "triager.md"
@@ -29,7 +29,6 @@ SCALE = (  # for a person who reads scores
 )
 
 _TAGS = re.compile(r"^\s*(\[[^\]]*\]\s*)+")  # [audit] in front of a title says who found it, not what it is
-_HIDDEN = re.compile(r"<!--.*?-->", re.DOTALL)  # marks that code left in the body
 _HEADING = re.compile(r"^#+ .*$", re.MULTILINE)
 _STOP = {"a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "of", "on", "or", "that", "the", "this", "to", "when", "with"}  # fmt: skip
 _REPO = r"[\w.-]+/[\w.-]+"
@@ -59,7 +58,7 @@ class Item:
 
     @property
     def plain(self):
-        return _HIDDEN.sub("", self.text).strip()
+        return without_marks(self.text)
 
     @property
     def scores(self):

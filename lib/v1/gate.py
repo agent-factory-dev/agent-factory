@@ -12,7 +12,7 @@
 import re
 from http import HTTPStatus
 
-from lib.v1.contracts import JOB, PRIORITY, SIZE, TARGET_REPO, key
+from lib.v1.contracts import JOB, PRIORITY, SHAPED, SIZE, TARGET_REPO, key
 from lib.v1.gh import hierarchy, issues
 from lib.v1.gh.core import GHError
 
@@ -22,7 +22,6 @@ VERIFY = ("test", "command", "file", "url", "review")  # how a Done-when line ca
 BY_RUNNING = VERIFY[:2]
 GONE = (HTTPStatus.NOT_FOUND, HTTPStatus.GONE)
 _LINE = re.compile(r"- \[ \] \S.* \(verify: (\w+)\W+\w.*\)")
-_SHAPED = "<!-- shaped -->"
 
 
 def _one_line(text):
@@ -34,17 +33,17 @@ def render(onto, ticket):
     lines = [f"- [ ] {_one_line(d['line'])} (verify: {_one_line(d['verify'])})" for d in ticket["done_when"]]
     texts = {**ticket["sections"], DONE_WHEN: "\n".join(lines)}
     names = list(dict.fromkeys([*onto.jobtypes[ticket["job_type"]]["required-sections"], *texts]))
-    return "\n\n".join([*(f"### {n}\n\n{texts[n].strip()}" for n in names if n in texts), _SHAPED])
+    return "\n\n".join([*(f"### {n}\n\n{texts[n].strip()}" for n in names if n in texts), SHAPED])
 
 
 def is_shaped(body):
     """Did `render` make this body? A person may have edited it since."""
-    return _SHAPED in (body or "")
+    return SHAPED in (body or "")
 
 
 def text_of(body):
     """The body without the mark."""
-    return (body or "").replace("\r\n", "\n").replace(_SHAPED, "").strip()  # GitHub's web editor saves CRLF
+    return (body or "").replace("\r\n", "\n").replace(SHAPED, "").strip()  # GitHub's web editor saves CRLF
 
 
 def sections(body, names):

@@ -256,7 +256,7 @@ def test_sleep_before_a_state_is_not_taken_off_its_time():
 def test_a_restart_of_the_mac_counts_as_sleep_until_it_was_on_again():
     with Site() as w:
         item = w.put(STATE.CI)
-        w.go()
+        stages.tick(w.ctx(uptime=lambda: 3600), TIMEOUTS)  # not the real one: a new CI machine is on for less than the 60 s below
         w.advance(9 * 3600)
         r = stages.tick(w.ctx(uptime=lambda: 60), TIMEOUTS)  # switched on a minute ago
         assert r.failed == [] and w.status(item) == STATE.CI
