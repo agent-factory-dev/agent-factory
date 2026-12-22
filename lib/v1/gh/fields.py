@@ -80,6 +80,13 @@ def set_item_value(core, project_id, item_id, field, value):
     return core.graphql(q, {"input": inp})["updateProjectV2ItemFieldValue"]["projectV2Item"]["id"]
 
 
+def clear_item_value(core, project_id, item_id, field):
+    """Empty one project field of an item."""
+    q = "mutation ClearValue($input: ClearProjectV2ItemFieldValueInput!) { clearProjectV2ItemFieldValue(input: $input) { projectV2Item { id } } }"
+    inp = {"projectId": project_id, "itemId": item_id, "fieldId": field["id"]}
+    return core.graphql(q, {"input": inp})["clearProjectV2ItemFieldValue"]["projectV2Item"]["id"]
+
+
 # Issue fields: org-level fields whose values sit on the issue itself. REST shape follows the call named in the D10 Promise;
 # it is unproven against live GitHub until D11's smoke (docs/v1/github-limits.md).
 
