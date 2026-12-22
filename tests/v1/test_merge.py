@@ -88,6 +88,26 @@ def test_ci_waits_for_every_required_check_and_only_those():
         assert tick(w, item) == STATE.MERGING
 
 
+def test_a_failed_check_counts_when_another_never_reports():
+    with world(STATE.CI) as (w, item):
+        w.server.pr.required = ["ci", "lint", "types"]
+        runs(w, item, ("ci", "failure"), ("types", None))
+        assert tick(w, item) == STATE.CI  # types is running: it may fail too
+        runs(w, item, ("ci", "failure"), ("types", "failure"))
+        tick(w, item)
+        assert_sent_back(w, item, "ci", "`ci`")
+        assert len(contracts.feedback(w.ctx(), item)["reasons"]) == 2
+
+
+def test_your_merge_waits_until_github_knows_of_a_conflict():
+    with world(STATE.CI) as (w, item):
+        w.levels[TARGET] = 0
+        pull(w, item)["mergeable"] = None
+        assert tick(w, item) == STATE.CI
+        pull(w, item)["mergeable"] = True
+        assert tick(w, item) == STATE.YOUR_MERGE
+
+
 def test_a_conflict_while_ci_waits_is_sent_back():
     with world(STATE.CI) as (w, item):
         runs(w, item)

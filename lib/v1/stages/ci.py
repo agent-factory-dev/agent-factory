@@ -26,11 +26,12 @@ def run(ctx, item):
     state, reasons = _pr.ci(ctx, repo, pr, names)
     if state == "failure":
         send_back(ctx, item, "ci", reasons)  # lint: ok who sent it back, not the timer
-    elif pr.get("mergeable") is False:  # None: GitHub has not worked it out yet
+    elif pr.get("mergeable") is False:  # None: GitHub is still working it out
         send_back(ctx, item, "merge", [_pr.conflict(pr)])
     elif state == "pending":
         return
     elif why := _pr.human_only(ctx, repo, pr, names):
-        ctx.move(item, STATE.YOUR_MERGE, f"CI green; {why}")
+        if pr.get("mergeable", True) is not None:  # nothing looks for a conflict after this: wait until GitHub knows
+            ctx.move(item, STATE.YOUR_MERGE, f"no check is red; {why}")
     else:
         ctx.move(item, STATE.MERGING, "CI green, readiness level 1")

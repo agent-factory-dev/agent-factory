@@ -20,18 +20,16 @@ def required(ctx, repo, pr):
 
 def ci(ctx, repo, pr, names):
     """(pending, failure or success; the reasons of a failure) for the PR's last commit. `names`: the required checks, and only they
-    count; one that has not reported is pending. When none is required every check counts, and having none at all is a success:
-    there is nothing to wait for, and `human_only` keeps code from merging it."""
+    count. It waits for the running ones, so the builder gets every failure at once; one that failed counts even when another never
+    reports. When none is required every check counts, and having none at all is a success: there is nothing to wait for, and
+    `human_only` keeps code from merging it."""
     sha = pr["head"]["sha"]
-    runs = pulls.checks(ctx.core, repo, sha)
-    if names:
-        runs = [r for r in runs if r["name"] in names]
-        if set(names) - {r["name"] for r in runs}:
-            return "pending", []
-    elif not runs:
-        return "success", []
-    bad = [r for r in runs if pulls.checks_state([r]) == "failure"]
-    return pulls.checks_state(runs), [f"The check `{r['name']}` ended in {r['conclusion']} on commit {sha[:7]}." for r in bad]
+    runs = [r for r in pulls.checks(ctx.core, repo, sha) if not names or r["name"] in names]
+    state = pulls.checks_state(runs) if runs or names else "success"
+    if state == "success" and set(names) - {r["name"] for r in runs}:
+        state = "pending"
+    bad = [r for r in runs if pulls.checks_state([r]) == "failure"] if state == "failure" else []
+    return state, [f"The check `{r['name']}` ended in {r['conclusion']} on commit {sha[:7]}." for r in bad]
 
 
 def human_only(ctx, repo, pr, names):
