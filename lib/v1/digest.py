@@ -42,7 +42,7 @@ TO_PICK = f"Ideas that wait for you (to have one built, drag it to {STATE.SHAPIN
 STUCK, HELD_UP = "Taking unusually long", f"{STATE.READY}, but needs another ticket that nobody works on"
 NOTES = {  # under a list that shows something
     TO_PICK: f"{triage.SCALE} Value: all three in one number, the highest first.",
-    STUCK: "You have nothing to do for these: if one hangs, the factory stops it by itself and tells you.",
+    STUCK: "You have nothing to do for these: if one hangs, the factory stops it by itself, then tries again or tells you.",
     HELD_UP: f'To free one: drag what it needs to {STATE.SHAPING}. If that is {STATE.DROPPED}, remove the link "blocked by" on GitHub instead.',
 }
 LATER = f"Set aside ({STATE.PARKED})"

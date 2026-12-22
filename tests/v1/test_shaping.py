@@ -143,6 +143,16 @@ def test_a_title_is_all_some_ideas_have():
         assert w.status(item) == STATE.READY and len(kept(w, item)) == 1
 
 
+def test_the_kept_text_is_found_with_and_without_the_line_above_it():
+    for line in ("", f"{REAL['shaping'].KEPT}\n\n"):
+        with Shop() as w:
+            item = w.put(STATE.SHAPING)
+            w.issue(item)["body"] = f"### Problem\n\nx\n\n{contracts.SHAPED}"
+            issues.comment(w.core, WORK, contracts.key(item)[1], f"{contracts.BEFORE_SHAPING}\n{line}# The first title\n\nThe first text.")
+            w.go(2)
+            assert w.inputs()["files"]["idea.md"].startswith("# The first title\n\nThe first text."), line
+
+
 def test_the_target_repo():
     def shaped(wants, has=None, enabled=(TARGET, "lab/two")):
         with Shop(enabled_repos=list(enabled)) as w:

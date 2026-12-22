@@ -643,6 +643,9 @@ def add_note(ctx, item, kind, data, text):
 # Names of the code (a claim's step or outcome, a session error) stay in the data. What a person reads is made from them here.
 
 NOTHING = "You have nothing to do."
+LOG_IN = "log in with: "  # and a command: lib/v1/session.py says it when the Claude login has ended
+RUN_LOGIN = "Run the command that the lines above name in a terminal, on the Mac that runs the factory. Then the factory goes on by itself."
+LET_IT_READ = "Give the factory's own GitHub login (its GitHub App or machine user) the right to read the code of that repository."
 STEPS = {  # a claim's `step`; another one is shown as it is
     "claimed": "the work starts soon",
     "the builder is working": "a Claude session is building it",
@@ -694,12 +697,21 @@ def _fixes(n):
     return "1 fix" if n == 1 else f"{n} fixes"
 
 
+def _step_after(error, why):
+    """What the owner does when a session failed and the item waits for the next try."""
+    if LOG_IN in why:
+        return f"Your step: {RUN_LOGIN}"
+    return f"Your step: {LET_IT_READ}" if error == "needs-login" else NOTHING
+
+
 def reason_words(reason):
     return _ont.block_reasons.get(reason, {}).get("in-words", "no reason is set")
 
 
-def owner_step(reason, then):
+def owner_step(reason, then, why=""):
     """What the owner does about a Blocked ticket. `then`: how to send it on from where they read this."""
+    if LOG_IN in why:
+        return RUN_LOGIN
     known = _ont.block_reasons.get(reason, {})
     step = known.get("owner-step", "Read the ticket.")
     return step if known.get("code-may-clear") else f"{step} {then}"
@@ -718,9 +730,11 @@ def claim_text(item, claim):
     if claim.get("outcome"):
         text = _ended(item, claim)
     else:
+        worker = f"\n\nThe copy of the factory that works on it (its Worker): `{claim['worker']}`"
         text = f"**The factory is working on this.** Now: {STEPS.get(claim['step'], claim['step'])}. {NOTHING}"
         if claim["step"] == "checker" and claim.get("pr"):  # the last step: the claim does not say if the card is in Your merge now
             text = f"{text[:-1]}, unless its card is in the column {STATE.YOUR_MERGE}: then merge its pull request {claim['pr']}."
+        text += worker
     branch = (
         f"\n\nBranch with its code: `{claim['branch']}`" if claim.get("branch") and claim.get("pr") else ""
     )  # else it may not be on GitHub
@@ -729,11 +743,12 @@ def claim_text(item, claim):
 
 def _ended(item, claim):
     ending, (repo, number) = claim.get("ending") or {}, key(item)
-    frm, to, why = ending.get("from"), ending.get("to"), plain(" ".join((ending.get("why") or "").split()))
+    frm, to, why = ending.get("from"), ending.get("to"), _quiet(plain(" ".join((ending.get("why") or "").split())))
+    outcome = _quiet(claim["outcome"])
     if to == STATE.BLOCKED:
         reason = ending["fields"].get(BLOCK_REASON)
         then = "Then drag this ticket to Ready on the board, or press Retry in Discord. To give it up, close this issue as not planned."
-        return f"**Blocked: {reason_words(reason)}.**\n\nWhy: {why}\n\nYour step: {owner_step(reason, then)}"
+        return f"**Blocked: {reason_words(reason)}.**\n\nWhy: {why}\n\nYour step: {owner_step(reason, then, why)}"
     if to == STATE.RETHINK:
         step = f"in Claude Code, run `/rethink {repo}#{number}` and decide what to do. To give it up, close this issue as not planned."
         return f"**The factory needs you to rethink this.**\n\nWhy: {why}\n\nYour step: {step}"
@@ -761,8 +776,13 @@ def _ended(item, claim):
     if claim["outcome"] == CUT_SHORT:
         return f"{tried} The factory tries again by itself now, and writes a new comment below. {NOTHING}"
     if claim.get("error"):
-        return f"{tried} The factory waits, then tries again by itself. {NOTHING}\n\nWhy: {claim['outcome']}"
-    return f"**The factory stopped working on this:** {claim['outcome']}."
+        return f"{tried} The factory waits, then tries again by itself.\n\nWhy: {outcome}\n\n{_step_after(claim['error'], outcome)}"
+    return f"**The factory stopped working on this:** {outcome}."
+
+
+def _quiet(text):
+    """A session wrote some of it: an @name in it must not call that person."""
+    return text.replace("@", "@\u200b")
 
 
 # ---- the claim ----

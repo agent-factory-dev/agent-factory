@@ -352,6 +352,16 @@ def test_status_says_in_words_what_is_going_on():
         ), text
 
 
+def test_status_says_when_claude_cannot_be_used():
+    with Buttons() as w:
+        w.work.make_board(("Fix", STATE.READY))
+        ctx = w.ctx()
+        ctx.event(contracts.LOGIN, contracts.USAGE_LIMIT, contracts.iso(ctx.now() + contracts.timedelta(hours=2)))
+        assert "usage limit is reached.** Nothing new starts until " in w.press("status")
+        ctx.event(contracts.LOGIN, contracts.CLAUDE_DOWN, "x", to="builder:r1-s")
+        assert "Claude does not answer.** Nothing new starts" in w.press("status")
+
+
 def test_every_state_is_counted_for_the_status_button_or_is_over():
     counted = [s for _, states in buttons.COUNTED for s in states] + [*buttons.YOURS, STATE.BLOCKED]
     assert sorted(counted) == sorted({*contracts.ontology.default().states} - {STATE.MERGED, STATE.DROPPED})

@@ -25,6 +25,7 @@ from lib.v1.contracts import (
     last_outage,
     plain,
     read_claim,
+    session_failed,
     settle,
     update_claim,
     when,
@@ -56,7 +57,7 @@ def ask_claude(ctx):
     try:
         got = poll_session(ctx, start_session(ctx, ASKER, PROMPT.format(ANSWER), workdir, inputs))
     except Exception as e:  # noqa: BLE001 the owner must hear of it: nothing starts until this works
-        ctx.event(LOGIN, CLAUDE_DOWN, f"it could not be asked, {type(e).__name__}: {e}")
+        ctx.event(LOGIN, CLAUDE_DOWN, f"Claude could not be asked. The error: {type(e).__name__}: {e}")
         return
     if got is None:
         return
@@ -64,7 +65,9 @@ def ask_claude(ctx):
     if answered and got.error != CLAUDE_DOWN:
         ctx.event(LOGIN, CLAUDE_ANSWERS, f"down since {down.since:%Y-%m-%d %H:%M} UTC", **got.usage)
     else:
-        ctx.event(LOGIN, CLAUDE_DOWN, got.why if got.error == CLAUDE_DOWN else f"it could not be asked, {got.error}: {got.why}")
+        ctx.event(
+            LOGIN, CLAUDE_DOWN, got.why if got.error == CLAUDE_DOWN else f"Claude could not be asked: {session_failed(got.error, got.why)}"
+        )
 
 
 def review(ctx, item):
@@ -84,9 +87,13 @@ def review(ctx, item):
     cleared, most = counts.get(AUTO_CLEARS, 0), ctx.cfg["max_auto_clears"]
     if counted and cleared >= most:
         # the event first: written twice after a kill, it is one alert too many; never written, the owner hears nothing
-        was = plain((claim["ending"] or {}).get("why") or "") or "something outside the factory fails"
-        why = f"{REASON.KEEPS_FAILING}: {was}. Times the factory tried again by itself: {cleared}, the most allowed"
+        why = (ending or {}).get("why") or ""
+        if not why.startswith(REASON.KEEPS_FAILING):  # else a kill came between the writes below
+            was = plain(why) or "something outside the factory fails"
+            why = f"{REASON.KEEPS_FAILING}: {was}. Times the factory tried again by itself: {cleared}, the most allowed"
         ctx.event(item, "reason-changed", why, STATE.BLOCKED, STATE.BLOCKED)
+        if ending:  # the comment on the ticket says it too
+            update_claim(ctx, item, ending={**ending, "why": why, "fields": {**ending["fields"], BLOCK_REASON: REASON.KEEPS_FAILING}})
         ctx.write_fields(item, {BLOCK_REASON: REASON.KEEPS_FAILING})
         return
     if not outage and ctx.now() < _clear_at(ctx, item, claim):

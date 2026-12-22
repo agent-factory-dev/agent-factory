@@ -16,7 +16,7 @@ from collections import Counter
 from bot.core import escape
 from bot.gateway import button_row
 from lib.v1 import config, control, digest, loop, site
-from lib.v1.contracts import BLOCK_REASON, NOTHING, STATE, key, soon
+from lib.v1.contracts import BLOCK_REASON, NOTHING, STATE, claude_down, key, limited_until, soon
 from lib.v1.gh import core, issues
 from lib.v1.status import CODE_STATUS, STATUS
 
@@ -73,8 +73,8 @@ def _status(ctx):
         cards = loop.board(site_, cfg)
     except (site.SiteError, config.ConfigError, core.GHError, core.ConfigError) as e:
         return f"**The factory runs, but it cannot read its settings or its board on GitHub.** It looks again by itself.\nThe error: {escape(str(e))}\nIf the error names a command, run it in a terminal, on the Mac that runs the factory."
+    head = "**Paused.** When you press Start, work goes on where it stopped." if cfg["paused"] else _running(ctx)
     count, named = Counter(card.status for card in cards), lambda s: _named(ctx, [c.name for c in cards if c.status == s])
-    head = "**Paused.** When you press Start, work goes on where it stopped." if cfg["paused"] else "**Running.**"
     have = [f"{sum(count[s] for s in states)} {words}" for words, states in COUNTED if any(count[s] for s in states)]
     yours = [f"{count[s]} {words} ({named(s)})" for s, words in YOURS.items() if count[s]]
     lines, stopped = [head], count[STATE.BLOCKED]
@@ -87,6 +87,15 @@ def _status(ctx):
     if yours or stopped:
         lines.append("The comments on each ticket say what to do.")
     return "\n".join(lines)
+
+
+def _running(ctx):
+    if claude_down(ctx):
+        return "**Running, but Claude does not answer.** Nothing new starts until it does. The factory asks again by itself."
+    until = limited_until(ctx)
+    if until:
+        return f"**Running, but the Claude usage limit is reached.** Nothing new starts until {until.astimezone():%H:%M on %A}."
+    return "**Running.**"
 
 
 def _named(ctx, items):

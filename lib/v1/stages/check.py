@@ -13,7 +13,6 @@ import re
 
 from lib.v1.contracts import (  # fmt: skip
     CLAUDE_DOWN,
-    NOTHING,
     REASON,
     ROUNDS,
     STATE,
@@ -190,5 +189,10 @@ def _keep(ctx, item, result, handle):
             return
     lines = "\n".join(f"- {'met' if x['met'] else '**not met**'}: {x['line']} ({x['why']})" for x in result["lines"])
     head = "The work passed the check." if result["verdict"] == "PASS" else "The check found something to fix."
-    text = f"**{head}** A second Claude session compared it with this ticket. {NOTHING}\n\n{result['summary']}\n\n{lines}"
+    then = (
+        f"Next come the automatic tests and the merge. If the merge is yours to do, the card moves to {STATE.YOUR_MERGE}."
+        if result["verdict"] == "PASS"
+        else "The next comment says what happens now."
+    )
+    text = f"**{head}** A second Claude session compared it with this ticket. {then}\n\n{result['summary']}\n\n{lines}"
     add_note(ctx, item, NOTE, result, f"{text}\n\n<!-- {mark} -->")

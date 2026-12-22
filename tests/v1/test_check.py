@@ -85,6 +85,18 @@ def test_the_session_gets_the_ticket_the_diff_and_the_criteria():
             assert (s["inputs"]["repo"], s["inputs"]["branch"]) == (TARGET, w.claim(item)["branch"])
 
 
+def test_a_verdict_whose_comment_shows_its_session_is_not_posted_again():
+    with World() as w:
+        item, verdict = w.put(STATE.CHECKING), answer("checker").result
+        old = contracts.render_note("checker-verdict", verdict, "**Checker: PASS.** All met.\n\nSession: r7-1-checker-0")
+        contracts.issues.comment(w.core, *w.ctx().issue(item), old)
+        CHECK["check"]._keep(w.ctx(), item, verdict, {"workdir": "/x/r7-1-checker-0"})
+        assert len(verdicts(w, item)) == 1
+        for _ in range(2):
+            CHECK["check"]._keep(w.ctx(), item, verdict, {"workdir": "/x/r7-1-checker-0-1"})
+        assert len(verdicts(w, item)) == 2
+
+
 def test_a_running_session_is_left_alone():
     with World() as w:
         item = w.put(STATE.CHECKING)

@@ -287,7 +287,7 @@ def test_the_digest_has_every_section():
             parts
         )
         assert (
-            parts[3].endswith("stops it by itself and tells you.")
+            parts[3].endswith("then tries again or tells you.")
             and parts[4] == "Ready, but needs another ticket that nobody works on:** none"
         ), parts
         assert parts[5] == f"{digest.TO_PICK}:** none", parts

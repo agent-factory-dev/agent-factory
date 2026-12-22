@@ -313,7 +313,7 @@ def _checked(item, claim, workdir, ref, texts=()):
     if found:
         what = (
             "the work was not published and will not be used, because it holds something that must not become public. "
-            "If that is a real password or token, replace it with a new one. Then say in a comment on this ticket what to leave out. "
+            "If that is a real password or token, switch it off where it was made, and make a new one. Then say in a comment on this ticket what to leave out. "
         )
         raise Refused(f"{what}Found ({len(found)}): {'; '.join(found)}"[:700])
     return tip

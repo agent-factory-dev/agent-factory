@@ -52,6 +52,7 @@ handles = list(rules.WAITING)
 
 TRIES = "triage-tries"  # in the claim's counts: sessions that gave no usable answer
 WAIT = (USAGE_LIMIT, CLAUDE_DOWN, "needs-login", "api-error")  # not the item's fault: no try is used up
+FOLLOW = re.compile(r"follow #(\d+) instead\.$")
 MERGED_INTO = re.compile(r"(?:Duplicate of|Folded into) #(\d+)")
 
 _read = {}  # the issues as this tick read them: {"ctx": ctx, "items": {number: Item}}
@@ -131,7 +132,9 @@ def _inbox(ctx, item, me):
     claim = read_claim(ctx, item)[1]
     held = claim is not None and not claim["outcome"]
     if me.closed:  # by a person, or by `_close` before a kill. As not planned: stages/moves.py has dropped it already
-        why, to = f"a person closed it as {me.closed_as}", STATE.MERGED if me.closed_as == "duplicate" else None
+        why, to = f"a person closed it as {me.closed_as.replace('_', ' ')}", STATE.MERGED if me.closed_as == "duplicate" else None
+        if to and (by := _followed(ctx, item)):
+            why = f"{COVERED_BY}#{by}"
         if held:
             _let_go(ctx, item, why, to)
         elif to:
@@ -165,6 +168,12 @@ def _inbox(ctx, item, me):
             _give_up(ctx, item, f"{got.error}: {got.why}", **got.usage)
         else:
             ctx.event(item, "triage-retry", f"{got.error}: {got.why}", **got.usage)
+
+
+def _followed(ctx, item):
+    """The number `_close` named before a kill, or None: a person closed it."""
+    said = [FOLLOW.search(c["body"]) for c in issues.comments(ctx.core, *ctx.issue(item))]
+    return next((m[1] for m in said if m), None)
 
 
 def _start(ctx, item, me, claim, tries):

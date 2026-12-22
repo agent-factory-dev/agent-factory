@@ -336,6 +336,8 @@ def test_after_n_clears_it_is_keeps_failing():
         event = w.events()[-1]
         assert (w.status(item), w.reason(item)) == (STATE.BLOCKED, REASON.KEEPS_FAILING)
         assert event["to"] == STATE.BLOCKED and event["why"].startswith(REASON.KEEPS_FAILING)  # what the alert reads
+        text = contracts.claim_text(item, w.claim(item))
+        assert "it keeps failing" in text and "press Retry" in text and "Nothing for now" not in text, text
         n = len(w.events())
         w.go(w.limit(LIMIT.PARKED_ARCHIVE))
         assert w.status(item) == STATE.BLOCKED and len(w.events()) == n

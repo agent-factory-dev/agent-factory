@@ -1,5 +1,6 @@
 """The contracts between v1's stages. Run: `tests/run-all.sh --noclaude v1_contracts` (tests/test_v1_contracts.sh runs this file)."""
 
+import ast
 import sys
 import tempfile
 from pathlib import Path
@@ -311,7 +312,49 @@ def test_a_claim_comment_says_what_happens_and_what_to_do():
     assert "a new comment below" in text(contracts.CUT_SHORT)
     assert "then merge its pull request lab/linkcheck#3." in text(step="checker", pr="lab/linkcheck#3")
     assert "merge" not in text(step="the builder is working", pr="lab/linkcheck#3")
+    waits = text("the factory has no access to the code on GitHub (403)", STATE.SHAPING, error="needs-login")
+    assert "the right to read the code" in waits and "nothing to do" not in waits, waits
+    ended = f"Claude did not answer (OAuth token has expired; {contracts.LOG_IN}factory-login /x)"
+    for said in (
+        text(ended, STATE.SHAPING, error="claude-down"),
+        text("x", STATE.BUILDING, STATE.BLOCKED, f"outside-down: claude-down: {ended}", {BLOCK_REASON: REASON.OUTSIDE_DOWN}),
+    ):
+        assert "Your step: Run the command" in said and "Nothing for now" not in said and "nothing to do" not in said, said
+    assert "@someone" not in text("x", STATE.BUILDING, STATE.BLOCKED, "needs-decision: ask @someone", {BLOCK_REASON: REASON.NEEDS_DECISION})
+    assert f"(its Worker): `{claim['worker']}`" in text()
     assert text("a person closed the issue").startswith("**The factory stopped working on this:** a person closed the issue.")
+
+
+NOT_SAID = (  # strings in those files that no person is told: errors for the loop's log, and a claim's outcome
+    "a stage module",
+    "not filed yet, next tick",
+    "a reply waits for the next tick",
+    "the push failed, the next tick",
+    "passed the Ready gate",
+)
+
+
+def test_no_template_of_a_message_has_a_word_of_the_codes_own():
+    lib = ROOT / "lib" / "v1"
+    found = []
+    for path in [lib / "buttons.py", lib / "digest.py", lib / "filing.py", lib / "blocks.py", *(lib / "stages").glob("*.py")]:
+        nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+        docs = {id(n.value) for n in nodes if isinstance(n, ast.Expr)}
+        texts = [
+            n.value for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str) and " " in n.value and id(n) not in docs
+        ]
+        found += [(path.name, t) for t in texts if words.JARGON.search(t) and not any(s in t for s in NOT_SAID)]
+    assert not found, found
+    made = [
+        contracts.NOTHING,
+        contracts.RUN_LOGIN,
+        contracts.LET_IT_READ,
+        *contracts.STEPS.values(),
+        *contracts.SESSION_FAILED.values(),
+        *contracts.FOUND_BY.values(),
+    ]
+    made += [r[k] for r in ontology.default().block_reasons.values() for k in ("in-words", "owner-step")]
+    assert not [t for t in made if words.JARGON.search(t)]
 
 
 def test_every_session_error_and_send_back_has_words():

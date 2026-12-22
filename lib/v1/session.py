@@ -46,7 +46,7 @@ if __name__ == "__main__":
 
 from lib import area, claude_result, items, plugincopy, prepare, sandbox, starter, wall
 from lib.v1 import models
-from lib.v1.contracts import CLAUDE_DOWN, USAGE_LIMIT, ContractError, iso, validate
+from lib.v1.contracts import CLAUDE_DOWN, LOG_IN, USAGE_LIMIT, ContractError, iso, validate
 from lib.v1.runner import RESULT_SHAPE, SessionResult
 
 GITHUB = "https://github.com"  # the github config may name another place (`git_url`)
@@ -487,7 +487,7 @@ class Keeper:
         kind = {"usage-limit": USAGE_LIMIT, "needs-login": CLAUDE_DOWN, "api-error": CLAUDE_DOWN}.get(res.kind, "bad-result")
         try:
             if res.kind != "ok":
-                login = f"; log in with: factory-login {self.state.parent}" if res.kind == "needs-login" else ""
+                login = f"; {LOG_IN}factory-login {self.state.parent}" if res.kind == "needs-login" else ""
                 raise Fault(kind, res.why + login, iso(datetime.fromtimestamp(res.reset, UTC)) if res.reset else None)
             try:
                 return validate(RESULT_SHAPE[self.job["role"]], last_json(res.text)), usage
