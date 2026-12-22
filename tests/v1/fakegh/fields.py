@@ -88,7 +88,17 @@ def install(server):
         p["fields"][fid] = {"id": fid, "name": f["name"], "dataType": f["data_type"].upper(), "options": shown, "issue": True}
         return {"createProjectV2IssueField": {"clientMutationId": None}}
 
+    def clear_value(srv, v):
+        inp = v["input"]
+        p = srv.project(inp["projectId"])
+        item = p["items"].get(inp["itemId"])
+        if not item or inp["fieldId"] not in p["fields"]:
+            raise LookupError("Could not resolve the item or field")
+        item["values"].pop(inp["fieldId"], None)
+        return {"clearProjectV2ItemFieldValue": {"projectV2Item": {"id": item["id"]}}}
+
     server.graphql_handlers += [
+        ("ClearValue", clear_value),
         ("ProjectFields", list_fields),
         ("CreateField", create_field),
         ("UpdateField", update_field),

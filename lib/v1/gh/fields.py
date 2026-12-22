@@ -86,6 +86,13 @@ def show_issue_field(core, project_id, issue_field_node_id):
     return core.graphql(q, {"input": {"projectId": project_id, "issueFieldId": issue_field_node_id}})
 
 
+def clear_item_value(core, project_id, item_id, field):
+    """Empty one project field of an item."""
+    q = "mutation ClearValue($input: ClearProjectV2ItemFieldValueInput!) { clearProjectV2ItemFieldValue(input: $input) { projectV2Item { id } } }"
+    inp = {"projectId": project_id, "itemId": item_id, "fieldId": field["id"]}
+    return core.graphql(q, {"input": inp})["clearProjectV2ItemFieldValue"]["projectV2Item"]["id"]
+
+
 # Issue fields: org-level fields whose values sit on the issue itself (https://docs.github.com/en/rest/orgs/issue-fields).
 # Every option needs a colour and a priority (its place in the list, from 1); GitHub lists options by name, not by priority.
 

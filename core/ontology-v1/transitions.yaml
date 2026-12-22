@@ -1,6 +1,8 @@
 # Every allowed Status change (diagram 2's table). Nothing else is allowed.
 # mover = who writes Status: code or human. Haiku, Claude sessions, CI and timers are triggers; only code (set_status) or a human drag writes it.
-# from/to are Status options (states.yaml) or the steps New and Gate.
+# from/to are Status options (states.yaml) or the steps New and Gate. Gate is not a Status: the item stays in Shaping while the gate runs,
+# so code makes rows 15 and 16, 17 or 18 as one Status change through the gate (`set_status(..., via="Gate")`). Shaping to Ready any other way is refused.
+# Answers to a human act (undoing an invalid drag, mirroring a close) start from any state and are in human-moves.yaml, not here.
 transitions:
   - id: 1
     from: New
@@ -32,12 +34,24 @@ transitions:
     mover: code
     trigger: scores (Haiku) and Value rule
     condition: between the bars; Backlog until rescored or promoted
+  - id: 5b
+    from: Inbox
+    to: Backlog
+    mover: human
+    trigger: human drag in GitHub UI
+    condition: human routes it before triage does; loop validates on next poll
   - id: 6
     from: Inbox
     to: Parked
     mover: code
     trigger: scores (Haiku) and Value rule
     condition: Value below the park bar
+  - id: 6b
+    from: Inbox
+    to: Parked
+    mover: human
+    trigger: human drag in GitHub UI
+    condition: human parks it before triage; loop validates on next poll
   - id: 7
     from: Inbox
     to: Dropped
@@ -86,12 +100,24 @@ transitions:
     mover: human
     trigger: human drag in GitHub UI
     condition: owner promotes it; loop validates on next poll
+  - id: 14b
+    from: Parked
+    to: Shaping
+    mover: human
+    trigger: human drag in GitHub UI
+    condition: owner promotes it; loop validates on next poll
   - id: 15
     from: Shaping
     to: Gate
     mover: code
     trigger: Sonnet shaping session returns its result
     condition: code applies the rewrite, then runs the Ready gate; a split parent and each child pass the gate
+  - id: 15b
+    from: New
+    to: Shaping
+    mover: code
+    trigger: shaping session splits an item larger than L
+    condition: code files each child already shaped by the same session; it then goes through the Ready gate
   - id: 16
     from: Gate
     to: Ready
@@ -231,14 +257,14 @@ transitions:
     from: Building
     to: Blocked
     mover: code
-    trigger: session verdict picks a Block reason, or timer Building budget
-    condition: needs-access, needs-decision, keeps-failing or outside-down (budget gives keeps-failing)
+    trigger: session verdict picks a Block reason, timer Building budget, or a usage limit
+    condition: needs-access, needs-decision, keeps-failing or outside-down (budget gives keeps-failing; a usage limit gives outside-down)
   - id: 39
     from: Checking
     to: Blocked
     mover: code
-    trigger: timer Checking limit, re-run once
-    condition: keeps-failing
+    trigger: timer Checking limit, re-run once, or the checker session hits a usage limit
+    condition: keeps-failing; a usage limit gives outside-down
   - id: 40
     from: CI
     to: Blocked
@@ -255,8 +281,8 @@ transitions:
     from: Sent back
     to: Blocked
     mover: code
-    trigger: Rounds above the max, or timer restart window missed
-    condition: keeps-failing
+    trigger: Rounds above the max, timer restart window missed, or a usage limit
+    condition: keeps-failing; a usage limit gives outside-down
   - id: 43
     from: Blocked
     to: Ready
