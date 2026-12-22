@@ -236,6 +236,21 @@ def test_merging_asks_again_who_may_merge():
         assert_done(w, item)
 
 
+def test_a_human_gets_only_a_green_pr_without_conflict():
+    with world(STATE.MERGING) as (w, item):
+        w.server.pr.files = [{"filename": ".github/workflows/ci.yml"}]
+        runs(w, item, ("ci", None))
+        assert tick(w, item) == STATE.MERGING
+        w.checks(item, "failure")
+        tick(w, item)
+        assert_sent_back(w, item, "ci", "`ci`")
+    with world(STATE.MERGING) as (w, item):
+        w.server.pr.files = [{"filename": ".github/workflows/ci.yml"}]
+        w.server.pr.behind, w.server.pr.rebase_error = 1, "merge conflict between base and head"
+        tick(w, item)
+        assert_sent_back(w, item, "merge", "conflicts with main")
+
+
 def test_a_kill_after_the_merge_is_finished_by_the_next_tick():
     with world(STATE.MERGING) as (w, item):
         w.server.routes.insert(0, ("PATCH", re.compile(r".*/issues/\d+$"), lambda *_: (422, {"message": "boom"})))

@@ -28,17 +28,18 @@ def run(ctx, item):
 
 
 def _merge(ctx, item, repo, pr):
-    names = _pr.required(ctx, repo, pr)
-    if why := _pr.human_only(ctx, repo, pr, names):
-        ctx.move(item, STATE.YOUR_MERGE, f"code may not merge it any more; {why}")
-        return
     if changes.behind(ctx.core, repo, pr["base"]["ref"], pr["head"]["sha"]):
         _rebase(ctx, item, repo, pr)
         return
+    names = _pr.required(ctx, repo, pr)
     state, reasons = _pr.ci(ctx, repo, pr, names)
     if state == "failure":
         send_back(ctx, item, "ci", reasons)  # lint: ok who sent it back, not the timer
-    elif state == "success":
+    elif state == "pending":
+        return
+    elif why := _pr.human_only(ctx, repo, pr, names):
+        ctx.move(item, STATE.YOUR_MERGE, f"code may not merge it any more; {why}")
+    else:
         pulls.squash_merge(ctx.core, repo, pr["number"], *_pr.merge_message(ctx, item, pr), sha=pr["head"]["sha"])
         _done(ctx, item, pr, "squash-merged")
 
