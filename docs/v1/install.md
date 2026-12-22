@@ -96,7 +96,7 @@ Alerts, the daily digest and the buttons. Without it, alerts are only lines in t
 - A bot that has its home elsewhere, with no folder at `<home>` yet; `<parent>` is the folder above it: `mkdir -p <parent> && ln -s <bot home> <home>`
 - The loop refuses settings that other users can read: `chmod 600 <file>`, where `<file>` is `bot.json` in `<home>`.
 
-The bot makes the site's channels on its server, in one category named after the org. The site config's `discord` holds the names:
+The bot makes the site's channels on its server, in one category. The site config's `discord` holds the names; with `category: null` the category has the org's name:
 
 | Channel | What is posted there | Mentions the owner |
 |---|---|---|

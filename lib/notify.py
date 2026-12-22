@@ -424,7 +424,8 @@ class SiteChannels:
                     (c for c in have if c["type"] == CATEGORY and c is not found), key=lambda c: (c.get("position", 0), int(c["id"]))
                 )
                 order = [{"id": c["id"], "position": i} for i, c in enumerate([found, *rest])]
-                discord_call("PATCH", f"{BOT_API}/guilds/{self.guild}/channels", order, token=self.token)
+                with contextlib.suppress(OSError):  # only its place in the list: no message waits for that, or goes elsewhere
+                    discord_call("PATCH", f"{BOT_API}/guilds/{self.guild}/channels", order, token=self.token)
         return found["id"]
 
     def _refused(self, e, what):

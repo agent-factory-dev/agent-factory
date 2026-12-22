@@ -81,6 +81,8 @@ class Api(BaseHTTPRequestHandler):
     def do_PATCH(self):
         d, body, parts = self.server.discord, self._body(), self.path.split("/")
         if parts[1] == "guilds":  # the order of the channels
+            if "order" in d.may_not:
+                return self._answer(403, {"code": 50013})
             for c in d.channels:
                 c |= next((b for b in body if b["id"] == c["id"]), {})
             return self._answer(204, None)
@@ -126,7 +128,7 @@ class Discord:
         self.every, self.answers_beats, self.close_with, self.fresh, self.pongs = 60_000, True, None, set(), []
         self.lock = threading.Lock()
         self.made = self.listed = 0  # channels and categories made; times the list of them was asked for
-        self.may_not = set()  # what Discord refuses: "make" or "move" a channel, or anything in the channel of this id
+        self.may_not = set()  # what Discord refuses: "make", "move" or "order" channels, or anything in the channel of this id
         self.slow = 0  # seconds before a new session is ready
         self.before_beat_answer = []  # called once, between a heartbeat and its answer
         self.api = HttpServer(("127.0.0.1", 0), Api)
@@ -578,6 +580,10 @@ def test_the_category_goes_to_the_top_when_it_is_made_and_stays_where_it_is_put(
         w.discord.channels[-4]["position"] = 9
         w.go(found=BOT)
         assert order()[-1] == "lab", order()
+        w.discord.channels[:], w.discord.may_not = [{"id": "3", "name": "general", "type": 0}], {"order"}
+        w.blocked()
+        w.go(found=ALERTS)
+        assert w.named(w.discord.posts[-1]) == "needs-you"  # a place in the list that is refused changes nothing else
 
 
 def test_the_controls_move_when_the_settings_name_another_channel():
