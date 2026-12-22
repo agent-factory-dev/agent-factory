@@ -27,7 +27,7 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 
 | State | Module | Reads | Writes | May set |
 |---|---|---|---|---|
-| Inbox | triage | the Idea, near items, triage-result | Impact, Confidence, Size, Value, Related line, claim (its session) | Merged, Shaping, Backlog, Parked |
+| Inbox | triage | the Idea, near items, triage-result | Impact, Confidence, Size, Value, scores note, Related line, claim (its session) | Merged, Shaping, Backlog, Parked |
 | Backlog | triage | the scores | Value | Parked, Shaping |
 | Parked | triage | the scores, time in state | Value | Backlog, Dropped |
 | Shaping | shaping | the Idea, related items, shaper-result | body, issue type, Priority, Size, Target repo, blocked-by, children, split note, claim (its session) | Ready, Rethink |
@@ -57,6 +57,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | shaping | on_tick | the Shaping timer; closes a split parent when its children are done | Shaping -> Rethink, Ready -> Done |
 | bot | on_start, on_tick (when_paused) | Discord buttons; its own thread, never a wait in the tick | |
 | dropfolder | on_tick | files drop files as Dumps and Ideas; applies /rethink results | New -> Inbox, Rethink -> Shaping, Rethink -> Dropped |
+| triage | on_tick | keeps the Value of waiting Shaping items right | |
 | weekly | on_tick | the weekly results PR | |
 | alerts | on_event, on_tick (when_paused) | one alert per event into Blocked or Rethink; the daily digest | |
 
@@ -123,6 +124,7 @@ if result is None:
 | split | shaping -> claim | a comment on the parent: never claim it |
 | shaper-result | session -> shaping | result JSON |
 | triage-result | session -> triage | result JSON |
+| scores | triage -> triage | a comment on an Idea: the scores code wrote and the duplicates merged into it |
 | drop-file | a session or build -> dropfolder | `$AGENT_FACTORY_HOME/drop/<name>.json` |
 | PR body | build -> GitHub | `pr_body(...)`; `check_pr_body` returns the ticket it closes |
 | `level(ctx, repo)` | readiness -> ci, merge | 0 or 1 |

@@ -1,11 +1,18 @@
 """Fake issue and comment routes for FakeServer (in memory)."""
 
+from datetime import UTC, datetime
+
 from tests.v1.fakegh.hierarchy import page
 
 REPO = r"/repos/([\w.-]+/[\w.-]+)"
 
 
+def stamp(server):
+    return server.now().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def install(server):
+    server.now = lambda: datetime.now(UTC)  # a test with its own clock sets it
     server.issues = {}  # (repo, number) -> issue dict
     server.comments = {}  # id -> comment dict
     server.next_id = 1000
@@ -28,6 +35,8 @@ def install(server):
             "type": {"name": body["type"]} if body.get("type") else None,
             "assignees": [{"login": a} for a in body.get("assignees", [])],
             "html_url": f"https://github.com/{repo}/issues/{number}",
+            "updated_at": stamp(srv),
+            "closed_at": None,
         }
         issue["node_id"] = f"I_{issue['id']}"  # what a real issue carries; projects take it as contentId
         srv.issues[(repo, number)] = issue
@@ -40,6 +49,13 @@ def install(server):
         issue = find(srv, m)
         return (200, issue) if issue else (404, {"message": "Not Found"})
 
+    def list_issues(srv, m, body, query, headers):
+        q = dict(kv.split("=") for kv in query.split("&"))
+        rows = [{**i, "issue_field_values": srv.values_of((m[1], i["number"]))} for (repo, _), i in srv.issues.items() if repo == m[1]]
+        rows += [{**p, "pull_request": {"url": p["html_url"]}} for (repo, _), p in srv.pulls.items() if repo == m[1]]
+        rows = [r for r in rows if q.get("state", "open") in (r["state"], "all")]
+        return 200, page(sorted(rows, key=lambda r: r["number"], reverse=q.get("direction") != "asc"), query)
+
     def edit(srv, m, body, query, headers):
         issue = find(srv, m)
         if not issue:
@@ -47,6 +63,8 @@ def install(server):
         if body.get("state_reason") not in (None, "completed", "not_planned", "duplicate"):
             return 422, {"message": "Validation Failed"}
         issue.update(body | ({"type": {"name": body["type"]}} if body.get("type") else {}))
+        issue["updated_at"] = stamp(srv)
+        issue["closed_at"] = (issue["closed_at"] or stamp(srv)) if issue["state"] == "closed" else None
         return 200, issue
 
     def comment(srv, m, body, query, headers):
@@ -55,6 +73,7 @@ def install(server):
             return 404, {"message": "Not Found"}
         c = {"id": new_id(), "body": body["body"], "issue": issue["number"], "repo": m[1]}
         srv.comments[c["id"]] = c
+        issue["updated_at"] = stamp(srv)
         return 201, c
 
     def list_comments(srv, m, body, query, headers):
@@ -87,6 +106,7 @@ def install(server):
 
     server.route("DELETE", REPO + r"/issues/(\d+)/assignees", unassign)
     server.route("POST", REPO + "/issues", create)
+    server.route("GET", REPO + "/issues", list_issues)
     server.route("GET", REPO + r"/issues/(\d+)", get)
     server.route("PATCH", REPO + r"/issues/(\d+)", edit)
     server.route("POST", REPO + r"/issues/(\d+)/comments", comment)
