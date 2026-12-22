@@ -54,7 +54,7 @@ The installer prints only the ones that are missing, with the names filled in. S
 2. Install App, All repositories. Later changes, such as accepting new permissions: https://github.com/organizations/<org>/settings/installations
 3. Generate a private key on the App's settings page, store it and delete the file: `security add-generic-password -U -s <item> -a <org> -w "$(cat <file>.pem)"`
 4. Run the installer with both numbers: `--app-id <App ID> --installation-id <installation ID>`.
-   The App ID is on the App's settings page; the installation ID is the number that ends the installation page's address. When the config exists already, write them there as `app_id` and `installation_id`.
+   The App ID is on the App's settings page; the installation ID is the number that ends the installation page's address (in the list linked in step 2, Configure beside the App opens that page). When the config exists already, write them there as `app_id` and `installation_id`.
 
 ### GitHub identity: a machine user (fallback)
 
