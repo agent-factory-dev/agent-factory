@@ -79,11 +79,15 @@ def _end_of_closed(ctx, item, state):
     issue = issues.get(ctx.core, *ctx.issue(item))
     if issue["state"] != "closed":
         return None
-    if _merged(ctx, item):  # the stages of these three states see it themselves; the others would go on with work that is merged already
+    by_hand = issue["state_reason"] == "not_planned"  # only a person gives this reason: a merge closes as completed
+    if _merged(ctx, item, by_hand):
+        # these three stages see the merge themselves; the others would go on with work that is merged already
         return None if state in (STATE.CI, STATE.MERGING, STATE.YOUR_MERGE) else STATE.DONE
-    if issue["state_reason"] != "not_planned" and not _on_the_line(ctx, state):
+    if not by_hand and not _on_the_line(ctx, state):
         return None  # triage closes duplicates itself, and /rethink may open a closed item again (ideas/stages/)
-    return None if contracts.split_is_done(ctx, item) else STATE.DROPPED
+    if state == STATE.READY and contracts.split_is_done(ctx, item):
+        return None
+    return STATE.DROPPED
 
 
 def _on_the_line(ctx, state):
@@ -91,14 +95,16 @@ def _on_the_line(ctx, state):
     return state == STATE.READY or ctx.onto.states.get(state, {}).get("side") == "factory"
 
 
-def _merged(ctx, item):
+def _merged(ctx, item, by_hand):
+    """Is the item's PR merged? One that is gone, with its repo, say, is not; nor, when a person closed the issue `by_hand`, is one that
+    GitHub does not show now: they can always give a ticket up."""
     claim = contracts.read_claim(ctx, item)[1]
     if not claim or not claim["pr"]:
         return False
     try:
         return pulls.get(ctx.core, *contracts.parse_ref(claim["pr"]))["merged"]
     except GHError as e:
-        if e.status in contracts.GONE:  # with its repo, say: a person can still give the ticket up
+        if by_hand or e.status in contracts.GONE:
             return False
         raise
 

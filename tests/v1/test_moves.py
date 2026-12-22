@@ -3,6 +3,7 @@ Run: `tests/run-all.sh --noclaude v1_moves` (tests/test_v1_moves.sh runs this fi
 
 import json
 import os
+import re
 import signal
 import sys
 import types
@@ -231,6 +232,19 @@ def test_a_ticket_whose_pr_is_gone_can_be_closed():
         assert w.status(item) == STATE.DROPPED
 
 
+def test_a_close_as_not_planned_works_while_github_does_not_show_the_pr():
+    for reason, end in (("not_planned", STATE.DROPPED), ("completed", STATE.SENT_BACK)):
+        with World() as w:
+            item = w.put(STATE.SENT_BACK)
+            close(w, item, reason)
+            w.server.routes.insert(0, ("GET", re.compile(r".*/pulls/\d+$"), lambda *_: (403, {"message": "Forbidden"})))
+            failed = w.tick(FOUND).failed
+            assert w.status(item) == end and bool(failed) == (reason == "completed"), reason
+            del w.server.routes[0]
+            tick(w)
+            assert w.status(item) == STATE.DROPPED, reason
+
+
 def split_parent(w, *children):
     """A split parent in Ready with a child in each of these states."""
     parent, numbers = w.put(STATE.READY), [contracts.key(w.put(state))[1] for state in children]
@@ -249,6 +263,13 @@ def test_a_split_parent_is_dropped_only_while_a_child_is_not_done():
     with World() as w:
         parent = split_parent(w, STATE.DONE, STATE.BUILDING)
         close(w, parent, "completed")
+        tick(w)
+        assert w.status(parent) == STATE.DROPPED
+    with World() as w:  # out of Ready, where the merge stage does not look
+        parent = split_parent(w, STATE.DONE)
+        w.drag(parent, STATE.PARKED)
+        tick(w)
+        close(w, parent)
         tick(w)
         assert w.status(parent) == STATE.DROPPED
 
