@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from pathlib import Path
 
 from lib.v1 import github
@@ -999,6 +1000,27 @@ def is_split_parent(ctx, item):
     """Shaping split this ticket: it waits in Ready for its children and is never claimed. Shaping leaves the "split" note
     before it moves the parent to Ready."""
     return bool(notes(ctx, item, "split"))
+
+
+GONE = (HTTPStatus.NOT_FOUND, HTTPStatus.GONE)
+
+
+def split_is_done(ctx, item):
+    """Is this a split parent whose children are all done? A child closed any other way, or deleted, is not."""
+    split = notes(ctx, item, "split")
+    return bool(split) and all(_is_done(ctx, item, n) for n in split[-1][1]["children"])
+
+
+def _is_done(ctx, parent, number):
+    """Status Done, which only a merge gives. The issue being closed is not enough: a person may close it with the work not done."""
+    child = ontology.full_name(key(parent)[0], "ticket", number)
+    try:
+        issues.get(ctx.core, *ctx.issue(child))
+        return ctx.fields(child).get(status.STATUS) == STATE.DONE
+    except GHError as e:
+        if e.status in GONE:
+            return False
+        raise
 
 
 def limits_seen(ctx):

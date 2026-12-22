@@ -95,7 +95,7 @@ def test_building_to_done_says_what_is_allowed():
     )
     assert building == (
         "The factory moved this card back to Building, because a card cannot go from Building to Done by hand. "
-        "What you can do from here: close the issue as not planned."
+        "What you can do from here: close the issue, for any reason."
     )
     assert "move it to Backlog, or move it to Parked, or close" in ready
     assert "merge the PR" in merge and "is final" in done
@@ -123,17 +123,19 @@ def test_a_status_set_or_cleared_by_hand():
         assert w.gh.items[untouched] == {} and said(w, untouched) == []
 
 
-def test_closed_as_not_planned_is_dropped_from_any_live_state():
-    for state in LIVE:
+def test_a_close_for_any_reason_is_dropped_from_any_live_state():
+    for state, reason in [(s, r) for s in LIVE for r in issues.CLOSE_REASONS]:
+        if state == STATE.INBOX and reason != "not_planned":
+            continue  # triage's: the test after the next
         with World() as w:
             w.runner.hold = True
             item = w.put(state)
             session = (w.claim(item) or {}).get("session")
             log = moves(w)
-            close(w, item)
+            close(w, item, reason)
             tick(w)
             tick(w)
-            assert w.status(item) == marker(w, item) == STATE.DROPPED and said(w, item) == [], state
+            assert w.status(item) == marker(w, item) == STATE.DROPPED and said(w, item) == [], (state, reason)
             assert moves(w)[len(log) :] == [("human", "close", state, STATE.DROPPED)]
             assert w.runner.stopped == ([session["workdir"]] if session else [])
             assert not w.gh.items[item].get(WORKER) and not w.fields(item).get(BLOCK_REASON)
@@ -142,21 +144,87 @@ def test_closed_as_not_planned_is_dropped_from_any_live_state():
                 assert claim["outcome"] and claim["session"] is None and claim["branch"]
 
 
-def test_a_close_wins_over_a_drag_and_other_closes_are_not_mirrored():
+def test_nothing_is_built_or_merged_after_a_close():
+    for state, reason in [(s, r) for s in (STATE.READY, *CLAIMED) for r in issues.CLOSE_REASONS]:
+        with World() as w:
+            w.runner.hold = True
+            item = w.put(state)
+            if w.claim(item) and w.claim(item)["pr"]:
+                w.checks(item, "success")
+            if state == STATE.CHECKING:
+                tick(w, STAGES)  # the checker runs
+                assert w.claim(item)["session"]
+            started = [workdir for _, workdir in w.runner.started]
+            close(w, item, reason)
+            w.runner.hold = False  # a session that went on would end well now
+            for _ in range(8):
+                tick(w, STAGES | FOUND)
+            assert w.status(item) == STATE.DROPPED and w.server.merged == [], (state, reason)
+            assert [workdir for _, workdir in w.runner.started] == started == w.runner.stopped, (state, reason)
+
+
+def test_an_idea_in_inbox_closed_as_a_duplicate_is_left_to_triage():
     with World() as w:
-        dragged, done, dup = (w.put(STATE.BUILDING) for _ in range(3))
+        items = [(w.put(STATE.INBOX), reason) for reason in ("completed", "duplicate")]
+        for item, reason in items:
+            close(w, item, reason)
+        tick(w)
+        assert [w.status(item) for item, _ in items] == [STATE.INBOX] * 2 and moves(w) == []
+
+
+def test_a_close_wins_over_a_drag():
+    with World() as w:
+        dragged, dropped = w.put(STATE.BUILDING), w.put(STATE.DROPPED)
         w.drag(dragged, STATE.DONE)
-        close(w, dragged)
-        close(w, done, "completed")  # what a merged PR does before code writes Done
-        close(w, dup, "duplicate")
-        dropped = w.put(STATE.DROPPED)
+        close(w, dragged, "completed")
         w.drag(dropped, STATE.INBOX)  # an old close is no reason to skip the comment
         tick(w)
         assert w.status(dragged) == marker(w, dragged) == STATE.DROPPED and said(w, dragged) == []
         assert moves(w)[:2] == [("code", "revert", STATE.DONE, STATE.BUILDING), ("human", "close", STATE.BUILDING, STATE.DROPPED)]
         assert "closed" in w.events()[0]["why"]
-        assert w.status(done) == w.status(dup) == STATE.BUILDING
         assert w.status(dropped) == STATE.DROPPED and len(said(w, dropped)) == 1
+
+
+def test_a_ticket_closed_by_its_merged_pr_is_not_dropped():
+    for state in (STATE.CHECKING, STATE.CI, STATE.MERGING, STATE.YOUR_MERGE):
+        with World() as w:
+            item = w.put(state)
+            pulls.squash_merge(w.core, *contracts.parse_ref(w.claim(item)["pr"]))
+            close(w, item, "completed")
+            before = dict(w.gh.items[item]), w.claim(item)
+            tick(w)
+            assert (w.gh.items[item], w.claim(item)) == before and moves(w) == [], state
+
+
+def test_a_ticket_whose_pr_is_gone_can_be_closed():
+    with World() as w:
+        item = w.put(STATE.CI)
+        w.server.pulls.clear()
+        close(w, item, "completed")
+        tick(w)
+        assert w.status(item) == STATE.DROPPED
+
+
+def split_parent(w, *children):
+    """A split parent in Ready with a child in each of these states."""
+    parent, numbers = w.put(STATE.READY), [contracts.key(w.put(state))[1] for state in children]
+    contracts.add_note(w.ctx(), parent, "split", {"children": numbers}, "Split")
+    return parent
+
+
+def test_a_split_parent_is_dropped_only_while_a_child_is_not_done():
+    with World() as w:  # closed by the merge stage, which was killed before it could move the card
+        parent = split_parent(w, STATE.DONE, STATE.DONE)
+        close(w, parent, "completed")
+        tick(w)
+        assert w.status(parent) == STATE.READY
+        tick(w, FOUND | {"merge": pipeline.discover()["merge"]})
+        assert w.status(parent) == STATE.DONE and [(e["what"], e["to"]) for e in w.events()] == [("21", STATE.DONE)]
+    with World() as w:
+        parent = split_parent(w, STATE.DONE, STATE.BUILDING)
+        close(w, parent, "completed")
+        tick(w)
+        assert w.status(parent) == STATE.DROPPED
 
 
 def test_merging_the_pr_and_changing_the_priority_are_left_alone():
@@ -277,7 +345,7 @@ def killed_at_each_write(state, act):
 def test_a_kill_at_any_write_is_put_right_by_the_next_tick():
     for w, item in killed_at_each_write(STATE.BUILDING, lambda w, item: w.drag(item, STATE.DONE)):
         assert w.status(item) == marker(w, item) == STATE.BUILDING and len(said(w, item)) == 1
-    for w, item in killed_at_each_write(STATE.BUILDING, close):
+    for w, item in killed_at_each_write(STATE.BUILDING, lambda w, item: close(w, item, "completed")):
         assert w.status(item) == marker(w, item) == STATE.DROPPED
         assert w.claim(item)["outcome"] and not w.gh.items[item].get(WORKER) and len(w.runner.stopped) >= 1
     for w, item in killed_at_each_write(STATE.BLOCKED, lambda w, item: w.drag(item, STATE.READY)):

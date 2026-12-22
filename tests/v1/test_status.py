@@ -169,7 +169,7 @@ def test_accept_updates_the_marker_for_every_allowed_human_move(board, log):
 
 
 @both
-def test_close_as_not_planned_is_dropped_from_any_state(board, log):
+def test_a_close_is_dropped_from_any_state(board, log):
     n = 0
     for state in ONTO.states:
         c = board(at(state))

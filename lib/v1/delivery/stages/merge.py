@@ -3,14 +3,13 @@ merges the PR, code only closes the ticket. Each tick: a split parent, which is 
 
 A rebase makes a new commit, so its checks run again: the item stays in Merging, and the merge happens at the tick that finds the branch
 up to date and its last commit green. What decides who merges is asked again right before the merge, since the PR, the config or the
-required checks may have changed after CI: a PR that is a human's by now goes to Your merge."""
+required checks may have changed after CI: a PR that is a human's by now goes to Your merge. The ticket is read again too: a person who
+closes it stops the work, so its PR is not merged, and control/stages/moves.py makes the card Dropped at the next tick."""
 
 from http import HTTPStatus
 
-from lib.v1.control import ontology
-from lib.v1.control.contracts import STATE, end, key, notes, send_back
+from lib.v1.control.contracts import STATE, end, send_back, split_is_done
 from lib.v1.control.status import STATUS
-from lib.v1.delivery import gate
 from lib.v1.delivery.stages import _pr
 from lib.v1.github import changes, issues, pulls
 from lib.v1.github.core import GHError
@@ -43,7 +42,7 @@ def _merge(ctx, item, repo, pr):
         return
     elif why := _pr.human_only(ctx, repo, pr, names):
         ctx.move(item, STATE.YOUR_MERGE, f"code may not merge it any more; {why}")
-    else:
+    elif issues.get(ctx.core, *ctx.issue(item))["state"] == "open":
         pulls.squash_merge(ctx.core, repo, pr["number"], *_pr.merge_message(ctx, item, pr), sha=pr["head"]["sha"])
         _done(ctx, item, pr, "squash-merged")
 
@@ -81,23 +80,10 @@ def on_tick(ctx):
         if card.status != STATE.READY or card.human_moved:
             continue
         try:
-            split = notes(ctx, card.name, "split")
-            if split and all(_is_done(ctx, card.name, n) for n in split[-1][1]["children"]):
+            if split_is_done(ctx, card.name):
                 issues.close(ctx.core, *ctx.issue(card.name), "completed")
                 ctx.move(card.name, STATE.DONE, "all its children are done")
         except Exception as e:  # noqa: BLE001 one bad card must not stop the others
             failed.append(e)
     if failed:
         raise ExceptionGroup("split parents", failed)
-
-
-def _is_done(ctx, parent, number):
-    """Status Done, which only a merge gives. The issue being closed is not enough: a person may close it with the work not done."""
-    child = ontology.full_name(key(parent)[0], "ticket", number)
-    try:
-        issues.get(ctx.core, *ctx.issue(child))
-        return ctx.fields(child).get(STATUS) == STATE.DONE
-    except GHError as e:
-        if e.status in gate.GONE:
-            return False
-        raise

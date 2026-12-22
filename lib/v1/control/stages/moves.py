@@ -1,9 +1,9 @@
 """Human card moves: works no state. Before any stage acts, `on_tick(ctx)` finishes the factory's own moves that a kill cut short, which
 look like a person's (lib/v1/control/status.py), then settles each card a person touched since the last tick:
 
-  the issue was closed as not planned           its session is stopped, its claim ended, and Status follows (Dropped)
-  Status changed, and human-moves.yaml has it   kept: the marker follows
-  Status changed in any other way               put back, with a one-line comment saying why
+  the issue was closed and its work is not done  its session is stopped, its claim ended, and Status follows (Dropped)
+  Status changed, and human-moves.yaml has it    kept: the marker follows
+  Status changed in any other way                put back, with a one-line comment saying why
 
 What a person may do is read from core/ontology-v1/human-moves.yaml. The Status writes and their events are in lib/v1/control/status.py.
 """
@@ -12,7 +12,8 @@ from lib import lock
 from lib.v1.control import contracts, events, status
 from lib.v1.control.contracts import BLOCK_REASON, STATE
 from lib.v1.delivery import runner
-from lib.v1.github import issues
+from lib.v1.github import issues, pulls
+from lib.v1.github.core import GHError
 
 when_paused = True  # only to finish cut moves
 
@@ -51,7 +52,7 @@ def _settle(ctx, card):
     marker, now = card.fields.get(status.CODE_STATUS) or status.NEW, card.status or status.NEW
     if marker == now == status.NEW:
         return  # code never gave this card a Status, and neither did a person
-    if not _is_end(ctx, marker) and _closed_as_not_planned(ctx, card.name):
+    if not _is_end(ctx, marker) and _closed_by_a_person(ctx, card.name, marker):
         _let_go(ctx, card.name, marker, "a person closed the issue")
         if card.human_moved:
             status.revert(card.name, "dragged, then closed: only the close counts")  # so the log says which state it really left
@@ -70,9 +71,27 @@ def _is_end(ctx, state):
     return ctx.onto.states.get(state, {}).get("terminal", False)
 
 
-def _closed_as_not_planned(ctx, item):
+def _closed_by_a_person(ctx, item, state):
+    """Is the issue closed, for whatever reason, while its work is not done? The merge stage and the "Closes" line of a merged PR close
+    it too, before the card is Done: that stage finishes those. The issue is read before the PR, so a merge in between is seen."""
     issue = issues.get(ctx.core, *ctx.issue(item))
-    return issue["state"] == "closed" and issue["state_reason"] == "not_planned"
+    if issue["state"] != "closed":
+        return False
+    if state == STATE.INBOX and issue["state_reason"] != "not_planned":
+        return False  # ideas/stages/triage.py closes duplicates there, and settles the closes of a person
+    return not _merged(ctx, item) and not contracts.split_is_done(ctx, item)
+
+
+def _merged(ctx, item):
+    claim = contracts.read_claim(ctx, item)[1]
+    if not claim or not claim["pr"]:
+        return False
+    try:
+        return pulls.get(ctx.core, *contracts.parse_ref(claim["pr"]))["merged"]
+    except GHError as e:
+        if e.status in contracts.GONE:  # with its repo, say: a person can still give the ticket up
+            return False
+        raise
 
 
 def _rows(ctx, frm):
