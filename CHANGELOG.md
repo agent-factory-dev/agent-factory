@@ -44,7 +44,7 @@ A new program with new commands. It replaces the prototype below: work now lives
 ### Known limits
 
 - One organization and one Mac. More than one ticket at a time has not been tested.
-- Packages are installed only for Python projects with a `uv.lock` file.
+- Packages are installed only for Python projects with a `uv.lock` file. Each must be available as a wheel, and a project that is itself a package must list its build backend there.
 - The Mac must stay on power with its lid open.
 - The builder has no network access, so it cannot add a new package to a project.
 - The installer has been tested only against a stand-in for GitHub.
