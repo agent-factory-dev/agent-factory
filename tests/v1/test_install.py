@@ -31,13 +31,15 @@ class World:
         self.home = home
         self.owner, self.server, self.clock, made = fake.make_core(min_mutation_spacing_s=0, retries=0)
         self.keychain = {
-            "agent-factory-app-key": made[fake.KEYCHAIN_KEY],
-            "agent-factory-machine-user": "fake-machine-token-of-the-factory",
-            "agent-factory-healthchecks": "https://hc.test/x",
+            "agent-factory-app-key-lab": made[fake.KEYCHAIN_KEY],
+            "agent-factory-machine-user-lab": "fake-machine-token-of-the-factory",
+            "agent-factory-healthchecks-lab": "https://hc.test/x",
         }
-        self.server.minted[self.keychain["agent-factory-machine-user"]] = self.clock.time() + 10**9
+        self.server.minted[self.keychain["agent-factory-machine-user-lab"]] = self.clock.time() + 10**9
         self.discord(token="t", guild=1, owner=2)
         self.private, self.member, self.push, self.hidden = {DEMO: False}, True, True, set()
+        self.permissions = {**dict.fromkeys(install.WRITE, "write"), **dict.fromkeys(install.READ, "read")}
+        self.board_write = True
         self.launchd = []  # the verbs that change something
         self.loaded = False
         del self.server.repos[WORK]
@@ -46,6 +48,7 @@ class World:
     def discord(self, **data):
         (self.home / "bot").mkdir(exist_ok=True)
         (self.home / "bot" / "bot.json").write_text(json.dumps(data))
+        (self.home / "bot" / "bot.json").chmod(0o600)
 
     def routes(self):
         s, missing = self.server, (404, {"message": "Not Found"})
@@ -74,6 +77,10 @@ class World:
         checks = {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci"}]}}
         s.route("GET", r"/repos/([\w.-]+/[\w.-]+)", repo)
         s.route("GET", "/installation/repositories", installed)
+        app = {"id": int(fake.INSTALLATION_ID), "permissions": self.permissions}
+        s.route("GET", f"/orgs/{ORG}/installations", lambda *_: (200, {"installations": [{"id": 5, "permissions": {}}, app]}))
+        s.route("GET", r"/orgs/([Ll]ab)", lambda *_: (200, {"login": ORG}))
+        s.graphql_handlers.append(("BoardRole", lambda srv, v: {"node": {"viewerCanUpdate": self.board_write}}))
         s.route("POST", r"/orgs/([\w-]+)/repos", create)
         s.route("GET", rf"/repos/([\w.-]+/[\w.-]+)/contents/{PATH}", read)
         s.route("GET", f"/repos/{DEMO}/contents/.github/workflows", lambda *_: (200, [{"type": "file", "name": "ci.yml"}]))
@@ -98,11 +105,11 @@ class World:
             self.loaded = {"bootstrap": True, "bootout": False}.get(verb, self.loaded)
         return types.SimpleNamespace(returncode=int(verb == "print" and not self.loaded), stdout="\tstate = running\n", stderr="")
 
-    def install(self, *args):
+    def install(self, *args, org=ORG):
         """(exit code, output, errors) of one `factory install lab`."""
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.discover()["install"].run([ORG, *args], owner=self.owner, keychain=self.read_key)
+            code = cli.discover()["install"].run([org, *args], owner=self.owner, keychain=self.read_key)
         return code, out.getvalue(), err.getvalue()
 
     def writes(self):
@@ -168,11 +175,11 @@ def test_every_missing_owner_step_is_listed_and_without_an_identity_nothing_chan
         before = w.writes()
         code, out, _ = w.install()
         assert code == 1 and "no changes" in out and w.writes() == before and WORK not in w.private
-        for says in ("settings/apps/new", "--app-id <App ID>", "-s agent-factory-app-key", "healthchecks.io", "factory-bot setup"):
+        for says in ("settings/apps/new", "--app-id <App ID>", "-s agent-factory-app-key-lab", "healthchecks.io", "factory-bot setup"):
             assert says in out, says
         assert "\n5. " not in out and "\n4. " in out
         code, out, _ = w.install("--identity", "machine-user")
-        assert code == 1 and "personal-access-tokens/new" in out and "-s agent-factory-machine-user" in out and w.writes() == before
+        assert code == 1 and "personal-access-tokens/new" in out and "-s agent-factory-machine-user-lab" in out and w.writes() == before
 
 
 def test_a_sign_in_github_refuses_is_a_step():
@@ -180,10 +187,10 @@ def test_a_sign_in_github_refuses_is_a_step():
         before = w.writes()
         code, out, _ = w.install("--app-id", "7", "--installation-id", "8")
         assert code == 1 and "refuses the App's sign-in" in out and w.writes() == before
-        w.keychain["agent-factory-machine-user"] = "expired"
+        w.keychain["agent-factory-machine-user-lab"] = "expired"
         code, out, err = w.install(*MACHINE)
         assert code == 1 and "refuses the machine user's token" in out and "expired" not in out + err and w.writes() == before
-        w.keychain["agent-factory-machine-user"] = fake.MACHINE_BEARER
+        w.keychain["agent-factory-machine-user-lab"] = fake.MACHINE_BEARER
         w.member = False
         code, out, _ = w.install(*MACHINE)
         assert code == 1 and "Invite factory-user" in out and w.writes() == before
@@ -198,10 +205,10 @@ def test_github_being_down_is_an_error_not_a_step():
 
 def test_missing_alerts_are_listed_but_do_not_stop_the_setup():
     with world() as w:
-        del w.keychain["agent-factory-healthchecks"]
+        del w.keychain["agent-factory-healthchecks-lab"]
         w.discord(token="t")
         code, out, _ = w.install(*APP)
-        assert code == 1 and w.loaded and "healthchecks.io with a period of 600 seconds" in out and "factory-bot setup" in out
+        assert code == 1 and w.loaded and "healthchecks.io that alerts you" in out and "factory-bot setup" in out
         text = w.server.repos[WORK][PATH]
         w.server.repos[WORK][PATH] = re.sub(r"(dead_man_keychain_item: )\S+", r"\1null", text)
         assert "healthchecks.io" not in w.install()[1]  # null: the owner wants none
@@ -239,6 +246,54 @@ def test_an_existing_config_is_never_edited():
         assert code == 1 and "paused" in err and w.server.repos[WORK][PATH] == "paused: maybe\n"
 
 
+def test_what_the_identity_may_not_change_is_a_step():
+    with world() as w:
+        w.permissions["issues"] = "read"
+        del w.permissions["checks"]
+        code, out, _ = w.install(*APP)
+        assert code == 1 and "The App lacks permissions: issues: write, checks: read." in out and w.loaded
+    with world() as w:
+        w.board_write = False
+        code, out, _ = w.install(*MACHINE)
+        assert code == 1 and "cannot change the board" in out
+
+
+def test_one_refused_read_or_a_rate_limit():
+    with world() as w:
+        w.server.route("GET", f"/repos/{DEMO}/rules/branches/main", lambda *_: (403, {"message": "Resource not accessible"}))
+        code, out, _ = w.install(*APP)
+        assert code == 1 and f"refuses to show the CI set-up of {DEMO}" in out and "turn it off" in out and w.loaded
+    with world() as w:
+        w.server.route("GET", "/user", lambda *_: (403, {"message": "API rate limit exceeded"}))
+        code, out, err = w.install(*MACHINE)
+        assert code == 1 and "rate limit" in err and "token" not in out
+
+
+def test_a_typing_mistake_stops_before_any_change():
+    with world() as w:
+        before = w.writes()
+        for args, org in ((("--repo", "lab/dmeo"), ORG), (("--results-repo", "lab/dmeo"), ORG), ((), "lba")):
+            code, _, err = w.install(*APP, *args, org=org)
+            assert code == 1 and "GitHub has no" in err and w.writes() == before, err
+
+
+def test_names_ignore_case_and_the_results_repo_is_kept():
+    with world() as w:
+        w.install(*APP, "--results-repo", DEMO)
+        w.workflows_off()
+        assert config.parse(w.server.repos[WORK][PATH])["results_repo"] == DEMO
+        assert w.install("--repo", DEMO.upper(), "--results-repo", DEMO.upper(), org="Lab")[0] == 0
+
+
+def test_bot_settings_others_can_read_are_a_step():
+    with world() as w:
+        w.install(*APP)
+        w.workflows_off()
+        (w.home / "bot" / "bot.json").chmod(0o644)
+        code, out, _ = w.install()
+        assert code == 1 and "chmod 600" in out and "\n2. " not in out
+
+
 def test_no_repo_named_is_a_step():
     with world() as w:
         code, out, _ = w.install(*APP[:4])
@@ -271,7 +326,12 @@ def test_the_service_of_another_org_or_checkout_is_left_alone():
         path.write_text(mine.replace(f"<string>{ORG}</string>", "<string>other-org</string>"))
         before = w.writes()
         code, out, _ = w.install()
-        assert code == 1 and "works for other-org" in out and w.writes() == before
+        assert code == 1 and "is set up for other-org" in out and w.writes() == before
+        w.loaded = False  # the other org's owner stopped it: still not this install's to take
+        assert "is set up for other-org" in w.install()[1] and w.writes() == before
+        w.loaded = True
+        path.write_text(mine.replace(sys.executable, str(w.home / "old-python")))
+        assert "install the loop service" in w.install()[1] and path.read_text() == mine
         elsewhere = w.home / "factory"
         elsewhere.write_text("")
         path.write_text(mine.replace(str(ROOT / "bin" / "factory"), str(elsewhere)))

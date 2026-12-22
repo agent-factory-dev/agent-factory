@@ -17,6 +17,7 @@ def run(args, **deps):
     p.add_argument("--app-id", type=int, help="the GitHub App's ID")
     p.add_argument("--installation-id", type=int, help="the ID of the App's installation in the org")
     p.add_argument("--repo", action="append", default=[], metavar="OWNER/NAME", help="a repo the factory may work in; may be repeated")
+    p.add_argument("--results-repo", metavar="OWNER/NAME", help="a repo that gets the public weekly results page (default: none)")
     o = p.parse_args(args)
     try:
         return install.Install(site.org_from(o.org), o, **deps).run()

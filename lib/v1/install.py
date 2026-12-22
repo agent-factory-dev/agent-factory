@@ -9,24 +9,28 @@ A new config is `paused: true`, so nothing is worked before `factory start`. An 
 import plistlib
 import re
 import shlex
+import stat
 from pathlib import Path
 
 from bot.core import read_json
 from lib.v1 import config, control, loop, readiness, site
+from lib.v1.boardbuild import fields
 from lib.v1.boardbuild.fields import BoardError
 from lib.v1.cmd import board
-from lib.v1.gh import core, files
+from lib.v1.gh import core, files, projects
 from lib.v1.gh.core import GHError
 from lib.v1.gh.owner import OwnerCore
 
 TEMPLATE = control.ROOT / "templates" / "v1" / "site-config.yaml"
 APP = "app"  # config `identity`; the other is a machine user
 MISSING = 404  # lint: ok HTTP not found
-SERVER_ERROR = 500  # lint: ok HTTP
+SERVER_ERROR, TOO_MANY = 500, 429  # lint: ok HTTP
 PAGE = 100  # lint: ok GitHub's largest page
 
 # What only a person can do. docs/v1/install.md holds the same commands and addresses (tests/v1/test_install.py compares them).
 PERMISSIONS = "Contents, Issues and Pull requests: read and write"
+WRITE = ("contents", "issues", "pull_requests", "organization_projects")  # GitHub's names of the App permissions in the first step
+READ = ("checks", "statuses")
 STEPS = {
     "app": (
         "Make the factory's GitHub App at https://github.com/organizations/{org}/settings/apps/new : webhook off; repository permissions "
@@ -43,7 +47,8 @@ STEPS = {
     ),
     "app-refused": "GitHub refuses the App's sign-in ({why}). Check `app_id`, `installation_id` and the key in the keychain item {item}.",
     "token": (
-        "Make a GitHub account for the factory. Signed in as it, make a fine-grained token at "
+        "Make a GitHub account for the factory, invite it at https://github.com/orgs/{org}/people and accept the invitation signed in as it. "
+        "Then, still as it, make a fine-grained token at "
         "https://github.com/settings/personal-access-tokens/new : resource owner {org}, all repositories, repository permissions "
         + PERMISSIONS
         + "; organization permission Projects: read and write. Store it (the command asks for it): "
@@ -54,53 +59,76 @@ STEPS = {
         "`security add-generic-password -U -s {item} -a {org} -w`"
     ),
     "member": "Invite {login} to the org at https://github.com/orgs/{org}/people , and accept the invitation signed in as {login}.",
+    "app-permissions": (
+        "The App lacks permissions: {missing}. Add them in its settings, then accept the change at "
+        "https://github.com/organizations/{org}/settings/installations"
+    ),
     "app-repo": "The App is not installed on {repo}. Give it all repositories at https://github.com/organizations/{org}/settings/installations",
     "user-repo": "The machine user cannot write to {repo}. Give it the Write role at https://github.com/{repo}/settings/access",
     "board": (
         "The factory's identity cannot read the board ({why}). Give it the organization permission Projects: read and write; "
         "a machine user also needs the Write role in the project's settings."
     ),
+    "board-role": "The machine user cannot change the board: give it the Write role at {url}/settings/access",
+    "readiness": "GitHub refuses to show the CI set-up of {repo} ({why}). Check the identity's repository permissions.",
     "repos": "Name at least one repo the factory may work in, under `enabled_repos` in {config}",
     "differs": "The site config exists and is not changed here, but these options differ from it: {keys}. Change them in {config}",
     "dead-man": (
-        "Make a check at https://healthchecks.io with a period of {period} seconds that alerts you when the factory stops, and store its "
+        "Make a check at https://healthchecks.io that alerts you when the factory stops. The loop pings it every {poll} seconds, so choose a "
+        "longer period (twice that leaves room for one slow tick). Store its "
         "ping URL (the command asks for it): `security add-generic-password -U -s {item} -a {org} -w`. "
         "To go without: `dead_man_keychain_item: null` in {config}"
     ),
     "discord": (
         "Set up the Discord bot and do the clicks this prints: `FACTORY_BOT_HOME={home} bin/factory-bot setup --replace --guild <server ID> "
-        "--owner <your user ID>`. If the bot already has a home elsewhere, link it instead: `ln -s <bot home> {home}`"
+        "--owner <your user ID>`. If the bot already has a home elsewhere, link it instead, with no folder in that place: "
+        "`mkdir -p {parent} && ln -s <bot home> {home}`"
     ),
+    "discord-mode": "The Discord bot's settings may be read by other users, so the loop refuses them: `chmod 600 {file}`",
     "service": (
-        "This Mac's loop service works for {other}, and there is one service per Mac. To give it to {org}: `bin/factory service install {org}`"
+        "This Mac's loop service is set up for {other}, and there is one service per Mac. To give it to {org}: `bin/factory service install {org}`"
     ),
 }
 
 
 def _refused(e):
-    """GitHub answered no (as opposed to: it could not be reached, or it is broken)."""
-    return 0 < e.status < SERVER_ERROR
+    """GitHub answered no (as opposed to: it could not be reached, it is broken, or it wants fewer calls)."""
+    return 0 < e.status < SERVER_ERROR and e.status != TOO_MANY and "rate limit" not in e.message.lower()
 
 
-def new_config(o):
-    """The template with this site's identity and repos. Paused, and with no public results page until the owner names one."""
+def new_config(org, o):
+    """The template with this site's identity and repos. Paused, and with no public results page unless the owner named a repo for it.
+    The keychain items get the org's name: a second org on this Mac must not find the first one's secrets."""
     app = (o.identity or APP) == APP
-    values = {"paused": "true", "identity": o.identity or APP, "results_repo": "null"}
+    values = {"paused": "true", "identity": o.identity or APP, "results_repo": o.results_repo or "null"}
     values |= {"app_id": o.app_id, "installation_id": o.installation_id} if app else {}
     text = TEMPLATE.read_text(encoding="utf-8")
     for key, value in values.items():
         if value is not None:
             text = re.sub(rf"^({key}: +)\S+", rf"\g<1>{value}", text, count=1, flags=re.MULTILINE)
+    text = re.sub(
+        r"^( *(?:keychain_app_key|keychain_token|dead_man_keychain_item): +)(\S+)", rf"\g<1>\g<2>-{org}", text, flags=re.MULTILINE
+    )
     repos = "".join(f"\n  - {r}" for r in o.repo) or " []"
     return re.sub(r"^enabled_repos:(\n  - .*)+", f"enabled_repos:{repos}", text, count=1, flags=re.MULTILINE)
 
 
 class Install:
     def __init__(self, org, options, owner=None, keychain=core.keychain_read):
-        self.org, self.o, self.owner, self.keychain = org, options, owner or OwnerCore(), keychain
-        self.work = f"{org}/{site.WORK_REPO}"
-        self.site = site.Site(org)
+        self.o, self.owner, self.keychain = options, owner or OwnerCore(), keychain
+        self.org = self._exists(f"/orgs/{org}", f"org {org}")["login"]  # as GitHub writes it: other code compares it letter by letter
+        self.work = f"{self.org}/{site.WORK_REPO}"
+        self.site = site.Site(self.org)
         self.changes, self.steps = [], []
+
+    def _exists(self, path, what):
+        """The owner's view of something that must be there before anything is written: a typing mistake must not reach the config."""
+        try:
+            return self.owner.rest("GET", path)
+        except GHError as e:
+            if e.status == MISSING:
+                raise site.SiteError(f"GitHub has no {what}, or your gh login cannot see it") from e
+            raise
 
     def done(self, line):
         self.changes.append(line)
@@ -114,10 +142,13 @@ class Install:
         """0 when the site is complete, 1 when steps are left for a person."""
         there = self._work_repo()
         text = files.read(self.owner, self.work, [site.CONFIG_PATH])[2][site.CONFIG_PATH] if there else None
-        self.cfg = config.parse(text or new_config(self.o), site.CONFIG_PATH)
+        self.cfg = config.parse(text or new_config(self.org, self.o), site.CONFIG_PATH)
         self.app = self.cfg["identity"] == APP
         if text:
             self._differences()
+        else:
+            for repo in filter(None, [*self.o.repo, self.o.results_repo]):
+                self._exists(f"/repos/{repo}", f"repo {repo}")
         if not self._identity(new=not text):
             self._alerts()
             print("stopped before any change: the factory has no working GitHub identity yet")
@@ -128,7 +159,7 @@ class Install:
             self.done(f"create private repo {self.work}")
         if not text:
             branch, head, _ = files.read(self.owner, self.work, [])
-            new = {site.CONFIG_PATH: new_config(self.o)}
+            new = {site.CONFIG_PATH: new_config(self.org, self.o)}
             files.commit(self.owner, self.work, branch, head, new, "Site config, from the factory's template")
             self.done(f"write {site.CONFIG_PATH} in {self.work}")
         self._board()
@@ -141,7 +172,7 @@ class Install:
         if not self.changes:
             print("no changes")
         if self.steps:
-            print("left to do by hand, then run this again:")
+            print("left to do by hand, then run this again with the same options:")
             for i, step in enumerate(self.steps, 1):
                 print(f"{i}. {step}")
             return 1
@@ -164,9 +195,12 @@ class Install:
         return True
 
     def _differences(self):
-        asked = {k: getattr(self.o, k) for k in ("identity", "app_id", "installation_id")}
-        keys = [k for k, v in asked.items() if v is not None and v != self.cfg[k]]
-        keys += ["enabled_repos"] * bool(set(self.o.repo) - set(self.cfg["enabled_repos"]))
+        def plain(v):
+            return v.lower() if isinstance(v, str) else v  # GitHub's names ignore case
+
+        asked = {k: getattr(self.o, k) for k in ("identity", "app_id", "installation_id", "results_repo")}
+        keys = [k for k, v in asked.items() if v is not None and plain(v) != plain(self.cfg[k])]
+        keys += ["enabled_repos"] * bool({plain(r) for r in self.o.repo} - {plain(r) for r in self.cfg["enabled_repos"]})
         if keys:
             self.step("differs", keys=", ".join(keys))
 
@@ -194,6 +228,8 @@ class Install:
                 raise
             self.step("app-refused" if self.app else "token-refused", item=item, why=e)
             return False
+        if self.app:
+            self._app_permissions()
         if login:
             try:
                 self.owner.rest("GET", f"/orgs/{self.org}/members/{login}")
@@ -203,6 +239,16 @@ class Install:
                 self.step("member", login=login)
                 return False
         return True
+
+    def _app_permissions(self):
+        """Noted, not a stop: the owner sees them beside the other steps."""
+        rows = self.owner.rest("GET", f"/orgs/{self.org}/installations?per_page={PAGE}")["installations"]
+        have = next((r["permissions"] for r in rows if r["id"] == self.cfg["installation_id"]), None)
+        if have is None:
+            raise site.SiteError(f"installation {self.cfg['installation_id']} is not in {self.org}: check installation_id")
+        missing = [f"{p}: write" for p in WRITE if have.get(p) != "write"] + [f"{p}: read" for p in READ if p not in have]
+        if missing:
+            self.step("app-permissions", missing=", ".join(missing))
 
     def _board(self):
         board._run(self.owner, self.org, True, self.done)
@@ -238,8 +284,7 @@ class Install:
             if not writes:
                 self.step("app-repo" if self.app else "user-repo", repo=repo)
             if repo != self.work and seen[repo]:
-                level = readiness.limit(readiness.measure(signed_in, repo), repo, self.cfg)
-                print(f"readiness of {repo}: {level.level}, {level.why}")
+                self._readiness(signed_in, repo)
         if not self.cfg["enabled_repos"]:
             self.step("repos")
         if not seen[self.work]:
@@ -251,17 +296,34 @@ class Install:
                 raise
             self.step("board", why=e)
             return False
+        if not self.app:  # an App's right to change it is one of its permissions
+            title = fields.spec()["title"]
+            project = next(p for p in projects.list_projects(signed_in, self.org) if p["title"] == title and not p["closed"])
+            query = "query BoardRole($id: ID!) { node(id: $id) { ... on ProjectV2 { viewerCanUpdate } } }"
+            if not signed_in.graphql(query, {"id": project["id"]})["node"]["viewerCanUpdate"]:
+                self.step("board-role", url=project["url"])
         return True
 
+    def _readiness(self, signed_in, repo):
+        try:
+            level = readiness.limit(readiness.measure(signed_in, repo), repo, self.cfg)
+        except GHError as e:
+            if not _refused(e):
+                raise
+            self.step("readiness", repo=repo, why=e)
+        else:
+            print(f"readiness of {repo}: {level.level}, {level.why}")
+
     def _service(self):
-        """A job that is loaded and can run stays as it is, also when it runs from another checkout than this one."""
+        """A job of another org stays as it is, loaded or not. So does this org's while it is loaded and its files are there, also when
+        it runs from another checkout than this one."""
         plist = control.plist_path()
-        if plist.is_file() and control.service_state()[1].startswith("loaded"):
-            *_, program, _, other = plistlib.loads(plist.read_bytes())["ProgramArguments"]  # control.render_plist writes them
-            if other != self.org:
-                self.step("service", other=other)
+        if plist.is_file():
+            python, _, program, _, org = plistlib.loads(plist.read_bytes())["ProgramArguments"]  # control.render_plist writes them
+            if org != self.org:
+                self.step("service", other=org)
                 return
-            if Path(program).is_file():
+            if control.service_state()[1].startswith("loaded") and Path(python).exists() and Path(program).is_file():
                 return
         control.install(self.org)
         self.done(f"install the loop service, run from {control.ROOT}")
@@ -269,7 +331,10 @@ class Install:
     def _alerts(self):
         item, home = self.cfg["dead_man_keychain_item"], site.home().parent / "bot"  # where the service looks, whatever this shell says
         if item and not self._stored(item):
-            self.step("dead-man", item=item, period=2 * self.cfg["poll_seconds"])
-        found = read_json(home / "bot.json") or {}
+            self.step("dead-man", item=item, poll=self.cfg["poll_seconds"])
+        file = home / "bot.json"
+        found = read_json(file) or {}
         if not all(found.get(k) for k in ("token", "guild", "owner")):
-            self.step("discord", home=shlex.quote(str(home)))
+            self.step("discord", home=shlex.quote(str(home)), parent=shlex.quote(str(home.parent)))
+        elif file.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            self.step("discord-mode", file=shlex.quote(str(file)))
