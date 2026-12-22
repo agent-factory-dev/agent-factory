@@ -9,6 +9,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
@@ -388,19 +389,87 @@ def test_every_outage_is_told_also_when_nothing_tried_again_after_the_last():
                 w.advance(30 * 24 * 3600)
 
 
-def test_an_outage_is_not_over_while_a_session_that_tries_again_is_at_work():
-    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "check")}
+def answered(w, role, item="work.ticket.999"):
+    """A confirmed outage that this item's session of `role` met, told to the owner; Claude has answered since."""
+    run = f"r{contracts.key(item)[1]}-s"
+    for what, to in ((contracts.CLAUDE_DOWN, f"{role}:{run}"), (contracts.CLAUDE_DOWN, ""), (contracts.CLAUDE_ANSWERS, "")):
+        w.ctx().event(contracts.LOGIN, what, "x", to=to)
+    assert len(w.said()) == 1
+
+
+def over(w, seconds=1000):
+    """Is the outage over, some time later? The tick after says so."""
+    w.go(seconds, ALERTS)
+    said = w.said()
+    assert [t.startswith("**Claude works again**") for t in said] == [True] * contracts.last_outage(w.ctx()).works, said
+    return bool(said)
+
+
+def test_an_outage_is_not_over_while_something_will_try_again():
+    for role, state in (("checker", STATE.CHECKING), ("checker", STATE.BUILDING), ("checker", STATE.READY), ("builder", STATE.READY),
+                        ("builder", STATE.BUILDING), ("shaper", STATE.SHAPING)):  # fmt: skip
+        with Bot() as w:
+            item = w.put(state)
+            answered(w, role, item)
+            assert not over(w) and not over(w), (role, state)
+            w.gh.items[item] |= {"Status": STATE.PARKED, "Code status": STATE.PARKED}
+            assert over(w), (role, state)
+
+
+def test_an_outage_is_over_when_only_others_are_at_work():
+    for role, state in (("researcher", STATE.BUILDING), ("builder", STATE.CHECKING), ("checker", STATE.READY), ("shaper", STATE.BUILDING)):
+        with Bot() as w:
+            w.put(state)
+            answered(w, role)
+            assert over(w), (role, state)
+
+
+def test_an_outage_does_not_end_by_itself_in_a_paused_factory():
     with Bot() as w:
-        item = w.put(STATE.CHECKING)
-        w.tick(found)
-        for what, to in ((contracts.CLAUDE_DOWN, "checker:r1-s"), (contracts.CLAUDE_DOWN, ""), (contracts.CLAUDE_ANSWERS, "")):
+        answered(w, "builder")
+        w.cfg["paused"] = True
+        assert not over(w, 30 * 3600)
+        w.cfg["paused"] = False
+        assert over(w)
+
+
+def test_a_board_that_cannot_be_read_holds_up_no_alert():
+    with Bot() as w:
+        answered(w, "builder")
+        w.advance(1000)
+        n, board = len(w.discord.posts), w.board
+        for what, to in ((contracts.CLAUDE_WORKS, ""), (contracts.CLAUDE_DOWN, "builder:r2-s"), (contracts.CLAUDE_DOWN, ""),
+                         (contracts.CLAUDE_ANSWERS, "")):  # fmt: skip
             w.ctx().event(contracts.LOGIN, what, "x", to=to)
-        assert len(w.said()) == 1
-        w.go(1700, found)
-        assert not contracts.last_outage(w.ctx()).works and w.said() == []
-        w.gh.items[item] |= {"Status": STATE.CI, "Code status": STATE.CI}
-        (text,) = w.said()
-        assert text.startswith("**Claude works again**")
+        w.advance(1000)
+
+        def broken():
+            raise RuntimeError("GitHub does not answer")
+
+        w.board = broken
+        assert w.tick(ALERTS).failed
+        w.board = board
+        assert len(w.discord.posts) == n + 2
+
+
+def test_a_checker_that_always_fails_is_one_outage_however_long_the_builds_take():
+    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "claim", "check")} | {"build": SimpleNamespace(
+        handles=[STATE.TAKEN, STATE.BUILDING], run=_builds_for_20_minutes)}  # fmt: skip
+    with Bot() as w:
+        w.runner.hold = False
+        w.runner.script("checker", *[failure("claude-down")] * 500)
+        items = [w.put(STATE.READY) for _ in range(4)]
+        for _ in range(200):
+            w.go(300, found)
+        said = [m["content"] for m in w.discord.posts if "Claude" in m["content"].partition("\n")[0]]
+        assert len(said) == 1 and "**No answer from Claude**" in said[0], said
+        assert not any(w.claim(i) for i in items[2:])
+
+
+def _builds_for_20_minutes(ctx, item):
+    if ctx.fields(item)["Status"] == STATE.BUILDING and ctx.now() - ctx.entered(item, STATE.BUILDING) < timedelta(minutes=20):
+        return
+    STAGES["build"].run(ctx, item)
 
 
 def test_a_claude_that_fails_every_build_but_answers_the_question_is_one_outage():

@@ -1020,8 +1020,8 @@ TOLD_DOWN, TOLD_WORKS = "claude-down-alert", "claude-works-alert"  # what stages
 @dataclass
 class Outage:
     """From the first session that failed because of Claude until one of the same role has worked. A small question may be answered while
-    real sessions still fail, so an answer only lets the next one try (`over`), and a failure after it is the same outage. When none
-    tries, it ends a while after the answer (lib/v1/runner.py end_outage)."""
+    real sessions still fail, so an answer only lets the next one try (`over`), and a failure after it is the same outage. When nothing
+    is left that would try, it ends a while after the answer (lib/v1/runner.py end_outage)."""
 
     since: datetime
     seen: datetime = None  # the last time Claude did not answer

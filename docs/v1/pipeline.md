@@ -128,7 +128,7 @@ One small session then asks Claude, with the model and the login of the session 
 - **It answers at once, and only one ticket has failed:** the failure may be the ticket's own. No alert; the ticket is cleared, which counts towards `max_auto_clears`, and tried again before any other.
 - **It does not answer, or a second ticket fails before a session has worked:** the outage is confirmed and the owner is told once. Claude is asked every `outage_retry_seconds`, and each answer lets the tickets that failed try again, without a count.
 
-The outage ends when a session of the role that failed has worked; the owner is told that once too. When no such session is at work (the item was dropped, or its stage is switched off), it ends by itself, `outage_retry_seconds` after the answer or one lease if that is longer (`end_outage` in `lib/v1/runner.py`). A failure after that is a new outage with its own alert.
+The outage ends when a session of the role that failed has worked; the owner is told that once too. When nothing is left that would come to such a session (the item was dropped, or its stage is switched off), it ends by itself, `outage_retry_seconds` after the answer or one lease if that is longer (`end_outage` in `lib/v1/runner.py`); not while the factory is paused. A failure after that is a new outage with its own alert.
 
 The event log is the only record: on a new machine the first session that fails starts it again.
 

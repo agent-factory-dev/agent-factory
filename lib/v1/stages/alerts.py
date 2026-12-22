@@ -134,8 +134,8 @@ def _post(ctx, text, key, ping=False, components=None):
 
 def on_tick(ctx):
     """What there is to say about Claude, and the digest, once it is time. One that is late (the Mac was off) still goes out the same day."""
-    end_outage(ctx)
     _outages(ctx)
+    end_outage(ctx)  # it reads the board, which may fail: after the alerts. The next tick tells the end
     today = ctx.now().astimezone().date()
     end = _due(ctx, today)
     if ctx.now() < end or not notify.bot_ready():
