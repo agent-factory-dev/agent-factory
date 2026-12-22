@@ -188,6 +188,22 @@ def test_refused_once_is_shaped_again():
         assert len(kept(w, item)) == 1 and before in w.inputs()["files"]["idea.md"]
 
 
+def test_a_check_that_needs_the_origin_remote_is_shaped_again():
+    """The builder's clone has no `origin` (lib/v1/session.py, make_clone)."""
+    line = "Nothing is implemented: `src/` is unchanged"
+    asks = [{"line": line, "verify": f"command: `git diff --stat {ref}...HEAD -- src` prints nothing"} for ref in ("origin/main", "main")]
+    with Shop() as w:
+        item = w.put(STATE.SHAPING)
+        w.runner.script("shaper", *(answer("shaper", ticket=ticket(done_when=[ask])) for ask in asks))
+        w.go(2)
+        assert w.status(item) == STATE.SHAPING and w.moves(item) == [("17", "Shaping", "Shaping")]
+        assert "has no `origin` remote" in w.inputs()["files"]["shapes.md"]  # it was told before the first try
+        w.go(2)
+        last = w.inputs()["files"]["last-try.md"]
+        assert "origin/main...HEAD" in last and "has no `origin` remote" in last
+        assert w.status(item) == STATE.READY and "`git diff --stat main...HEAD" in w.issue(item)["body"]
+
+
 def test_refused_twice_goes_to_rethink():
     with Shop() as w:
         item = w.put(STATE.SHAPING)
@@ -549,6 +565,16 @@ def test_what_the_gate_refuses():
         "'- [ ] It works (verify: hope": [("command", "hope")],
         "verified by a test or command": [("command", "review")],
     }
+    checks = {  # does it need the `origin` remote?
+        "git diff --stat origin/main...HEAD": True,
+        "`git log main..origin/main` prints nothing": True,
+        'git diff "origin/main"': True,
+        "git show refs/remotes/origin/main:a.py": True,
+        "git fetch origin && git diff FETCH_HEAD": True,
+        "git diff --stat main...HEAD": False,
+        "pytest tests/origin/test_a.py ./origin/b.py": False,
+        "curl -H 'origin: a' example.com/origin/main": False,
+    }
     with Shop() as w:
         item = w.put(STATE.READY)
         number = contracts.key(item)[1]
@@ -565,6 +591,10 @@ def test_what_the_gate_refuses():
                 body = body.replace(old, new)
             got = found(body)
             assert any(want in g for g in got) if want else got == [], (want, got)
+        for how, needs in checks.items():
+            got = found(good.replace("make test", how))
+            assert len(got) == needs and all("has no `origin` remote" in g for g in got), (how, got)
+        assert found(good.replace("It works", "The README names origin/main")) == []  # only the check is run
         assert found(good.replace("\n", "\r\n") + "\r\n") == []  # saved in GitHub's web editor
         assert "Priority is not set" in found(**{PRIORITY: None}) and "Size is not set" in found(**{SIZE: None})
         assert (
