@@ -230,6 +230,8 @@ def test_what_the_form_check_counts_as_text():
     for empty in ("", "- [ ]", "- ", "<!-- write\nhere -->", "_No response_"):
         body = f"### Problem\nx\n### Done when\n{empty}\n### How to reproduce\ny"
         assert form_check("Bug", body)[0] == "missing: Done when\n", empty
+    inline = '### Problem\nA title like "<!--" hides links.\n### How to reproduce\nrun it\n### Done when\n- [ ] y\n\n<!-- shaped -->'
+    assert form_check("Bug", inline) == ("every section is filled in\n", [])
     assert form_check("Task", "anything") == ("no form for the issue type Task\n", [])
 
 

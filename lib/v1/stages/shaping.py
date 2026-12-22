@@ -43,12 +43,12 @@ from lib.v1.contracts import (
     key,
     limited_until,
     notes,
-    parse_note,
     read_claim,
     take_claim,
     timers,
     update_claim,
     when,
+    without_marks,
 )
 from lib.v1.gh import hierarchy, issues
 from lib.v1.gh.core import GHError
@@ -226,7 +226,7 @@ def _inputs(ctx, item):
         idea = [f"# {issue['title']}", now or "No text."]
     if have:
         idea.append(f"Target repo, set already: {have}")
-    said = [c for c in comments if not c.startswith(BEFORE) and not parse_note(c)]
+    said = [c for c in comments if without_marks(c) == c.strip()]  # one with a mark is from the factory's own code
     if said:
         idea += ["# Comments", "\n\n---\n\n".join(said)]
     files = {"idea.md": "\n\n".join(idea) + "\n", "shapes.md": _shapes(ctx), "related.md": _related(ctx, issue, repo)}
