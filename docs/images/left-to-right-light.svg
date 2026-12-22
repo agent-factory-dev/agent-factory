@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 550" width="640" height="550" role="img" aria-labelledby="t d">
+<title id="t">How a ticket moves from left to right</title>
+<desc id="d">Optional first part: a person's idea is scored and shaped by Claude, then a gate in code lets only complete tickets through. The factory: Ready, Build by Claude, Check by a second Claude session, the repository's own tests on GitHub, Merge by code, Done. A change that is not good enough goes back to Build a few times at most. A stuck ticket waits in Blocked and a person is told what it needs.</desc>
+<style>
+text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f2328}
+.h{font-size:24px;font-weight:700}.b{font-size:24px;font-weight:700;text-anchor:middle}.s{font-size:21px;fill:#4b5563}
+.m{text-anchor:middle}.stop{fill:#b42318}
+.bg{fill:#ffffff}.panel{fill:#f3f5f8;stroke:#d0d7de;stroke-width:1.5}.main{fill:#e8f1fd;stroke:#2f6fd0;stroke-width:3}
+.claude{fill:#ede4fd;stroke:#7a4fd0;stroke-width:2.5}.code{fill:#ffffff;stroke:#57606a;stroke-width:2}
+.person{fill:#fff1cf;stroke:#a96f00;stroke-width:2.5}
+.a{fill:none;stroke:#57606a;stroke-width:3}.t{fill:#57606a}.r{fill:none;stroke:#b42318;stroke-width:3}.rt{fill:#b42318}
+</style>
+<rect class="bg" x="0" y="0" width="640" height="550" rx="0"/>
+<rect class="panel" x="1" y="1" width="638" height="146" rx="14"/>
+<text class="h" x="16" y="32">First, optional: an idea becomes a ticket</text>
+<rect class="person" x="14" y="54" width="132" height="76" rx="10"/><text class="b" x="80.0" y="87">Idea</text><text class="s m" x="80.0" y="115">a person</text>
+<rect class="claude" x="166" y="54" width="132" height="76" rx="10"/><text class="b" x="232.0" y="87">Score</text><text class="s m" x="232.0" y="115">Claude</text>
+<rect class="claude" x="318" y="54" width="132" height="76" rx="10"/><text class="b" x="384.0" y="87">Shape</text><text class="s m" x="384.0" y="115">Claude</text>
+<rect class="code" x="470" y="54" width="156" height="76" rx="10"/><text class="b" x="548.0" y="87">Ready gate</text><text class="s m" x="548.0" y="115">code</text>
+<path class="a" d="M146 92H158"/><path class="t" d="M166 92l-10 -7v14z"/>
+<path class="a" d="M298 92H310"/><path class="t" d="M318 92l-10 -7v14z"/>
+<path class="a" d="M450 92H462"/><path class="t" d="M470 92l-10 -7v14z"/>
+<text class="s m" x="302" y="169">only a complete ticket gets through</text>
+<rect class="main" x="2" y="194" width="636" height="266" rx="14"/>
+<text class="h" x="100" y="228">The factory: Ready to Done</text>
+<path class="a" d="M548 130V176H57V232"/><path class="t" d="M57 243l-7 -10h14z"/>
+<rect class="code" x="12" y="246" width="91" height="76" rx="10"/><text class="b" x="57.5" y="279">Ready</text><text class="s m" x="57.5" y="307">queue</text>
+<rect class="claude" x="117" y="246" width="91" height="76" rx="10"/><text class="b" x="162.5" y="279">Build</text><text class="s m" x="162.5" y="307">Claude</text>
+<rect class="claude" x="222" y="246" width="91" height="76" rx="10"/><text class="b" x="267.5" y="279">Check</text><text class="s m" x="267.5" y="307">Claude</text>
+<rect class="code" x="327" y="246" width="91" height="76" rx="10"/><text class="b" x="372.5" y="279">Tests</text><text class="s m" x="372.5" y="307">GitHub</text>
+<rect class="code" x="432" y="246" width="91" height="76" rx="10"/><text class="b" x="477.5" y="279">Merge</text><text class="s m" x="477.5" y="307">code</text>
+<rect class="code" x="537" y="246" width="91" height="76" rx="10"/><text class="b" x="582.5" y="279">Done</text><text class="s m" x="582.5" y="307">closed</text>
+<path class="a" d="M103 284H109"/><path class="t" d="M117 284l-10 -7v14z"/>
+<path class="a" d="M208 284H214"/><path class="t" d="M222 284l-10 -7v14z"/>
+<path class="a" d="M313 284H319"/><path class="t" d="M327 284l-10 -7v14z"/>
+<path class="a" d="M418 284H424"/><path class="t" d="M432 284l-10 -7v14z"/>
+<path class="a" d="M523 284H529"/><path class="t" d="M537 284l-10 -7v14z"/>
+<path class="r" d="M267 324V352M372 324V352M477 324V352M477 352H162V334"/><path class="rt" d="M162 324l-7 10h14z"/>
+<text class="s m stop" x="320" y="380">not good enough: back to Build, a few times at most</text>
+<text class="s m" x="320" y="414">Stuck? The ticket waits in Blocked</text>
+<text class="s m" x="320" y="442">and a person is told what it needs.</text>
+<rect class="claude" x="14" y="478" width="26" height="26" rx="6"/>
+<text class="s" x="50" y="498">a Claude session does the work</text>
+<rect class="code" x="14" y="514" width="26" height="26" rx="6"/>
+<text class="s" x="50" y="534">code or GitHub, no Claude</text>
+</svg>

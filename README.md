@@ -1,203 +1,186 @@
 # Agent Factory
 
-Let Claude agents work through a queue of small coding jobs while you do something else. A builder agent does each job in a throwaway copy of your repo, a separate checker agent reviews it, and only a PASS is merged, or held for you to approve. Each project folder is sandboxed, so its agents can't see your other projects, your home folder or your logins.
+Agent Factory takes small, clearly described coding tickets on GitHub and turns them into merged pull requests, using Claude, without a person at the keyboard. An ordinary program runs the process: it starts one Claude session to build each change and a second one to check it, and it merges only when the check and the repository's own tests pass.
 
-Status: v1.0.0, macOS only. Runs on your Mac. With `finish: push-pr`, it pushes an item's branch and opens a pull request after your approval; it never merges it.
+> **Status:** version 1 is in development and not released. The tag `v1.0.0` in this repository names an earlier prototype with different commands ([its README](https://github.com/eoin-james-factory-lab/agent-factory/blob/33bdbeaa02f90b98f10f2fb327d83922ab866008/README.md)).
 
-![The dashboard of a demo area: two items done, one held for a person, the "Waiting on you" list with the next command for each](docs/img/dashboard.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/left-to-right-dark.svg">
+  <img src="docs/images/left-to-right-light.svg" width="640" alt="Two rows, each read from left to right. First row, optional: a person's idea is scored and shaped by Claude, then a gate in code lets only a complete ticket through. Second row, the factory: Ready, Build by Claude, Check by Claude, Tests on GitHub, Merge by code, Done. A change that is not good enough goes back to Build, a few times at most. A stuck ticket waits in Blocked and a person is told what it needs.">
+</picture>
 
-*The dashboard of a throwaway demo area: two jobs merged, one held because it was too vague to build.*
+**When it fits:** a GitHub organization has a list of small fixes, small features or questions to research, each result can be checked by a test or a command, and nobody has time to work through the list.
 
-```mermaid
-flowchart LR
-  you([You]) -- "item file<br/>(one job)" --> area
-  subgraph area["Area: one folder of yours, sandboxed"]
-    direction LR
-    b["Builder<br/>(works in a<br/>throwaway clone)"] --> c["Checker<br/>(a separate session,<br/>only reads)"]
-    c -- "SEND BACK" --> b
-  end
-  c -- "PASS" --> lvl{"Does the merge<br/>need you?"}
-  lvl -- "no (amber)" --> merge["Merged into the area's<br/>trusted main; you are told"]
-  lvl -- "yes (red)" --> appr["Held until you approve<br/>(site-approve)"]
-  other["Any other area:<br/>its agents can't see this one,<br/>and this one's can't see it"]
-```
+**See it work:** [the pull requests it opened and merged](https://github.com/eoin-james-factory-lab/linkcheck/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Feoin-james-agent-factory) in linkcheck, a small public command-line tool used as its test project.
 
-## Words used here
+## One ticket, from note to merged code
 
-| Word | Means |
+This ticket went through on 22 December 2026 (times in UTC). Notes and tickets are kept in a private repository, so that side is quoted here. The pull request is public and contains the full ticket.
+
+1. **Note, 12:46.** A rough note with three thoughts was handed in. It was written for this test, but the fault it describes is real. Two thoughts were kept as ideas; this is the start of the one about the fault:
+
+   ```text
+   linkcheck again. so i have [x](x.md "<!--") in a page, a title
+   with a comment opener in it, and then [a](a.md) and a real comment
+   further down. it lists NOTHING.
+   ```
+
+2. **Ticket, 12:55.** Claude scored the idea, then rewrote it as a ticket: the problem, a command that shows it, and four "Done when" lines that can each be checked. One of them:
+
+   ```text
+   The command under "How to reproduce" prints `-: x.md` and `-: a.md`
+   ```
+
+   The gate, which is code, found the ticket complete. It then waited 18 minutes while another ticket was worked on.
+
+3. **Code change, 13:21.** A Claude session wrote the fix and its tests in a throwaway copy of the repository. Code opened [pull request 13](https://github.com/eoin-james-factory-lab/linkcheck/pull/13).
+
+4. **Verdict, 13:25.** A second Claude session, which had not seen the first one work, compared the change with the ticket:
+
+   > PASS. All four Done-when lines are met [...] I ran nothing, so test and lint results rest on reading the code and on CI [...]
+
+   At that time the checker could only read. It has since been changed to [run the code and try cases of its own](https://github.com/eoin-james-factory-lab/agent-factory/pull/111).
+
+5. **Merge, 13:28.** [The repository's tests](https://github.com/eoin-james-factory-lab/linkcheck/actions/runs/51068001613) were green, so code merged the change ([the diff](https://github.com/eoin-james-factory-lab/linkcheck/pull/13/files)) and closed the ticket: 42 minutes after the note.
+
+After the note was filed, no person touched the ticket, the pull request or the board.
+
+## Where it begins and ends
+
+**It begins at Ready.** A ticket enters the queue only through the Ready gate: code checks that every required section is there and that each "Done when" line says how it is verified.
+
+**It ends at Done.** The change is merged into the main branch and the ticket is closed. Releasing and deploying are not part of it.
+
+**Before Ready** there is an optional first part, called refinement, that turns rough ideas into tickets. It can be switched off (`refinement: off`); tickets are then written by hand. Ideas that the factory's own Claude sessions come up with are scored, but wait until a person picks them.
+
+**When something goes wrong:**
+
+- A change that fails the check or the tests goes back to the builder with the reasons. After three such rounds (a setting), the next failure moves the ticket to Blocked.
+- A ticket that needs access or a decision waits in Blocked, with the reason on it.
+- When Claude cannot be reached or its usage limit is hit, no new work starts until it is available again.
+
+**A person merges** when the repository does not require any tests, or when the change touches protected files: `.github/`, and by default `CLAUDE.md`, `AGENTS.md` and `factory/`.
+
+## Results so far
+
+On 22 December 2026 the factory merged 11 pull requests in linkcheck, [3](https://github.com/eoin-james-factory-lab/linkcheck/pull/3) to [13](https://github.com/eoin-james-factory-lab/linkcheck/pull/13): ten code changes and [one research report](https://github.com/eoin-james-factory-lab/linkcheck/pull/12). Seven of the tickets were written by hand and four came from ideas. One ticket (pull request 3) stopped in Blocked and went on after a person released it.
+
+The checker, which could only read then, passed all 11. A later review [found bugs in two of them](https://github.com/eoin-james-factory-lab/agent-factory/pull/111), which is why the checker now runs the code. In a local test with three prepared changes, the new checker rejected the two faulty ones and passed the correct one. It has not judged a live ticket yet.
+
+A trial with at least 15 ideas comes next:
+
+| Trial of 15 ideas | Result |
 | --- | --- |
-| Claude Code | Anthropic's command-line program that runs Claude agents. A **plugin** adds agents and skills to it |
-| Area | A folder of yours (usually a git repo) the factory works in. Its state lives in `<area>/.factory/`, kept out of git. Nothing lists areas, and no area knows another |
-| Site file | `factory.md`, committed in the area: its kinds of work, checks and settings. Nothing runs until you approve it by its sha256 hash |
-| Item | One piece of work: a markdown file with a title and "Done when" lines |
-| Builder, checker | Two separate Claude sessions. The builder changes code; the checker only reads and gives a verdict |
-| Wall | The macOS sandbox and settings around every session in an area (below) |
-| Level | How much a step needs you: green (just do it), amber (do it and tell you), red (wait for your approval). A merge is amber at least |
+| Ideas that became merged code | TBD after the trial |
+| Tickets sent back to the builder at least once | TBD after the trial |
+| Tickets that needed a person | TBD after the trial |
+| Median time from idea to merged code | TBD after the trial |
+| Claude tokens for each merged ticket | TBD after the trial |
 
-Older docs and the dashboard say "site"; it means the same as area.
+## Try it
 
-Every other word is in the [glossary](docs/glossary.md).
-
-## Quickstart
-
-You need: macOS, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude` on your PATH), Python 3.12 or newer as `python3`, and git. The tests also need a C compiler (`cc`, from the Xcode command line tools).
-
-**1. Install.** From inside a clone of this repo (`cd` into it):
+**Without an account.** The tests run the whole path against a stand-in for GitHub and Claude. On a Mac with Python 3.12 or newer and Xcode's command line tools:
 
 ```sh
-export PATH="$PWD/bin:$PATH"   # for this terminal only
-factory-install                # copies the plugin to ~/.agent-factory/plugin/ (set AGENT_FACTORY_HOME for another place)
+git clone https://github.com/eoin-james-factory-lab/agent-factory.git
+cd agent-factory
+tests/run-all.sh --noclaude v1_ticket   # a ticket goes from a text file to Done
 ```
 
-**2. Make an area.** Pick a folder of yours, usually a git repo with a `main` branch, e.g. `~/code/my-project`. `site-new` refuses temp folders, `/opt/homebrew` and other folders every area's sessions share ("put the area elsewhere").
+**On a GitHub organization.** Needed:
 
-```sh
-site-new ~/code/my-project              # makes .factory/ (kept out of git via .git/info/exclude) and a template factory.md
-cd ~/code/my-project && git add factory.md && git commit -m "Add factory.md"
-site-new ~/code/my-project              # prints factory.md and its sha256
-site-new ~/code/my-project --approve-site-file <sha256>   # you read it, then type the hash
-factory-install --area ~/code/my-project                  # pins the plugin copy this area's sessions load
-```
+- a Mac that stays on power with its lid open, Python 3.12 or newer, git, the [`gh` command](https://cli.github.com), and [uv](https://docs.astral.sh/uv/) for Python projects that use it;
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) with a Claude login. The factory's sessions count towards that login's usage;
+- owner rights in the organization, and a repository in it. If its main branch does not require a passing test run, the factory still builds and checks, and a person merges.
 
-The second `site-new` ends with a "plugin: none yet ... factory-install --area" line. That is a hint for the last command of this step, not an error.
+1. Give the factory a long-lived Claude login. The second command asks for the token that the first one prints:
 
-A plain folder (not a git repo) gets `factory.md` in its first commit, so skip the `git` line there. To have the work handed back as a branch in another repo of yours, use `site-new <area> --source <path>` ([set up a site](docs/how-to/set-up-a-site.md)).
+   ```sh
+   claude setup-token
+   security add-generic-password -s agent-factory-claude-token -a claude -w
+   ```
 
-**3. Log in once for the area** (needed for real runs). The agents' Claude login is kept apart from yours, in the area:
+2. Sign in to GitHub and run the installer from the cloned folder. It creates a private repository called `work` for ideas and tickets, a project board, and a background service on the Mac:
 
-```sh
-factory-login ~/code/my-project    # finish in the browser; then it checks the wall (about 40 s): no row should say OPEN
-site-check-wall ~/code/my-project  # the full table, any time; before login, rows that need a live session say "not tested (not logged in)"
-```
+   ```sh
+   export PATH="$PWD/bin:$PATH"
+   gh auth refresh -s admin:org,project,workflow
+   factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
+   ```
 
-**4. Add an item.** The file name without `.md` is the item id (`greeting.md` is `greeting`). An item needs a title line, what to change and where, and "Done when" lines that a command or a look can check; a short item check (a Claude session) asks questions about anything it cannot tell (`Kind: <name>` is an optional line). Copy [templates/item.md](templates/item.md) (its Why and "Not in this item" sections are optional), or write:
+   The two numbers belong to a GitHub App, the factory's own identity on GitHub. [The install guide](docs/v1/install.md) says how to make it. The installer prints the steps only a person can do; after those, run it again until it prints `no changes`.
 
-```markdown
-# Add a greeting to the README
+3. Write a ticket in a file. This example, `ticket.md`, is for linkcheck:
 
-## Done when
-- [ ] The last line of README.md is `Hello from the factory`.
-- [ ] Nothing else changed.
-```
+   ```markdown
+   ### Problem
 
-```sh
-site-add ~/code/my-project greeting.md     # copies it into the area's inbox; never overwrites
-```
+   The output does not say on which line a link is.
 
-**5. Run.**
+   ### How to reproduce
 
-```sh
-site-run ~/code/my-project                 # one item: the oldest in the inbox, or the one left unfinished
-site-run ~/code/my-project --all           # the whole queue, one item at a time
-```
+   Run `linkcheck README.md`.
 
-A passed item is merged into the main of the area's trusted copy, `<area>/.factory/repo` (see it with `git --git-dir <area>/.factory/repo log main`), and you are told (the alert goes to `<area>/.factory/notify.log`, or to Discord or ntfy once set up in step 8). An item too vague to build is held `unclear`. Its questions are in the item check record, `<area>/.factory/items/<item>/runs/<item>-check-*.md` (under "Reasons"). To release the hold, edit `<area>/.factory/items/<item>/item.md` to answer them, then `site-run <area> <item>`. Each run leaves a record in `<area>/.factory/items/<item>/runs/`.
+   ### Done when
 
-No login yet? Try the flow with the stand-in `claude` the tests use (it needs a C compiler). It makes no Claude calls and only commits a placeholder file, `stub-<item>.txt`:
+   - [ ] Each link is printed with its line number (verify: test: tests/test_lines.py)
+   ```
 
-```sh
-bash tests/make-stub-claude.sh /tmp/stub-claude
-FACTORY_CLAUDE=/tmp/stub-claude site-run ~/code/my-project --all
-```
+4. File it and start the factory:
 
-Until alerts are set up (step 8), each run prints a `notify: no notifications set up (...)` line on stderr; the alert itself is written to `<area>/.factory/notify.log`.
+   ```sh
+   factory ticket file <org> --title "Print the line of each link" --type Fix --priority p2 --size S ticket.md
+   factory start <org>
+   factory status <org>   # what it is doing
+   factory pause <org>    # stop taking new work
+   ```
 
-**6. Approve.** In a default area a merge is amber, so nothing waits at red and you can skip this step. It applies to an area with `--source` (an export is always red), or one whose `factory.md` sets `merge: red` under `approvals:` (or makes the merger a person). Then an item is held for you:
+Rough ideas go in through Claude Code: start it with `claude --plugin-dir <the cloned folder>` and type `/agent-factory:braindump`.
 
-```sh
-site-approve ~/code/my-project greeting    # approves the exact commit the checker passed
-site-run ~/code/my-project greeting        # finishes it
-```
+## What comes with it
 
-With `finish: push-pr` in `factory.md` (a git area with an `origin` remote), the approval leads to a pull request instead of a local merge: `site-run` scans every commit it would push, pushes the item's branch to `origin` with your own git login and opens the pull request with `gh` (push-pr; `Closes #N` when the item has an `Issue: #N` line). It never merges it: you do, and the next `site-run` marks the item done ([finish/push-pr](finish/push-pr/README.md)).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/parts-dark.svg">
+  <img src="docs/images/parts-light.svg" width="640" alt="Six parts. The factory itself: delivery, from ticket to merged code; control, with the loop, time limits, pause and blocked tickets; github, everything that talks to GitHub. Extras: ideas, from raw idea to clear ticket; reports, with Discord messages and daily and weekly results; setup, with the installer and the project board.">
+</picture>
 
-**7. Watch.** `factory-dashboard`, then open http://127.0.0.1:7419 (read-only; `--port N`, or `FACTORY_PORT`, for another port). It shows every area's events from `$AGENT_FACTORY_HOME/events` (default `~/.agent-factory/events`) and works from any folder; run it from inside an area folder to also list that area's items waiting on you and their scores.
+Without Discord, the factory works the same and its messages are only in its log. Its limits and rules are settings in one file in the `work` repository, which is read again on every pass.
 
-**8. Alerts (optional).** Without setup, alerts go to `<area>/.factory/notify.log`. For a Discord channel: `factory-notify setup ~/code/my-project` (paste the webhook address; it is never printed), then `factory-notify test ~/code/my-project`. Each alert is one line with the next command; a Discord area also gets one board message, edited in place ([what it looks like](docs/how-it-works.md#discord-board-libboardpy)).
+## What it does not do
 
-## How the wall works
+- It does not release, deploy or watch running software.
+- It works on one ticket at a time, on one Mac, for one organization. Linux and Windows are not supported.
+- It is made for small tickets. Its builder has no network access, so it cannot add a new package.
+- Its checker can miss faults, as the results above show. A repository's own tests matter as much as the checker.
+- Its sandbox is the one built into macOS, not a separate computer or user. It is meant to contain mistakes, not a determined attacker. Research sessions can open any web page.
 
-- Every session runs inside Claude Code's macOS sandbox. It can read only its own area's work folder, its pinned plugin copy and the system folders tools need, and write only its work folder and temp folder. Your home folder, other areas, `~/.claude`, the keychain and the area's own login are blocked.
-- Each area has its own Claude config folder, so your own hooks, plugins, memory and CLAUDE.md never load. No tokens or keys are in its environment. Builder and checker can't `git push`, `git merge`, run `gh`, or use WebFetch, curl or wget; the sandbox allows no network hosts for shell commands.
-- The builder works in a throwaway clone. A script, not an agent, reads the real diff, refuses changes to denied paths (`factory.md`, `.factory`, ...), and does the merge.
+Not shown yet on live tickets: a change sent back and repaired, the installer on a new organization, a weekly results page merged by the factory, and a real session trying to get out of its sandbox. The first three are covered by tests against stand-ins.
 
-Known gap: Claude Code itself re-opens the real `~/.gitconfig` and the session's temp folder for reading, whatever the sandbox says. The wall is a macOS sandbox meant to stop mistakes and wandering agents; it is not a separate Mac user.
+## Evidence
 
-| Proof | What it shows |
+Each command runs from the cloned folder on a Mac, with stand-ins for GitHub and Claude.
+
+| Claim | Evidence |
 | --- | --- |
-| `site-check-wall <area>` | One row per way out, each `blocked`, `OPEN` or `not tested` with why. A probe it can't read counts as `OPEN` |
-| `site-run` | Checks the wall's settings before every item and refuses to run if any row is `OPEN` |
-| [tests/](tests/) | `tests/test_09_wall.sh` checks that rows say `OPEN` when a gap is opened. `tests/test_16_live_probe.sh` asks a real logged-in session to read a denied file |
-| [Proof run](docs/proof-milestone-1.md) | A real builder on a real item with every row blocked (an earlier version) |
-
-Details: [how it works](docs/how-it-works.md#the-wall-around-a-site).
-
-## What an area can set
-
-All in `factory.md` ([site recipe](docs/site-recipe.md)). It can add to the core rules, never loosen them.
-
-| Part | What it does |
-| --- | --- |
-| Words | The area's own names for things (`item: story`), shown on the dashboard and in messages |
-| Conventions | `- Word:` and `- Rule:` lines the builder and checker get as the area's own rules |
-| Deny paths | Globs no builder may change (`infra/**`), on top of the fixed ones |
-| Stages | Extra stages after building or after checking, done by an agent or a person |
-| Roles | Make the builder, checker or merger a person instead of an agent |
-| Kinds of work | Types of item, each with the checks the checker judges |
-| Levels | Raise a step's level (make every merge wait for you), never lower it |
-
-When a run is blocked, the factory writes a **proposal**: what blocked it and a suggested `factory.md` change. It never applies one; `site-proposals` lists them.
+| It opens and merges pull requests by itself | [11 merged pull requests](https://github.com/eoin-james-factory-lab/linkcheck/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Feoin-james-agent-factory) |
+| Code merges only after a PASS and green required tests; protected files wait for a person | `tests/run-all.sh --noclaude v1_merge` |
+| A PASS counts only with a command and its result for each "Done when" line | `tests/run-all.sh --noclaude v1_check` |
+| The checker rejected two faulty changes prepared for it | [Pull request 111](https://github.com/eoin-james-factory-lab/agent-factory/pull/111) |
+| Claude sessions never get the GitHub login, and nothing the checker writes reaches the pull request | `tests/run-all.sh --noclaude v1_build` |
+| After a crash the loop goes on without losing or repeating a step; pause and start work | `tests/run-all.sh --noclaude v1_loop` |
+| Tickets are built with refinement switched off | `tests/run-all.sh --noclaude v1_shaping` |
+| An outage of Claude stops new work, and the work goes on afterwards | `tests/run-all.sh --noclaude v1_blocks` |
+| The installer sets up an empty organization, and a second run changes nothing | `tests/run-all.sh --noclaude v1_install` |
+| All tests of the main branch | [Test runs](https://github.com/eoin-james-factory-lab/agent-factory/actions/workflows/tests.yml?query=branch%3Amain) |
 
 ## Read more
 
-| I want to | Read |
-| --- | --- |
-| See how one item gets done | [How it works](docs/how-it-works.md), or the [animated explainer](docs/explainer/) |
-| Set up an area | [Set up a site](docs/how-to/set-up-a-site.md) |
-| Hand it an item | [Run an item](docs/how-to/run-an-item.md) |
-| Update an area's plugin | [Update the plugin](docs/how-to/update-the-plugin.md) |
-| Write a site file | [Site recipe](docs/site-recipe.md) |
-| See the folders | [Structure](docs/structure.md) |
-| Read a log line | [Events](docs/events.md) |
-| Look up a word | [Glossary](docs/glossary.md) |
-| See what was cut | [Cuts](docs/cuts.md) |
+- [Install guide](docs/v1/install.md)
+- [How the steps connect](docs/v1/pipeline.md), for people who want to change the code
+- [What is measured](docs/v1/telemetry.md)
+- [Changelog](CHANGELOG.md)
 
-## Commands (all in `bin/`)
-
-Every command takes the area's path, or runs from inside the area.
-
-| Command | Does |
-| --- | --- |
-| `site-new` | Makes a folder an area (`--approve-site-file <sha256>` approves its site file; `--rebind` after the area moved) |
-| `site-add` | Puts an item file in the area's inbox (never overwrites) |
-| `site-run` | Runs one item; `--all` runs the queue until nothing runnable is left; with push-pr it first settles items whose pull request merged or closed |
-| `site-approve` | Approves an item held `needs-approval` (with push-pr: the push and its pull request); `--stage` one held at a person stage; `--site-file` a changed `factory.md`; push-pr: `--red <sha>` a change to `.github/**` (shown first), `--scan [<sha>]` shows the findings of an item held `scan-finding` and waives them for that one commit |
-| `site-verdict` | A person checker's verdict on an item held `needs-review` |
-| `site-drop` | Drops an item: everything about it is archived, nothing deleted |
-| `site-proposals` | Lists the friction proposals; `<id> done` or `<id> no` archives one |
-| `factory-setup` | `cd <repo> && factory-setup` (installed by `factory-install`, in `~/.agent-factory/plugin/current/bin/`): the whole setup from inside the repo, step by step (area, approval, plugin pin, login and wall check, bot, a Discord test); safe to rerun; log in `.factory/setup.log`. `--yes`, `--no-discord` are for tests |
-| `factory-login` | Logs the area into its own Claude account (`claude auth login`), confirms it, then runs the wall check |
-| `site-check-wall` | Tests the wall around an area, row by row |
-| `recipe-check` | Checks a site file against the core rules |
-| `item-check` | `item-check [--stdin] [<area>] <item-file>`: says whether an item is clear enough to build (exit 0 passes, 1 held with questions) |
-| `factory-config` | Prints a setting in force |
-| `factory-event` | Writes one event line |
-| `factory-bot` | The Discord bot: `setup`, `import`, `add <area>`, `invite`, `run`. It makes each area's channel and board, posts alerts, and takes your button taps ([bot/README.md](bot/README.md)) |
-| `factory-notify` | `setup` saves the area's Discord webhook (or `--ntfy`); `test` sends one test message |
-| `factory-dashboard` | Serves the read-only dashboard on 127.0.0.1:7419 |
-| `factory-project` | `list`, `next`, `take`, `renew`, `release`, `hold`, `done`, `check`, `add`: reads a project folder of deliverable files and claims and proves them ([docs/projects.md](docs/projects.md)) |
-| `factory-install` | Installs the plugin on this Mac; `--area <area>` pins a copy in one area |
-| `factory` | The v1 command line, being built beside the commands above: `factory --help` lists its commands ([docs/v1/README.md](docs/v1/README.md)) |
-
-Also in `bin/`: `site-migrate`, a one-time tool for setups from before areas.
-
-## Tests
-
-```sh
-tests/run-all.sh --noclaude                # the whole suite with no Claude on the machine (a stand-in is built)
-```
-
-Python is checked with ruff. See [CHANGELOG.md](CHANGELOG.md) for what is in this version.
+The other pages in `docs/` describe the prototype.
 
 ## License
 

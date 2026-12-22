@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 424" width="640" height="424" role="img" aria-labelledby="t d">
+<title id="t">The six parts of the factory</title>
+<desc id="d">The factory itself: delivery (ticket to merged code), control (the loop, time limits, pause, blocked tickets) and github (everything that talks to GitHub). Extras: ideas (raw idea to clear ticket), reports (Discord messages, daily and weekly results) and setup (the installer and the project board).</desc>
+<style>
+text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f2328}
+.h{font-size:24px;font-weight:700}.b{font-size:24px;font-weight:700;text-anchor:middle}.s{font-size:21px;fill:#4b5563}
+.m{text-anchor:middle}.stop{fill:#b42318}
+.bg{fill:#ffffff}.panel{fill:#f3f5f8;stroke:#d0d7de;stroke-width:1.5}.main{fill:#e8f1fd;stroke:#2f6fd0;stroke-width:3}
+.claude{fill:#ede4fd;stroke:#7a4fd0;stroke-width:2.5}.code{fill:#ffffff;stroke:#57606a;stroke-width:2}
+.person{fill:#fff1cf;stroke:#a96f00;stroke-width:2.5}
+.a{fill:none;stroke:#57606a;stroke-width:3}.t{fill:#57606a}.r{fill:none;stroke:#b42318;stroke-width:3}.rt{fill:#b42318}
+</style>
+<rect class="bg" x="0" y="0" width="640" height="424" rx="0"/>
+<rect class="main" x="2" y="2" width="312" height="420" rx="14"/>
+<rect class="panel" x="327" y="1" width="312" height="422" rx="14"/>
+<text class="h" x="18" y="36">The factory itself</text>
+<text class="h" x="343" y="36">Extras</text>
+<rect class="code" x="16" y="54" width="284" height="108" rx="10"/>
+<text class="h" x="32" y="88">delivery</text>
+<text class="s" x="32" y="118">ticket to merged code:</text>
+<text class="s" x="32" y="145">build, check, merge</text>
+<rect class="code" x="16" y="176" width="284" height="108" rx="10"/>
+<text class="h" x="32" y="210">control</text>
+<text class="s" x="32" y="240">the loop, time limits,</text>
+<text class="s" x="32" y="267">pause, blocked tickets</text>
+<rect class="code" x="16" y="298" width="284" height="108" rx="10"/>
+<text class="h" x="32" y="332">github</text>
+<text class="s" x="32" y="362">everything that talks</text>
+<text class="s" x="32" y="389">to GitHub</text>
+<rect class="code" x="341" y="54" width="284" height="108" rx="10"/>
+<text class="h" x="357" y="88">ideas</text>
+<text class="s" x="357" y="118">raw idea to</text>
+<text class="s" x="357" y="145">clear ticket</text>
+<rect class="code" x="341" y="176" width="284" height="108" rx="10"/>
+<text class="h" x="357" y="210">reports</text>
+<text class="s" x="357" y="240">Discord messages,</text>
+<text class="s" x="357" y="267">daily and weekly results</text>
+<rect class="code" x="341" y="298" width="284" height="108" rx="10"/>
+<text class="h" x="357" y="332">setup</text>
+<text class="s" x="357" y="362">the installer and</text>
+<text class="s" x="357" y="389">the project board</text>
+</svg>
