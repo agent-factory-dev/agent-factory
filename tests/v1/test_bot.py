@@ -13,6 +13,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -90,6 +91,10 @@ class Api(BaseHTTPRequestHandler):
         pass
 
 
+class HttpServer(ThreadingHTTPServer):
+    server_bind = TCPServer.server_bind  # HTTPServer's own also looks up this machine's name, which can take 5 s
+
+
 class Discord:
     """One bot's session. It lasts when the connection is lost, and what happens then is sent after a resume (unless `forget`)."""
 
@@ -97,9 +102,10 @@ class Discord:
         self.channels, self.posts, self.answers, self.replies, self.down, self.starts_left = [], [], {}, {}, False, 1000
         self.events, self.session, self.sessions, self.hellos, self.live, self.beats = [], None, 0, [], None, 0
         self.every, self.answers_beats, self.close_with, self.fresh, self.pongs = 60_000, True, None, set(), []
+        self.lock = threading.Lock()
         self.slow = 0  # seconds before a new session is ready
         self.before_beat_answer = []  # called once, between a heartbeat and its answer
-        self.api = ThreadingHTTPServer(("127.0.0.1", 0), Api)
+        self.api = HttpServer(("127.0.0.1", 0), Api)
         self.api.discord = self
         self.door = socket.create_server(("127.0.0.1", 0))
         self.url = f"ws://127.0.0.1:{self.door.getsockname()[1]}"
@@ -131,8 +137,9 @@ class Discord:
             conn.sendall(shake.encode() + hello)  # in one piece: the hello comes right behind the handshake
             while True:
                 self._heard(conn, self.read(f))
-        if self.live is conn:
-            self.live = None
+        with self.lock:
+            if self.live is conn:
+                self.live = None
 
     def _heard(self, conn, message):
         if isinstance(message, bytes):
@@ -163,8 +170,11 @@ class Discord:
             self.happens("RESUMED", {})
 
     def _start(self, conn):
-        self.sessions += 1
-        self.session, self.events, self.live = f"s{self.sessions}", [], conn
+        with self.lock:
+            if conn.fileno() < 0:
+                return  # the client left before its session was ready
+            self.sessions += 1
+            self.session, self.events, self.live = f"s{self.sessions}", [], conn
         self.happens("READY", {"session_id": self.session, "resume_gateway_url": self.url})
 
     def happens(self, kind, data):
@@ -213,6 +223,7 @@ class Buttons(Site):
 
     def __enter__(self):
         super().__enter__()
+        self._real, self.discord = (notify.BOT_API, site.Site, control.launchctl), Discord()
         try:
             return self._set_up()
         except BaseException:
@@ -221,10 +232,9 @@ class Buttons(Site):
 
     def _set_up(self):
         self.work = Work(Path(self._tmp.name))
-        self._site, site.Site = site.Site, lambda org: self.work.site
-        self._launchctl, control.launchctl = control.launchctl, lambda *a: SimpleNamespace(returncode=1, stdout="", stderr="")
-        self.discord = Discord()
-        self._api, notify.BOT_API = notify.BOT_API, f"http://127.0.0.1:{self.discord.api.server_port}"
+        site.Site = lambda org: self.work.site
+        control.launchctl = lambda *a: SimpleNamespace(returncode=1, stdout="", stderr="")
+        notify.BOT_API = f"http://127.0.0.1:{self.discord.api.server_address[1]}"
         self.setup({"token": TOKEN, "guild": GUILD, "owner": OWNER})
         self.go(found=ALERTS)
         self.up()
@@ -234,7 +244,7 @@ class Buttons(Site):
         try:
             self.kill()
         finally:
-            notify.BOT_API, site.Site, control.launchctl = self._api, self._site, self._launchctl
+            notify.BOT_API, site.Site, control.launchctl = self._real
             self.discord.close()
             super().__exit__(*exc)
 
@@ -478,7 +488,7 @@ def test_a_heartbeat_before_the_session_is_ready_does_not_hide_the_gap():
         kept, w.discord.session = w.bot.memory.path, None
         w.kill()
         kept.write_text(json.dumps(json.loads(kept.read_text()) | {"alive": 1_700_000_000}))
-        w.discord.slow, w.discord.every, beats = 0.3, 20, w.discord.beats
+        w.discord.slow, w.discord.every, beats = 0.7, 200, w.discord.beats
         w.up()
         assert w.discord.beats > beats
         (text,) = until(w.said, "a line about the time it was down")
@@ -557,10 +567,10 @@ def test_a_slow_press_is_not_taken_for_a_dead_line():
     """While a press is dealt with nothing is read, so the answer to a heartbeat may wait longer than the time between two."""
     with Buttons() as w:
         w.kill()
-        w.discord.every = 100
+        w.discord.every = 300
         w.up()
         n, call, presses = len(w.discord.hellos), w.bot._call, []
-        w.bot._call = lambda method, path, payload=None: (time.sleep(0.3 if "interactions" in path else 0), call(method, path, payload))[1]
+        w.bot._call = lambda method, path, payload=None: (time.sleep(0.7 if "interactions" in path else 0), call(method, path, payload))[1]
         w.discord.before_beat_answer.append(lambda: presses.append(w.discord.press(custom_id("status"))))
         until(lambda: presses and presses[0] in w.discord.answers, "an answer")
         beats = w.discord.beats
