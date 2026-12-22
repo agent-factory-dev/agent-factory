@@ -138,6 +138,7 @@ def test_a_waiting_result_gets_one_tick():
         w.runner.hold = False
         if state == STATE.CI:
             w.checks(w.item, "failure")
+            next(iter(w.server.check_runs.values())).append({"name": "optional", "status": "in_progress", "conclusion": None})
         if state == STATE.MERGING:
             pulls.squash_merge(w.core, *contracts.parse_ref(w.claim(w.item)["pr"]))
 
@@ -153,6 +154,16 @@ def test_a_waiting_result_gets_one_tick():
                 assert w.runner.stopped  # the second try
                 w.go(w.limit(limit) + 60)
             assert w.status(w.item) == STATE.BLOCKED, state
+            assert state != STATE.BUILDING or w.events()[-1]["tokens"] == 100  # what the session used is not lost
+
+
+def test_a_pr_that_cannot_be_read_stops_no_timer():
+    for state, limit in ((STATE.CI, LIMIT.CI), (STATE.MERGING, LIMIT.MERGING)):
+        with Site() as w:
+            item = w.put(state)
+            contracts.update_claim(w.ctx(), item, pr=f"{TARGET}#99")
+            w.go(w.limit(limit) + 60)
+            assert w.status(item) == STATE.BLOCKED, state
 
 
 def test_a_second_visit_starts_afresh():
@@ -196,7 +207,7 @@ def test_time_under_a_usage_limit_does_not_count_where_no_session_can_start():
 def test_one_bad_item_stops_no_other_timer_and_a_dragged_card_is_left_alone():
     with Site() as w:
         bad, good, dragged = w.put(STATE.CI), w.put(STATE.TAKEN), w.put(STATE.BUILDING)
-        contracts.update_claim(w.ctx(), bad, pr=f"{TARGET}#99")
+        del w.server.comments[contracts.read_claim(w.ctx(), bad)[0]]  # no claim: nothing can move it
         w.drag(dragged, STATE.MERGING)
         w.advance(w.limit(LIMIT.BUILDING_BUDGET) * 2)
         failed = w.tick(TIMEOUTS).failed

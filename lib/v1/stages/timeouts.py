@@ -9,12 +9,17 @@ wins over an expired lease. Four things come before the move:
   a Claude usage limit                                     no session can start, so Taken, Sent back and Checking count from its reset
 """
 
+import logging
 from datetime import timedelta
+from http import HTTPStatus
 
 from lib.v1 import blocks
 from lib.v1.contracts import LIMIT, STATE, block, end, limits_seen, parse_ref, read_claim, timers, update_claim
 from lib.v1.gh import pulls
+from lib.v1.gh.core import GHError
 from lib.v1.runner import poll_session, stop_session
+
+log = logging.getLogger("factory.timeouts")
 
 handles = [STATE.BLOCKED]
 OTHERS = (LIMIT.LEASE, LIMIT.SHAPING, LIMIT.PARKED_ARCHIVE)
@@ -69,10 +74,11 @@ def _check(ctx, item, row, limit, reset):
         if now - again <= limit.total_seconds():
             return
     _stop(ctx, claim)
+    usage = got.usage if got else {}
     if row["to"] == STATE.BLOCKED:
-        block(ctx, item, row["reason"], why)
+        block(ctx, item, row["reason"], why, **usage)
     else:
-        end(ctx, item, f"{row['limit']} limit", row["to"], why)
+        end(ctx, item, f"{row['limit']} limit", row["to"], why, **usage)
 
 
 def _stop(ctx, claim):
@@ -91,7 +97,14 @@ def _waiting(ctx, state, claim, got):
     if state not in (STATE.CI, STATE.MERGING):
         return bool(got and got.ok)
     repo, number = parse_ref(claim["pr"])
-    pr = pulls.get(ctx.core, repo, number)
-    if state == STATE.MERGING:
-        return pr["merged"]
-    return pulls.checks_state(pulls.checks(ctx.core, repo, pr["head"]["sha"])) != "pending"
+    try:
+        pr = pulls.get(ctx.core, repo, number)
+        if state == STATE.MERGING:
+            return pr["merged"]
+        # one finished check is enough: which of them are required is for stages/ci.py to know
+        return any(run["status"] == "completed" for run in pulls.checks(ctx.core, repo, pr["head"]["sha"]))
+    except GHError as e:
+        if e.status not in (HTTPStatus.NOT_FOUND, HTTPStatus.FORBIDDEN):
+            raise  # GitHub is down: look again next tick
+        log.warning("%s cannot be read, so the timer goes on: %s", claim["pr"], e)
+        return False
