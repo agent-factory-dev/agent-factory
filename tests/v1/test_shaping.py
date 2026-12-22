@@ -565,16 +565,32 @@ def test_what_the_gate_refuses():
         "'- [ ] It works (verify: hope": [("command", "hope")],
         "verified by a test or command": [("command", "review")],
     }
-    checks = {  # does it need the `origin` remote?
-        "git diff --stat origin/main...HEAD": True,
-        "`git log main..origin/main` prints nothing": True,
-        'git diff "origin/main"': True,
-        "git show refs/remotes/origin/main:a.py": True,
-        "git fetch origin && git diff FETCH_HEAD": True,
-        "git diff --stat main...HEAD": False,
-        "pytest tests/origin/test_a.py ./origin/b.py": False,
-        "curl -H 'origin: a' example.com/origin/main": False,
-    }
+    needs_origin = (
+        "git diff --stat origin/main...HEAD",
+        "`git log main..origin/main` prints nothing",
+        'git diff "origin/main"',
+        "git show refs/remotes/origin/main:a.py",
+        "git diff origin...HEAD",
+        "git diff origin",
+        "git diff origin/${BASE}",
+        "git -C . fetch --prune origin && git diff FETCH_HEAD",
+        "git push -u origin HEAD",
+        "git remote get-url origin",
+        "pre-commit run --from-ref origin/dev --to-ref HEAD",
+        "diff-cover coverage.xml --compare-branch=origin/dev",
+        "the diff against origin/main is empty",
+    )
+    runs_without = (
+        "git diff --stat main...HEAD",
+        "git diff main...HEAD -- origin/a.py",
+        "git diff --stat prints nothing, and the origin header is kept",
+        "pytest -q origin/tests tests/origin/test_a.py ./origin/b.py",
+        "cat origin/main.txt",
+        "grep -c 'origin/main' docs/projects.md",
+        "grep -q 'git push origin main' README.md",
+        "git grep 'origin/main' docs",
+        "curl -H 'origin: a' example.com/origin/main?ref=origin/main",
+    )
     with Shop() as w:
         item = w.put(STATE.READY)
         number = contracts.key(item)[1]
@@ -591,9 +607,9 @@ def test_what_the_gate_refuses():
                 body = body.replace(old, new)
             got = found(body)
             assert any(want in g for g in got) if want else got == [], (want, got)
-        for how, needs in checks.items():
+        for how in needs_origin + runs_without:
             got = found(good.replace("make test", how))
-            assert len(got) == needs and all("has no `origin` remote" in g for g in got), (how, got)
+            assert len(got) == (how in needs_origin) and all("has no `origin` remote" in g for g in got), (how, got)
         assert found(good.replace("It works", "The README names origin/main")) == []  # only the check is run
         assert found(good.replace("\n", "\r\n") + "\r\n") == []  # saved in GitHub's web editor
         assert "Priority is not set" in found(**{PRIORITY: None}) and "Size is not set" in found(**{SIZE: None})
