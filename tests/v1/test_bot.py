@@ -1,0 +1,569 @@
+"""The Discord buttons, against a fake Discord: its HTTP API and its gateway, a real websocket on localhost.
+Run: `tests/run-all.sh --noclaude v1_bot`."""
+
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import socket
+import struct
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT))
+os.environ.pop("FACTORY_BOT_HOME", None)  # never a real bot's home
+from bot import gateway
+from lib import notify
+from lib.v1 import buttons, contracts, control, site, stages
+from lib.v1.contracts import BLOCK_REASON, REASON, STATE
+from lib.v1.gh import issues
+from tests.v1.stubs import ORG
+from tests.v1.test_blocks import Site
+from tests.v1.test_loop import Work
+
+FOUND = stages.discover()
+BOT, ALERTS, MOVES = ({name: FOUND[name]} for name in ("bot", "alerts", "moves"))
+TOKEN, OWNER, GUILD = "not-a-real-token", 42, 7
+gateway.FIRST_WAIT = 0.02
+
+
+def until(check, what):
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        got = check()
+        if got:
+            return got
+        time.sleep(0.01)
+    raise AssertionError(f"never happened: {what}")
+
+
+class Api(BaseHTTPRequestHandler):
+    """The calls of Discord's HTTP API the bot makes."""
+
+    def do_GET(self):
+        d = self.server.discord
+        if self.path == "/gateway/bot":
+            return self._answer(200, {"url": d.url, "session_start_limit": {"remaining": d.starts_left}})
+        return self._answer(200, d.channels)
+
+    def do_POST(self):
+        d, body, parts = self.server.discord, self._body(), self.path.split("/")
+        if parts[1] == "interactions":
+            return self._answer(204 if d.acknowledge(parts[2], body) else 404, None)
+        if parts[1] == "guilds":
+            d.channels.append({"id": str(100 + len(d.channels)), **body})
+            return self._answer(201, d.channels[-1])
+        if d.down:
+            return self._answer(500, {})
+        if body["nonce"] not in [m["nonce"] for m in d.posts]:
+            d.posts.append({"id": str(500 + len(d.posts)), "channel_id": parts[2], **body})
+        return self._answer(200, d.posts[-1])
+
+    def do_PATCH(self):
+        d, body, parts = self.server.discord, self._body(), self.path.split("/")
+        if parts[1] == "webhooks":
+            if d.down:
+                return self._answer(500, {})
+            d.answers[parts[3].removeprefix("token-")] = body["content"]
+            return self._answer(200, {})
+        found = [m for m in d.posts if m["id"] == parts[4]]
+        for m in found:
+            m.update(body)
+        return self._answer(200 if found else 404, {})
+
+    def _body(self):
+        return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+
+    def _answer(self, code, data):
+        self.send_response(code if self.headers["Authorization"] == f"Bot {TOKEN}" else 401)
+        self.end_headers()
+        if data is not None:
+            self.wfile.write(json.dumps(data).encode())
+
+    def log_message(self, *args):
+        pass
+
+
+class Discord:
+    """One bot's session. It lasts when the connection is lost, and what happens then is sent after a resume (unless `forget`)."""
+
+    def __init__(self):
+        self.channels, self.posts, self.answers, self.replies, self.down, self.starts_left = [], [], {}, {}, False, 1000
+        self.events, self.session, self.sessions, self.hellos, self.live, self.beats = [], None, 0, [], None, 0
+        self.every, self.answers_beats, self.close_with, self.fresh, self.pongs = 60_000, True, None, set(), []
+        self.before_beat_answer = []  # called once, between a heartbeat and its answer
+        self.api = ThreadingHTTPServer(("127.0.0.1", 0), Api)
+        self.api.discord = self
+        self.door = socket.create_server(("127.0.0.1", 0))
+        self.url = f"ws://127.0.0.1:{self.door.getsockname()[1]}"
+        threading.Thread(target=self.api.serve_forever, args=(0.02,), daemon=True).start()
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def close(self):
+        self.api.shutdown()
+        self.api.server_close()
+        self.door.close()
+
+    def _accept(self):
+        with contextlib.suppress(OSError):
+            while True:
+                conn = self.door.accept()[0]
+                threading.Thread(target=self._talk, args=(conn,), daemon=True).start()
+
+    def _talk(self, conn):
+        with contextlib.suppress(OSError, ValueError, struct.error), conn:
+            f = conn.makefile("rb")
+            path, head = f.readline().split()[1], {}
+            while (line := f.readline().strip()) != b"":
+                k, _, v = line.decode().partition(": ")
+                head[k.lower()] = v
+            assert path == b"/?v=10&encoding=json", path
+            accept = base64.b64encode(hashlib.sha1((head["sec-websocket-key"] + gateway.MAGIC).encode()).digest()).decode()
+            hello = self.frame({"op": 10, "d": {"heartbeat_interval": self.every}})
+            shake = f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+            conn.sendall(shake.encode() + hello)  # in one piece: the hello comes right behind the handshake
+            while True:
+                self._heard(conn, self.read(f))
+        if self.live is conn:
+            self.live = None
+
+    def _heard(self, conn, message):
+        if isinstance(message, bytes):
+            self.pongs.append(message)
+            return
+        op, d = message["op"], message["d"]
+        if op == 1:
+            self.beats += 1
+            if self.live and self.before_beat_answer:
+                self.before_beat_answer.pop()()
+            if self.answers_beats:
+                conn.sendall(self.frame({"op": 11}))
+            return
+        assert d["token"] == TOKEN
+        self.hellos.append("identify" if op == 2 else "resume")
+        if self.close_with:
+            conn.sendall(bytes([0x88, 2]) + struct.pack(">H", self.close_with))
+            self.close_with = None
+        elif op == 2:
+            assert d["intents"] == 0
+            self.sessions += 1
+            self.session, self.events = f"s{self.sessions}", []
+            self.live = conn
+            self.happens("READY", {"session_id": self.session, "resume_gateway_url": self.url})
+        elif d["session_id"] != self.session:
+            conn.sendall(self.frame({"op": 9, "d": False}))
+        else:
+            for e in self.events[d["seq"] :]:
+                conn.sendall(self.frame(e))
+            self.live = conn
+            self.happens("RESUMED", {})
+
+    def happens(self, kind, data):
+        self.events.append({"op": 0, "t": kind, "s": len(self.events) + 1, "d": data})
+        if self.live:
+            self.live.sendall(self.frame(self.events[-1]))
+
+    @staticmethod
+    def frame(message, op=1, last=True):
+        data = message if isinstance(message, bytes) else json.dumps(message).encode()
+        n = len(data)
+        size = bytes([n]) if n < 126 else bytes([126]) + struct.pack(">H", n) if n < 1 << 16 else bytes([127]) + struct.pack(">Q", n)
+        return bytes([(0x80 if last else 0) | op]) + size + data
+
+    @staticmethod
+    def read(f):
+        a, b = f.read(2)
+        assert a in (0x81, 0x8A) and b & 0x80, "the client sends whole, masked frames: text or a pong"
+        n = b & 0x7F
+        if n == 126:
+            n = struct.unpack(">H", f.read(2))[0]
+        mask = f.read(4)
+        data = bytes(x ^ mask[i % 4] for i, x in enumerate(f.read(n)))
+        return data if a == 0x8A else json.loads(data)
+
+    def press(self, custom_id, user=OWNER, guild=GUILD, ago=0):
+        """The user presses a button. Returns the press's id. Like Discord, an answer is taken only while the press is fresh."""
+        made = int((time.time() - ago) * 1000) - 1420070400000
+        press_id = str((made << 22) + len(self.events))
+        if self.live:
+            self.fresh.add(press_id)
+        who = {"member": {"user": {"id": str(user)}}, "guild_id": str(guild), "application_id": "99"}
+        self.happens("INTERACTION_CREATE", {"id": press_id, "token": f"token-{press_id}", "data": {"custom_id": custom_id}, **who})
+        return press_id
+
+    def acknowledge(self, press_id, body):
+        if press_id not in self.fresh:
+            return False
+        self.fresh.remove(press_id)
+        self.replies[press_id] = body
+        return True
+
+
+class Buttons(Site):
+    """A site with a fake Discord, its config on a fake GitHub, and a bot that is connected."""
+
+    def __enter__(self):
+        super().__enter__()
+        self.work = Work(Path(self._tmp.name))
+        self._site, site.Site = site.Site, lambda org: self.work.site
+        self.discord = Discord()
+        self._api, notify.BOT_API = notify.BOT_API, f"http://127.0.0.1:{self.discord.api.server_port}"
+        self.setup({"token": TOKEN, "guild": GUILD, "owner": OWNER})
+        self.go(found=ALERTS)
+        self.up()
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.kill()
+        finally:
+            notify.BOT_API, site.Site = self._api, self._site
+            self.discord.close()
+            super().__exit__(*exc)
+
+    def setup(self, data):
+        home = notify.bot_home()
+        home.mkdir(exist_ok=True)
+        (home / "bot.json").write_text(json.dumps(data))
+        (home / "bot.json").chmod(0o600)
+
+    @property
+    def bot(self):
+        return BOT["bot"]._bots[ORG]
+
+    def up(self):
+        """The loop's process starts: nothing is in memory."""
+        self.go(found=BOT)
+        until(lambda: self.discord.live and self.bot.memory.get("seq") == len(self.discord.events), "the bot is connected")
+
+    def kill(self):
+        """The loop's process is gone, with all it had in memory."""
+        bot = BOT["bot"]._bots.pop(ORG, None)
+        if bot:
+            bot.gateway.stop()
+            bot.thread.join(5)
+            bot.worker.shutdown()
+        until(lambda: self.discord.live is None, "the connection is gone")
+
+    def press(self, name, item="", **who):
+        """Press a button of the running loop and return the answer."""
+        press_id = self.discord.press(custom_id(name, item), **who)
+        until(lambda: press_id in self.discord.answers and not self.bot.memory.get("owed"), f"an answer to {name}")
+        assert self.discord.replies[press_id] == {"type": 5}
+        return self.discord.answers[press_id]
+
+    def blocked(self):
+        item = self.put(STATE.CHECKING)
+        contracts.block(self.ctx(), item, REASON.NEEDS_DECISION, "A or B?")
+        return item
+
+    def said(self):
+        """What was posted, without the message with the controls."""
+        return [m["content"] for m in self.discord.posts if not m["content"].startswith("**Factory controls**")]
+
+
+def custom_id(name, item="", org=ORG):
+    return buttons.row(org, [name], item)[0]["components"][0]["custom_id"]
+
+
+def pressable(message):
+    return [b["label"] for r in message["components"] for b in r["components"]]
+
+
+# ---- the buttons ----
+
+
+def test_pause_does_what_the_command_does():
+    with Buttons() as w:
+        assert w.press("pause") == "lab: paused; the loop obeys at its next tick"
+        assert "paused: true" in w.work.text and w.work.commits == ["factory pause"]
+        assert w.press("pause") == control.set_paused(ORG, True) == "lab: already paused" and len(w.work.commits) == 1
+
+
+def test_start_works_while_paused():
+    with Buttons() as w:
+        control.set_paused(ORG, True)
+        w.cfg["paused"] = True
+        w.kill()
+        w.up()  # a loop that starts paused hears the button too
+        assert w.press("start") == "lab: started; the loop obeys at its next tick"
+        assert "paused: false" in w.work.text
+
+
+def test_status_is_the_command_s_output():
+    with Buttons() as w:
+        got, want = w.press("status"), "\n".join(control.status(ORG))
+        assert got == f"```\n{want.replace('`', chr(39))}\n```" and "paused: false" in got, got
+
+
+def test_retry_unblocks_as_a_person_does():
+    with Buttons() as w:
+        item = w.blocked()
+        assert "went from Blocked to Ready" in w.press("retry", item)
+        assert w.status(item) == STATE.READY and BLOCK_REASON not in w.fields(item)
+        event = w.events()[-1]
+        assert (event["who"], event["what"], event["from"], event["to"]) == ("human", "43", STATE.BLOCKED, STATE.READY), event
+        w.go(found=MOVES)
+        assert w.status(item) == STATE.READY
+        w.discord.posts.clear()
+        w.go(found=ALERTS)
+        assert not any("Cleared" in text for text in w.said())  # that alert is for what code cleared
+        assert "is not Blocked any more (it is in Ready)" in w.press("retry", item) and len(w.events()) == w.events().index(event) + 1
+
+
+def test_drop_closes_the_issue_and_the_next_tick_drops_the_card():
+    for state in (STATE.BLOCKED, STATE.RETHINK):
+        with Buttons() as w:
+            item = w.put(state)
+            assert "closed as not planned" in w.press("drop", item)
+            issue = issues.get(w.core, *w.ctx().issue(item))
+            assert (issue["state"], issue["state_reason"]) == ("closed", "not_planned")
+            w.go(found=MOVES)
+            assert w.status(item) == STATE.DROPPED
+            assert "(it is in Dropped)" in w.press("drop", item)
+
+
+def test_an_old_alert_s_buttons_leave_running_work_alone():
+    with Buttons() as w:
+        item = w.put(STATE.BUILDING)
+        assert "nothing to retry" in w.press("retry", item) and "left alone" in w.press("drop", item)
+        assert w.status(item) == STATE.BUILDING and issues.get(w.core, *w.ctx().issue(item))["state"] == "open"
+
+
+def test_a_button_that_fails_says_so():
+    with Buttons() as w:
+        w.work.make_core_error = OSError("no network")
+        w.work.site._settings = None
+        got = w.press("pause")
+        assert got.startswith("**Pause** failed. OSError: no network") and "paused: false" in w.work.text, got
+
+
+def test_alerts_carry_the_buttons_that_fit():
+    with Buttons() as w:
+        item = w.blocked()
+        w.go(found=ALERTS)
+        assert pressable(w.discord.posts[-1]) == ["Retry", "Drop"]
+        assert [buttons.parse(ORG, b["custom_id"]) for b in w.discord.posts[-1]["components"][0]["components"]] == [
+            ("retry", item),
+            ("drop", item),
+        ]
+        w.ctx().move(w.put(STATE.BUILDING), STATE.RETHINK, "the idea does not work")
+        w.go(found=ALERTS)
+        assert pressable(w.discord.posts[-1]) == ["Drop"]
+
+
+def test_only_the_owner_may_press_and_only_this_site_s_buttons():
+    with Buttons() as w:
+        press_id = w.discord.press(custom_id("pause"), user=43)
+        said = until(lambda: w.discord.replies.get(press_id), "a refusal")
+        assert said["data"] == {"content": "Only the owner can use these buttons.", "flags": 64}
+        others = [w.discord.press(custom_id("pause", org="other")), w.discord.press(custom_id("pause"), guild=8), w.discord.press("fa:x:0")]
+        w.press("status")  # one after the other, so those were heard
+        assert not set(others) & set(w.discord.replies) and "paused: false" in w.work.text and w.said() == []
+
+
+def test_the_controls_are_posted_once():
+    with Buttons() as w:
+        (controls,) = w.discord.posts
+        assert pressable(controls) == ["Pause", "Start", "Status"] and controls["allowed_mentions"] == {"parse": []}
+        w.kill()
+        w.up()
+        assert w.discord.posts == [controls]
+        w.kill()
+        w.discord.posts.clear()  # someone deleted it
+        w.up()
+        assert len(w.discord.posts) == 1
+
+
+# ---- presses the loop could not answer ----
+
+
+def test_a_press_while_the_loop_is_down_is_answered_at_the_next_start_and_not_done():
+    with Buttons() as w:
+        item = w.blocked()
+        w.kill()
+        w.discord.press(custom_id("pause"), ago=20)
+        w.discord.press(custom_id("retry", item), ago=10)
+        w.up()
+        until(lambda: len(w.said()) == 2, "two replies")
+        assert w.discord.hellos == ["identify", "resume"]
+        for text, what in zip(w.said(), ("**Pause**", f"**Retry** on work#{contracts.key(item)[1]}"), strict=True):
+            assert text.startswith(f"<@{OWNER}> The factory was down and could not answer {what}, pressed <t:") and "press it again" in text
+        assert "paused: false" in w.work.text and w.status(item) == STATE.BLOCKED
+        assert abs(int(w.said()[0].split("<t:")[1].split(":")[0]) - (time.time() - 20)) < 5
+        w.kill()
+        w.up()
+        assert len(w.said()) == 2 and "paused; " in w.press("pause")
+
+
+def test_down_so_long_that_discord_forgot_says_from_when_to_when():
+    with Buttons() as w:
+        w.kill()
+        w.discord.press(custom_id("pause"))
+        w.discord.session = None
+        w.up()
+        (text,) = until(w.said, "a line about the time it was down")
+        assert text.startswith("The factory was down from <t:") and "did nothing: press it again" in text
+        assert w.discord.hellos == ["identify", "resume", "identify"] and "paused: false" in w.work.text
+
+
+def test_a_first_start_says_nothing():
+    with Buttons() as w:
+        assert w.said() == []
+
+
+def test_killed_while_answering_still_gets_a_reply():
+    with Buttons() as w:
+        real, stuck, go_on = buttons.press, threading.Event(), threading.Event()
+
+        def hangs(*args):
+            stuck.set()
+            go_on.wait(10)
+            raise SystemExit  # the process dies here: nothing after this line runs
+
+        buttons.press = hangs
+        try:
+            w.discord.press(custom_id("pause"))
+            assert stuck.wait(10)
+            kept = json.loads(w.bot.memory.path.read_text())
+            w.go(found=BOT)
+            assert w.said() == []  # it is being answered: no reply yet
+            go_on.set()
+            w.kill()
+        finally:
+            buttons.press = real
+        assert len(kept["owed"]) == 1
+        w.up()
+        (text,) = until(w.said, "a reply")
+        assert "could not answer **Pause**" in text
+
+
+def test_a_reply_that_cannot_be_posted_waits():
+    with Buttons() as w:
+        w.discord.down = True
+        w.discord.press(custom_id("pause"))
+        until(lambda: "paused: true" in w.work.text and not w.bot.busy, "the pause")
+        r = w.tick(BOT)
+        assert [str(e) for _, e in r.failed] == ["discord push failed: HTTP 500"] and w.said() == []
+        w.discord.down = False
+        w.go(found=BOT)
+        w.go(found=BOT)
+        assert len(w.said()) == 1 and "could not answer **Pause**" in w.said()[0]
+
+
+# ---- the connection ----
+
+
+def test_a_lost_connection_is_made_again_in_the_same_session():
+    with Buttons() as w:
+        for ending in (lambda: w.discord.live.shutdown(socket.SHUT_RDWR), lambda: w.discord.live.sendall(w.discord.frame({"op": 7}))):
+            n = len(w.discord.hellos)
+            ending()
+            until(lambda n=n: len(w.discord.hellos) > n and w.discord.live, "connected again")
+            assert w.discord.hellos[-1] == "resume" and "running" not in w.said()
+            assert w.press("status")
+
+
+def test_heartbeats_and_a_dead_line():
+    with Buttons() as w:
+        w.kill()
+        w.discord.every = 30
+        w.up()
+        until(lambda: w.discord.beats > 3, "heartbeats")
+        n, w.discord.every, w.discord.answers_beats = len(w.discord.hellos), 60_000, False  # `every` counts from the next connection
+        until(lambda: len(w.discord.hellos) > n and w.discord.live, "a new connection when nothing answers")
+        assert w.press("status")
+
+
+def test_a_slow_press_is_not_taken_for_a_dead_line():
+    """While a press is dealt with nothing is read, so the answer to a heartbeat may wait longer than the time between two."""
+    with Buttons() as w:
+        w.kill()
+        w.discord.every = 100
+        w.up()
+        n, call, presses = len(w.discord.hellos), w.bot._call, []
+        w.bot._call = lambda method, path, payload=None: (time.sleep(0.3 if "interactions" in path else 0), call(method, path, payload))[1]
+        w.discord.before_beat_answer.append(lambda: presses.append(w.discord.press(custom_id("status"))))
+        until(lambda: presses and presses[0] in w.discord.answers, "an answer")
+        beats = w.discord.beats
+        until(lambda: w.discord.beats > beats + 1, "more heartbeats")
+        assert len(w.discord.hellos) == n
+
+
+def test_messages_in_pieces_pings_and_long_ones():
+    with Buttons() as w:
+        d = w.discord
+        d.live.sendall(d.frame(b'{"op": 0, "t": "X", ', last=False) + d.frame(b"hi", op=9) + d.frame(b'"s": 9, "d": {}}', op=0))
+        until(lambda: w.bot.memory.get("seq") == 9 and d.pongs == [b"hi"], "the message in pieces, and a pong")
+        for size in (200, 70_000):
+            a, b = socket.socketpair()
+            ws = gateway.WebSocket.__new__(gateway.WebSocket)
+            ws.sock, ws.buf, ws.parts = a, bytearray(), b""
+            threading.Thread(target=b.sendall, args=(d.frame({"x": "y" * size}),), daemon=True).start()
+            assert ws.receive(5) == {"x": "y" * size} and ws.receive(0.01) is None
+            a.close()
+            b.close()
+
+
+def test_a_bot_discord_refuses_is_in_the_tick_s_report():
+    with Buttons() as w:
+        w.kill()
+        w.discord.close_with = 4004
+        w.go(found=BOT)
+        until(lambda: not w.bot.thread.is_alive(), "the end of the connection")
+        ((what, e),) = w.tick(BOT).failed
+        assert what == "bot.on_tick" and "the token is wrong" in str(e) and TOKEN not in repr(e)
+        until(lambda: w.discord.live, "it tried again with the next tick")
+
+
+def test_no_session_is_started_when_none_is_left():
+    with Buttons() as w:
+        w.kill()
+        w.discord.session, w.discord.starts_left = None, 0
+        w.go(found=BOT)
+        time.sleep(0.3)
+        assert "identify" not in w.discord.hellos[1:]
+        w.discord.starts_left = 5
+        until(lambda: w.discord.hellos[-1] == "identify", "a session once there are some")
+
+
+def test_without_a_bot_or_an_owner():
+    with Buttons() as w:
+        w.kill()
+        w.setup({"token": TOKEN, "guild": GUILD})
+        ((_, e),) = w.tick(BOT).failed
+        assert "no owner yet" in str(e)
+        BOT["bot"]._bots.clear()
+        (notify.bot_home() / "bot.json").rename(notify.bot_home() / "off.json")
+        w.go(found=BOT)
+        assert BOT["bot"]._bots == {}
+
+
+def test_the_token_is_not_kept_and_goes_only_over_tls():
+    with Buttons() as w:
+        kept = w.bot.memory.path
+        assert TOKEN not in kept.read_text() and kept.stat().st_mode & 0o777 == 0o600
+    try:
+        gateway.WebSocket("ws://gateway.example")
+    except ValueError as e:
+        assert "wss" in str(e)
+    else:
+        raise AssertionError("connected without TLS")
+
+
+if __name__ == "__main__":
+    bad = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"ok   {name}")
+            except Exception as e:  # noqa: BLE001
+                bad = 1
+                print(f"FAIL {name}: {type(e).__name__}: {e}")
+    sys.exit(bad)
