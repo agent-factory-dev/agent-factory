@@ -3,7 +3,9 @@
 
 It reads the starter's brief (the project folder, the deliverable id and its own name), appends one line to
 $AGENT_FACTORY_HOME/stub-runs.txt and its arguments (JSON) to stub-args.txt, and acts by the mode in $AGENT_FACTORY_HOME/stub-mode:
-  take       claim it, then exit without done (the claim is left to lapse)
+  take       claim it, then exit without done (the claim is left behind)
+  busy       claim it, wait until $AGENT_FACTORY_HOME/release exists, then exit without done
+  takelimit  claim it, then exit with the usage-limit result of `limit`
   done       claim it, tick its boxes, write Proof, run done
   limit      print a usage-limit result with a reset 2 hours ahead and exit (claims nothing)
   hang       wait until $AGENT_FACTORY_HOME/release exists, then behave like take
@@ -42,16 +44,28 @@ def result(text, error=False, extra=None):
     print(json.dumps({**d, **(extra or {})}))
 
 
-if mode == "limit":
+def limit():
     result("You've hit your usage limit", True, {"api_error_status": 429, "resets_at": time.time() + 7200})
     sys.exit(0)
-if mode == "hang":
+
+
+def wait_release():
     while not (HOME / "release").exists():
         time.sleep(0.2)
+
+
+if mode == "limit":
+    limit()
+if mode == "hang":
+    wait_release()
 r = cmd("take", folder, did, who)
 if r.returncode != 0:
     result("take refused: stopping")
     sys.exit(0)
+if mode == "takelimit":
+    limit()
+if mode == "busy":
+    wait_release()
 if mode == "done":
     p = next(Path(folder).glob(f"{did}-*.md"))
     p.write_text(p.read_text().replace("- [ ]", "- [x]").replace("## Proof\n", "## Proof\nstub -> ok\n"))

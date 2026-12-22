@@ -90,6 +90,11 @@ keys:
     type: int
     min: 0
     meaning: How often code clears Blocked (outside-down) itself before it becomes keeps-failing.
+  stuck_seconds:
+    type: int
+    min: 1
+    optional: true
+    meaning: How long an item may stay in one working state before it counts as stuck. It is reported, not moved; null reports none.
   shape_bar:
     type: number
     min: 0
@@ -186,6 +191,10 @@ keys:
     type: list
     of: repo
     meaning: Target repos whose tickets the factory works.
+  results_repo:
+    type: repo
+    optional: true
+    meaning: The repo whose RESULTS.md gets a section each week, through a PR; null means none. The page is as public as the repo.
   job_types:
     type: list
     of: name:jobtype

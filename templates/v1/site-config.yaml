@@ -32,6 +32,7 @@ limits_seconds:
   parked-archive: 7776000   # 90 days
 max_rounds: 3
 max_auto_clears: 3          # outside-down clears by code before keeps-failing (builder's call)
+stuck_seconds: 7200         # 2 h in one working state (not in SPEC; builder's call); null: report none
 shape_bar: 1.5
 park_bar: 0.75
 models:                     # per role; fallback = used while the model is overloaded (write null for no fallback)
@@ -63,6 +64,7 @@ digest_weekday: monday
 digest_time: "08:00"
 enabled_repos:
   - example-org/demo-repo   # replaced when the lab org's demo repo exists (D11)
+results_repo: example-org/demo-repo   # its RESULTS.md gets a section each week; null: none
 job_types: [Research, Fix, Feature]
 readiness_overrides:
 protected_paths: [CLAUDE.md, AGENTS.md, "factory/**"]   # .github/** is always protected, with these

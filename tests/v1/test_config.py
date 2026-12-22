@@ -56,6 +56,15 @@ def test_rejects_unknown_key_wrong_type_unknown_name():
     assert config.parse(edited("readiness_overrides:\n", "readiness_overrides:\n  a/b: 0\n"))["readiness_overrides"] == {"a/b": 0}
 
 
+def test_telemetry_keys_may_be_left_out():
+    c = config.load(TEMPLATE)
+    assert c["stuck_seconds"] == 7200 and c["results_repo"] == "example-org/demo-repo"
+    without = "\n".join(x for x in TEMPLATE.read_text().splitlines() if not x.startswith(("stuck_seconds:", "results_repo:")))
+    c = config.parse(without)
+    assert c["stuck_seconds"] is None and c["results_repo"] is None
+    assert "results_repo" in raises(config.parse, edited("results_repo: example-org/demo-repo", "results_repo: demo-repo"))
+
+
 def test_load_same_object_until_content_changes_and_one_event():
     with tempfile.TemporaryDirectory() as d:
         f, ev = Path(d) / "site.yaml", Path(d) / "events.jsonl"
