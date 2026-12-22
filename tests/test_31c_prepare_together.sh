@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test_31 and test_31b at the same time: both make factory-prepare-* staging clones in the one per-user temp folder, so
 # neither may fail on, or remove, a clone that is not its own. Whether their clones overlap depends on timing, so a
-# stand-in clone is also held there for the whole run: a test that counts or clears every factory-prepare-* always fails.
+# stand-in clone is also held there for the whole run: a test that wants no factory-prepare-* there, or clears them all, always fails.
 set -u
 cd "$(dirname "$0")/.."
 UT="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"
