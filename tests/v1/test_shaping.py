@@ -138,7 +138,7 @@ def test_a_title_is_all_some_ideas_have():
         w.issue(item)["body"] = None
         w.runner.script("shaper", refused())
         w.go(4)
-        assert w.inputs()["files"]["idea.md"].startswith("# Line numbers please\n\nNo text.")
+        assert w.inputs()["files"]["idea.md"].startswith("# Line numbers please\n\n(It had a title only.)")
         assert w.status(item) == STATE.READY and len(kept(w, item)) == 1
 
 

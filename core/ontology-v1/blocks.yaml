@@ -3,7 +3,7 @@
 reasons:
   needs-access:
     in-words: the factory needs access to something
-    owner-step: Give the access that the lines above are about to the factory's own GitHub login (its GitHub App or machine user).
+    owner-step: Give the factory's own GitHub login (its GitHub App or machine user) the access named above.
   needs-decision:
     in-words: it needs a decision from you
     owner-step: Do what the lines above ask for. If they ask a question, answer it in a comment on the ticket.

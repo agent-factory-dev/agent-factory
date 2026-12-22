@@ -66,7 +66,7 @@ AT_WORK, GATE_ONLY = "being shaped", "at the Ready gate"  # claim steps
 NOT_A_TRY = (USAGE_LIMIT, CLAUDE_DOWN, "needs-login", "api-error")  # nothing is wrong with the item
 PASSED = "passed the Ready gate"
 BEFORE = "<!-- the issue before shaping -->"
-KEPT = "**The factory rewrote this issue as a ticket.** This is what it said before:"
+KEPT = "**The factory rewrote this issue as a ticket.** This is what it said before, the title first:"
 ERROR_AT = "shaping-error-at"  # in the claim's counts: when a step first failed (epoch seconds)
 TITLE_MAX = 256  # lint: ok GitHub's limit
 
@@ -334,7 +334,7 @@ def _apply(ctx, item, result):
 def _keep_before(ctx, repo, number):
     """Save the title and text the shaper worked from, once, before they are replaced."""
     issue = issues.get(ctx.core, repo, number)
-    text = f"{BEFORE}\n{KEPT}\n\n# {issue['title']}\n\n{gate.text_of(issue['body']) or 'No text.'}"
+    text = f"{BEFORE}\n{KEPT}\n\n# {issue['title']}\n\n{gate.text_of(issue['body']) or '(It had a title only.)'}"
     if not gate.is_shaped(issue["body"]) and text not in [c["body"] for c in issues.comments(ctx.core, repo, number)]:
         issues.comment(ctx.core, repo, number, text)
 

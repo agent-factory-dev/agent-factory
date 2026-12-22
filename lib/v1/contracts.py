@@ -671,7 +671,7 @@ def session_failed(error, why):
 
 def type_missing(ctx, name):
     kinds = ", ".join(ctx.onto.jobtypes[j]["github-type"] for j in ctx.cfg["job_types"])
-    return f"the type of this issue is {name or 'not set'}, which the factory cannot build. Set it to one of: {kinds}"
+    return f"the factory cannot build an issue {f'of the type {name}' if name else 'without a type'}. Set its type to one of: {kinds}"
 
 
 def soon(seconds):
@@ -709,7 +709,7 @@ def claim_text(item, claim):
         text = _ended(item, claim)
     else:
         text = f"**The factory is working on this.** Now: {STEPS.get(claim['step'], claim['step'])}. {NOTHING}"
-        if claim.get("pr"):  # the claim does not know the Status, and in Your merge there is something to do
+        if claim["step"] == "checker" and claim.get("pr"):  # the last step: the claim does not say if the card is in Your merge now
             text = f"{text[:-1]}, unless its card is in the column {STATE.YOUR_MERGE}: then merge its pull request {claim['pr']}."
     branch = (
         f"\n\nBranch with its code: `{claim['branch']}`" if claim.get("branch") and claim.get("pr") else ""
@@ -746,7 +746,7 @@ def _ended(item, claim):
     if to in SCORED:
         return f"**The factory scored this idea.** {SCORED[to]}"
     if claim["outcome"] == LOST_RACE:
-        return f"**The factory is working on this already, on another machine.** {NOTHING}"
+        return f"**Another copy of the factory is working on this already.** This one leaves it alone. {NOTHING}"
     tried = f"**The last try ended without a result.** It had come to this point: {STEPS.get(claim['step'], claim['step'])}."
     if claim["outcome"] == CUT_SHORT:
         return f"{tried} The factory tries again by itself now, and writes a new comment below. {NOTHING}"

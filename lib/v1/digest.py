@@ -38,12 +38,12 @@ DOING = {  # the state of a ticket that is being worked on, in words
     STATE.YOUR_MERGE: "waits for you to merge its pull request",
 }
 IN_FLIGHT = (*telemetry.WORKING, STATE.YOUR_MERGE)
-TO_PICK = f"Ideas that wait for you, highest Value first (to have one built, drag it to {STATE.SHAPING})"
+TO_PICK = f"Ideas that wait for you (to have one built, drag it to {STATE.SHAPING})"
 STUCK, HELD_UP = "Taking unusually long", f"{STATE.READY}, but needs another ticket that nobody works on"
 NOTES = {  # under a list that shows something
-    TO_PICK: f"{triage.SCALE} Value: all three in one number, higher is better.",
+    TO_PICK: f"{triage.SCALE} Value: all three in one number, the highest first.",
     STUCK: "You have nothing to do for these: if one hangs, the factory stops it by itself and tells you.",
-    HELD_UP: f'To free one: drag what it needs to {STATE.SHAPING}, or remove its link "blocked by" on GitHub.',
+    HELD_UP: f'To free one: drag what it needs to {STATE.SHAPING}. If that is {STATE.DROPPED}, remove the link "blocked by" on GitHub instead.',
 }
 LATER = f"Set aside ({STATE.PARKED})"
 WHEN = "%A %d %B %H:%M"
@@ -168,17 +168,17 @@ def metrics(week):
     """The week's metrics in short; the full tables are on the dashboard and the weekly page."""
     lines = [f"**Last 7 days:** {len(week['done'])} done, {week['dropped']} given up."]
     if week["done"]:
-        lines.append(f"Fixes needed per ticket, on average: {week['rounds_per_done']:.1f}")
-    if week["states"]:
+        lines.append(f"Last 7 days, fixes needed per ticket, on average: {week['rounds_per_done']:.1f}")
+    if states := [s for s in week["states"] if s["state"] != STATE.TAKEN]:  # that one is over in a moment
         lines.append(
-            "Usual time per ticket: "
-            + ", ".join(f"{DOING.get(s['state'], s['state'])} {telemetry.span(s['median_seconds'])}" for s in week["states"])
+            "Last 7 days, usual time per ticket: "
+            + ", ".join(f"{DOING.get(s['state'], 'in ' + s['state'])} {telemetry.span(s['median_seconds'])}" for s in states)
         )
     if week["job_types"]:
         # the price Claude Code reports; a subscription does not pay it
         kinds = (
-            f"{'type not known' if k['job_type'] == telemetry.UNKNOWN else k['job_type']}: {k['done']} done, {k['tokens']:,} tokens, would cost ${k['cost']:.2f} without a subscription"
+            f"{'type not known' if k['job_type'] == telemetry.UNKNOWN else k['job_type']}: {k['done']} done, {k['tokens']:,} tokens (a Claude subscription covers this; without one it would cost ${k['cost']:.2f})"
             for k in week["job_types"]
         )
-        lines.append("By type of issue: " + "; ".join(kinds))
+        lines.append("Last 7 days, by type of issue: " + "; ".join(kinds))
     return lines

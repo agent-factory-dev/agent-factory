@@ -263,10 +263,11 @@ def _publish(ctx, item, claim, workdir, got):
         except GHError as e:
             if e.status not in (HTTPStatus.FORBIDDEN, HTTPStatus.UNPROCESSABLE_ENTITY) or "rate limit" in e.message.lower():
                 raise  # the next tick tries again
-            reason = REASON.NEEDS_ACCESS if e.status == HTTPStatus.FORBIDDEN else REASON.KEEPS_FAILING
-            raise Refused(
-                f"the work is on the branch {claim['branch']}, but GitHub refused to open a pull request for it: {e.message}", reason
-            ) from None
+            no_access = e.status == HTTPStatus.FORBIDDEN
+            why = f"the work is on the branch {claim['branch']}, but GitHub refused to open a pull request for it: {e.message}"
+            if no_access:
+                why += ". The access it needs is the right to write pull requests"
+            raise Refused(why, REASON.NEEDS_ACCESS if no_access else REASON.KEEPS_FAILING) from None
     return f"{repo}#{pr['number']}"
 
 
@@ -301,13 +302,18 @@ def _checked(item, claim, workdir, ref, texts=()):
     except (denypaths.DenyError, scan.ScanError) as e:
         raise Refused(f"the work was not published, because it cannot be read: {e}") from None
     if bad:
+        files = {}
+        for path, why in bad:
+            files.setdefault(why, []).append(f"{path!a}")
+        files = "; ".join(f"{', '.join(paths)} ({why})" for why, paths in files.items())
         raise Refused(
-            f"the work was not published and will not be used, because it touches files that are off limits to the factory. Say in this ticket how to do it without them: {', '.join(f'{p!a} ({why})' for p, why in bad)}"
+            "the work was not published and will not be used, because it touches files that are off limits to the factory: "
+            f"{files}. Say in a comment on this ticket how to do it without them"
         )
     if found:
         what = (
             "the work was not published and will not be used, because it holds something that must not become public. "
-            "If that is a real password or token, replace it with a new one. Then say in this ticket what to leave out. "
+            "If that is a real password or token, replace it with a new one. Then say in a comment on this ticket what to leave out. "
         )
         raise Refused(f"{what}Found ({len(found)}): {'; '.join(found)}"[:700])
     return tip
@@ -321,10 +327,12 @@ def _push(ctx, repo, claim, workdir, tip):
     if r.returncode == 0:
         return
     said = (r.stdout + r.stderr).decode("utf-8", "replace")
+    needs = f". The access it needs is the right to write to {repo}, its workflow files too"
     refused = re.search(r"^!.*\[(?:remote )?rejected\].*", said, re.MULTILINE)
     if refused:
         access = "permission" in refused[0] or "refusing to allow" in refused[0]
-        raise Refused(f"GitHub did not take the work: {refused[0].strip()}"[:300], REASON.NEEDS_ACCESS if access else REASON.KEEPS_FAILING)
+        why = f"GitHub did not take the work: {refused[0].strip()}"[:300]
+        raise Refused(why + needs if access else why, REASON.NEEDS_ACCESS if access else REASON.KEEPS_FAILING)
     if NO_ACCESS.search(said):
-        raise Refused(f"GitHub did not take the work: {said.strip()[-300:]}", REASON.NEEDS_ACCESS)
+        raise Refused(f"GitHub did not take the work: {said.strip()[-300:]}{needs}", REASON.NEEDS_ACCESS)
     raise RuntimeError(f"the push failed, the next tick tries again: {said.strip()[-300:]}")

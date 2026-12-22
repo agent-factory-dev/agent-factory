@@ -298,9 +298,9 @@ def test_the_digest_has_every_section():
         ), parts
         assert parts[8].startswith("Last 7 days:** 1 done, 0 given up."), parts
         assert (
-            "\nUsual time per ticket: about to be built " in parts[8]
-            and "\nBy type of issue: " in parts[8]
-            and "1 done, 200 tokens, would cost $0.00" in parts[8]
+            "\nLast 7 days, usual time per ticket: being built " in parts[8]
+            and "\nLast 7 days, by type of issue: " in parts[8]
+            and "1 done, 200 tokens (a Claude subscription covers this; without one it would cost $0.00)" in parts[8]
         ), parts
         assert w.said() == []
         w.until("tuesday", 11)  # late, and no Parked list on a Tuesday
@@ -415,6 +415,12 @@ def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on()
         assert step.startswith("To free one: drag what it needs to Shaping"), step
         assert [r.split("[")[1].split("]")[0] for r in rows] == ["Waits on Parked", "Waits on Backlog", "Waits on Dropped"], text
         assert rows[0].endswith(": needs #2 (Parked)") and rows[2].endswith(": needs #6 (Dropped)"), rows
+
+
+def test_the_usual_time_names_every_state_a_ticket_was_in():
+    states = [{"state": s, "median_seconds": 3600} for s in contracts.ontology.default().states]
+    line = digest.metrics({"done": [], "dropped": 0, "states": states, "job_types": []})[-1]
+    assert "in Ready 1 h 0 min" in line and "being built 1 h 0 min" in line and "about to be built" not in line, line
 
 
 def test_a_failed_digest_comes_again():

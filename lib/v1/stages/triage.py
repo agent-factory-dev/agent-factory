@@ -204,7 +204,11 @@ def _keep_shown(workdir, numbers):
 
 def _give_up(ctx, item, why, **usage):
     ctx.event(item, "triage-failed", f"stays in {STATE.INBOX}, twice no usable answer: {why}", **usage)
-    end(ctx, item, f"it could not score this idea, in two tries. To go on with it, drag it to {STATE.BACKLOG} on the board")
+    end(
+        ctx,
+        item,
+        f"it could not score this idea, in two tries. To have it built without a score, drag it to {STATE.BACKLOG} on the board, and then to {STATE.SHAPING}",
+    )
 
 
 def _apply(ctx, item, me, result, shown, usage):

@@ -204,7 +204,7 @@ def test_a_ticket_without_a_job_type_blocks():
             w.server.issues[("lab/work", contracts.key(item)[1])]["type"] = None
             w.once()
             assert (w.status(item), w.fields(item)[BLOCK_REASON]) == (STATE.BLOCKED, REASON.NEEDS_DECISION)
-            assert "type of this issue is not set" in w.events()[-1]["why"] and not (w.home / "v1" / "sessions").exists()
+            assert "cannot build an issue without a type" in w.events()[-1]["why"] and not (w.home / "v1" / "sessions").exists()
 
 
 def test_a_pr_that_github_refuses_blocks():

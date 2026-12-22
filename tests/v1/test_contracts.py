@@ -310,7 +310,7 @@ def test_a_claim_comment_says_what_happens_and_what_to_do():
     assert "by a person" in text("a person closed it as duplicate", STATE.INBOX, STATE.MERGED)
     assert "a new comment below" in text(contracts.CUT_SHORT)
     assert "then merge its pull request lab/linkcheck#3." in text(step="checker", pr="lab/linkcheck#3")
-    assert "merge" not in text(step="the builder is working", pr=None)
+    assert "merge" not in text(step="the builder is working", pr="lab/linkcheck#3")
     assert text("a person closed the issue").startswith("**The factory stopped working on this:** a person closed the issue.")
 
 

@@ -146,7 +146,7 @@ def test_what_nobody_can_judge_is_blocked_with_the_reason():
         item = w.put(STATE.CHECKING)
         w.server.issues[("lab/work", 1)]["type"] = None
         ticks(w, 1)
-        assert blocked(w, item) == (STATE.BLOCKED, REASON.NEEDS_DECISION, None) and "type of this issue" in w.events()[-1]["why"]
+        assert blocked(w, item) == (STATE.BLOCKED, REASON.NEEDS_DECISION, None) and "cannot build an issue" in w.events()[-1]["why"]
     for status, want in ((406, (STATE.BLOCKED, REASON.KEEPS_FAILING, None)), (502, STATE.CHECKING)):
         with World() as w:
             item, real = w.put(STATE.CHECKING), pulls.diff

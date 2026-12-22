@@ -44,5 +44,5 @@ def new_ideas(ctx, item, session, ideas):
 def problems(read, base, tip, number):
     """[(path, why)] of what the change touches besides this ticket's findings, in the form of denypaths.problems."""
     own = re.compile(rf"{FOLDER}/{number}-[^/]+\.md")
-    why = f"research may only write the text file {findings_file(number)}"
+    why = f"a Research ticket may only write {findings_file(number)}"
     return [(path, why) for path, mode, _ in denypaths.changes(read, base, tip) if mode not in PLAIN or not own.fullmatch(path)]
