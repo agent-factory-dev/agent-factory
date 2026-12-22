@@ -28,7 +28,7 @@ Tickets written by hand enter at the Ready gate too.
 ## Who merges
 
 - **The program merges by itself** when the change has passed the Check step and the repository's required tests.
-- **A person must merge** when the repository does not require tests in GitHub Actions, when the settings say so, or when the change touches protected files. At the top of the repository, those are `.github/` and, by default, `CLAUDE.md`, `AGENTS.md` and `factory/`.
+- **A person must merge** when the repository does not require tests in GitHub Actions, when the settings say so, or when the change touches protected files: `.github/` and, by default, the top-level `CLAUDE.md`, `AGENTS.md` and `factory/`.
 
 ## Try it
 
@@ -42,11 +42,11 @@ tests/run-all.sh --noclaude v1_ticket
 
 In a few seconds, the test `v1_ticket` takes one ticket from a text file to Done, with small programs standing in for GitHub and Claude. It needs no login. `FAIL  0` in the output is good: it means no failures.
 
-For real work, [set it up on a GitHub organization](docs/try-it.md). That needs a Mac that stays on and a Claude login, whose allowance it uses.
+For real work, [set it up on a GitHub organization](docs/try-it.md). That needs a Mac that stays on, and it uses the allowance of a Claude login.
 
 ## What is not proven yet
 
-Version 1 is not released yet; the tag `v1.0.0` belongs to an [earlier prototype](https://github.com/eoin-james-factory-lab/agent-factory/blob/33bdbeaa02f90b98f10f2fb327d83922ab866008/README.md). The factory has merged 11 pull requests, all in linkcheck, from test tickets and notes that Claude wrote. Not yet done on GitHub, among other things: sending a ticket back to Build, installing on a new organization, and a check by the present checker, which is newer than those runs. [Evidence and limits](docs/evidence.md)
+Version 1 is not released yet; the tag `v1.0.0` belongs to an [earlier prototype](https://github.com/eoin-james-factory-lab/agent-factory/blob/33bdbeaa02f90b98f10f2fb327d83922ab866008/README.md). The factory has merged 11 pull requests, all in linkcheck, from test tickets and notes that Claude wrote. The Check step has since been replaced by one that also runs the code. Not yet done on GitHub, among other things: a ticket through that new step, a ticket sent back to Build, and an installation on a new organization. [Evidence and limits](docs/evidence.md)
 
 ## Read more
 
