@@ -45,6 +45,7 @@ ok("linux: all of them at once", diff_of(*[p for p in LINUX if p != "tests/class
 # the Mac list the deliverable names: a change to one of these waits for a Mac
 MAC = {"lib/sandbox.py", "lib/wall.py", "lib/egress.py", "lib/keeps.py", "lib/prepare.py", "lib/starter.py", "bin/site-run", "bin/site-check-wall",
        "bin/factory-prepare", "lib/v1/session.py", "tests/v1/test_build.py", "lib/v1/runner.py", "lib/v1/contracts.py", "lib/v1/models.py",
+       "lib/v1/control.py",
        "lib/v1/stages/build.py", "agents/v1/builder.md", "templates/launchd/starter.plist", ".github/workflows/tests.yml",
        ".github/workflows/nightly.yml", "tools/ci_scope.py", "tests/run-all.sh"}
 for p in sorted(MAC): ok(f"full: on the Mac list: {p}", diff_of("lib/v1/a.py", p) == (0, "full"))

@@ -84,10 +84,17 @@ def test_illegal_transition_raises_and_writes_nothing():
 
 def test_failed_write_undoes_the_status_change():
     old = {"Status": "Inbox", "Since": "2026-12-01T00:00:00+00:00", "Code status": "Inbox", "Rounds": 1}
+
+    def fails(e):
+        def write(*a, **k):
+            raise e
+
+        return write
+
     with tempfile.TemporaryDirectory() as d:
-        (Path(d) / "file").write_text("")
         ev = Path(d) / "e.jsonl"
-        orig, events.path = events.path, lambda: Path(d) / "file" / "e.jsonl"  # its folder is a file: the event write fails
+        orig, events.path = (events.path, events.write), lambda: ev
+        events.write = fails(OSError("disk full"))
         try:
             f = fake({ITEM: old})
             raises(OSError, status.set_status, ITEM, "Shaping", "why")
@@ -101,8 +108,12 @@ def test_failed_write_undoes_the_status_change():
             f.set_fields = lambda i, x: write(i, x) if not f.writes else (_ for _ in ()).throw(RuntimeError("GitHub down"))
             e = raises(OSError, status.set_status, ITEM, "Shaping", "why")
             assert "GitHub down" in e.__notes__[0] and "no event" in e.__notes__[0]
+            # the move is not lost: it is finished once GitHub and the log work again
+            f.set_fields, events.write = write, orig[1]
+            assert status.unfinished() == [ITEM] and status.finish(ITEM)["to"] == f.get_fields(ITEM)["Code status"] == "Shaping"
+            assert len(ev.read_text().splitlines()) == 1 and status.unfinished() == [] and status.finish(ITEM) is None
+            ev.unlink()
             # GitHub fails after writing Status: undone as well, and no event
-            events.path = lambda: ev
             f = fake({ITEM: old})
             write = f.set_fields
 
@@ -115,12 +126,12 @@ def test_failed_write_undoes_the_status_change():
             raises(RuntimeError, status.set_status, ITEM, "Shaping", "why")
             assert f.get_fields(ITEM) == old and not ev.exists()
             # stopped between the two writes (Ctrl-C): undone as well
-            events.path = lambda: (_ for _ in ()).throw(KeyboardInterrupt())
+            events.write = fails(KeyboardInterrupt())
             f = fake({ITEM: old})
             raises(KeyboardInterrupt, status.set_status, ITEM, "Shaping", "why")
-            assert len(f.writes) == 2 and f.get_fields(ITEM) == old
+            assert len(f.writes) == 2 and f.get_fields(ITEM) == old and status.unfinished() == []
         finally:
-            events.path = orig
+            events.path, events.write = orig
 
 
 def test_events_append_one_line_per_call():

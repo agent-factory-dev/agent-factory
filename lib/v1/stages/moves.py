@@ -1,4 +1,5 @@
-"""Human card moves: works no state. Before any stage acts, `on_tick(ctx)` settles each card a person touched since the last tick:
+"""Human card moves: works no state. Before any stage acts, `on_tick(ctx)` finishes the factory's own moves that a kill cut short, which
+look like a person's (lib/v1/status.py), then settles each card a person touched since the last tick:
 
   the issue was closed as not planned           its session is stopped, its claim ended, and Status follows (Dropped)
   Status changed, and human-moves.yaml has it   kept: the marker follows
@@ -7,14 +8,25 @@
 What a person may do is read from core/ontology-v1/human-moves.yaml. The Status writes and their events are in lib/v1/status.py.
 """
 
+from lib import lock
 from lib.v1 import contracts, events, runner, status
 from lib.v1.contracts import BLOCK_REASON, STATE
 from lib.v1.gh import issues
 
 
 def on_tick(ctx):
-    failed = []
+    failed, half_moved = [], set()
+    for name in status.unfinished():
+        try:
+            status.finish(name)
+        except Exception as e:  # noqa: BLE001 its card waits for the next tick
+            half_moved.add(contracts.key(name))
+            if not isinstance(e, lock.Locked):  # locked: another process is writing it now
+                e.add_note(name)
+                failed.append((name, e))
     for card in list(ctx.board()):
+        if contracts.key(card.name) in half_moved:
+            continue
         try:
             _settle(ctx, card)
         except Exception as e:  # noqa: BLE001 one bad card must not leave the others unsettled

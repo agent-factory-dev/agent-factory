@@ -8,10 +8,14 @@
 The `Code status` marker is the last value code wrote, kept on GitHub so another machine sees it; Status and marker differ
 only when a human moved the item. An illegal move raises and writes nothing.
 The write and its event are one step: if either fails, the fields go back to what they were and the failure is raised.
+GitHub takes the fields one by one, so a kill can leave a move half-written, which looks like a human's. While a move is being
+written, a record of it is kept beside the event log; `unfinished` lists the records left behind and `finish` settles one.
 """
 
+import json
 from datetime import UTC, datetime
 
+from lib import lock
 from lib.v1 import events, gh, ontology
 
 STATUS, SINCE, CODE_STATUS = "Status", "Since", "Code status"
@@ -24,9 +28,13 @@ class IllegalTransition(ontology.OntologyError):
 
 def set_status(item, to, why, who="code", what=None, tokens=0, cost=0, duration=0, via=None):
     """Move `item` (full name repo.type.id) to `to`. `what` defaults to the transition id.
-    `via="Gate"` says the Ready gate ran: it is the only way from Shaping to Ready, and also records a failed gate (Shaping again, or Rethink)."""
+    `via="Gate"` says the Ready gate ran: it is the only way from Shaping to Ready, and also records a failed gate (Shaping again, or Rethink).
+    A move of the item that a kill cut short is finished first; when that was this same move, its event is returned."""
     onto = ontology.default()
     client = gh.client()
+    done = finish(item)
+    if done and done["to"] == to:
+        return done
     before = client.get_fields(item)
     frm = before.get(STATUS) or NEW
     onto.state(to)
@@ -85,13 +93,86 @@ def _today():
     return datetime.now(UTC).date().isoformat()  # the board's Since is a date; hours come from the event log
 
 
+def unfinished():
+    """The items with a move that was started and not finished: cut short by a kill, or being written by another process now."""
+    return [json.loads(f.read_text(encoding="utf-8"))["event"][0] for f in sorted(_records().glob("*.json"))]
+
+
+def finish(item):
+    """Settle a move of the item that was cut short, and return its event. When GitHub shows no trace of it, it is dropped (None):
+    it never happened, and whoever wanted it asks again. Raises lock.Locked while another process is writing it."""
+    record = _record(item)
+    if not record.exists():
+        return None
+    with _alone(item):
+        if not record.exists():  # its writer finished it just now
+            return None
+        cut = json.loads(record.read_text(encoding="utf-8"))
+        event = _logged(cut)
+        if event is None:
+            before, fields, now = cut["before"], cut["fields"], gh.client().get_fields(item)
+            names = list(fields)  # in the order they are written, so all before the last one there were written too
+            there = [n for n, f in enumerate(names) if now.get(f) == fields[f] != before[f]]
+            if there:
+                rest = {f: fields[f] for f in names[there[-1] + 1 :]}
+                if rest:
+                    gh.client().set_fields(item, rest)
+                event = events.write(*cut["event"])
+        record.unlink()
+        return event
+
+
+def _records():
+    return events.path().with_name(f"{events.path().stem}.moving")
+
+
+def _place(item):
+    repo, _, number = item.rsplit(".", 2)  # not the type: an Idea becomes a ticket
+    return f"card-{repo}.{number}"
+
+
+def _record(item):
+    return _records() / f"{_place(item)}.json"
+
+
+def _alone(item):
+    """The lock on the item's moves; the OS frees it when its holder dies."""
+    _records().mkdir(parents=True, exist_ok=True)
+    return lock.acquire(_records(), _place(item))
+
+
+def _logged(cut):
+    """The move's event, when it was written before the kill."""
+    from lib.v1.contracts import read_events  # here: contracts imports this module
+
+    found = read_events(events.path(), cut["log_size"])[0]
+    return next((e for e in found if [e["item"], *(e.get(f) for f in ontology.EVENT_FIELDS)] == cut["event"]), None)
+
+
 def _write(client, item, before, fields, who, what, frm, to, why, tokens=0, cost=0, duration=0):
-    try:
-        client.set_fields(item, fields)
-        return events.write(item, who, what, frm, to, why, tokens, cost, duration)
-    except BaseException as e:  # Ctrl-C and SystemExit too
+    event = [item, who, what, frm, to, why, tokens, cost, duration]
+    log = events.path()
+    cut = {
+        "event": event,
+        "before": {f: before.get(f) for f in fields},
+        "fields": fields,
+        "log_size": log.stat().st_size if log.exists() else 0,
+    }
+    with _alone(item):
+        record = _record(item)
+        tmp = record.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cut), encoding="utf-8")
+        tmp.replace(record)  # whole or not at all
         try:
-            client.set_fields(item, {f: before.get(f) for f in fields})  # None clears a field that was not set
-        except Exception as undo:  # noqa: BLE001 the first failure is the one to raise
-            e.add_note(f"{item}: undoing {frm} -> {to} failed too, so Status may be {to} with no event: {undo!r}")
-        raise
+            client.set_fields(item, fields)
+            done = events.write(*event)
+        except BaseException as e:  # Ctrl-C and SystemExit too
+            try:  # last field first, so that a kill or a failure in here leaves what `finish` knows. None clears a field that was not set
+                client.set_fields(item, {f: before.get(f) for f in reversed(fields)})
+            except Exception as undo:  # noqa: BLE001 the first failure is the one to raise
+                e.add_note(f"{item}: undoing {frm} -> {to} failed too, so Status may be {to} with no event until it is finished: {undo!r}")
+            else:
+                record.unlink()
+            raise
+        record.unlink()
+        return done
