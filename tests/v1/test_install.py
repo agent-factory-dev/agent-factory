@@ -14,8 +14,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import cli, config, control, install, site
-from lib.v1.gh.core import ConfigError, Core
+from lib.v1.control import cli, config, service, site
+from lib.v1.github.core import ConfigError, Core
+from lib.v1.setup import install
 from tests.v1.fakegh import core as fake
 
 ORG, WORK, DEMO, PATH = "lab", "lab/work", "lab/demo", site.CONFIG_PATH
@@ -116,7 +117,7 @@ class World:
 
     def writes(self):
         """Everything a run can change: GitHub, launchd, this Mac's launchd file."""
-        s, plist = self.server, control.plist_path()
+        s, plist = self.server, service.plist_path()
         return json.dumps([
             s.projects, s.repos, s.issue_fields, s.issue_types, len(s.commits), self.private, self.launchd,
             plist.read_text() if plist.exists() else None,
@@ -131,16 +132,16 @@ class World:
 @contextlib.contextmanager
 def world():
     names = ("AGENT_FACTORY_HOME", "FACTORY_LAUNCHAGENTS_DIR")
-    env, launchctl, defaults = {k: os.environ.get(k) for k in names}, control.launchctl, site.Site.__init__.__defaults__
+    env, launchctl, defaults = {k: os.environ.get(k) for k in names}, service.launchctl, site.Site.__init__.__defaults__
     with tempfile.TemporaryDirectory() as d:
         os.environ.update({names[0]: d, names[1]: f"{d}/agents"})
         w = World(Path(d))
-        control.launchctl = w.launchctl
+        service.launchctl = w.launchctl
         site.Site.__init__.__defaults__ = (w.sign_in, lambda org: w.server.repos[WORK][PATH], None)
         try:
             yield w
         finally:
-            control.launchctl, site.Site.__init__.__defaults__ = launchctl, defaults
+            service.launchctl, site.Site.__init__.__defaults__ = launchctl, defaults
             for k, v in env.items():
                 os.environ.pop(k) if v is None else os.environ.update({k: v})
 
@@ -158,7 +159,7 @@ def test_a_bare_org_gets_the_full_setup_and_a_rerun_changes_nothing():
                 WORK
             ]
             assert f"readiness of {DEMO}: 1, CI is required on main: ci" in out
-            args = plistlib.loads(control.plist_path().read_bytes())["ProgramArguments"]
+            args = plistlib.loads(service.plist_path().read_bytes())["ProgramArguments"]
             assert args[-2:] == ["run", ORG] and w.launchd == ["enable", "bootout", "bootstrap"]
 
             w.workflows_off()
@@ -363,7 +364,7 @@ def test_the_service_of_another_org_or_commit_is_left_alone():
     with world() as w:
         w.install(*APP)
         w.workflows_off()
-        path, mine = control.plist_path(), control.plist_path().read_text()
+        path, mine = service.plist_path(), service.plist_path().read_text()
         path.write_text(mine.replace(f"<string>{ORG}</string>", "<string>other-org</string>"))
         before = w.writes()
         code, out, _ = w.install()
@@ -373,9 +374,9 @@ def test_the_service_of_another_org_or_commit_is_left_alone():
         w.loaded = True
         path.write_text(mine.replace(sys.executable, str(w.home / "old-python")))
         assert "install the loop service" in w.install()[1] and path.read_text() == mine
-        code = str(control.code_of() / "bin" / "factory")
+        code = str(service.code_of() / "bin" / "factory")
         assert code in mine and not code.startswith(str(ROOT))
-        other = control.code_home() / "agent-factory-0000000" / "bin" / "factory"  # another commit's copy
+        other = service.code_home() / "agent-factory-0000000" / "bin" / "factory"  # another commit's copy
         other.parent.mkdir(parents=True)
         other.write_text("")
         path.write_text(mine.replace(code, str(other)))

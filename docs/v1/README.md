@@ -1,25 +1,37 @@
 # v1 layout
 
 The v1 code sits beside the prototype's: `lib/v1/`, `core/ontology-v1/`, `tests/v1/`. Nothing in the prototype imports it.
-Each later deliverable adds its own files and edits no one else's.
+
+`lib/v1/` has six folders:
+
+| Folder | What is in it |
+|---|---|
+| `ideas/` | Raw idea to clear ticket: filing, triage, shaping |
+| `delivery/` | Ticket to merged code: claim, build, check, tests, merge |
+| `control/` | The loop, pause, time limits, blocked tickets, people's moves, history, settings |
+| `reports/` | Discord, the daily summary, measurements |
+| `setup/` | The installer, and the code that creates the board |
+| `github/` | Everything that talks to GitHub |
+
+`control/` and `delivery/` are the core. They work without `ideas/`, `reports/` and `setup/`, and `tests/v1/test_layout.py` fails when they (or `github/`, which they build on) import from one of those. The loop and the command line find stages and commands by looking in the folders, so nothing has to list them. What the core and another folder both need goes in the core: `config.refinement_on`, `contracts.span`, `lib/v1/control/board_fields.py`.
 
 | What | Where | Rule |
 |---|---|---|
-| Commands | `lib/v1/cmd/<name>.py` | One file per command: a `help` line and `run(args) -> int`. `my_cmd.py` is `factory my-cmd`. `factory --help` lists what is there. |
-| Stages | `lib/v1/stages/<name>.py` | One file per stage: `handles = [<Status names>]` and `run(ctx, item)`, and hooks for work that belongs to no state (`on_tick`, `on_start`, `on_event`). Two stages may not handle one state. How they connect: [pipeline.md](pipeline.md). |
-| Contracts | `lib/v1/contracts.py`, `lib/v1/runner.py`, stubs in `tests/v1/stubs.py` | What a stage is called with, the data it leaves for the next, and how it runs a Claude session. |
-| GitHub areas | `lib/v1/gh/<area>.py`, fake in `tests/v1/fakegh/<area>.py` | One module per area. Code reaches GitHub only through `gh.client()`. |
-| Ontology | `core/ontology-v1/<topic>.yaml`, read by `lib/v1/ontology.py` | Names come from here. |
-| Status | `lib/v1/status.py` | `set_status(item, to, why)` is the only code that writes Status. It checks the move against the ontology, writes Status, `Code status` and Since, and writes one event. An illegal move raises. While it writes, a record of the move is in `$AGENT_FACTORY_HOME/events/v1.moving/<org>/`; the loop finishes a move that a kill cut short from it. |
-| Site | `lib/v1/site.py` | `Site(org)`: the config in `<org>/work` at `factory/config.yaml`, and `core(cfg)`, the GitHub client signed in as it says. |
-| Loop | `lib/v1/loop.py`, `lib/v1/control.py` | See below. |
-| Triage | rules in `lib/v1/triage.py`, stage in `lib/v1/stages/triage.py`, prompt in `agents/v1/triager.md` | The model judges and scores; code computes Value and routes. `factory triage --dry-run --from-file ideas.jsonl` shows where the ideas of a file would go and writes nothing; use it to tune the `triage` group of the site config. `refinement: off` in the site config switches triage and shaping off. |
-| Tickets by hand | `lib/v1/cmd/ticket.py` | `factory ticket file <org> --title T --type Fix --priority p2 --size S [<path>]` puts a hand-written ticket through the Ready gate and into Ready. The gate runs first: a refused ticket is not filed. It works with refinement off. |
+| Commands | `lib/v1/<folder>/cmd/<name>.py` | One file per command: a `help` line and `run(args) -> int`. `my_cmd.py` is `factory my-cmd`. `factory --help` lists what is there. No two folders may have a command of one name; the same goes for stages. |
+| Stages | `lib/v1/<folder>/stages/<name>.py` | One file per stage: `handles = [<Status names>]` and `run(ctx, item)`, and hooks for work that belongs to no state (`on_tick`, `on_start`, `on_event`). Two stages may not handle one state. How they connect: [pipeline.md](pipeline.md). |
+| Contracts | `lib/v1/control/contracts.py`, `lib/v1/delivery/runner.py`, stubs in `tests/v1/stubs.py` | What a stage is called with, the data it leaves for the next, and how it runs a Claude session. |
+| GitHub areas | `lib/v1/github/<area>.py`, fake in `tests/v1/fakegh/<area>.py` | One module per area. Code reaches GitHub only through `github.client()`. |
+| Ontology | `core/ontology-v1/<topic>.yaml`, read by `lib/v1/control/ontology.py` | Names come from here. |
+| Status | `lib/v1/control/status.py` | `set_status(item, to, why)` is the only code that writes Status. It checks the move against the ontology, writes Status, `Code status` and Since, and writes one event. An illegal move raises. While it writes, a record of the move is in `$AGENT_FACTORY_HOME/events/v1.moving/<org>/`; the loop finishes a move that a kill cut short from it. |
+| Site | `lib/v1/control/site.py` | `Site(org)`: the config in `<org>/work` at `factory/config.yaml`, and `core(cfg)`, the GitHub client signed in as it says. |
+| Loop | `lib/v1/control/loop.py`, `lib/v1/control/service.py` | See below. |
+| Triage | rules in `lib/v1/ideas/triage.py`, stage in `lib/v1/ideas/stages/triage.py`, prompt in `agents/v1/triager.md` | The model judges and scores; code computes Value and routes. `factory triage --dry-run --from-file ideas.jsonl` shows where the ideas of a file would go and writes nothing; use it to tune the `triage` group of the site config. `refinement: off` in the site config switches triage and shaping off. |
+| Tickets by hand | `lib/v1/delivery/cmd/ticket.py` | `factory ticket file <org> --title T --type Fix --priority p2 --size S [<path>]` puts a hand-written ticket through the Ready gate and into Ready. The gate runs first: a refused ticket is not filed. It works with refinement off. |
 | Owner's skills | `skills/braindump/`, `skills/rethink/`; `factory idea search`, `factory idea show`, `factory drop` | The session sees what the commands print and hands over one drop file. It never holds a token and never writes to GitHub. |
-| Events | `lib/v1/events.py` | `write(...)` appends one event per call to `$AGENT_FACTORY_HOME/events/v1.jsonl` in the ontology's event schema. |
-| Telemetry | `lib/v1/telemetry.py` | Metrics from the events, for the dashboard, `factory summary --week` and the weekly results page. See [telemetry.md](telemetry.md). |
-| Discord | stage in `lib/v1/stages/alerts.py`, digest in `lib/v1/digest.py` | Posts one alert per entry into Blocked or Rethink, a "cleared" when code clears outside-down, one alert when Claude is down and one when it works again, and a digest each day at `digest_time` (on `digest_weekday` also the Ideas that only a person can move to Shaping, the Parked list and the week's metrics); nothing else by itself. It uses the token in the bot's home (`$AGENT_FACTORY_HOME/bot`, which may be a link to it; the launchd job does not pass `FACTORY_BOT_HOME`; see `bot/README.md`) and posts to the site's own channels, which the site config's `discord` names and the bot makes when they are missing (`SiteChannels` in `lib/notify.py`; table in `docs/v1/install.md`). Only `needs_you` mentions the owner. Without a bot, alerts are only in the loop's log. What a person reads on Discord or on a ticket uses plain words and no tables; `tests/v1/words.py` checks every text the tests produce for words of the code's own. `factory-bot run` is not needed. |
-| Discord buttons | `lib/v1/buttons.py`, stage in `lib/v1/stages/bot.py`, connection in `bot/gateway.py` | Pause, Start and Status on one message in the channel `controls`; Pause and Start run what `factory pause` and `start` run; Status says in a few words what `factory status` tells. Retry (Blocked to Ready) and Drop (closes the issue as not planned) on the alerts, done at the next tick while the item still waits; the result is posted in `controls`. The stage also makes the site's channels and moves old ones into the archive. Only the `owner` of `bot.json` may press. The loop hears them on its own outbound connection, also while paused. A press made while the loop was down is not carried out: the channel says so once the loop is back. |
+| Events | `lib/v1/control/events.py` | `write(...)` appends one event per call to `$AGENT_FACTORY_HOME/events/v1.jsonl` in the ontology's event schema. |
+| Telemetry | `lib/v1/reports/telemetry.py` | Metrics from the events, for the dashboard, `factory summary --week` and the weekly results page. See [telemetry.md](telemetry.md). |
+| Discord | stage in `lib/v1/reports/stages/alerts.py`, digest in `lib/v1/reports/digest.py` | Posts one alert per entry into Blocked or Rethink, a "cleared" when code clears outside-down, one alert when Claude is down and one when it works again, and a digest each day at `digest_time` (on `digest_weekday` also the Ideas that only a person can move to Shaping, the Parked list and the week's metrics); nothing else by itself. It uses the token in the bot's home (`$AGENT_FACTORY_HOME/bot`, which may be a link to it; the launchd job does not pass `FACTORY_BOT_HOME`; see `bot/README.md`) and posts to the site's own channels, which the site config's `discord` names and the bot makes when they are missing (`SiteChannels` in `lib/notify.py`; table in `docs/v1/install.md`). Only `needs_you` mentions the owner. Without a bot, alerts are only in the loop's log. What a person reads on Discord or on a ticket uses plain words and no tables; `tests/v1/words.py` checks every text the tests produce for words of the code's own. `factory-bot run` is not needed. |
+| Discord buttons | `lib/v1/reports/buttons.py`, stage in `lib/v1/reports/stages/bot.py`, connection in `bot/gateway.py` | Pause, Start and Status on one message in the channel `controls`; Pause and Start run what `factory pause` and `start` run; Status says in a few words what `factory status` tells. Retry (Blocked to Ready) and Drop (closes the issue as not planned) on the alerts, done at the next tick while the item still waits; the result is posted in `controls`. The stage also makes the site's channels and moves old ones into the archive. Only the `owner` of `bot.json` may press. The loop hears them on its own outbound connection, also while paused. A press made while the loop was down is not carried out: the channel says so once the loop is back. |
 
 ## The loop
 

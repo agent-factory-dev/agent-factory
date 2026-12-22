@@ -1,5 +1,5 @@
 """Discord's Gateway with the standard library only: the outbound connection a button press comes in on. The v1 loop runs it in a
-thread (lib/v1/stages/bot.py); the loop's Python has no discord.py, which only the bot's own project installs.
+thread (lib/v1/reports/stages/bot.py); the loop's Python has no discord.py, which only the bot's own project installs.
 
 What makes a press survive a restart: Discord keeps the events of a lost connection for a few minutes and sends them again to the
 session that resumes. The session, and the number of the last event that was dealt with, are in a file (`Memory`), so the next process

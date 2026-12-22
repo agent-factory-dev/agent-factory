@@ -11,8 +11,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import cli, contracts, readiness, stages
-from lib.v1.gh.core import GHError
+from lib.v1.control import cli, contracts, pipeline
+from lib.v1.delivery import readiness
+from lib.v1.github.core import GHError
 from tests.v1.fakegh import core as fake
 
 REPO = "lab/demo"
@@ -158,7 +159,7 @@ def reads(server):
 
 def hook(core, conf, now):
     ctx = contracts.Ctx(org="lab", cfg=conf, core=core, read_board=list, host="mac", clock=lambda: now)
-    stages.discover()["readiness"].on_tick(ctx)
+    pipeline.discover()["readiness"].on_tick(ctx)
 
 
 def test_stage_measures_on_loop_start_and_once_a_day():

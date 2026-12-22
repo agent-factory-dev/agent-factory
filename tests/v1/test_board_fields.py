@@ -8,12 +8,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import ontology
-from lib.v1.boardbuild import fields as board
-from lib.v1.cmd import board as cmd
-from lib.v1.gh import fields, hierarchy, issues, projects
-from lib.v1.gh.core import GHError
-from lib.v1.gh.owner import OwnerCore
+from lib.v1.control import board_fields, ontology
+from lib.v1.github import fields, hierarchy, issues, projects
+from lib.v1.github.core import GHError
+from lib.v1.github.owner import OwnerCore
+from lib.v1.setup.boardbuild import fields as board
+from lib.v1.setup.cmd import board as cmd
 from tests.v1.fakegh import core as fake
 
 REPO = "lab/work"
@@ -33,7 +33,7 @@ def factory(c, *args):
 
 def live(c):
     """What the board looks like now: (Status options, project field types, issue fields {name: options in order}, type names)."""
-    pid = projects.find(c, "lab", board.spec()["title"])["id"]
+    pid = projects.find(c, "lab", board_fields.spec()["title"])["id"]
     pf = {f["name"]: f for f in fields.list_project_fields(c, pid)}
     ifs = {f["name"]: [o["name"] for o in fields.ordered(f["options"])] for f in fields.list_issue_fields(c, "lab")}
     return pid, pf, ifs, [t["name"] for t in hierarchy.list_types(c, "lab")]
@@ -93,7 +93,7 @@ def test_github_defaults_are_renamed_or_left_alone_never_deleted():
 
 def test_an_added_option_keeps_the_values_items_already_have():
     c, _ = setup()
-    want = board.spec()
+    want = board_fields.spec()
     status, options = want["status"]
     board.build(c, "lab", True, {**want, "status": (status, options[1:])})
     pid, pf, _, _ = live(c)
@@ -144,7 +144,7 @@ def test_a_field_of_the_wrong_type_fails_loudly():
 
 def test_a_project_field_hiding_an_issue_field_fails_loudly():
     c, _ = setup()
-    p = projects.create(c, "lab", board.spec()["title"])
+    p = projects.create(c, "lab", board_fields.spec()["title"])
     fields.create_project_field(c, p["id"], "Impact", "NUMBER")
     code, _, err = factory(c)
     assert code == 1 and "its own field 'Impact'" in err
@@ -152,7 +152,7 @@ def test_a_project_field_hiding_an_issue_field_fails_loudly():
 
 def test_a_closed_project_is_skipped_for_an_open_one_and_refused_alone():
     c, server = setup()
-    title = board.spec()["title"]
+    title = board_fields.spec()["title"]
     server.projects[projects.create(c, "lab", title)["id"]]["closed"] = True
     code, _, err = factory(c)
     assert code == 1 and "closed" in err

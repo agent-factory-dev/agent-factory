@@ -41,12 +41,12 @@ MAC_FILES = {
     "tools/ci_scope.py",
     # the v1 session runner
     "agents/v1/builder.md",
-    "lib/v1/contracts.py",
-    "lib/v1/control.py",  # installs the launchd job
-    "lib/v1/models.py",
-    "lib/v1/runner.py",
-    "lib/v1/session.py",
-    "lib/v1/stages/build.py",
+    "lib/v1/control/contracts.py",
+    "lib/v1/control/service.py",  # installs the launchd job
+    "lib/v1/delivery/models.py",
+    "lib/v1/delivery/runner.py",
+    "lib/v1/delivery/session.py",
+    "lib/v1/delivery/stages/build.py",
     # parts of Mac-only tests: no Linux test uses them
     "tests/deny_build.py",
     "tests/drop_kill.py",

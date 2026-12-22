@@ -16,10 +16,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import control, gh, loop, ontology, site
-from lib.v1.boardbuild.fields import spec
-from lib.v1.gh import fields, issues, projects
-from lib.v1.gh.core import GHError
+from lib.v1 import github
+from lib.v1.control import loop, ontology, service, site
+from lib.v1.control.board_fields import spec
+from lib.v1.github import fields, issues, projects
+from lib.v1.github.core import GHError
 from tests.v1.fakegh.core import CFG, make_core
 
 ORG = "lab"
@@ -164,7 +165,7 @@ def test_ctx_and_hooks_at_start_every_tick_and_while_paused():
             quiet(loop.run, ORG, site_=w.site, found=found, ping=lambda cfg: None, sleep=sleep)
         work = ["beat", (w.core, ORG, 1), "work.ticket.1"]
         assert seen == ["start", *work, *work, *work, "beat"], seen
-        assert gh.client().core is w.core and gh.client().get_fields("work.ticket.1")["Status"] == "Ready"  # the real client
+        assert github.client().core is w.core and github.client().get_fields("work.ticket.1")["Status"] == "Ready"  # the real client
 
 
 def test_on_start_runs_once_even_when_the_first_ticks_fail_and_every_error_is_logged():
@@ -223,7 +224,7 @@ def test_install_stops_when_the_sign_in_does_not_work():
         site.Site.fetch, site.Site.reseed = fetch, lambda self: None
         try:
             with contextlib.redirect_stderr(io.StringIO()) as err:
-                rc = control.command("service install", lambda org, o: control.install(org), [ORG])
+                rc = service.command("service install", lambda org, o: service.install(org), [ORG])
         finally:
             site.Site.fetch, site.Site.reseed = orig, seed
             os.environ.pop("FACTORY_LAUNCHAGENTS_DIR")
@@ -238,12 +239,12 @@ def test_pause_and_start_commit_to_work_and_the_next_tick_obeys():
         go = lambda: loop.tick(w.site, stage("Ready", run=seen.append), ping=pings.append)
         go()
         cli = w.new_site()  # `factory pause` is another process: its own Site
-        assert control.set_paused(ORG, True, cli).startswith("Paused. ") and w.commits == ["factory pause"]
+        assert service.set_paused(ORG, True, cli).startswith("Paused. ") and w.commits == ["factory pause"]
         assert w.text == edited("paused: false", "paused: true")  # only that value changed, comments kept
         assert go() == "paused, no work done, 0 failed" and len(seen) == 1 and len(pings) == 2
-        assert "already" in control.set_paused(ORG, True, cli) and len(w.commits) == 1
+        assert "already" in service.set_paused(ORG, True, cli) and len(w.commits) == 1
         w.conflicts = 1  # someone commits between our read and our write
-        control.set_paused(ORG, False, cli)
+        service.set_paused(ORG, False, cli)
         assert "paused: false" in w.text and "someone else" in w.text and w.commits[1:] == ["factory start"]
         go()
         assert len(seen) == 2
@@ -344,8 +345,9 @@ def test_ping_uses_the_keychain_url_and_never_shows_it():
 DRIVER = f"""
 import json, os, signal, sys, types
 sys.path.insert(0, {str(ROOT)!r})
-from lib.v1 import contracts, events, gh, loop, stages, status
-from lib.v1.gh import issues
+from lib.v1 import github
+from lib.v1.control import contracts, events, loop, pipeline, status
+from lib.v1.github import issues
 from tests.v1.fakegh import FakeGH
 board, kill_at = sys.argv[1], sys.argv[2]
 class FileGH(FakeGH):
@@ -360,9 +362,9 @@ def logged(item, *a):
     if kill_at == "event of " + item: os.kill(os.getpid(), signal.SIGKILL)
 events.write = logged
 issues.get = lambda *a: {{"state": "open", "state_reason": None}}
-gh.use(FileGH(json.load(open(board))))
-gh.connect = lambda *a: None  # keep the file-backed client
-loop.board = lambda s, cfg: [contracts.BoardItem(i, dict(f)) for i, f in gh.client().items.items()]
+github.use(FileGH(json.load(open(board))))
+github.connect = lambda *a: None  # keep the file-backed client
+loop.board = lambda s, cfg: [contracts.BoardItem(i, dict(f)) for i, f in github.client().items.items()]
 class Site:
     org = "lab"
     def core(self, cfg): return None
@@ -373,7 +375,7 @@ def take(ctx, item):
     status.set_status(item, "Taken", "test")
     if kill_at == "after " + item: os.kill(os.getpid(), signal.SIGKILL)
 once = kill_at != "stay"
-sys.exit(loop.run("lab", once=once, site_=Site(), found={{"moves": stages.discover()["moves"], "s": types.SimpleNamespace(handles=["Ready"], run=take)}}))
+sys.exit(loop.run("lab", once=once, site_=Site(), found={{"moves": pipeline.discover()["moves"], "s": types.SimpleNamespace(handles=["Ready"], run=take)}}))
 """
 
 
@@ -433,11 +435,11 @@ def test_status_shows_the_config_on_github_and_changes_nothing():
         w.site.read()
         before = w.site.copy.read_text()
         w.text = edited("paused: false", "paused: true")
-        orig, control.launchctl = control.launchctl, lambda *a: types.SimpleNamespace(returncode=1, stdout="", stderr="")
+        orig, service.launchctl = service.launchctl, lambda *a: types.SimpleNamespace(returncode=1, stdout="", stderr="")
         try:
-            text = "\n".join(control.status(ORG, w.new_site()))
+            text = "\n".join(service.status(ORG, w.new_site()))
         finally:
-            control.launchctl = orig
+            service.launchctl = orig
         assert "paused: true" in text and "not running" in text and "Ready 2, Inbox 1" in text and "not loaded" in text, text
         assert w.site.copy.read_text() == before and w.events() == []  # the loop's to notice, not status's
 
@@ -459,7 +461,7 @@ def test_service_install_writes_a_plist_that_keeps_the_loop_alive():
     with factory_home() as h:
         calls = []
         os.environ["FACTORY_LAUNCHAGENTS_DIR"] = str(h / "agents & co")
-        origs = control.launchctl, site.gh_read, site.Site.__init__.__defaults__
+        origs = service.launchctl, site.gh_read, site.Site.__init__.__defaults__
         loaded, stuck = [], []
 
         def launchctl(verb, *a):
@@ -471,11 +473,11 @@ def test_service_install_writes_a_plist_that_keeps_the_loop_alive():
             out = "\tstate = running\n\tpid = 7\n\t\tstate = active\n"
             return types.SimpleNamespace(returncode=int(verb == "print" and not loaded), stdout=out, stderr="")
 
-        control.launchctl = launchctl
+        service.launchctl = launchctl
         fetch, site.Site.fetch = site.Site.fetch, lambda self: self.last_good() and (TEMPLATE, "sha")
         site.Site.__init__.__defaults__ = (origs[2][0], lambda org: TEMPLATE, None)
         try:
-            quiet(control.install, ORG)
+            quiet(service.install, ORG)
             pl = plistlib.loads((h / "agents & co" / "com.agent-factory.loop.plist").read_bytes())
             assert pl["RunAtLoad"] is True and pl["KeepAlive"] is True
             head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
@@ -485,20 +487,20 @@ def test_service_install_writes_a_plist_that_keeps_the_loop_alive():
             assert ran.returncode == 0 and "service" in ran.stdout, ran  # it needs nothing of this checkout
             assert pl["EnvironmentVariables"]["AGENT_FACTORY_HOME"] == str(h)
             assert calls == ["enable", "bootout", "print", "bootstrap"]
-            assert control.service_state() == (True, "loaded: state = running, pid = 7")
-            assert quiet(control.stop)[0] == 0 and calls[-3:] == ["disable", "bootout", "print"]
-            assert control.service_state()[0] is False
+            assert service.service_state() == (True, "loaded: state = running, pid = 7")
+            assert quiet(service.stop)[0] == 0 and calls[-3:] == ["disable", "bootout", "print"]
+            assert service.service_state()[0] is False
             loaded.append(1)
             stuck.append(1)
             nap, time.sleep = time.sleep, lambda s: None
             try:
                 with contextlib.redirect_stderr(io.StringIO()) as err:
-                    rc = control.stop()
+                    rc = service.stop()
             finally:
                 time.sleep = nap
             assert rc == 1 and "did not unload" in err.getvalue()
         finally:
-            control.launchctl, _, site.Site.__init__.__defaults__ = origs
+            service.launchctl, _, site.Site.__init__.__defaults__ = origs
             os.environ.pop("FACTORY_LAUNCHAGENTS_DIR")
             site.Site.fetch = fetch
 
@@ -520,24 +522,24 @@ def test_the_service_runs_the_files_of_a_named_commit_and_no_worktree():
 
         git("init", "-q")
         first, second = commit("one"), commit("two")
-        root, control.ROOT = control.ROOT, repo.resolve()
+        root, service.ROOT = service.ROOT, repo.resolve()
         try:
-            named, latest = control.code_of(first[:8]), control.code_of()
+            named, latest = service.code_of(first[:8]), service.code_of()
             (repo / "bin" / "factory").write_text("not committed")
-            assert control.code_of() == latest and control.code_of(first) == named  # made once
+            assert service.code_of() == latest and service.code_of(first) == named  # made once
             assert [(p / "bin" / "factory").read_text() for p in (named, latest)] == ["one", "two"]
             assert [p.name for p in (named, latest)] == [f"agent-factory-{sha[:12]}" for sha in (first, second)]
             assert named.parent == h / "v1" / "service" and len(list(named.parent.iterdir())) == 2
             for bad in ("no-such-commit", "--help"):
                 try:
-                    control.code_of(bad)
+                    service.code_of(bad)
                     raise AssertionError(bad)
                 except site.SiteError:
                     pass
-            control.ROOT = latest.resolve()  # `service install` run from the copy itself: there is no git there
-            assert control.code_of() == control.ROOT
+            service.ROOT = latest.resolve()  # `service install` run from the copy itself: there is no git there
+            assert service.code_of() == service.ROOT
         finally:
-            control.ROOT = root
+            service.ROOT = root
 
 
 def test_the_mac_is_kept_awake_while_the_loop_runs_and_is_not_paused():
@@ -582,11 +584,11 @@ def test_the_mac_is_kept_awake_while_the_loop_runs_and_is_not_paused():
 
 
 def test_help_and_unknown_flags_run_nothing():
-    from lib.v1 import cli
+    from lib.v1.control import cli
 
     ran = []
-    origs = control.set_paused, control.stop, control.install, loop.run
-    control.set_paused = control.stop = control.install = loop.run = lambda *a, **k: ran.append(a) or 0
+    origs = service.set_paused, service.stop, service.install, loop.run
+    service.set_paused = service.stop = service.install = loop.run = lambda *a, **k: ran.append(a) or 0
     try:
         for argv in (["pause", "-h"], ["start", "--help"], ["run", "--onc"], ["pause", "a", "b"], ["service", "install", "--help"]):
             with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
@@ -598,7 +600,7 @@ def test_help_and_unknown_flags_run_nothing():
         with contextlib.redirect_stderr(io.StringIO()):
             assert cli.main(["service", "stop", "--help"]) == 2
     finally:
-        control.set_paused, control.stop, control.install, loop.run = origs
+        service.set_paused, service.stop, service.install, loop.run = origs
     assert ran == []
 
 
@@ -646,16 +648,16 @@ def test_status_without_github_still_shows_the_loop():
         w = Work(h)
         w.site.last_good()
         w.server.fail_next(1, 404, message="gone")
-        orig, control.launchctl = control.launchctl, lambda *a: types.SimpleNamespace(returncode=1, stdout="", stderr="")
+        orig, service.launchctl = service.launchctl, lambda *a: types.SimpleNamespace(returncode=1, stdout="", stderr="")
         try:
-            text = "\n".join(control.status(ORG, w.site))
+            text = "\n".join(service.status(ORG, w.site))
         finally:
-            control.launchctl = orig
+            service.launchctl = orig
         assert "cannot be read" in text and "gone" in text and "loop     not running" in text, text
 
 
 def test_the_template_has_what_the_github_client_needs():
-    from lib.v1 import config
+    from lib.v1.control import config
 
     cfg = config.parse(TEMPLATE)
     assert set(CFG) == set(cfg["github"]) | {"identity", "app_id", "installation_id"}

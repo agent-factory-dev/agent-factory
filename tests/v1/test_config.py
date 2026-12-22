@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import config, ontology
+from lib.v1.control import config, ontology
 
 TEMPLATE = ROOT / "templates" / "v1" / "site-config.yaml"
 LINT = ROOT / "tools" / "lint_hardcoded.py"

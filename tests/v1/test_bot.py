@@ -23,16 +23,17 @@ sys.path.insert(0, str(ROOT))
 os.environ.pop("FACTORY_BOT_HOME", None)  # never a real bot's home
 from bot import gateway
 from lib import notify
-from lib.v1 import buttons, contracts, control, site, stages
-from lib.v1.contracts import BLOCK_REASON, REASON, STATE
-from lib.v1.gh import issues
-from lib.v1.stages import bot
+from lib.v1.control import contracts, pipeline, service, site
+from lib.v1.control.contracts import BLOCK_REASON, REASON, STATE
+from lib.v1.github import issues
+from lib.v1.reports import buttons
+from lib.v1.reports.stages import bot
 from tests.v1 import words
 from tests.v1.stubs import ORG
 from tests.v1.test_blocks import Site
 from tests.v1.test_loop import Work
 
-FOUND = stages.discover()
+FOUND = pipeline.discover()
 BOT, ALERTS, MOVES = ({name: FOUND[name]} for name in ("bot", "alerts", "moves"))
 TOKEN, OWNER, GUILD = "not-a-real-token", 42, 7
 PAUSED = "Paused. It stops within about 5 minutes. A Claude session that is running finishes, and its result waits until the next start."
@@ -251,7 +252,7 @@ class Buttons(Site):
 
     def __enter__(self):
         super().__enter__()
-        self._real, self.discord = (notify.BOT_API, site.Site, control.launchctl), Discord()
+        self._real, self.discord = (notify.BOT_API, site.Site, service.launchctl), Discord()
         try:
             return self._set_up()
         except BaseException:
@@ -261,7 +262,7 @@ class Buttons(Site):
     def _set_up(self):
         self.work = Work(Path(self._tmp.name))
         site.Site = lambda org: self.work.site
-        control.launchctl = lambda *a: SimpleNamespace(returncode=1, stdout="", stderr="")
+        service.launchctl = lambda *a: SimpleNamespace(returncode=1, stdout="", stderr="")
         notify.BOT_API = f"http://127.0.0.1:{self.discord.api.server_address[1]}"
         self.setup({"token": TOKEN, "guild": GUILD, "owner": OWNER})
         self.go(found=ALERTS)
@@ -272,7 +273,7 @@ class Buttons(Site):
         try:
             self.kill()
         finally:
-            notify.BOT_API, site.Site, control.launchctl = self._real
+            notify.BOT_API, site.Site, service.launchctl = self._real
             self.discord.close()
             super().__exit__(*exc)
 
@@ -348,12 +349,12 @@ def test_pause_does_what_the_command_does():
     with Buttons() as w:
         assert w.press("pause") == PAUSED
         assert "paused: true" in w.work.text and w.work.commits == ["factory pause"]
-        assert w.press("pause") == control.set_paused(ORG, True) == "It was paused already." and len(w.work.commits) == 1
+        assert w.press("pause") == service.set_paused(ORG, True) == "It was paused already." and len(w.work.commits) == 1
 
 
 def test_start_works_while_paused():
     with Buttons() as w:
-        control.set_paused(ORG, True)
+        service.set_paused(ORG, True)
         w.cfg["paused"] = True
         w.kill()
         w.up()  # a loop that starts paused hears the button too
@@ -366,7 +367,7 @@ def test_status_says_in_words_what_is_going_on():
         assert "cannot read its settings or its board" in w.press("status")  # there is no board yet
         w.work.make_board(("Fix", STATE.DONE), ("Fix", STATE.DONE), ("Fix", STATE.CI), ("Idea", STATE.PARKED), ("Fix", STATE.DROPPED))
         assert w.press("status") == "**Running.**\nTickets and ideas: 2 done, 1 being tested, 1 kept for later.\nWaiting for you: nothing."
-        control.set_paused(ORG, True)
+        service.set_paused(ORG, True)
         assert w.press("status").startswith("**Paused.** When you press Start, work goes on where it stopped.\n")
     with Buttons() as w:
         w.work.make_board(("Fix", STATE.BLOCKED), ("Idea", STATE.RETHINK), ("Fix", STATE.YOUR_MERGE))

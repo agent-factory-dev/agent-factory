@@ -13,24 +13,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, filing, gh, stages
-from lib.v1.boardbuild import fields as board_fields
-from lib.v1.cmd import drop as drop_cmd
-from lib.v1.cmd import idea as idea_cmd
-from lib.v1.contracts import IMPACT, SOURCE, SOURCE_FIELD, STATE
-from lib.v1.gh import issues
-from lib.v1.gh.core import GHError
+from lib.v1 import github
+from lib.v1.control import board_fields, contracts, pipeline
+from lib.v1.control.contracts import IMPACT, SOURCE, SOURCE_FIELD, STATE
+from lib.v1.github import issues
+from lib.v1.github.core import GHError
+from lib.v1.ideas import filing
+from lib.v1.ideas.cmd import drop as drop_cmd
+from lib.v1.ideas.cmd import idea as idea_cmd
 from tests.v1.stubs import ORG, TEMPLATE, WORK, World, answer, failure
 from tests.v1.test_filing import built, children, names, opened
 
 TALK = json.loads((ROOT / "tests/v1/fixtures/braindump/transcript.json").read_text())
-FOUND = stages.discover()
+FOUND = pipeline.discover()
 STAGES = {name: FOUND[name] for name in ("moves", "dropfolder", "rethink")}
 SKILLS = ("braindump", "rethink")
 
 
 def tick(w, *more):
-    return stages.tick(w.ctx(filing=None), {**STAGES, **{name: FOUND[name] for name in more}})
+    return pipeline.tick(w.ctx(filing=None), {**STAGES, **{name: FOUND[name] for name in more}})
 
 
 def run(cmd, *args, **kw):
@@ -72,7 +73,7 @@ def on_github(w):
     built(w)
     config = base64.b64encode(TEMPLATE.read_bytes()).decode()
     w.server.route("GET", f"/repos/{WORK}/contents/factory/config.yaml", lambda *_: (200, {"content": config}))
-    return gh.connect(w.core, ORG, board_fields.spec()["title"])
+    return github.connect(w.core, ORG, board_fields.spec()["title"])
 
 
 def search(w, ideas):
@@ -83,11 +84,11 @@ def search(w, ideas):
 
 def show(w, number):
     """`factory idea show`, with the board of the World in place of GitHub's."""
-    real, idea_cmd.filing.gh.connect = idea_cmd.filing.gh.connect, lambda *_: w.gh
+    real, idea_cmd.filing.github.connect = idea_cmd.filing.github.connect, lambda *_: w.gh
     try:
         return run(idea_cmd, "show", ORG, number, core=w.core)
     finally:
-        idea_cmd.filing.gh.connect = real
+        idea_cmd.filing.github.connect = real
 
 
 # ---- /braindump ----

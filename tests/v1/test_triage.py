@@ -11,8 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import cli, contracts, events, filing, runner, stages, triage
-from lib.v1.contracts import (  # fmt: skip
+from lib.v1.control import cli, contracts, events, pipeline
+from lib.v1.control.contracts import (  # fmt: skip
     CONFIDENCE,
     CONFIDENCES,
     IMPACT,
@@ -26,10 +26,12 @@ from lib.v1.contracts import (  # fmt: skip
     VALUE,
     WORKER,
 )
-from lib.v1.gh import issues
+from lib.v1.delivery import runner
+from lib.v1.github import issues
+from lib.v1.ideas import filing, triage
 from tests.v1.stubs import TARGET, WORK, World, answer, failure
 
-STAGE = {k: v for k, v in stages.discover().items() if k in ("moves", "triage")}
+STAGE = {k: v for k, v in pipeline.discover().items() if k in ("moves", "triage")}
 CMD = cli.discover()["triage"]
 SAMPLE = ROOT / "tests" / "v1" / "fixtures" / "triage" / "sample.jsonl"
 CHORES = f"Chores: {TARGET}"
@@ -568,7 +570,7 @@ def test_a_kill_at_any_write_is_put_right():
     kill_everywhere(duplicate, is_merged)
 
     def nitpick(w):
-        w.file_idea = filing.file_idea  # the real one, which takes several writes
+        w.file_idea = filing._file_idea  # the real one, which takes several writes
         w.runner.script("triager", says(NITPICK))
         return w.put(STATE.INBOX, **{TARGET_REPO: TARGET})
 
