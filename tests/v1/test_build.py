@@ -144,6 +144,9 @@ def test_session_gets_an_allowlisted_env_and_no_token():
         shell = {"ZDOTDIR": str(area / "shell"), "PATH": os.environ["PATH"], "HOME": "/var/empty"}
         r = subprocess.run(["zsh", "-c", "git config --global user.name"], env=shell, capture_output=True, text=True, check=False)
         assert r.stdout.strip() == "Agent Factory", r.stderr
+        opened = json.loads((area / "config" / "settings.json").read_text())["sandbox"]["filesystem"]
+        assert str(area / "work" / "pyproject.toml") in opened["allowRead"], "uv run in a clone stops at a file it may not read (D49)"
+        assert str(area / "work") not in opened["allowRead"] + opened["allowWrite"], "a session reads no other session's clone"
         for secret in (MACHINE_BEARER, *SECRETS.values()):
             assert secret not in json.dumps(saw), secret
             files = [p for p in (w.home / "v1").rglob("*") if p.is_file()]
