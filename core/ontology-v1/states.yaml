@@ -54,7 +54,7 @@ states:
   Dropped:
     side: shared
     terminal: true
-    meaning: Closed as not planned.
+    meaning: Closed before its work was done.
 # Not Status options: endpoints that appear in transitions.
 steps:
   New:

@@ -40,7 +40,7 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 | Sent back | build | `feedback(ctx, item)`, claim (branch) | claim.session | Building, Blocked |
 | Checking | check | the PR's diff and text, ticket, checker-verdict | claim.session, checker-verdict note, send-back note, Rounds | CI, Sent back, Blocked |
 | CI | ci | claim.pr, its checks, changed paths, `level(ctx, repo)` | send-back note, Rounds | Merging, Your merge, Sent back, Blocked |
-| Merging | merge | claim.pr, its checks, changed paths, `level(ctx, repo)` | rebase, squash-merge, issue closed, send-back note, Rounds | Done, Your merge, Sent back, Blocked |
+| Merging | merge | claim.pr, its checks, changed paths, `level(ctx, repo)`, whether the ticket is still open | rebase, squash-merge, issue closed, send-back note, Rounds | Done, Your merge, Sent back, Blocked |
 | Your merge | merge | claim.pr: did a human merge it? | issue closed | Done |
 | Blocked | timeouts | claim (`error`, `retry_at`, `counts`), Block reason | counts, Block reason cleared | Ready |
 
@@ -55,7 +55,7 @@ They run in this order: `pipeline.HOOK_ORDER` first, then the rest by name. `on_
 | Module | Hook | Does | Moves |
 |---|---|---|---|
 | readiness | on_tick | measures each target repo on the first tick after a start and once a day | |
-| moves | on_tick (when_paused) | finishes a Status move of the factory that a kill cut short; not while paused: accepts or undoes human moves; mirrors a human close, after stopping the item's session and ending its claim | Inbox -> Dropped, Rethink -> Dropped |
+| moves | on_tick (when_paused) | finishes a Status move of the factory that a kill cut short; not while paused: accepts or undoes human moves; mirrors a human close (from Ready on for any reason, before that only as not planned), after stopping the item's session and ending its claim. A closed ticket whose PR is merged goes to Done instead; in CI, Merging and Your merge it is left to the stage, and so is a split parent whose children are all done | Inbox -> Dropped, Rethink -> Dropped |
 | timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. Over its limit but with a good result waiting (after a pause): left to its stage for one tick, noted in the claim's `counts`; the next tick it is blocked. **The 4 h Building budget is checked here, before lease expiry**. Before the timers: writes down how long the Mac slept, and asks Claude again while it is down (below) | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
 | claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused). A ticket whose build session died without a result is taken again at most `max_retakes` times in a row, then Blocked (keeps-failing) | Taken -> Ready, Building -> Ready, Building -> Blocked |
 | merge | on_tick | closes a split parent when its children are done | Ready -> Done |

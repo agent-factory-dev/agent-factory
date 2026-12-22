@@ -10,10 +10,13 @@ sys.path.insert(0, str(ROOT))
 from lib.v1.control import contracts, pipeline
 from lib.v1.control.contracts import BLOCK_REASON, REASON, ROUNDS, STATE, WORKER
 from lib.v1.delivery.stages import _pr
+from lib.v1.github import issues
 from tests.v1.fakegh import changes
 from tests.v1.stubs import TARGET, World
 
-FOUND = {name: mod for name, mod in pipeline.discover().items() if name in ("ci", "merge")}
+ALL = pipeline.discover()
+FOUND = {name: ALL[name] for name in ("ci", "merge")}
+WITH_MOVES = FOUND | {"moves": ALL["moves"]}
 
 
 @contextlib.contextmanager
@@ -26,9 +29,9 @@ def world(state, **cfg):
         yield w, item
 
 
-def tick(w, item):
+def tick(w, item, found=FOUND):
     """One tick without failures; returns the item's Status."""
-    report = w.tick(FOUND)
+    report = w.tick(found)
     assert report.failed == [], report.failed
     return w.status(item)
 
@@ -291,6 +294,51 @@ def test_github_closing_the_ticket_at_the_same_moment_is_fine():
         w.server.route("PATCH", r"/repos/([\w.-]+/[\w.-]+)/issues/(\d+)", github_was_first)
         tick(w, item)
         assert_done(w, item)
+
+
+def test_a_ticket_closed_just_before_the_merge_is_not_merged():
+    """The person closes it after the moves stage looked, so only the merge stage can see it."""
+    for reason in issues.CLOSE_REASONS:
+        with world(STATE.MERGING) as (w, item):
+            issues.close(w.core, *w.ctx().issue(item), reason)
+            assert tick(w, item) == STATE.MERGING and w.server.merged == [] and not pull(w, item)["merged"], reason
+            assert tick(w, item, WITH_MOVES) == STATE.DROPPED and w.server.merged == [], reason
+            assert w.claim(item)["outcome"] and not w.fields(item).get(WORKER)
+
+
+def test_the_ticket_is_read_after_everything_else_the_merge_asks():
+    with world(STATE.MERGING) as (w, item):
+        asked, send = [], w.core._send
+        w.core._send = lambda method, path, *a, **k: asked.append((method, path)) or send(method, path, *a, **k)
+        tick(w, item)
+        merge = next(i for i, (method, path) in enumerate(asked) if method == "PUT" and path.endswith("/merge"))
+        assert asked[merge - 1][0] == "GET" and asked[merge - 1][1].endswith("/issues/1"), asked[: merge + 1]
+
+
+def test_killed_after_the_merge_a_ticket_that_github_closed_ends_done():
+    with world(STATE.MERGING) as (w, item):
+
+        def killed(*_):
+            issue(w, item).update(state="closed", state_reason="completed")  # by GitHub, for the "Closes" line
+            raise KeyboardInterrupt
+
+        w.server.routes.insert(0, ("PATCH", re.compile(r".*/issues/\d+$"), killed))
+        with contextlib.suppress(KeyboardInterrupt):
+            w.tick(WITH_MOVES)
+        assert pull(w, item)["merged"] and issue(w, item)["state"] == "closed" and w.status(item) == STATE.MERGING
+        del w.server.routes[0]
+        tick(w, item, WITH_MOVES)
+        assert_done(w, item)
+        assert len(w.server.merged) == 1
+
+
+def test_a_person_who_merges_from_your_merge_ends_it_done():
+    with world(STATE.YOUR_MERGE) as (w, item):
+        pull(w, item).update(state="closed", merged=True)
+        issue(w, item).update(state="closed", state_reason="completed")  # by GitHub, for the "Closes" line
+        tick(w, item, WITH_MOVES)
+        assert_done(w, item)
+        assert w.server.merged == []
 
 
 def test_a_pr_closed_without_a_merge_is_blocked():
