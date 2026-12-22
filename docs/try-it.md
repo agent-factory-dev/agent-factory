@@ -1,0 +1,62 @@
+# Set up the factory on a GitHub organization
+
+The [README](../README.md#try-it) has a first try that needs no login. This page is the real set-up.
+
+## Which projects it fits
+
+A ticket is a fix, a feature or a question to research, in a repository of a GitHub organization. It has to say how its result is checked. For code, the project should be in Python and use the package manager [uv](https://docs.astral.sh/uv/), or need no packages. Before a build starts, the program installs what the project's `uv.lock` file lists, and nothing else. Each package must be available ready-built (as a wheel), and a project that is itself a package must list its build backend in that file.
+
+## Set it up
+
+All commands run in the folder cloned in the README's first try. Needed:
+
+- a Mac that stays on power with its lid open (the factory stands still while the Mac sleeps), Python 3.12 or newer, git, the [`gh` command](https://cli.github.com), and uv for Python projects that use it;
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) with a Claude login. The factory's sessions count towards that login's usage;
+- owner rights in the organization, and a repository in it. If its main branch does not require a passing test run in GitHub Actions, the factory still builds and checks, and a person merges.
+
+1. Give the factory a Claude login of its own, because its sessions do not use the normal one. The first command prints a token; the second asks for it and stores it in the Mac's keychain:
+
+   ```sh
+   claude setup-token
+   security add-generic-password -U -s agent-factory-claude-token -a claude -w
+   ```
+
+2. Make a GitHub App, as [the install guide](v1/install.md) describes. It is a robot identity that the factory uses on GitHub instead of a person's GitHub account, and it has two numbers that the installer needs.
+
+3. Sign in to GitHub and run the installer. It creates a private repository called `work` for ideas and tickets, a project board, and a background service on the Mac:
+
+   ```sh
+   export PATH="$PWD/bin:$PATH"
+   gh auth refresh -s admin:org,project,workflow
+   factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
+   ```
+
+   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error. After those steps, run it again until only steps that are not wanted are left. The one for the Discord bot is always listed while there is no bot; the factory can start without it. So far it has been tested only against a stand-in for GitHub, not on a new organization.
+
+4. Write a ticket in a file. This example, `ticket.md`, is for a command-line tool called `mytool`:
+
+   ```markdown
+   ### Goal
+
+   `mytool --version` prints the version.
+
+   ### Done when
+
+   - [ ] It prints the name and the version (verify: command: mytool --version)
+   - [ ] A test covers it (verify: test: tests/test_version.py)
+
+   ### Not in scope
+
+   Other options.
+   ```
+
+5. File it and start the factory. The type is `Fix`, `Feature` or `Research`, the priority `p0` (first) to `p3`, and the size `S`, `M` or `L`:
+
+   ```sh
+   factory ticket file <org> --title "Add --version" --type Feature --priority p2 --size S ticket.md
+   factory start <org>
+   factory status <org>   # what it is doing
+   factory pause <org>    # stop taking new work
+   ```
+
+To hand in rough ideas instead, in an ordinary Claude Code session outside the factory's sandbox, start Claude Code with `claude --plugin-dir <the cloned folder>` and type `/agent-factory:braindump`. It splits loose notes into separate ideas and asks which to keep.
