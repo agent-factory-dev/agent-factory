@@ -2,7 +2,8 @@
 
   file_dump(ctx, title, text, source)        a Dump: raw text, off the board
   file_idea(ctx, idea, source, parent)       an Idea: under its Dump or ticket, in Inbox (contracts.file_idea calls this)
-  read_drop(ctx, path)                       the checked contents of a drop file; raises ContractError when it can never be filed
+  check_drop(name, data)                     the checked contents of a drop file, without asking GitHub (`factory drop`)
+  read_drop(ctx, path, kind)                 the same from the file, and its parent on GitHub; ContractError: it can never be used
   file_drop(ctx, name, data, written_at)     a drop file's Dump and Ideas
 
 `file_drop` can be cut short anywhere and called again. Each issue it opens carries a mark (the file's name and a place in it), and
@@ -20,7 +21,8 @@ from lib.v1.contracts import CONFIDENCE, IMPACT, JOB, SIZE, SOURCE_FIELD, STATE,
 from lib.v1.gh import hierarchy, issues
 from lib.v1.gh.core import GHError
 
-IDEAS = "ideas"  # the kind of drop file that is filed; `rethink` is about an item that exists already
+IDEAS, RETHINK = "ideas", "rethink"  # the kinds of drop file; `rethink` is about an item that exists already
+SHAPE = "shape"  # the rethink verdict that keeps the item
 MAX_TITLE, MAX_BODY = 256, 65536  # GitHub's limits for an issue, in characters  # lint: ok
 MAX_CHILDREN = 100  # GitHub's limit of sub-issues per issue  # lint: ok
 GONE = (404, 410)  # lint: ok HTTP: no such issue, deleted issue
@@ -49,10 +51,14 @@ def _text(job, title, parts, mark=""):
     sections = ontology.default().jobtypes[job]["required-sections"]
     body = "\n\n".join(f"### {name}\n\n{part.strip()}" for name, part in zip(sections, parts, strict=True))
     body += f"\n\n{mark}" if mark else ""
-    for what, text, most in (("title", title, MAX_TITLE), ("text", body, MAX_BODY)):
-        if len(text) > most:
-            raise ContractError(f"{job} {title[:40]!r}: the {what} has {len(text)} characters, GitHub takes {most}")
+    _check_length(f"{job} {title[:40]!r}: the title", title, MAX_TITLE)
+    _check_length(f"{job} {title[:40]!r}: the text", body, MAX_BODY)
     return title, body
+
+
+def _check_length(what, text, most):
+    if len(text) > most:
+        raise ContractError(f"{what} has {len(text)} characters, GitHub takes {most}")
 
 
 def _dump_text(dump, mark=""):
@@ -163,24 +169,42 @@ def _place(marks, issue):
     return marks.get((issue["body"] or "").rstrip().rpartition("\n")[2])
 
 
-def read_drop(ctx, path):
-    """The checked contents of a drop file. ContractError: it can never be filed. Any other error: try again later."""
+def verdict_comment(name, data):
+    """(mark, text) of the comment that a rethink file leaves on its item. The mark is the text's first line."""
+    mark = _mark(name, 0)
+    return mark, f"{mark}\nRethought with the owner, verdict {data['verdict']}: {data['why'].strip()}"
+
+
+def check_drop(name, data):
+    """The clean copy of a drop file's contents. ContractError: it can never be used. Its parent is checked by read_drop."""
+    data = contracts.validate("drop-file", data)
+    if data["kind"] == RETHINK:
+        _check_length("the body", data["body"] or "", MAX_BODY)
+        _check_length("the why", verdict_comment(name, data)[1], MAX_BODY)
+        return data
+    if data["dump"]:
+        _dump_text(data["dump"], _mark(name, 0))
+    for place, idea in enumerate(data["ideas"], 1):
+        _idea_text(idea, _mark(name, place))
+    if not data["parent"] and len(data["ideas"]) > MAX_CHILDREN:
+        raise ContractError(f"{len(data['ideas'])} Ideas: GitHub takes {MAX_CHILDREN} under one Dump")
+    return data
+
+
+def read_drop(ctx, path, kind):
+    """The checked contents of a drop file, or None when it is of another kind. ContractError: it can never be used. Any other
+    error: try again later."""
     text = path.read_bytes()
     try:
-        data = contracts.validate("drop-file", json.loads(text.decode("utf-8")))
+        data = check_drop(path.stem, json.loads(text.decode("utf-8")))
     except ContractError:
         raise
     except (ValueError, RecursionError) as e:
         raise ContractError(f"not JSON that can be read: {type(e).__name__}: {e}") from None
-    if data["kind"] == IDEAS:
-        if data["dump"]:
-            _dump_text(data["dump"], _mark(path.stem, 0))
-        for place, idea in enumerate(data["ideas"], 1):
-            _idea_text(idea, _mark(path.stem, place))
-        if data["parent"]:
-            _check_room(ctx, data["parent"], len(data["ideas"]), _marks(path.stem, data))
-        elif len(data["ideas"]) > MAX_CHILDREN:
-            raise ContractError(f"{len(data['ideas'])} Ideas: GitHub takes {MAX_CHILDREN} under one Dump")
+    if data["kind"] != kind:
+        return None
+    if data["parent"]:
+        _check_room(ctx, data["parent"], len(data["ideas"]), _marks(path.stem, data))
     return data
 
 
