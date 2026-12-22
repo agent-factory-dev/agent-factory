@@ -29,6 +29,8 @@ def install(server):
         srv.projects[pid] = {
             "id": pid, "number": number, "title": inp["title"], "owner": inp["ownerId"], "closed": False,
             "url": f"https://github.com/orgs/x/projects/{number}", "fields": {}, "items": {}, "views": [],
+            # as on a real new project: the workflows GitHub turns on by itself
+            "workflows": [{"name": n, "enabled": on} for n, on in (("Auto-add sub-issues to project", True), ("Item added to project", False), ("Item closed", True), ("Pull request merged", True))],
         }  # fmt: skip
         # a new project already has a Status field, as on GitHub; D12 reshapes it
         status = {"id": nid("PVTF"), "name": "Status", "dataType": "SINGLE_SELECT", "options": []}
@@ -101,18 +103,77 @@ def install(server):
         more = start + srv.page_size < len(rows)
         return {"node": {"items": {"nodes": nodes, "pageInfo": {"hasNextPage": more, "endCursor": str(start + srv.page_size)}}}}
 
-    def create_view(srv, v):
-        inp = v["input"]
-        p = project(srv, inp["projectId"])
-        if inp["layout"] not in ("BOARD_LAYOUT", "TABLE_LAYOUT", "ROADMAP_LAYOUT"):
-            raise LookupError("Variable $input of type CreateProjectV2ViewInput! was provided invalid value for layout")
-        view = {"id": nid("PVTV"), "name": inp["name"], "layout": inp["layout"], "filter": inp.get("filter")}
+    BUILT_IN = ("Title", "Type", "Assignees", "Linked pull requests", "Parent issue")
+
+    def field_rows(p):
+        """Every field with a made-up database id: the built-in ones, then the project's own. GraphQL never reports Type (seen live, D13)."""
+        rows = [(f"PVTF_{n}", n) for n in BUILT_IN] + [(f["id"], f["name"]) for f in p["fields"].values()]
+        return [{"id": fid, "databaseId": 9000 + i, "name": n} for i, (fid, n) in enumerate(rows)]
+
+    def field_ids(srv, v):
+        return {"node": {"fields": {"nodes": [f for f in field_rows(project(srv, v["id"])) if f["name"] != "Type"]}}}
+
+    def by_number(srv, org, number):
+        return next((p for p in srv.projects.values() if p["owner"] == srv.orgs.get(org) and p["number"] == int(number)), None)
+
+    def rest_fields(srv, m, body, query, headers):
+        p = by_number(srv, m[1], m[2])
+        if not p:
+            return 404, {"message": "Not Found"}
+        return 200, [{"id": f["databaseId"], "node_id": f["id"], "name": f["name"]} for f in field_rows(p)]
+
+    def create_view(srv, m, body, query, headers):
+        p = by_number(srv, m[1], m[2])
+        if not p:
+            return 404, {"message": "Not Found"}
+        ids = {f["databaseId"]: f["name"] for f in field_rows(p)}
+        used = [*body["visible_fields"], *(f for f, _ in body["sort_by"]), *body.get("group_by", []), *body.get("vertical_group_by", [])]
+        if body["layout"] not in ("board", "table", "roadmap") or any(f not in ids for f in used):
+            return 400, {"message": "Field validation errors"}
+        view = {
+            "id": nid("PVTV"), "number": 1 + len(p["views"]), "name": body["name"], "layout": f"{body['layout'].upper()}_LAYOUT",
+            "filter": body.get("filter"), "fields": [n for f, n in ids.items() if f in body["visible_fields"]],  # in the project's order
+            "sort": [(ids[f], d.upper()) for f, d in body["sort_by"]],
+            "group": [ids[f] for f in body.get("group_by", [])], "columns": [ids[f] for f in body.get("vertical_group_by", [])],
+        }  # fmt: skip
         p["views"].append(view)
-        return {"createProjectV2View": {"projectV2View": view}}
+        return 201, {"id": view["number"], "node_id": view["id"], "name": view["name"]}
+
+    def update_view(srv, v):
+        inp = v["input"]
+        p, view = next(((p, w) for p in srv.projects.values() for w in p["views"] if w["id"] == inp["viewId"]), (None, None))
+        if not view:
+            raise LookupError(f"Could not resolve to a node with the global id of '{inp['viewId']}'.")
+        names = {f["id"]: f["name"] for f in field_rows(p)}
+        view.update(layout=inp["layout"], filter=inp["filter"])
+        if "configuration" in inp:
+            shown = [names[f] for f in inp["configuration"]["visibleFieldIds"]]
+            if "Type" in shown:
+                raise LookupError("Visible fields must be available in the view.")
+            view["fields"] = shown
+        return {"updateProjectV2View": {"projectV2View": {"id": view["id"]}}}
 
     def views(srv, v):
-        return {"node": {"views": {"nodes": list(project(srv, v["id"])["views"])}}}
+        def named(names):
+            return {"nodes": [{"name": n} for n in names if n != "Type"]}
 
+        nodes = [
+            {
+                **{k: w[k] for k in ("id", "number", "name", "layout", "filter")},
+                "configuration": {"visibleFields": named(w["fields"])},
+                "groupByFields": named(w["group"]),
+                "verticalGroupByFields": named(w["columns"]),
+                "sortByFields": {"nodes": [{"direction": d, "field": {"name": n}} for n, d in w["sort"]]},
+            }
+            for w in project(srv, v["id"])["views"]
+        ]
+        return {"node": {"views": {"nodes": nodes}}}
+
+    def workflows(srv, v):
+        return {"node": {"workflows": {"nodes": project(srv, v["id"])["workflows"]}}}
+
+    server.route("GET", r"/orgs/([\w.-]+)/projectsV2/(\d+)/fields", rest_fields)
+    server.route("POST", r"/orgs/([\w.-]+)/projectsV2/(\d+)/views", create_view)
     server.page_size = 100  # tests lower it to exercise paging
     server.project = lambda pid: project(server, pid)
     server.graphql_handlers += [
@@ -122,6 +183,8 @@ def install(server):
         ("AddItem", add_item),
         ("ProjectItems", items),
         ("IssueItem", issue_item),
-        ("CreateView", create_view),
+        ("FieldIds", field_ids),
+        ("UpdateView", update_view),
+        ("ProjectWorkflows", workflows),
         ("ProjectViews", views),
     ]  # fmt: skip

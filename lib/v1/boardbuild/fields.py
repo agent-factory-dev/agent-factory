@@ -16,7 +16,7 @@ class BoardError(ValueError):
 
 
 def spec(onto=None):
-    """What the board must have: {title, status: (field, options), project-fields, issue-fields, types}."""
+    """What the board must have: {title, work-repo, status: (field, options), project-fields, issue-fields, types}."""
     onto = onto or ontology.default()
     data = ontology.parse(FILE.read_text(encoding="utf-8"), str(FILE))
     topics = {"block-reasons": onto.block_reasons, "sources": onto.sources}
@@ -28,6 +28,7 @@ def spec(onto=None):
         issue_fields[name] = {**f, "options": options, "was": f.get("was") or {}}
     return {
         "title": data["project"]["title"],
+        "work-repo": data["work-repo"]["name"],
         "status": (onto.data["states"]["field"], list(onto.states)),
         "project-fields": data["project-fields"],
         "issue-fields": issue_fields,

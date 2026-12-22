@@ -100,20 +100,86 @@ def item_of_issue(core, project_id, repo, number):
         after = page["pageInfo"]["endCursor"]
 
 
-LAYOUTS = ("BOARD_LAYOUT", "TABLE_LAYOUT", "ROADMAP_LAYOUT")
+LAYOUTS = ("board", "table", "roadmap")
+_NAMES = "nodes { ... on ProjectV2FieldCommon { name } }"
 
 
-def create_view(core, project_id, name, layout, filter=None):
-    """A project view. `filter` is the view's filter text (e.g. 'status:Ready'); whether GitHub honours it is unproven (docs/v1/github-limits.md)."""
+def field_ids(core, org, project):
+    """{field name: (database id, node id)} of every field a view can use. REST takes the database id, GraphQL the node id.
+    The node id is None for a field GraphQL does not list (Type): it can then only be set when a view is created, and never read back."""
+    q = (
+        "query FieldIds($id: ID!) { node(id: $id) { ... on ProjectV2 { fields(first: 100) { nodes { "
+        "... on ProjectV2FieldCommon { id name } } } } } }"
+    )
+    known = {f["name"]: f["id"] for f in core.graphql(q, {"id": project["id"]})["node"]["fields"]["nodes"] if f}
+    rows = core.rest("GET", f"/orgs/{org}/projectsV2/{project['number']}/fields?per_page=100")
+    return {f["name"]: (f["id"], known.get(f["name"])) for f in rows}
+
+
+def _layout(layout):
     if layout not in LAYOUTS:
         raise ValueError(f"layout must be one of {LAYOUTS}, not {layout!r}")
-    inp = {"projectId": project_id, "name": name, "layout": layout}
-    if filter:
-        inp["filter"] = filter
-    q = "mutation CreateView($input: CreateProjectV2ViewInput!) { createProjectV2View(input: $input) { projectV2View { id name layout filter } } }"
-    return core.graphql(q, {"input": inp})["createProjectV2View"]["projectV2View"]
+    return layout
+
+
+def create_view(core, org, project, name, view, ids):
+    """A project view (REST). `view`: {layout, filter, fields, sort: [(field, asc|desc)], group, columns}; `ids` is from field_ids.
+    Only this call can set sort, group and columns: GitHub has no way to change them on a view that exists. The fields show in the project's order."""
+
+    def db(field):
+        return ids[field][0]
+
+    body = {
+        "name": name,
+        "layout": _layout(view["layout"]),
+        "filter": view["filter"],
+        "visible_fields": [db(f) for f in view["fields"]],
+        "sort_by": [[db(f), direction] for f, direction in view["sort"]],
+    }
+    if view["group"]:
+        body["group_by"] = [db(view["group"])]
+    if view["columns"]:
+        body["vertical_group_by"] = [db(view["columns"])]
+    return core.rest("POST", f"/orgs/{org}/projectsV2/{project['number']}/views", body)
+
+
+def update_view(core, view_id, layout, filter, field_ids=None):
+    """Set an existing view's layout and filter, and its fields when `field_ids` (node ids) is given."""
+    q = "mutation UpdateView($input: UpdateProjectV2ViewInput!) { updateProjectV2View(input: $input) { projectV2View { id } } }"
+    inp = {"viewId": view_id, "layout": f"{_layout(layout).upper()}_LAYOUT", "filter": filter}
+    if field_ids:
+        inp["configuration"] = {"visibleFieldIds": field_ids}
+    return core.graphql(q, {"input": inp})["updateProjectV2View"]["projectV2View"]
 
 
 def views(core, project_id):
-    q = "query ProjectViews($id: ID!) { node(id: $id) { ... on ProjectV2 { views(first: 50) { nodes { id name layout filter } } } } }"
-    return core.graphql(q, {"id": project_id})["node"]["views"]["nodes"]
+    """Every view, in the shape create_view takes, with id, number and name. A field GraphQL does not list (Type) is left out."""
+    q = (
+        "query ProjectViews($id: ID!) { node(id: $id) { ... on ProjectV2 { views(first: 50) { nodes { id number name layout filter "
+        "configuration { visibleFields(first: 50) { @@ } } groupByFields(first: 5) { @@ } verticalGroupByFields(first: 5) { @@ } "
+        "sortByFields(first: 5) { nodes { direction field { ... on ProjectV2FieldCommon { name } } } } } } } } }"
+    ).replace("@@", _NAMES)
+
+    def first(connection):
+        return next((f["name"] for f in connection["nodes"] if f), None)
+
+    return [
+        {
+            "id": v["id"],
+            "number": v["number"],
+            "name": v["name"],
+            "layout": v["layout"].removesuffix("_LAYOUT").lower(),
+            "filter": v["filter"],
+            "fields": [f["name"] for f in v["configuration"]["visibleFields"]["nodes"] if f],
+            "sort": [(s["field"]["name"], s["direction"].lower()) for s in v["sortByFields"]["nodes"] if s["field"]],
+            "group": first(v["groupByFields"]),
+            "columns": first(v["verticalGroupByFields"]),
+        }
+        for v in core.graphql(q, {"id": project_id})["node"]["views"]["nodes"]
+    ]
+
+
+def workflows(core, project_id):
+    """The project's built-in workflows: {name, enabled}. GitHub lets a person turn one off, not the API."""
+    q = "query ProjectWorkflows($id: ID!) { node(id: $id) { ... on ProjectV2 { workflows(first: 50) { nodes { name enabled } } } } }"
+    return core.graphql(q, {"id": project_id})["node"]["workflows"]["nodes"]
