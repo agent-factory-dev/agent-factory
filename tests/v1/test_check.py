@@ -1,0 +1,215 @@
+"""The check stage. Run: `tests/run-all.sh --noclaude v1_check` (tests/test_v1_check.sh runs this file)."""
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT))
+from lib.v1 import contracts, runner, stages
+from lib.v1.contracts import BLOCK_REASON, JOB, REASON, ROUNDS, STATE, WORKER
+from tests.v1.stubs import STAGES, TARGET, World, answer, failed_check, failure
+
+CHECK = {"check": stages.discover()["check"]}
+WALK = {**STAGES, **CHECK}  # the real check stage between the stub ones
+
+
+def ticks(w, n, found=CHECK):
+    for _ in range(n):
+        r = w.tick(found)
+        assert r.failed == [], r.failed
+
+
+def verdicts(w, item):
+    return [v for _, v in contracts.notes(w.ctx(), item, "checker-verdict")]
+
+
+def blocked(w, item):
+    got = w.fields(item)
+    return (got["Status"], got.get(BLOCK_REASON), got.get(WORKER)) if got["Status"] == STATE.BLOCKED else got["Status"]
+
+
+def started(w):
+    return [Path(workdir).name.partition("-checker-")[2] for role, workdir in w.runner.started if role == "checker"]
+
+
+def test_pass_goes_to_ci():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        ticks(w, 2)
+        assert w.status(item) == STATE.CI and not w.fields(item).get(ROUNDS)
+        assert [v["verdict"] for v in verdicts(w, item)] == ["PASS"]
+        assert w.events()[-1]["to"] == STATE.CI and w.events()[-1]["tokens"] == 100
+        assert w.claim(item)["outcome"] is None  # still held: CI goes on under the same claim
+
+
+def test_fail_is_sent_back_and_built_again():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.runner.script("checker", failed_check("No test covers the bug."))
+        branch, path = w.claim(item)["branch"], [w.status(item)]
+        for _ in range(12):
+            ticks(w, 1, WALK)
+            if w.status(item) != path[-1]:
+                path.append(w.status(item))
+            if path[-1] == STATE.SENT_BACK:
+                assert contracts.feedback(w.ctx(), item) == {"round": 1, "by": "checker", "reasons": ["No test covers the bug."]}
+        assert path == [STATE.CHECKING, STATE.SENT_BACK, STATE.BUILDING, STATE.CHECKING, STATE.CI], path
+        assert w.fields(item)[ROUNDS] == 1 and w.claim(item)["branch"] == branch and len(w.server.pulls) == 1
+        assert [v["verdict"] for v in verdicts(w, item)] == ["FAIL", "PASS"] and started(w) == ["0", "1"]
+
+
+def test_too_many_rounds_block():
+    with World(max_rounds=2) as w:
+        item = w.put(STATE.CHECKING)
+        w.runner.script("checker", *[failed_check()] * 3)
+        ticks(w, 15, WALK)
+        assert blocked(w, item) == (STATE.BLOCKED, REASON.KEEPS_FAILING, None)
+        assert w.fields(item)[ROUNDS] == 3 and len(verdicts(w, item)) == 3 and started(w) == ["0", "1", "2"]
+
+
+def test_the_session_gets_the_ticket_the_diff_and_the_criteria():
+    with World() as w:
+        w.runner.hold = True
+        for job in (JOB.FIX, JOB.FEATURE, JOB.RESEARCH):
+            item = w.put(STATE.CHECKING, job_type=job)
+            ticks(w, 1)
+            s = w.runner.sessions[w.claim(item)["session"]["workdir"]]
+            entry = w.ctx().onto.jobtypes[job]
+            assert all(f"- {c}\n" in s["prompt"] for c in entry["checker-criteria"]), job
+            assert "1. The output names the line (verify: test tests/test_lines.py)" in s["prompt"]
+            repo, number = contracts.parse_ref(w.claim(item)["pr"])
+            assert s["inputs"]["files"]["diff.patch"] == w.server.diffs[(repo, number)].strip()
+            assert "### Done when" in s["inputs"]["files"]["ticket.md"]
+            assert (s["inputs"]["repo"], s["inputs"]["branch"]) == (TARGET, w.claim(item)["branch"])
+            assert s["inputs"]["seconds"] == w.cfg["limits_seconds"]["checking"]
+
+
+def test_a_running_session_is_left_alone():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.runner.hold = True
+        ticks(w, 4)
+        assert w.status(item) == STATE.CHECKING and started(w) == ["0"] and runner.beating(w.ctx(), w.claim(item))
+        w.runner.hold = False
+        ticks(w, 1)
+        assert w.status(item) == STATE.CI
+
+
+def test_a_pass_that_skips_a_line_does_not_count():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        issue = w.server.issues[("lab/work", 1)]
+        issue["body"] += "\r\n* [ ] It works on Windows\r\n3. And on Linux\r\n\r\n### Notes\r\n\r\n- not a Done-when line"
+        ticks(w, 3)
+        assert blocked(w, item) == (STATE.BLOCKED, REASON.KEEPS_FAILING, None) and started(w) == ["0", "0-1"]
+        assert "1 of 3" in w.events()[-1]["why"] and verdicts(w, item) == []
+
+
+def test_a_lost_or_unusable_session_gets_one_more_try():
+    for error in ("lost", "bad-result"):
+        with World() as w:
+            item = w.put(STATE.CHECKING)
+            w.runner.script("checker", failure(error))  # the second try passes
+            ticks(w, 3)
+            assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"], error
+            assert w.claim(item)["counts"]["checker-retries"] == 1
+        with World() as w:
+            item = w.put(STATE.CHECKING)
+            w.runner.script("checker", failure(error), failure(error))
+            ticks(w, 5)
+            assert blocked(w, item) == (STATE.BLOCKED, REASON.KEEPS_FAILING, None) and started(w) == ["0", "0-1"], error
+
+
+def test_each_round_has_its_own_retry():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.runner.script("checker", failure("lost"), failed_check(), failure("lost"))
+        ticks(w, 14, WALK)
+        assert w.status(item) == STATE.CI and started(w) == ["0", "0-1", "1", "1-1"]
+
+
+def test_other_errors_block_with_their_reason():
+    reset = contracts.iso(contracts.utcnow() + contracts.timedelta(hours=2))
+    for error, retry_at, reason in (
+        ("usage-limit", reset, REASON.OUTSIDE_DOWN),
+        ("api-error", None, REASON.OUTSIDE_DOWN),
+        ("needs-login", None, REASON.NEEDS_ACCESS),
+        ("timeout", None, REASON.KEEPS_FAILING),
+    ):
+        with World() as w:
+            item = w.put(STATE.CHECKING)
+            w.runner.script("checker", failure(error, retry_at))
+            ticks(w, 3)
+            assert blocked(w, item) == (STATE.BLOCKED, reason, None) and started(w) == ["0"], error
+            claim = w.claim(item)
+            assert claim["error"] == error and claim["branch"] and claim["pr"] and (retry_at is None or claim["retry_at"] == reset)
+
+
+def test_nothing_starts_while_the_login_is_at_its_limit():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        reset = contracts.iso(contracts.utcnow() + contracts.timedelta(hours=2))
+        w.ctx().event("site.login.claude", "usage-limit", reset)
+        ticks(w, 1)
+        assert blocked(w, item) == (STATE.BLOCKED, REASON.OUTSIDE_DOWN, None) and started(w) == []
+        assert (w.claim(item)["error"], w.claim(item)["retry_at"]) == ("usage-limit", reset)
+
+
+def test_another_loops_item_is_left_alone():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        CHECK["check"].run(w.ctx(host="another-mac"), item)
+        assert started(w) == [] and w.status(item) == STATE.CHECKING
+
+
+def test_a_kill_at_any_write_ends_the_same():
+    """Killed before its 1st, 2nd, ... write to GitHub, the next ticks still give one verdict comment and one round."""
+    for result, want in ((answer("checker"), STATE.CI), (failed_check(), STATE.SENT_BACK)):
+        for n in range(1, 20):
+            with World() as w:
+                item, left = w.put(STATE.CHECKING), [n]
+                w.runner.script("checker", result)
+                send, write = w.core._send, w.gh.set_fields
+
+                def count(left=left):
+                    left[0] -= 1
+                    if left[0] == 0:
+                        raise KeyboardInterrupt
+
+                def rest(method, path, *a, send=send, count=count, **k):
+                    if method != "GET":
+                        count()
+                    return send(method, path, *a, **k)
+
+                def fields(*a, write=write, count=count):
+                    count()
+                    return write(*a)
+
+                w.core._send, w.gh.set_fields = rest, fields
+                try:
+                    CHECK["check"].run(w.ctx(), item)
+                    CHECK["check"].run(w.ctx(), item)
+                    killed = False
+                except KeyboardInterrupt:
+                    killed = True
+                w.core._send, w.gh.set_fields = send, write
+                ticks(w, 2)
+                last = contracts.feedback(w.ctx(), item)  # what the builder reads; it also puts Rounds right
+                assert w.status(item) == want and len(verdicts(w, item)) == 1 and started(w) == ["0"], (want, n)
+                assert (last["round"], w.fields(item)[ROUNDS]) == (1, 1) if want == STATE.SENT_BACK else last is None, (want, n)
+            if not killed:
+                break
+        assert not killed and n > 3, (want, n)
+
+
+if __name__ == "__main__":
+    bad = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"ok   {name}")
+            except Exception as e:  # noqa: BLE001
+                bad = 1
+                print(f"FAIL {name}: {type(e).__name__}: {e}")
+    sys.exit(bad)
