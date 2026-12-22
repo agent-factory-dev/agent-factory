@@ -8,12 +8,13 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, stages
-from lib.v1.contracts import LIMIT, LOST_RACE, PRIORITY, REASON, STATE, TARGET_REPO, WORKER
+from lib.v1 import contracts, runner, stages
+from lib.v1.contracts import BLOCK_REASON, LIMIT, LOST_RACE, PRIORITY, REASON, STATE, TARGET_REPO, WORKER
 from lib.v1.gh import hierarchy, issues
 from tests.v1.stubs import GOOD, STAGES, TARGET, WORK, World, failure
 
 CLAIM = {"claim": stages.discover()["claim"]}
+HOOK = {"claim": SimpleNamespace(on_tick=CLAIM["claim"].on_tick)}  # without the claiming that follows
 LOGIN = "factory-bot"
 
 
@@ -399,11 +400,10 @@ def test_an_expired_lease_goes_back_to_ready():
         issues.assign(w.core, *w.ctx().issue(item), [LOGIN])
         old = w.claim(item)
         w.runner.lose(old["session"])
-        hook = {"claim": SimpleNamespace(on_tick=CLAIM["claim"].on_tick)}  # without the claiming that follows
-        tick(w, hook)
+        tick(w, HOOK)
         assert w.status(item) == STATE.BUILDING  # the lease still runs
         w.advance(lease_seconds(w) + 1)
-        tick(w, hook)
+        tick(w, HOOK)
         ended = w.claim(item)
         assert w.status(item) == STATE.READY and ended["outcome"] and ended["branch"] == old["branch"]
         assert WORKER not in w.fields(item) and assignees(w, item) == []
@@ -414,6 +414,39 @@ def test_an_expired_lease_goes_back_to_ready():
         tick(w)
         new = w.claim(item)
         assert w.status(item) == STATE.TAKEN and new["branch"] == old["branch"] and new["run_id"] != old["run_id"]
+
+
+def test_a_ticket_whose_session_keeps_dying_is_blocked():
+    def die(w, item):
+        """Its session ends without a result, and the lease runs out."""
+        if w.status(item) != STATE.TAKEN:
+            tick(w)
+        ctx, claim = w.ctx(), w.claim(item)
+        handle = runner.start_session(ctx, "builder", "go", runner.session_dir(ctx, claim["run_id"], "builder", 0))
+        contracts.update_claim(ctx, item, session=handle)
+        ctx.move(item, STATE.BUILDING, "started")
+        w.runner.lose(handle)
+        w.advance(lease_seconds(w) + 1)
+        tick(w, HOOK)
+
+    with world(max_retakes=2) as w:
+        item, other = w.put(STATE.READY), w.put(STATE.READY)
+        for n in (1, 2):
+            die(w, item)
+            assert w.status(item) == STATE.READY, n
+            tick(w)
+            contracts.end(w.ctx(), item, "taken limit", STATE.READY, "slow")  # no session died: it counts for nothing
+        die(w, item)
+        assert (w.status(item), w.fields(item)[BLOCK_REASON]) == (STATE.BLOCKED, REASON.KEEPS_FAILING)
+        assert "3 times in a row" in w.events()[-1]["why"] and w.claim(item)["branch"] and claims(w, other) == []
+        w.drag(item, STATE.READY)  # a person unblocks it: all its tries again
+        w.gh.items[item] |= {"Code status": STATE.READY, BLOCK_REASON: None}
+        die(w, item)
+        assert w.status(item) == STATE.READY
+    with world(max_retakes=None, max_auto_clears=0) as w:
+        item = w.put(STATE.READY)
+        die(w, item)
+        assert w.status(item) == STATE.BLOCKED
 
 
 def test_an_expired_lease_of_a_taken_ticket_and_of_another_machine():

@@ -25,8 +25,23 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lib.v1 import ontology
-from lib.v1.contracts import ERRORS, USAGE_LIMIT, ContractError, back_off, backend, limits_seen, validate, when
+from lib.v1 import events, ontology
+from lib.v1.contracts import (
+    CLAUDE_DOWN,
+    CLAUDE_WORKS,
+    ERRORS,
+    LOGIN,
+    USAGE_LIMIT,
+    ContractError,
+    back_off,
+    backend,
+    last_outage,
+    limits_seen,
+    read_events,
+    session_name,
+    validate,
+    when,
+)
 
 log = logging.getLogger("factory.runner")
 
@@ -48,6 +63,7 @@ class SessionResult:
     error: str = None  # one of contracts.ERRORS, unless ok
     why: str = ""  # one line for a person
     retry_at: str = None  # usage-limit only: the reset, ISO, when it is known
+    repo: str = None  # the repo in whose area it ran, and with whose login; None: the area for sessions without a repo
 
     @property
     def verdict(self):
@@ -97,13 +113,34 @@ def poll_session(ctx, handle):
                 log.warning("a session gave a reset time that is not one: %r", got.retry_at)
                 got.retry_at = None
         if got.error == USAGE_LIMIT and not any(seen >= when(handle["started_at"]) for seen, _ in limits_seen(ctx)):
-            ctx.event("site.login.claude", got.error, got.retry_at or back_off(ctx))  # it holds the whole login, not this item only
+            ctx.event(LOGIN, got.error, got.retry_at or back_off(ctx))  # it holds the whole login, not this item only
+        if got.error == CLAUDE_DOWN and not is_question(handle):
+            name = session_name(handle)
+            if not any(e.get("what") == CLAUDE_DOWN and e["to"] == name for e in read_events(events.path())[0]):  # once per session
+                ctx.event(LOGIN, got.error, got.why, frm=got.repo or "", to=name)
         return got
     try:
         got.result = validate(RESULT_SHAPE[handle["role"]], got.result)
     except ContractError as e:
         return SessionResult(ok=False, usage=got.usage, error="bad-result", why=str(e))
+    last = last_outage(ctx)
+    if (
+        last
+        and last.over
+        and not last.works
+        and handle["role"] == last.role
+        and not is_question(handle)
+        and when(handle["started_at"]) >= last.over
+    ):
+        ctx.event(LOGIN, CLAUDE_WORKS, "a session ended well", to=session_name(handle))
     return got
+
+
+QUESTION = "claude-question"  # the run id of the sessions that ask whether Claude answers (blocks.ask_claude)
+
+
+def is_question(handle):
+    return Path(handle["workdir"]).name.startswith(QUESTION)
 
 
 def stop_session(ctx, handle):

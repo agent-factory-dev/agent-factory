@@ -6,15 +6,29 @@ wins over an expired lease. Four things come before the move:
   a good result is waiting (the loop was paused or down)   its stage gets one tick to use it
   the session ended for a cause outside the item           Blocked for that cause (a usage limit: outside-down), not for the timer
   the first time in Checking                               the checker is stopped and gets one more limit; stages/check.py starts it again
-  a Claude usage limit                                     no session can start, so Taken, Sent back and Checking count from its reset
+  a Claude usage limit, or Claude is down                  no session can start, so Taken, Sent back and Checking count from its end
+Time this machine slept counts for none of them: `_note_sleep` writes it to the event log. While Claude is down, blocks.ask_claude asks it again.
 """
 
+import json
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 
-from lib.v1 import blocks
-from lib.v1.contracts import LIMIT, STATE, block, end, limits_seen, parse_ref, read_claim, timers, update_claim
+from lib.v1 import blocks, events
+from lib.v1.contracts import (
+    ASLEEP,
+    LIMIT,
+    STATE,
+    block,
+    end,
+    last_outage,
+    limits_seen,
+    parse_ref,
+    read_claim,
+    timers,
+    update_claim,
+)
 from lib.v1.gh import pulls
 from lib.v1.gh.core import GHError
 from lib.v1.runner import poll_session, stop_session
@@ -34,8 +48,16 @@ def run(ctx, item):
 
 
 def on_tick(ctx):
-    reset = max((at for _, at in limits_seen(ctx)), default=None)
     failed = []
+    for step in (_note_sleep, blocks.ask_claude):
+        try:
+            step(ctx)
+        except Exception as e:  # noqa: BLE001 the timers go on
+            failed.append(e)
+    ends, outage = [at for _, at in limits_seen(ctx)], last_outage(ctx)
+    if outage:
+        ends.append(outage.over or ctx.now())
+    reset = max(ends, default=None)
     for card in list(ctx.board()):
         row, seconds = next(((t, s) for t, s in timers(ctx, card.status) if t["limit"] not in OTHERS), (None, None))
         if row is None or card.human_moved:
@@ -49,11 +71,31 @@ def on_tick(ctx):
         raise ExceptionGroup("timers", failed)
 
 
+def _note_sleep(ctx):
+    """One event when this machine slept, or was off, since the last tick: the time that passed and that it was not awake. The last
+    tick is in a file beside the event log; without it nothing is known, and nothing is taken off."""
+    file = events.path().with_name(f"{events.path().stem}.awake.json")
+    now, up = ctx.now().timestamp(), ctx.uptime()
+    try:
+        last = json.loads(file.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        last = None
+    if last:
+        awake = up - last["up"] if up >= last["up"] else up  # less than before: it was started again
+        asleep = int(now - last["at"] - awake)
+        if asleep > 0:
+            ctx.event(f"site.machine.{ctx.host}", ASLEEP, "this machine was asleep or off", duration=asleep)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = file.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"at": now, "up": up}), encoding="utf-8")
+    tmp.replace(file)  # after the event: a kill in between makes a timer late, never early
+
+
 def _check(ctx, item, row, limit, reset):
     state = row["state"]
     entered = ctx.entered(item, state)
     start = max(entered, reset) if reset and state in NEEDS_CLAUDE else entered
-    if ctx.now() - start <= limit:
+    if ctx.awake_since(start) <= limit:
         return
     claim = read_claim(ctx, item)[1]
     counts, now = claim["counts"], int(ctx.now().timestamp())
@@ -71,7 +113,7 @@ def _check(ctx, item, row, limit, reset):
             update_claim(ctx, item, counts={**counts, RECHECK: now})  # before the stop: a kill between them grants no second one
             _stop(ctx, claim)
             return
-        if now - again <= limit.total_seconds():
+        if ctx.awake_since(datetime.fromtimestamp(again, UTC)) <= limit:
             return
     _stop(ctx, claim)
     usage = got.usage if got else {}

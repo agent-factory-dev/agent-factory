@@ -293,6 +293,70 @@ def test_the_digest_has_every_section():
         assert w.said() == []
 
 
+def test_one_alert_when_claude_goes_down_and_one_when_it_answers():
+    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "claim", "build", "check")}
+    with Bot() as w:
+        w.runner.hold = False
+        w.runner.script("checker", *[failure("claude-down")] * 3)
+        w.runner.script("triager", *[failure("claude-down")] * 2)
+        checking = [w.put(STATE.CHECKING) for _ in range(2)]
+        w.put(STATE.READY)
+
+        def posts(ticks, seconds=0):
+            n = len(w.discord.posts)
+            for _ in range(ticks):
+                w.go(seconds, found)
+            return w.discord.posts[n:]
+
+        w.discord.down = True
+        for _ in range(3):
+            w.tick(found)  # a post that fails comes again
+        w.discord.down = False
+        (post,) = posts(3)
+        assert [w.status(i) for i in checking] == [STATE.BLOCKED] * 2
+        assert post["content"].startswith(f"<@{OWNER}> **No answer from Claude** (lab)\nWhy: stub: claude"), post
+        assert "every 15 min" in post["content"] and "\nYour step: " in post["content"], post
+        assert posts(4, 600) == [] and len([r for r, _ in w.runner.started if r == "triager"]) == 2  # asked in vain
+        w.runner.hold = True
+        w.runner.scripts["triager"], w.runner.scripts["checker"] = [], []
+        assert posts(1, 1000) == [] and contracts.claude_down(w.ctx())
+        w.runner.hold = False
+        w.tick(found)
+        w.runner.hold = True
+        assert contracts.claude_down(w.ctx()) is None
+        w.go(0, found)
+        assert STATE.BLOCKED not in [w.status(i) for i in checking] and w.discord.posts[1:] == []  # only an answer so far
+        again = w.put(STATE.CHECKING)
+        w.go(0, {"check": found["check"]})
+        w.runner.hold = False
+        w.go(0, {"check": found["check"]})
+        assert w.status(again) == STATE.CI
+        w.runner.hold = True
+        (post,) = posts(2)
+        assert post["content"].startswith("**Claude works again** (lab)\nThe trouble began on Thursday 12:0"), post
+        assert posts(2) == []
+
+
+def test_a_single_failed_session_is_no_alert():
+    with Bot() as w:
+        for what, to in ((contracts.CLAUDE_DOWN, "builder:r1-s"), (contracts.CLAUDE_ANSWERS, ""), (contracts.CLAUDE_WORKS, "")):
+            w.ctx().event(contracts.LOGIN, what, "x", to=to)
+            assert w.said() == []
+
+
+def test_an_outage_that_was_over_before_discord_could_be_reached_is_still_told():
+    with Bot() as w:
+        w.discord.down = True
+        for what, to in ((contracts.CLAUDE_DOWN, "builder:r1-s"), (contracts.CLAUDE_DOWN, ""), (contracts.CLAUDE_ANSWERS, ""),
+                         (contracts.CLAUDE_WORKS, "")):  # fmt: skip
+            w.ctx().event(contracts.LOGIN, what, "no network", to=to)
+            assert not w.discord.posts
+            w.tick(ALERTS)
+        w.discord.down = False
+        (text,) = w.said()
+        assert text.startswith("**Claude works again** (lab)\nThe trouble began on ") and w.said() == []
+
+
 def lines_under(text, heading):
     """The lines of one list of a digest."""
     return text.split(f"**{heading}", 1)[1].split("\n**")[0].split("\n")[1:]

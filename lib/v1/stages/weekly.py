@@ -12,7 +12,7 @@ import re
 from datetime import date, timedelta
 
 from lib.v1 import config, runner, telemetry
-from lib.v1.contracts import LIMIT, STATE, USAGE_LIMIT, about_item, iso, key, level, limited_until, parse_ref, read_claim, when
+from lib.v1.contracts import CLAUDE_DOWN, LIMIT, STATE, USAGE_LIMIT, about_item, iso, key, level, limited_until, parse_ref, read_claim, when
 from lib.v1.gh import files, issues, pulls
 from lib.v1.gh.core import GHError
 
@@ -92,7 +92,7 @@ def note_stuck(ctx, events):
     for card in ctx.board():
         if card.status not in telemetry.WORKING or card.human_moved:
             continue
-        item, seconds = known.get(key(card.name)), (ctx.now() - ctx.entered(card.name, card.status)).total_seconds()
+        item, seconds = known.get(key(card.name)), ctx.awake_since(ctx.entered(card.name, card.status)).total_seconds()
         if seconds >= limit and not (item and item.stuck):
             ctx.event(card.name, telemetry.STUCK, f"{telemetry.span(seconds)} in {card.status}")
 
@@ -166,7 +166,7 @@ def _merge(ctx, repo, pr, events):
 
 def _checked(ctx, repo, pr, events):
     """The checker session's result on this commit, or None while it runs. One that broke is started once more; one that met the
-    usage limit does not count, and the next starts after the reset. There is no claim to keep the session in: starting again in the
+    usage limit or found Claude down does not count, and the next starts after it. There is no claim to keep the session in: starting again in the
     same folder finds it (lib/v1/runner.py)."""
     week = pr["head"]["ref"].removeprefix(BRANCH)
     start, end = telemetry.week_to(ctx.cfg, date.fromisoformat(week))
@@ -192,6 +192,6 @@ def _checked(ctx, repo, pr, events):
             got = runner.SessionResult(ok=False, usage=got.usage, error="bad-result", why="it did not judge every Done-when line")
         if not any(e.get("what") == CHECKED and e["why"].startswith(f"{workdir.name}:") for e in events):
             ctx.event(f"site.results.{week}", CHECKED, f"{workdir.name}: {got.verdict or got.error}", **got.usage)
-        broke += not got.ok and got.error != USAGE_LIMIT
+        broke += not got.ok and got.error not in (USAGE_LIMIT, CLAUDE_DOWN)
         if got.ok or broke > 1:
             return got

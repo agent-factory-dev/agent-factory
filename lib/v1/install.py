@@ -339,7 +339,7 @@ class Install:
 
     def _service(self):
         """A job of another org stays as it is, loaded or not. So does this org's while it is loaded and its files are there, also when
-        it runs from another checkout than this one."""
+        they are of another commit than this one. One that runs from a checkout, not from the service's own copy, is replaced."""
         try:
             job = plistlib.loads(control.plist_path().read_bytes())["ProgramArguments"]  # control.render_plist writes them
         except (FileNotFoundError, ValueError, ExpatError):  # none yet, or a file that was cut short
@@ -349,10 +349,11 @@ class Install:
             if org.lower() != self.org.lower():
                 self.step("service", other=org)
                 return
-            if control.service_state()[1].startswith("loaded") and Path(python).exists() and Path(program).is_file():
+            fixed = Path(program).is_file() and Path(program).resolve().is_relative_to(control.code_home().resolve())
+            if fixed and control.service_state()[1].startswith("loaded") and Path(python).exists():
                 return
         control.install(self.org)
-        self.done(f"install the loop service, run from {control.ROOT}")
+        self.done("install the loop service")
 
     def _alerts(self):
         item, home = self.cfg["dead_man_keychain_item"], site.home().parent / "bot"  # where the service looks, whatever this shell says

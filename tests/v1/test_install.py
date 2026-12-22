@@ -359,7 +359,7 @@ def test_a_run_cut_short_after_the_repo_goes_on_from_there():
         assert not err and "create private repo" not in out and f"write {PATH}" in out and w.loaded
 
 
-def test_the_service_of_another_org_or_checkout_is_left_alone():
+def test_the_service_of_another_org_or_commit_is_left_alone():
     with world() as w:
         w.install(*APP)
         w.workflows_off()
@@ -373,11 +373,16 @@ def test_the_service_of_another_org_or_checkout_is_left_alone():
         w.loaded = True
         path.write_text(mine.replace(sys.executable, str(w.home / "old-python")))
         assert "install the loop service" in w.install()[1] and path.read_text() == mine
-        elsewhere = w.home / "factory"
-        elsewhere.write_text("")
-        path.write_text(mine.replace(str(ROOT / "bin" / "factory"), str(elsewhere)))
-        assert w.install()[0] == 0
-        elsewhere.unlink()  # that checkout is gone: the job cannot run
+        code = str(control.code_of() / "bin" / "factory")
+        assert code in mine and not code.startswith(str(ROOT))
+        other = control.code_home() / "agent-factory-0000000" / "bin" / "factory"  # another commit's copy
+        other.parent.mkdir(parents=True)
+        other.write_text("")
+        path.write_text(mine.replace(code, str(other)))
+        assert w.install()[0] == 0 and str(other) in path.read_text()
+        other.unlink()  # that copy is gone: the job cannot run
+        assert "install the loop service" in w.install()[1] and path.read_text() == mine
+        path.write_text(mine.replace(code, str(ROOT / "bin" / "factory")))  # a checkout, which anyone may change
         assert "install the loop service" in w.install()[1] and path.read_text() == mine
         path.write_text(mine[: len(mine) // 2])
         assert "install the loop service" in w.install()[1] and path.read_text() == mine
