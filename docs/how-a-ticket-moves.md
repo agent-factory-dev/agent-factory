@@ -38,11 +38,11 @@ After the ideas were filed, nobody touched the ticket, the pull request or the p
 
 ## Where it begins and ends
 
-**It begins at Ready.** A new ticket gets to Ready only through the Ready gate: the program checks that every required section is there and that each "Done when" line says how it is verified. From there on, a person is needed only when the ticket is stuck, needs a rethink, or changes something that a person must merge.
+**It begins at Ready.** A new ticket gets to Ready only through the Ready gate: the program checks that every required section is there and that each "Done when" line says how it is verified. From there on, a person is needed only when the ticket is stuck, needs a rethink, or must be merged by one.
 
 **It ends at Done.** The change is merged into the main branch of the ticket's repository, and the ticket is closed. Releasing and deploying are not part of it.
 
-**Before Ready** there is an optional first part, called refinement, that turns rough ideas into tickets. It can be switched off (`refinement: off`); tickets are then written by hand. Claude sessions may also file ideas they come across while working. Those are never built until a person picks them. Any idea with a low score is set aside, and closed after 90 days (a setting).
+**Before Ready** there is an optional first part, called refinement, that turns rough ideas into tickets. It can be switched off (`refinement: off`); tickets are then written by hand. Claude sessions may also file ideas they come across while working. Those are never built until a person picks them. An idea with a low score is set aside, and closed after 90 days (a setting). Very small ones are collected in one ticket for each repository, called "Chores".
 
 **When something goes wrong:**
 

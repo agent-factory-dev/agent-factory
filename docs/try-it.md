@@ -4,7 +4,7 @@ The [README](../README.md#try-it) has a first try that needs no login. This page
 
 ## Which projects it fits
 
-A ticket is a fix, a feature or a question to research, in a repository of a GitHub organization. It has to say how its result is checked. For code, the project should be in Python and use the package manager [uv](https://docs.astral.sh/uv/), or need no packages. Before a build starts, the program installs what the project's `uv.lock` file lists, and nothing else. Each package must be available ready-built (as a wheel), and a project that is itself a package must list its build backend in that file.
+A ticket is a fix, a feature or a question to research, in a repository of a GitHub organization. It has to say how its result is checked. For code, the project has to be in Python and use the package manager [uv](https://docs.astral.sh/uv/), or need no packages. Before a build starts, the program installs what the project's `uv.lock` file lists, and nothing else. Each package must be available ready-built (as a wheel), and a project that is itself a package must list its build backend in that file.
 
 ## Set it up
 
@@ -31,7 +31,7 @@ All commands run in the folder cloned in the README's first try. Needed:
    factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
    ```
 
-   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error. After those steps, run it again until only steps that are not wanted are left. The one for the Discord bot is always listed while there is no bot; the factory can start without it.
+   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error, unless the output names one. After those steps, run it again until only steps that are not wanted are left. The one for the Discord bot is always listed while there is no bot; the factory can start without it.
 
 4. Write a ticket in a file. This example, `ticket.md`, is for a command-line tool called `mytool`:
 
@@ -50,7 +50,7 @@ All commands run in the folder cloned in the README's first try. Needed:
    Other options.
    ```
 
-5. File it and start the factory. The type is `Fix`, `Feature` or `Research`, the priority `p0` (first) to `p3`, and the size `S`, `M` or `L`:
+5. File it and start the factory. The headings above are those of a `Feature`. A `Fix` needs Problem, How to reproduce and Done when; a `Research` ticket needs Question, Done when and Where to look. The type is one of these three, the priority `p0` (first) to `p3`, and the size `S`, `M` or `L`:
 
    ```sh
    factory ticket file <org> --title "Add --version" --type Feature --priority p2 --size S ticket.md

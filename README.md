@@ -17,7 +17,7 @@ Tickets written by hand enter at the Ready gate too.
 
 ## One ticket's journey
 
-1. **Idea:** a note (a trial one, written by Claude) reported a fault in [linkcheck](https://github.com/eoin-james-factory-lab/linkcheck), a small tool that lists the links in a file.
+1. **Idea:** a note (a test, written by Claude) reported a fault in [linkcheck](https://github.com/eoin-james-factory-lab/linkcheck), a tool that lists a file's links.
 2. **Score, Shape, Ready gate:** Claude scored the idea and rewrote it as a ticket. The program let it in.
 3. **Build:** a Claude session wrote the fix and its tests; the program opened [pull request 13](https://github.com/eoin-james-factory-lab/linkcheck/pull/13).
 4. **Check:** a second Claude session compared the change with the ticket and passed it.
@@ -27,8 +27,8 @@ Tickets written by hand enter at the Ready gate too.
 
 ## Who merges
 
-- **The program merges by itself** when the change has passed the Check step and the repository's required tests.
-- **A person must merge** when the repository does not require tests in GitHub Actions, when the settings say so, or when the change touches protected files: `.github/` and, by default, the top-level `CLAUDE.md`, `AGENTS.md` and `factory/`.
+- **The program merges by itself** when the change has passed the Check step and the repository's required checks, such as its tests.
+- **A person must merge** when the repository has no GitHub Actions or no required checks, when the settings say so, or when the change touches protected files: `.github/` and, by default, the top-level `CLAUDE.md`, `AGENTS.md` and `factory/`.
 
 ## Try it
 
@@ -37,10 +37,10 @@ On a Mac with Python 3.12 or newer and Xcode's command line tools:
 ```sh
 git clone https://github.com/eoin-james-factory-lab/agent-factory.git
 cd agent-factory
-tests/run-all.sh --noclaude v1_ticket
+tests/run-all.sh --noclaude v1_research
 ```
 
-In a few seconds, the test `v1_ticket` takes one ticket from a text file to Done, with small programs standing in for GitHub and Claude. It needs no login. `FAIL  0` in the output is good: it means no failures.
+This test takes a research ticket through the factory's real steps to Done. Small programs stand in for GitHub and Claude, so it needs no login. `FAIL  0` in the output is good: it means no failures.
 
 For real work, [set it up on a GitHub organization](docs/try-it.md). That needs a Mac that stays on, and it uses the allowance of a Claude login.
 
