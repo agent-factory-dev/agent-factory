@@ -3,7 +3,7 @@
   set_status(item, to, why)   a move code makes; the ontology's transitions must allow it
   accept_human_move(item)     a human moved the item and human-moves.yaml allows it: the marker follows
   revert(item)                any other human move: Status goes back to the marker
-  mirror_close(item)          a human closed the issue as not planned: Dropped, from any state
+  mirror_close(item)          the issue was closed by a human, or by the merge of its PR: Dropped or Done, from any state
 
 The `Code status` marker is the last value code wrote, kept on GitHub so another machine sees it; Status and marker differ
 only when a human moved the item. An illegal move raises and writes nothing.
@@ -69,15 +69,16 @@ def revert(item, why="not a move a human may make", who="code"):
     return _write(client, item, before, {STATUS: before.get(CODE_STATUS)}, who, onto.invalid_move["action"], moved, back, why)
 
 
-def mirror_close(item, why="a human closed the issue as not planned", who="human"):
-    """The issue was closed as not planned (the caller checked): Status follows, from any state.
+def mirror_close(item, merged=False, who="human"):
+    """The issue was closed (the caller checked), and Status follows, from any state: Done when its change is merged, else Dropped.
     Returns the event, or None when it already has."""
     onto = ontology.default()
     client = github.client()
     before = client.get_fields(item)
-    frm, to = before.get(STATUS) or NEW, onto.human_moves["close"]["mirrored-as"]
+    frm, to = before.get(STATUS) or NEW, onto.human_moves["close"]["mirrored-when-merged" if merged else "mirrored-as"]
     if frm == to == before.get(CODE_STATUS):
         return None
+    why = "a person merged its pull request" if merged else "a person closed the issue"
     return _write(client, item, before, {STATUS: to, CODE_STATUS: to, SINCE: _today()}, who, "close", frm, to, why)
 
 

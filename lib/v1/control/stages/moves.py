@@ -1,7 +1,8 @@
 """Human card moves: works no state. Before any stage acts, `on_tick(ctx)` finishes the factory's own moves that a kill cut short, which
 look like a person's (lib/v1/control/status.py), then settles each card a person touched since the last tick:
 
-  the issue was closed as not planned           its session is stopped, its claim ended, and Status follows (Dropped)
+  the issue was closed                          its session is stopped, its claim ended, and Status follows: Dropped, or Done when
+                                                its PR is merged
   Status changed, and human-moves.yaml has it   kept: the marker follows
   Status changed in any other way               put back, with a one-line comment saying why
 
@@ -12,7 +13,8 @@ from lib import lock
 from lib.v1.control import contracts, events, status
 from lib.v1.control.contracts import BLOCK_REASON, STATE
 from lib.v1.delivery import runner
-from lib.v1.github import issues
+from lib.v1.github import issues, pulls
+from lib.v1.github.core import GHError
 
 when_paused = True  # only to finish cut moves
 
@@ -51,11 +53,12 @@ def _settle(ctx, card):
     marker, now = card.fields.get(status.CODE_STATUS) or status.NEW, card.status or status.NEW
     if marker == now == status.NEW:
         return  # code never gave this card a Status, and neither did a person
-    if not _is_end(ctx, marker) and _closed_as_not_planned(ctx, card.name):
-        _let_go(ctx, card.name, marker, "a person closed the issue")
+    if not _is_end(ctx, marker) and (end := _end_of_closed(ctx, card.name, marker)):
+        merged = end == STATE.DONE
+        _let_go(ctx, card.name, marker, "a person merged its pull request" if merged else "a person closed the issue")
         if card.human_moved:
             status.revert(card.name, "dragged, then closed: only the close counts")  # so the log says which state it really left
-        status.mirror_close(card.name)
+        status.mirror_close(card.name, merged)
     elif not card.human_moved:
         return
     elif _allowed(ctx, marker, now):
@@ -70,9 +73,40 @@ def _is_end(ctx, state):
     return ctx.onto.states.get(state, {}).get("terminal", False)
 
 
-def _closed_as_not_planned(ctx, item):
+def _end_of_closed(ctx, item, state):
+    """Where the card of a closed issue goes, or None when a stage moves it. The merge stage and the "Closes" line of a merged PR close
+    the issue too, before the card is Done. The issue is read before the PR, so a merge in between is seen."""
     issue = issues.get(ctx.core, *ctx.issue(item))
-    return issue["state"] == "closed" and issue["state_reason"] == "not_planned"
+    if issue["state"] != "closed":
+        return None
+    by_hand = issue["state_reason"] == "not_planned"  # only a person gives this reason: a merge closes as completed
+    if _merged(ctx, item, by_hand):
+        # these three stages see the merge themselves; the others would go on with work that is merged already
+        return None if state in (STATE.CI, STATE.MERGING, STATE.YOUR_MERGE) else STATE.DONE
+    if not by_hand and not _on_the_line(ctx, state):
+        return None  # triage closes duplicates itself, and /rethink may open a closed item again (ideas/stages/)
+    if state == STATE.READY and contracts.split_is_done(ctx, item):
+        return None
+    return STATE.DROPPED
+
+
+def _on_the_line(ctx, state):
+    """From Ready on it is a ticket that gets built; before that it is an Idea."""
+    return state == STATE.READY or ctx.onto.states.get(state, {}).get("side") == "factory"
+
+
+def _merged(ctx, item, by_hand):
+    """Is the item's PR merged? One that is gone, with its repo, say, is not; nor, when a person closed the issue `by_hand`, is one that
+    GitHub does not show now: they can always give a ticket up."""
+    claim = contracts.read_claim(ctx, item)[1]
+    if not claim or not claim["pr"]:
+        return False
+    try:
+        return pulls.get(ctx.core, *contracts.parse_ref(claim["pr"]))["merged"]
+    except GHError as e:
+        if by_hand or e.status in contracts.GONE:
+            return False
+        raise
 
 
 def _rows(ctx, frm):

@@ -169,7 +169,7 @@ def test_accept_updates_the_marker_for_every_allowed_human_move(board, log):
 
 
 @both
-def test_close_as_not_planned_is_dropped_from_any_state(board, log):
+def test_a_close_is_dropped_from_any_state(board, log):
     n = 0
     for state in ONTO.states:
         c = board(at(state))
@@ -180,9 +180,12 @@ def test_close_as_not_planned_is_dropped_from_any_state(board, log):
         n += 1
         assert pair(c) == ("Dropped", "Dropped") and (e["what"], e["who"], e["from"], e["to"]) == ("close", "human", state, "Dropped")
         assert status.mirror_close(ITEM) is None and len(log()) == n
+    board(at("Blocked"))
+    e = status.mirror_close(ITEM, merged=True)
+    assert (e["what"], e["who"], e["from"], e["to"]) == ("close", "human", "Blocked", "Done") and len(log()) == n + 1
     c = board(at("Dropped", marker="Building"))  # dragged to Dropped by hand and closed: the marker follows
     status.mirror_close(ITEM)
-    assert pair(c) == ("Dropped", "Dropped") and len(log()) == n + 1
+    assert pair(c) == ("Dropped", "Dropped") and len(log()) == n + 2
 
 
 @both
