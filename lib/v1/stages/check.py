@@ -5,8 +5,9 @@ A session that was lost or gave no usable verdict is started once more in the sa
 of the two it is, so a restarted loop knows it too.
 While the Claude login is at its usage limit, or Claude is down, nothing is started and the item waits. The Checking time limit and its one re-run belong to
 stages/timeouts.py: a checker it stopped is a lost one here, so the session gets no time limit of its own.
-Nothing the session writes is taken out of its clone but the verdict (lib/v1/session.py). A PASS counts only when it names what was
-run for each line, OWN_CASES cases of the checker's own, and the builder's claims it compared (`_missed`).
+Nothing the session writes is taken out of its clone but the verdict (lib/v1/session.py), and that counts only for the commit it was
+given (`_moved`). A PASS counts only when it names what was run for each line, enough cases of the checker's own (`checker-cases` of
+the job type), and the builder's claims it compared (`_missed`).
 The checker's brief is agents/v1/checker.md, which the session runner loads by role. The prompt made here adds what differs per
 ticket: its Done-when lines and the criteria of its job type (core/ontology-v1/jobtypes.yaml).
 """
@@ -41,7 +42,7 @@ ROLE, NOTE = "checker", "checker-verdict"
 TOO_LARGE = 406  # GitHub's answer for a diff over its size limit  # lint: ok an HTTP status
 BAD_RESULT = "bad-result"
 RETRIED = ("lost", BAD_RESULT)
-OWN_CASES = 2  # the fewest cases of its own, beyond the builder's tests, that a PASS needs  # lint: ok
+LONGEST = 2000  # characters of one text of a verdict; GitHub refuses a comment over 65,536  # lint: ok
 BLOCKS = {  # others: keeps-failing
     USAGE_LIMIT: REASON.OUTSIDE_DOWN,
     CLAUDE_DOWN: REASON.OUTSIDE_DOWN,
@@ -65,7 +66,7 @@ def run(ctx, item):
     got = poll_session(ctx, handle)
     if got is None:
         return
-    if got.ok and (missed := _missed(issue, got.result)):
+    if got.ok and (missed := _moved(ctx, claim, got) or _missed(ctx, issue, got.result)):
         got = SessionResult(ok=False, usage=got.usage, error=BAD_RESULT, why=missed)
     if not got.ok and got.error in RETRIED and not retry:
         if _start(ctx, item, claim, issue, second, retries=1):
@@ -74,6 +75,7 @@ def run(ctx, item):
         why = f"the work could not be checked: {session_failed(got.error, got.why)}"
         block(ctx, item, BLOCKS.get(got.error, REASON.KEEPS_FAILING), why, error=got.error, retry_at=got.retry_at, **got.usage)
     else:
+        got.result = _tidy(got.result, handle["workdir"].rpartition("/")[2])
         _keep(ctx, item, got.result, handle)
         if got.verdict == "PASS":
             ctx.move(item, STATE.CI, "checker PASS", **got.usage)
@@ -90,7 +92,7 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
         block(ctx, item, REASON.NEEDS_DECISION, "the ticket has no list under `Done when`, so nobody can check the work. Add one")
         return False
     kind = (issue["type"] or {}).get("name")
-    job = next((j for j in ctx.onto.jobtypes.values() if j["github-type"] == kind), None)
+    job = _job(ctx, issue)
     if job is None:
         block(ctx, item, REASON.NEEDS_DECISION, type_missing(ctx, kind))
         return False
@@ -121,13 +123,18 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
     return True
 
 
+def _job(ctx, issue):
+    kind = (issue["type"] or {}).get("name")
+    return next((j for j in ctx.onto.jobtypes.values() if j["github-type"] == kind), None)
+
+
 def _prompt(kind, job, wanted):
     criteria = "\n".join(f"- {c}" for c in job["checker-criteria"])
     lines = "\n".join(f"{i}. {line}" for i, line in enumerate(wanted, 1))
     return (
         "Judge the change in diff.patch against the ticket in ticket.md. What the builder says about it is in pull-request.md.\n\n"
         f"## The ticket's Done-when lines\n\n{lines}\n\n## Criteria for this job type ({kind})\n\n{criteria}\n\n"
-        f"A PASS needs a command and its result for every line, at least {OWN_CASES} cases of your own, and the claims you compared.\n"
+        f"A PASS needs a command and its result for every line, at least {job['checker-cases']} cases of your own, and the claims you compared.\n"
     )
 
 
@@ -169,7 +176,15 @@ def _done_when(issue):
     return items or plain
 
 
-def _missed(issue, result):
+def _moved(ctx, claim, got):
+    """Why a verdict does not count for the PR as it is now: its branch has another commit than the session was given. Else None."""
+    head = pulls.get(ctx.core, *parse_ref(claim["pr"]))["head"]["sha"]
+    return (
+        None if got.commit == head else f"{claim['branch']} went from {(got.commit or 'nothing')[:10]} to {head[:10]} while it was checked"
+    )
+
+
+def _missed(ctx, issue, result):
     """Why a PASS does not count: it left out a line of the ticket, or does not show what was run. None when it is complete."""
     if result["verdict"] != "PASS":
         return None
@@ -179,11 +194,26 @@ def _missed(issue, result):
         return f"PASS, but Done-when line {', '.join(left_out)} of {len(wanted)} was not judged"
     if not_run := [x["line"] for x in result["lines"] if not (x["command"] and x["result"])]:
         return f"PASS, but it names no command and result for: {'; '.join(not_run)}"
-    if (n := len({x["case"] for x in result["cases"]})) < OWN_CASES:
-        return f"PASS with {n} cases of the checker's own, and it needs {OWN_CASES}"
+    job = _job(ctx, issue)
+    if job is None:
+        return "the ticket has lost its type"  # the retry blocks it, with what to do
+    if (n := len({x["case"] for x in result["cases"]})) < job["checker-cases"]:
+        return f"PASS with {n} cases of the checker's own, and it needs {job['checker-cases']}"
     if not result["claims"]:
         return "PASS, but nothing the builder says about the change was compared with what it does"
     return None
+
+
+def _tidy(value, name):
+    """A verdict without the paths of the session's folders, which are gone, and with its texts cut to a length that fits a comment."""
+    if isinstance(value, dict):
+        return {k: _tidy(v, name) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_tidy(v, name) for v in value]
+    if not isinstance(value, str):
+        return value
+    text = re.sub(rf"/\S*/{re.escape(name)}(?:-files|-tmp)?/?", "./", value)
+    return text if len(text) <= LONGEST else f"{text[:LONGEST]} (cut)"
 
 
 def _reasons(result):

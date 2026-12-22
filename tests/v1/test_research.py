@@ -29,8 +29,8 @@ def git(folder, *args):
 class Researcher(StubRunner):
     """The stub runner, whose researcher sessions also commit `writes` and leave origin.git as lib/v1/session.py does."""
 
-    def __init__(self, bare):
-        super().__init__()
+    def __init__(self, bare, pulls):
+        super().__init__(pulls)
         self.bare, self.writes, self.link = bare, [FINDINGS], None  # link: FINDINGS is a link to it
 
     def start(self, ctx, role, prompt, workdir, inputs):
@@ -73,7 +73,7 @@ class Site(World):
         git(src, "commit", "-q", "-m", "start")
         git(src, "push", "-q", str(self.bare), "main")
         self.core.cfg["git_url"] = f"file://{home}/github"
-        self.runner = Researcher(self.bare)
+        self.runner = Researcher(self.bare, self.server.pulls)
         changes.install(self.server, TARGET)
         self.server.route(
             "GET", f"/repos/{WORK}/issues", lambda srv, m, body, query, headers: (200, page(list(srv.issues.values()), query))

@@ -148,6 +148,29 @@ def test_a_pass_that_does_not_show_what_was_run_does_not_count():
             assert why in w.events()[-1]["why"] and verdicts(w, item) == [], w.events()[-1]["why"]
 
 
+def test_a_verdict_on_a_branch_that_moved_does_not_count():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.runner.hold = True
+        ticks(w, 1)
+        pr = next(iter(w.server.pulls.values()))
+        pr["head"]["sha"] = "another-commit"  # a push while the checker works
+        w.runner.hold = False
+        ticks(w, 1)
+        assert w.status(item) == STATE.CHECKING and verdicts(w, item) == [] and "while it was checked" in w.events()[-1]["why"]
+        ticks(w, 1)  # the second session judged the new commit
+        assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"]
+
+
+def test_a_verdict_fits_a_comment_and_names_no_folder_of_the_session():
+    good = answer("checker").result
+    name = "r7-1-checker-0"
+    case = {**good["cases"][0], "command": f"cat /x/work/{name}/a.md /x/work/{name}-tmp/b.md", "actual": "z" * 70_000, "passed": False}
+    got = CHECK["check"]._tidy({**good, "cases": [case]}, name)
+    assert got["cases"][0]["command"] == "cat ./a.md ./b.md" and len(got["cases"][0]["actual"]) < 3000
+    assert got["lines"] == good["lines"] and got["claims"] == good["claims"]
+
+
 def test_the_builder_gets_the_failing_case_and_the_claim_that_does_not_hold():
     good = answer("checker").result
     case = {"case": "A link in code", "command": "linkcheck c.md", "expected": "nothing", "actual": "c.md:1: a.md", "passed": False}

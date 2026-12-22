@@ -54,10 +54,7 @@ answer = {"verdict": "done", "summary": f"Built it in {os.getcwd()}/src and test
 if mode == "meddle":  # a checker that tries to change what it checks
     Path("README.md").write_text("changed by the checker\n", encoding="utf-8")
     commit("planted.txt", "from the checker\n")
-if mode == "moved":  # somebody else pushes while the checker works
-    bare = next((HOME / "github").glob("*/*.git"))
-    subprocess.run(["git", "-C", str(bare), "update-ref", "refs/heads/factory/1", "refs/heads/trunk"], check=True)
-if mode in ("check", "meddle", "moved"):
+if mode in ("check", "meddle"):
     line = {"line": "The output names the line", "met": True, "why": "seen"}
     end(json.dumps({"verdict": "PASS", "summary": "Met.", "lines": [line]}))
 if mode == "hang":

@@ -142,7 +142,8 @@ def failure(error, retry_at=None):
 class StubRunner:
     """A session runner in memory. Sessions end at once unless `hold`; `lose(handle)` is a killed process."""
 
-    def __init__(self):
+    def __init__(self, pulls):
+        self.pulls = pulls  # the fake GitHub's
         self.scripts, self.sessions, self.started, self.stopped, self.hold = {}, {}, [], [], False
 
     def script(self, role, *results):
@@ -161,6 +162,9 @@ class StubRunner:
                 "started_at": contracts.iso(ctx.now()),
             }
             result = self.scripts[role].pop(0) if self.scripts.get(role) else answer(role)
+            for (repo, _), pr in self.pulls.items():
+                if result.ok and (repo, pr["head"]["ref"]) == (inputs["repo"], inputs["branch"]):
+                    result.commit = pr["head"]["sha"]
             s = self.sessions[str(workdir)] = {"handle": handle, "result": result, "prompt": prompt, "inputs": inputs}
         return s["handle"]
 
@@ -191,7 +195,7 @@ class World:
     def __init__(self, **cfg):
         self.cfg = config.parse(TEMPLATE.read_text(encoding="utf-8")) | {"enabled_repos": [TARGET]} | cfg
         self.core, self.server, *_ = make_core()
-        self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(), {TARGET: 1}, timedelta(0)
+        self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(self.server.pulls), {TARGET: 1}, timedelta(0)
         self.slept = timedelta(0)
         for name, f in board_fields.spec()["issue-fields"].items():
             gh_fields.create_issue_field(self.core, ORG, name, f["type"], f["options"])

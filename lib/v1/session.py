@@ -7,8 +7,7 @@ lib/v1/runner.py (`start_session`, `poll_session`, `stop_session`); every role u
   -> `uv sync --frozen` when the repo has a uv.lock (lib/prepare.py), on the default branch only
   -> the session's branch, continued when GitHub has it -> one `claude -p`
   -> its commits as a git bundle, made inside sandbox-exec, copied out, verified and fetched into origin.git (RESULT_REF); of a role
-     that does not edit (the checker runs the change, and may write in its clone) only the result JSON is taken, and only when the
-     branch on GitHub is still at the commit the session was given
+     that does not edit (the checker runs the change, and may write in its clone) only the result JSON is taken
   -> result.json, the last thing written; the clone is removed
 
 Where things are, under the factory home ($AGENT_FACTORY_HOME):
@@ -239,9 +238,10 @@ def _write(path, data):
     tmp.replace(path)
 
 
-def _result(ok=False, result=None, bundle=False, usage=None, error=None, why="", retry_at=None, repo=None):
+def _result(ok=False, result=None, bundle=False, usage=None, error=None, why="", retry_at=None, repo=None, commit=None):
     return {
         "ok": ok, "result": result, "bundle": bundle, "usage": usage or {}, "error": error, "why": why, "retry_at": retry_at, "repo": repo,
+        "commit": commit,
     }  # fmt: skip
 
 
@@ -328,14 +328,9 @@ class Keeper:
             fault = fault or Fault("bad-result", f"its commits cannot be used: {e}"[:500])
         for folder in (self.clone, self.files, self.scratch, self.tmp):
             items.remove_tree(folder)
-        if not fault and self.branch and not self.role.edits:
-            try:
-                self.unmoved()
-            except Fault as e:
-                fault = e
         if fault:
             return _result(bundle=bundle, usage=usage, error=fault.error, why=str(fault), retry_at=fault.retry_at, repo=self.login_of)
-        return _result(ok=True, result=answer, bundle=bundle, usage=usage)
+        return _result(ok=True, result=answer, bundle=bundle, usage=usage, commit=self.start_at)
 
     # the area and the clone
 
@@ -383,12 +378,6 @@ class Keeper:
             return r.stdout
         said = _text(r.stderr).strip()[-300:]
         raise Fault("needs-login" if NO_ACCESS.search(said) else "api-error", f"GitHub did not give the code of {self.repo}: {said}")
-
-    def unmoved(self):
-        """What a session judged is still what GitHub has: the branch is at the commit it was given."""
-        now = _text(self.github("ls-remote", self.job["url"], f"refs/heads/{self.branch}")).partition("\t")[0]
-        if now != self.start_at:
-            raise Fault("bad-result", f"{self.branch} went from {self.start_at[:10]} to {now[:10] or 'nothing'} while it was looked at")
 
     def sgit(self, cwd, *args, write=(), read=()):
         """git inside sandbox-exec: the only way git runs in a clone."""
@@ -456,7 +445,7 @@ class Keeper:
             fs |= {
                 "allowRead": [*fs["allowRead"], tmp],
                 "allowWrite": [*fs["allowWrite"], tmp],
-                "denyWrite": [str(self.state / "shell" / "tmp")],
+                "denyWrite": [*wall.path_variants(self.state / "shell" / "tmp"), *wall.tool_scratch()],
             }
             own["env"] = {"TMPDIR": tmp, "CLAUDE_CODE_TMPDIR": tmp, "UV_CACHE_DIR": f"{tmp}/uv-cache"}
         agent = ["--agent", f"agent-factory:{name}"] if (plugin / "agents" / f"{name}.md").is_file() else []
