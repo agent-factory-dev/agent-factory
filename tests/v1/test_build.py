@@ -1,0 +1,308 @@
+"""v1 build stage and session runner, with a stand-in for `claude` (stub_session.py). The runner, its sandboxed git and the pushes to a
+local folder that plays GitHub are real. macOS only. Run: `tests/run-all.sh --noclaude v1_build`."""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT))
+from lib.v1 import contracts, session
+from lib.v1.contracts import BLOCK_REASON, REASON, STATE, send_back
+from lib.v1.runner import poll_session, session_dir, start_session, stop_session
+from lib.v1.stages import build
+from tests.v1.fakegh.core import MACHINE_BEARER
+from tests.v1.stubs import STAGES, TARGET, World
+
+STUB = Path(__file__).resolve().parent / "stub_session.py"
+FOUND = {"claim": STAGES["claim"], "build": build}
+SECRETS = {"GITHUB_TOKEN": "env-secret-1", "GH_TOKEN": "env-secret-2", "SSH_AUTH_SOCK": "/env-secret-3", "AWS_PROFILE": "env-secret-4"}
+ENV_ALLOWED = {
+    "PATH",
+    "LANG",
+    "TERM",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "AGENT_FACTORY_HOME",
+    "CLAUDE_CONFIG_DIR",
+    session.SCRUB,
+    session.LOGIN,
+    "__CF_USER_TEXT_ENCODING",
+    "LC_CTYPE",
+    "PWD",
+    "SHLVL",
+    "_",
+}  # fmt: skip (the last row is what macOS, python and sh add to any process)
+session.CLAUDE_ITEM = "agent-factory-test-no-such-item"  # never the real login
+
+
+def git(folder, *args):
+    who = {"GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@b", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@b"}
+    env = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", **who}
+    return subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+
+class Site(World):
+    """A World whose sessions are run by the real runner, and whose target repo is a bare repo in a local folder."""
+
+    def __enter__(self):
+        super().__enter__()
+        self.home = Path(self._tmp.name).resolve()
+        os.environ["AGENT_FACTORY_HOME"] = str(self.home)
+        self.old = {k: os.environ.get(k) for k in (*SECRETS, "FACTORY_CLAUDE", "PATH")}
+        os.environ.update(SECRETS, FACTORY_CLAUDE=str(STUB))
+        self.runner = session
+        self.core.cfg["git_url"] = f"file://{self.home}/github"
+        self.bare, self.src = self.home / "github" / f"{TARGET}.git", self.home / "src"
+        self.src.mkdir()
+        self.bare.mkdir(parents=True)
+        git(self.bare, "init", "-q", "--bare", "-b", "trunk")
+        git(self.src, "init", "-q", "-b", "trunk")
+        self.commit("README.md", "start")
+        return self
+
+    def __exit__(self, *exc):
+        for k, v in self.old.items():
+            os.environ.pop(k) if v is None else os.environ.update({k: v})
+        super().__exit__(*exc)
+
+    def commit(self, name, text, branch="trunk"):
+        git(self.src, "checkout", "-q", "-B", branch)
+        (self.src / name).write_text(text, encoding="utf-8")
+        git(self.src, "add", name)
+        git(self.src, "commit", "-q", "-m", f"source: {name}")
+        git(self.src, "push", "-q", str(self.bare), branch)
+
+    def ticket(self, state, mode=""):
+        item = self.put(state)
+        self.server.issues[("lab/work", contracts.key(item)[1])]["body"] += f"\n\nstub: {mode}\n"
+        return item
+
+    def once(self):
+        report = self.tick(FOUND)
+        assert not report.failed, report.failed
+
+    def until(self, item, *states):
+        """Tick until the item is in one of these states."""
+        end = time.monotonic() + 90
+        while self.status(item) not in states:
+            assert time.monotonic() < end, f"still {self.status(item)}; {self.logs()}"
+            self.once()
+            time.sleep(0.1)
+        return self.status(item)
+
+    def logs(self):
+        return [p.read_text() for p in (self.home / "v1" / "sessions").glob("*/keeper.log")]
+
+    def saw(self, n=0):
+        return json.loads((self.home / f"saw-{n}.json").read_text())
+
+    def branches(self):
+        return git(self.bare, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+
+
+def test_ready_ticket_becomes_a_pr():
+    with Site() as w:
+        item = w.ticket(STATE.READY, "ideas")
+        w.until(item, STATE.CHECKING)
+        assert [e["to"] for e in w.events()] == [STATE.TAKEN, STATE.BUILDING, STATE.CHECKING]
+        assert w.events()[-1]["tokens"] == 100
+        (key, pr), claim = next(iter(w.server.pulls.items())), w.claim(item)
+        assert key[0] == TARGET and claim["pr"] == f"{TARGET}#1" and (pr["head"]["ref"], pr["base"]["ref"]) == ("factory/1", "trunk")
+        assert contracts.check_pr_body(pr["body"]) == "lab/work#1"
+        assert (
+            "Built it in src and tested it." in pr["body"] and "The output names the line" in pr["body"] and str(w.home) not in pr["body"]
+        )
+        assert git(w.bare, "log", "--format=%s", "factory/1").split("\n") == ["stub: work-0.txt", "source: README.md"]
+        dropped = [json.loads(p.read_text()) for p in (w.home / "drop").glob("*.json")]
+        assert [(d["source"], d["parent"], d["ideas"][0]["title"]) for d in dropped] == [("agent-in-work", item, "Colour the output")]
+
+
+def test_session_gets_an_allowlisted_env_and_no_token():
+    with Site() as w:
+        item = w.ticket(STATE.TAKEN)
+        w.until(item, STATE.CHECKING)
+        saw, area = w.saw(), w.home / "v1" / "areas" / TARGET.replace("/", "__") / ".factory"
+        assert set(saw["env"]) <= ENV_ALLOWED, set(saw["env"]) - ENV_ALLOWED
+        assert session.LOGIN not in saw["env"] and saw["env"][session.SCRUB] == "1"
+        assert saw["env"]["CLAUDE_CONFIG_DIR"] == str(area / "config")
+        for secret in (MACHINE_BEARER, *SECRETS.values()):
+            assert secret not in json.dumps(saw), secret
+            files = [p for p in (w.home / "v1").rglob("*") if p.is_file()]
+            assert len(files) > 20 and not [p for p in files if secret.encode() in p.read_bytes()], secret
+        args = saw["args"]
+        assert "agent-factory:builder" in args and "claude-opus-5-6" in args and saw["remotes"] == ""
+        assert Path(args[args.index("--plugin-dir") + 1]) == area / "plugin" and (area / "plugin.lock").is_file()
+        assert not (area / "work" / Path(saw["cwd"]).name).exists()  # the clone is gone
+
+
+def test_kept_branch_is_continued():
+    with Site() as w:
+        w.commit("half.txt", "an earlier session's work", "factory/1")
+        item = w.ticket(STATE.TAKEN)
+        w.until(item, STATE.CHECKING)
+        assert "source: half.txt" in w.saw()["log"]
+        assert git(w.bare, "log", "--format=%s", "factory/1").split("\n") == ["stub: work-0.txt", "source: half.txt", "source: README.md"]
+        send_back(w.ctx(), item, "checker", ["No test covers the bug."])
+        w.until(item, STATE.CHECKING)
+        assert "- No test covers the bug." in w.saw(1)["args"][1] and "stub: work-0.txt" in w.saw(1)["log"]
+        assert len(w.server.pulls) == 1 and git(w.bare, "log", "-1", "--format=%s", "factory/1") == "stub: work-1.txt"
+
+
+def test_idea_invalid_goes_to_rethink():
+    with Site() as w:
+        item = w.ticket(STATE.TAKEN, "invalid")
+        assert w.until(item, STATE.CHECKING, STATE.BLOCKED, STATE.RETHINK) == STATE.RETHINK
+        assert not w.server.pulls and w.claim(item)["outcome"] == contracts.IDEA_INVALID
+
+
+def blocked(w, item, reason):
+    got = w.until(item, STATE.CHECKING, STATE.BLOCKED, STATE.RETHINK)
+    fields = w.fields(item)
+    assert (got, fields.get(BLOCK_REASON)) == (STATE.BLOCKED, reason), (got, fields, w.events()[-1])
+    assert not w.server.pulls
+    return w.events()[-1]["why"]
+
+
+def test_work_that_may_not_be_pushed_blocks():
+    for mode, why in (("denied", ".gitattributes"), ("secret", "github token")):
+        with Site() as w:
+            said = blocked(w, w.ticket(STATE.TAKEN, mode), REASON.KEEPS_FAILING)
+            assert why in said and "ghp_" not in said and w.branches() == ["trunk"], said
+
+
+def test_invalid_bundle_blocks_after_one_retry():
+    with Site() as w:
+        w.commit("half.txt", "an earlier session's work", "factory/1")
+        old = git(w.bare, "rev-parse", "factory/1")
+        said = blocked(w, w.ticket(STATE.TAKEN, "rewrite"), REASON.KEEPS_FAILING)
+        assert "history was rewritten" in said and git(w.bare, "rev-parse", "factory/1") == old
+        assert (w.home / "saw-1.json").exists() and not (w.home / "saw-2.json").exists()
+
+
+def test_bad_answer_is_tried_once_more_on_the_same_branch():
+    with Site() as w:
+        item = w.ticket(STATE.TAKEN, "bad-once")
+        w.until(item, STATE.CHECKING)
+        assert "stub: work-0.txt" in w.saw(1)["log"] and "builder-retry" in [e["what"] for e in w.events()]
+    with Site() as w:
+        assert "committed nothing" in blocked(w, w.ticket(STATE.TAKEN, "nothing"), REASON.KEEPS_FAILING)
+
+
+def test_blocked_and_usage_limit_keep_the_branch():
+    with Site() as w:
+        assert "Which format?" in blocked(w, w.ticket(STATE.TAKEN, "blocked"), REASON.NEEDS_DECISION)
+        assert w.branches() == ["factory/1", "trunk"]
+    with Site() as w:
+        item = w.ticket(STATE.TAKEN, "limit")
+        blocked(w, item, REASON.OUTSIDE_DOWN)
+        claim = w.claim(item)
+        assert claim["error"] == contracts.USAGE_LIMIT and contracts.when(claim["retry_at"]) > w.ctx().now()
+        assert w.branches() == ["factory/1", "trunk"] and claim["branch"] == "factory/1"
+        taken, back = w.ticket(STATE.TAKEN), w.ticket(STATE.SENT_BACK)  # nothing new starts before the reset
+        w.once()
+        assert (w.status(taken), w.status(back)) == (STATE.READY, STATE.BLOCKED) and not (w.home / "saw-1.json").exists()
+
+
+def test_a_kill_after_the_push_opens_one_pr():
+    with Site() as w:
+        item, real = w.ticket(STATE.TAKEN), build.update_claim
+
+        def killed(ctx, item, **changes):
+            if "pr" in changes:
+                raise KeyboardInterrupt
+            return real(ctx, item, **changes)
+
+        build.update_claim = killed
+        try:
+            w.until(item, STATE.CHECKING)
+            raise AssertionError("not killed")
+        except KeyboardInterrupt:
+            pass
+        finally:
+            build.update_claim = real
+        assert len(w.server.pulls) == 1 and w.claim(item)["pr"] is None
+        w.until(item, STATE.CHECKING)
+        assert len(w.server.pulls) == 1 and w.claim(item)["pr"] == f"{TARGET}#1"
+
+
+def wait(ctx, handle):
+    end = time.monotonic() + 60
+    while (got := poll_session(ctx, handle)) is None:
+        assert time.monotonic() < end
+        time.sleep(0.1)
+    return got
+
+
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def test_runner_stops_loses_and_times_out():
+    with Site() as w:
+        ctx, inputs = w.ctx(), {"files": {"ticket.md": "stub: hang"}, "repo": TARGET, "branch": "factory/1"}
+        workdir = session_dir(ctx, "r1", "builder", 0)
+        handle = start_session(ctx, "builder", "build", workdir, inputs)
+        assert start_session(ctx, "builder", "build", workdir, inputs) == handle  # one folder is one session
+        while not (w.home / "left-0").exists():
+            assert poll_session(ctx, handle) is None
+            time.sleep(0.1)
+        stop_session(ctx, handle)
+        assert poll_session(ctx, handle).error == "lost" and gone(w.saw()["pid"]) and gone(int((w.home / "left-0").read_text()))
+        assert start_session(ctx, "builder", "build", workdir, inputs) == handle and poll_session(ctx, handle).error == "lost"
+        late = start_session(ctx, "builder", "build", session_dir(ctx, "r1", "builder", "0-1"), {**inputs, "seconds": 8})
+        got = wait(ctx, late)
+        assert got.error == "timeout" and gone(w.saw(1)["pid"]) and gone(int((w.home / "left-1").read_text())), got
+        try:
+            poll_session(ctx, {**handle, "workdir": "/tmp/elsewhere"})
+            raise AssertionError("a folder outside the factory was accepted")
+        except contracts.ContractError:
+            pass
+
+
+def test_the_same_runner_serves_a_read_only_role():
+    with Site() as w:
+        ctx = w.ctx()
+        for n, repo in enumerate((TARGET, None)):
+            files = {"ticket.md": "stub: check", "diff.patch": "+x"}
+            handle = start_session(ctx, "checker", "check it", session_dir(ctx, "r1", "checker", n), {"files": files, "repo": repo})
+            got = wait(ctx, handle)
+            assert got.ok and got.verdict == "PASS" and got.bundle is None, got
+            args = w.saw(n)["args"]
+            assert args[args.index("--tools") + 1] == "Read,Grep,Glob" and "Bash" not in args[args.index("--allowedTools") + 1]
+
+
+def test_locked_packages_are_installed_before_the_session():
+    with Site() as w:
+        tools = w.home / "tools"
+        tools.mkdir()
+        uv = '#!/bin/sh\n[ "$1" = sync ] || exit 1\necho "$@"\nmkdir -p "$UV_PROJECT_ENVIRONMENT" && : > "$UV_PROJECT_ENVIRONMENT/installed"\n'
+        (tools / "uv").write_text(uv)
+        (tools / "uv").chmod(0o755)
+        os.environ["PATH"] = f"{tools}:{os.environ['PATH']}"
+        w.commit("uv.lock", "version = 1\n")
+        item = w.ticket(STATE.TAKEN)
+        w.until(item, STATE.CHECKING)
+        log = next((w.home / "v1" / "sessions").glob("*/prepare.log")).read_text()
+        assert w.saw()["venv"] and "sync --frozen --no-install-workspace" in log, log
+
+
+if __name__ == "__main__":
+    bad = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"ok   {name}")
+            except Exception as e:  # noqa: BLE001
+                bad = 1
+                print(f"FAIL {name}: {type(e).__name__}: {e}")
+    sys.exit(bad)

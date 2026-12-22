@@ -1,0 +1,260 @@
+"""Build: a Taken or Sent back ticket gets a builder session, and what it built becomes a pull request.
+
+  Taken, Sent back   start the session on the claim's branch (a branch GitHub has is continued) -> Building
+  Building           done: check the commits, push, open the PR -> Checking
+                     blocked -> Blocked with its reason; idea-invalid -> Rethink; a failed session: FAILED below
+
+Code reads the work only as the bundle the runner verified, in the session's own bare repo (lib/v1/session.py). Before a push it
+refuses (Blocked, keeps-failing, nothing pushed) a change to DENIED paths and anything lib/scan.py says must not go public.
+The config's protected_paths are not refused here: they stop the merge (Your merge). What a session committed is pushed to the
+branch even when it did not finish, so the next one continues it. Every step may be done twice: a kill anywhere is safe.
+"""
+
+import logging
+import re
+
+from lib import denypaths, scan
+from lib.v1 import status
+from lib.v1.contracts import (
+    IDEA_INVALID,
+    REASON,
+    SOURCE,
+    STATE,
+    TARGET_REPO,
+    USAGE_LIMIT,
+    ContractError,
+    block,
+    drop,
+    end,
+    feedback,
+    iso,
+    key,
+    limited_until,
+    parse_ref,
+    pr_body,
+    read_claim,
+    timers,
+    update_claim,
+)
+from lib.v1.gh import issues, pulls
+from lib.v1.runner import poll_session, session_dir, session_of, start_session
+from lib.v1.session import RESULT_REF, git, out, remote
+
+log = logging.getLogger("factory.build")
+
+handles = [STATE.TAKEN, STATE.SENT_BACK, STATE.BUILDING]
+
+# These change what git shows for other paths, so the diff that is checked would not be what lands. `.factory` is an area's own state.
+DENIED = (".gitmodules", ".gitattributes", "**/.gitattributes", ".factory")
+FAILED = {  # a session's error -> the reason its ticket is Blocked; bad-result is tried once more first, lost waits for the lease
+    USAGE_LIMIT: REASON.OUTSIDE_DOWN,
+    "api-error": REASON.OUTSIDE_DOWN,
+    "needs-login": REASON.NEEDS_ACCESS,
+    "timeout": REASON.KEEPS_FAILING,
+    "bad-result": REASON.KEEPS_FAILING,
+}
+
+
+class Refused(Exception):
+    """The work must not or cannot be pushed, and trying again will not help."""
+
+    def __init__(self, why, reason=REASON.KEEPS_FAILING):
+        super().__init__(why)
+        self.reason = reason
+
+
+def run(ctx, item):
+    claim = read_claim(ctx, item)[1]
+    if claim is None or claim["outcome"] or (claim["worker"], claim["host"]) != (ctx.worker, ctx.host):
+        return  # nobody's or another machine's: the timers and the lease settle it
+    state, last = ctx.gh.get_fields(item)[status.STATUS], feedback(ctx, item)
+    retry = _retry_key(claim, last)
+    n = f"{last['round'] if last else 0}" + ("-1" if claim["counts"].get(retry) else "")
+    workdir = session_dir(ctx, claim["run_id"], "builder", n)
+    handle = session_of(claim, workdir)
+    if handle is None:
+        handle = _start(ctx, item, claim, state, last, workdir)
+        if handle is None:
+            return
+    if state != STATE.BUILDING:
+        ctx.move(item, STATE.BUILDING, f"builder session {workdir.name} started")
+        return
+    got = poll_session(ctx, handle)
+    if got is None or got.error == "lost":
+        return
+    claim = read_claim(ctx, item)[1]
+    if got.ok:
+        _finish(ctx, item, claim, retry, workdir, got)
+    else:
+        _keep(ctx, item, claim, workdir, got)
+        _failed(ctx, item, claim, retry, got.error, got.why, got.usage, got.retry_at)
+
+
+def _retry_key(claim, last):
+    return f"builder-retry {claim['run_id']} {last['round'] if last else 0}"
+
+
+def _start(ctx, item, claim, state, last, workdir):
+    """Start the session (or find the one this workdir has) and put it in the claim. None: not now, and the item has moved on."""
+    until = limited_until(ctx)
+    if until and state != STATE.BUILDING:
+        why = f"the Claude login is at its usage limit until {iso(until)}"
+        if state == STATE.TAKEN:  # Taken cannot be Blocked
+            end(ctx, item, "usage limit", STATE.READY, why, error=USAGE_LIMIT, retry_at=iso(until))
+        else:
+            block(ctx, item, REASON.OUTSIDE_DOWN, why, error=USAGE_LIMIT, retry_at=iso(until))
+        return None
+    repo = ctx.fields(item).get(TARGET_REPO)
+    if repo not in ctx.cfg["enabled_repos"]:
+        raise ContractError(f"{item}: target repo {repo!r} is not in the config's enabled_repos")
+    issue = issues.get(ctx.core, *ctx.issue(item))
+    branch = claim["branch"] or f"factory/{key(item)[1]}"
+    budget = next(seconds for row, seconds in timers(ctx, STATE.BUILDING) if row["to"] == STATE.BLOCKED)
+    if state == STATE.BUILDING:
+        budget -= int((ctx.now() - ctx.entered(item, state)).total_seconds())
+    inputs = {
+        "files": {"ticket.md": f"# {issue['title']}\n\n{issue['body']}\n"},
+        "repo": repo,
+        "branch": branch,
+        "seconds": max(1, budget),
+    }
+    handle = start_session(ctx, "builder", prompt(ctx, item, issue, last), workdir, inputs)
+    update_claim(ctx, item, session=handle, branch=branch, step="the builder is working")
+    return handle
+
+
+def prompt(ctx, item, issue, last):
+    """What the builder is told: the kind of ticket with its steps from the ontology, and why it was sent back."""
+    name = (issue["type"] or {}).get("name")
+    kind, job = next(((k, j) for k, j in ctx.onto.jobtypes.items() if j["github-type"] == name), (None, None))
+    if job is None:
+        raise ContractError(f"{item}: issue type {name!r} is no job type")
+    text = [
+        f"Build ticket {item}. It is in ticket.md.",
+        "",
+        f"Kind of ticket: {kind}. {job['meaning']}",
+        f"Steps: {'; '.join(job['steps'])}.",
+        f"Done means: {job['done']} Code opens and merges the pull request and closes the issue.",
+        f"The checker will judge: {'; '.join(job['checker-criteria'])}.",
+    ]
+    if last:
+        text += ["", f"The work so far is on your branch. It was sent back by {last['by']} (round {last['round']}). Fix exactly this:"]
+        text += [f"- {r}" for r in last["reasons"]]
+    return "\n".join(text)
+
+
+# ---- the session has ended ----
+
+
+def _finish(ctx, item, claim, retry, workdir, got):
+    said = got.result
+    if said["verdict"] == "done":
+        try:
+            pr = _publish(ctx, item, claim, workdir, got)
+        except Refused as e:
+            block(ctx, item, e.reason, str(e), **got.usage)
+            return
+        if pr is None:
+            _failed(ctx, item, claim, retry, "bad-result", "the builder said done but committed nothing", got.usage)
+            return
+        update_claim(ctx, item, pr=pr, step="built, waits for the checker")
+        _follow_ups(ctx, item, workdir, said)
+        ctx.move(item, STATE.CHECKING, f"built: {pr}", **got.usage)
+        return
+    _keep(ctx, item, claim, workdir, got)
+    _follow_ups(ctx, item, workdir, said)
+    if said["verdict"] == IDEA_INVALID:
+        end(ctx, item, IDEA_INVALID, STATE.RETHINK, f"{IDEA_INVALID}: {said['summary']}", **got.usage)
+    else:
+        block(ctx, item, said["block_reason"], said["summary"], **got.usage)
+
+
+def _failed(ctx, item, claim, retry, error, why, usage, retry_at=None):
+    if error == "bad-result" and not claim["counts"].get(retry):
+        ctx.event(item, "builder-retry", why, **usage)
+        update_claim(ctx, item, counts={**claim["counts"], retry: 1})  # the next tick starts another session
+        return
+    block(ctx, item, FAILED[error], why, error=error, retry_at=retry_at, **usage)
+
+
+def _follow_ups(ctx, item, workdir, said):
+    if said["follow_ups"]:
+        ideas = {"kind": "ideas", "source": SOURCE.AGENT_IN_WORK, "parent": item, "ideas": said["follow_ups"]}
+        drop(ctx.home, workdir.name, ideas)
+
+
+def _keep(ctx, item, claim, workdir, got):
+    """Push what an unfinished session committed, for the next one. Work that may not be pushed is left out."""
+    if got.bundle:
+        try:
+            _push(ctx, ctx.fields(item)[TARGET_REPO], claim, workdir, _checked(workdir))
+        except Refused as e:
+            log.warning("%s: the unfinished work is not kept: %s", item, e)
+
+
+def _publish(ctx, item, claim, workdir, got):
+    """Push the work and open its PR, unless it is open already. Returns "org/repo#number"; None when there is no work at all."""
+    repo, issue = ctx.fields(item)[TARGET_REPO], issues.get(ctx.core, *ctx.issue(item))
+    origin, summary = (
+        workdir / "origin.git",
+        re.sub(r"/\S*/" + re.escape(workdir.name) + "/?", "", got.result["summary"]).strip() or "Done.",
+    )
+    body = pr_body(ctx, item, issue["title"], issue["body"], summary)
+    default = _default(origin)
+    if got.bundle:
+        _push(ctx, repo, claim, workdir, _checked(workdir, (("PR title", issue["title"]), ("PR body", body))))
+    elif not _branch_has_work(origin, default, claim["branch"]):
+        return None
+    if claim["pr"] and pulls.get(ctx.core, *parse_ref(claim["pr"]))["state"] == "open":
+        return claim["pr"]
+    pr = pulls.find_open(ctx.core, repo, claim["branch"]) or pulls.open_pr(ctx.core, repo, claim["branch"], default, issue["title"], body)
+    return f"{repo}#{pr['number']}"
+
+
+def _default(origin):
+    """The target repo's default branch: the runner fetched it and points HEAD at it."""
+    return out(origin, "symbolic-ref", "--short", "HEAD")
+
+
+def _branch_has_work(origin, default, branch):
+    """Did GitHub have the branch, with commits of its own (an earlier session's)?"""
+    ref = f"refs/heads/{branch}"
+    if git(origin, "rev-parse", "--verify", "-q", ref, check=False).returncode != 0:
+        return False
+    return out(origin, "rev-list", "--count", f"refs/heads/{default}..{ref}") != "0"
+
+
+def _checked(workdir, texts=()):
+    """The commit to push, once nothing in it (or in `texts`) is refused."""
+    origin = workdir / "origin.git"
+    tip, default = out(origin, "rev-parse", RESULT_REF), f"refs/heads/{_default(origin)}"
+
+    def read(*args, input=None):
+        return git(origin, *args, input=input).stdout
+
+    try:
+        bad = denypaths.problems(read, out(origin, "merge-base", default, tip), tip, DENIED)
+        public = out(origin, "for-each-ref", "--format=%(objectname)", "refs/heads").split()
+        found = scan.findings(read, tip, public, extra=texts)
+    except (denypaths.DenyError, scan.ScanError) as e:
+        raise Refused(f"the change cannot be read, so it is not pushed: {e}") from None
+    if bad:
+        raise Refused(f"not pushed, the change touches denied paths: {', '.join(f'{p!a} ({why})' for p, why in bad)}")
+    if found:
+        raise Refused(f"not pushed, {len(found)} thing(s) in it must not go public: {'; '.join(found)}"[:500])
+    return tip
+
+
+def _push(ctx, repo, claim, workdir, tip):
+    """Push without force. The same commit again is fine; a branch that moved meanwhile is refused by git."""
+    url = remote(ctx.core, repo)
+    r = git(workdir / "origin.git", "push", "--porcelain", "--no-verify", url, f"{tip}:refs/heads/{claim['branch']}",
+            url=url, token=ctx.core.token(), check=False)  # fmt: skip
+    if r.returncode == 0:
+        return
+    said = (r.stdout + r.stderr).decode("utf-8", "replace")
+    refused = re.search(r"^!.*\[(?:remote )?rejected\].*", said, re.MULTILINE)
+    if refused:
+        access = "permission" in refused[0] or "refusing to allow" in refused[0]
+        raise Refused(f"GitHub refused the push: {refused[0].strip()}"[:300], REASON.NEEDS_ACCESS if access else REASON.KEEPS_FAILING)
+    raise RuntimeError(f"the push failed, the next tick tries again: {said.strip()[-300:]}")

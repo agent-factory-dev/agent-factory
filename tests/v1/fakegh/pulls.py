@@ -1,5 +1,7 @@
 """Fake pull request, diff, check-run, merge and rebase-update routes for FakeServer (in memory)."""
 
+from urllib.parse import unquote
+
 REPO = r"/repos/([\w.-]+/[\w.-]+)"
 
 
@@ -28,6 +30,11 @@ def install(server):
         srv.pulls[(repo, number)] = pr
         srv.diffs[(repo, number)] = f"diff --git a/{body['head']} b/{body['head']}\n+change for {body['title']}\n"
         return 201, pr
+
+    def find(srv, m, body, query, headers):
+        q = dict(x.split("=") for x in query.split("&"))
+        branch = unquote(q["head"]).partition(":")[2]
+        return 200, [p for (r, _), p in srv.pulls.items() if (r, p["head"]["ref"], p["state"]) == (m[1], branch, q["state"])]
 
     def get(srv, m, body, query, headers):
         key = (m[1], int(m[2]))
@@ -63,6 +70,7 @@ def install(server):
         return {"updatePullRequestBranch": {"pullRequest": {"id": v["id"]}}}
 
     server.route("POST", REPO + "/pulls", open_pr)
+    server.route("GET", REPO + "/pulls", find)
     server.route("GET", REPO + r"/pulls/(\d+)", get)
     server.route("GET", REPO + r"/commits/([\w.-]+)/check-runs", checks)
     server.route("PUT", REPO + r"/pulls/(\d+)/merge", merge)
