@@ -319,7 +319,7 @@ import importlib.util, json, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
 st = json.loads((Path(sys.argv[2]) / ".factory/config/settings.json").read_text())
-U = "/" + "Users"  # spelled so the no-home-path grep (test_18) stays clean
+U = "/" + "Users"  # spelled so the no-home-path grep (test_source_scans) stays clean
 def W(grant, path, key="allowWrite"):
     s = json.loads(json.dumps(st))
     (s["permissions"] if key in ("additionalDirectories", "allow") else s["sandbox"]["filesystem"]).setdefault(key, []).append(grant)
@@ -379,6 +379,4 @@ tests/sweep-test-areas.sh "$T/sw" && [ -d "$SW/run.live" ] && [ -d "$SW/run.new"
 ok "sweep-test-areas: an old folder of a live test (pid alive) stays; a recent one stays; old dead ones go" $?
 grep -q 'tests/sweep-test-areas.sh "$ROOT"' tests/verify.sh && ! grep -q -- '-mmin +60 -exec' tests/verify.sh; ok "verify.sh sweeps with sweep-test-areas.sh (no folder-mtime-only removal)" $?
 
-# ---- no code reads sites/ under a factory home
-! grep -rnIE '/ "sites"|"sites" /|sites_dir|/sites/' "$ROOT/bin" "$ROOT/lib" | grep -v __pycache__ | grep -v "/bin/site-migrate:"; ok "grep: no code reads sites/ under a factory home (bar the one-time site-migrate, which reads the old layout)" $?
 exit $fail
