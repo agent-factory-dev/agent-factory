@@ -6,7 +6,6 @@ A session does not run `file`: it writes a drop file (lib/v1/cmd/drop.py)."""
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -19,8 +18,6 @@ from lib.v1.gh.core import ConfigError, GHError
 from lib.v1.gh.owner import OwnerCore
 
 help = "file | search | show <org> ...: file an Idea into Inbox, find items like new ideas, read one item"
-
-_HIDDEN = re.compile(r"<!--.*?-->\n?", re.DOTALL)  # the marks code leaves in texts
 
 
 def _parser():
@@ -119,4 +116,4 @@ def _show(ctx, a):
 
 
 def _plain(text):
-    return _HIDDEN.sub("", text or "").strip() or "No text."
+    return contracts.without_marks(text) or "No text."

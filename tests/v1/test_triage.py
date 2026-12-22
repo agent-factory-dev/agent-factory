@@ -592,6 +592,17 @@ def test_the_brief_names_every_score_and_the_texts_are_data():
     assert (data["new"]["title"], data["existing"][0]["number"]) == ('A "quoted" title', 1)
 
 
+def test_only_the_factorys_marks_are_left_out_of_a_text():
+    idea = {
+        "title": "x",
+        "what": 'In [x](x.md "<!--") the links after it are lost.\n\n<!-- [a](a.md) -->',
+        "why": "They are never checked.",
+    }
+    body = filing._idea_text(idea, filing._mark("ideas-1", 0))[1] + "\r\n<!-- shaped -->"  # as an Idea of a drop file is filed
+    seen = json.loads(triage.prompt(item(7, "x", body), []).removeprefix(triage.BRIEF.read_text()))["new"]["text"]
+    assert seen == f"### What\n\n{idea['what']}\n\n### Why\n\n{idea['why']}", seen
+
+
 def test_chores_lines():
     body = "### What\r\n\r\n- [ ] Typo (in README) (#3, Value 0.5)\r\n- [x] Old (#4, Value 0.5)\r\n\r\n### Why\r\n\r\nSmall."
     line = triage.chores_line(item(5, "Two\nlines"), 0.25)
@@ -600,7 +611,6 @@ def test_chores_lines():
     assert more.index("#4") < more.index("#5") < more.index("### Why")
     hidden = triage.chores_line(item(6, "The <!-- mark is not closed"), 0.5)
     assert triage.chores_lines(triage.add_line(more, hidden)) == {3: 0.5, 5: 0.25, 6: 0.5}
-    assert "secret" not in triage.prompt(item(7, "x", "a <!-- secret --> b"), [])
     assert triage.has_line(more, 4) and not triage.has_line(more, 44) and triage.chores_lines(triage.add_line("", line)) == {5: 0.25}
 
 

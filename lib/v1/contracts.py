@@ -573,6 +573,13 @@ def parse_ref(ref):
 # ---- notes: data on GitHub, as a comment a person can read ----
 
 _NOTE = re.compile(r"<!-- factory:([a-z-]+) (\{.*\}) -->")
+# a mark of the factory: a note, or plain words, alone on its line. Any other `<!--` is the author's text, and may never be closed.
+_MARK = re.compile(r"^<!-- (?:factory:[a-z-]+ \{.*\}|[a-z -]+) -->[ \t\r]*(?:\n|\Z)", re.MULTILINE)
+
+
+def without_marks(text):
+    """An issue's body or comment as its author wrote it, without the hidden marks that code left in it."""
+    return _MARK.sub("", text or "").strip()
 
 
 def render_note(kind, data, text):
