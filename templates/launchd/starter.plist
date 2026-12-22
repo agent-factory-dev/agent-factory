@@ -14,7 +14,7 @@
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>{{PATH}}</string>
-    <key>AGENT_FACTORY_HOME</key><string>{{HOME_DIR}}</string>
+    <key>AGENT_FACTORY_HOME</key><string>{{HOME_DIR}}</string>{{SETTINGS}}
   </dict>
   <key>StandardOutPath</key><string>{{LOG}}</string>
   <key>StandardErrorPath</key><string>{{LOG}}</string>
