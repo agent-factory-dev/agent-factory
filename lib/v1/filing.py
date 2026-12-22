@@ -170,9 +170,8 @@ def _place(marks, issue):
 
 
 def verdict_comment(name, data):
-    """(mark, text) of the comment that a rethink file leaves on its item. The mark is the text's first line."""
-    mark = _mark(name, 0)
-    return mark, f"{mark}\nRethought with the owner, verdict {data['verdict']}: {data['why'].strip()}"
+    """The comment that a rethink file leaves on its item."""
+    return f"{_mark(name, 0)}\nRethought with the owner, verdict {data['verdict']}: {data['why'].strip()}"
 
 
 def check_drop(name, data):
@@ -180,7 +179,7 @@ def check_drop(name, data):
     data = contracts.validate("drop-file", data)
     if data["kind"] == RETHINK:
         _check_length("the body", data["body"] or "", MAX_BODY)
-        _check_length("the why", verdict_comment(name, data)[1], MAX_BODY)
+        _check_length("the why", verdict_comment(name, data), MAX_BODY)
         return data
     if data["dump"]:
         _dump_text(data["dump"], _mark(name, 0))

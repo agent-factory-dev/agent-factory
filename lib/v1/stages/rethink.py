@@ -4,7 +4,8 @@
   drop   the issue is closed as not planned, and goes to Dropped
 
 Either way a comment says why; the shaper reads it. The text the issue had stays in GitHub's edit history.
-The comment is written first and carries the file's name, so a tick after a kill goes on, and knows an item that has moved already.
+The comment is written first, so a tick after a kill goes on, and knows an item that this file has moved already. An item is moved to
+Dropped before its issue is closed: a closed issue in Rethink would be logged as closed by a person.
 A file about an item that is not in Rethink goes to `drop/bad/` with an event, and changes nothing.
 """
 
@@ -25,17 +26,17 @@ def _apply(ctx, path, data):
     if card.human_moved:
         raise RuntimeError(f"a person moved {card.name}, and that is not settled yet")
     item, (repo, number) = card.name, ctx.issue(card.name)
-    mark, text = filing.verdict_comment(path.stem, data)
-    begun = any((c["body"] or "").startswith(mark) for c in issues.comments(ctx.core, repo, number))
-    if card.status != STATE.RETHINK:
-        if begun:  # killed after the move; or the owner closed the issue since, and that counts
-            return
+    text, why = filing.verdict_comment(path.stem, data), f"rethought: {data['why']}"
+    begun = text in [c["body"] for c in issues.comments(ctx.core, repo, number)]
+    if card.status != STATE.RETHINK and not begun:
         raise _drop.Refused(f"{item} is in {card.status}, not in {STATE.RETHINK}")
     if not begun:
         issues.comment(ctx.core, repo, number, text)
     if data["verdict"] == filing.SHAPE:
-        issues.edit_body(ctx.core, repo, number, data["body"])
-        ctx.move(item, STATE.SHAPING, f"rethought: {data['why']}")
-    else:
-        issues.close(ctx.core, repo, number, "not_planned")
-        ctx.move(item, STATE.DROPPED, f"rethought: {data['why']}")
+        if card.status == STATE.RETHINK:
+            ctx.core.rest("PATCH", f"/repos/{repo}/issues/{number}", {"body": data["body"], "state": "open"})  # a person may have closed it
+            ctx.move(item, STATE.SHAPING, why)
+        return
+    if card.status == STATE.RETHINK:
+        ctx.move(item, STATE.DROPPED, why)
+    issues.close(ctx.core, repo, number, "not_planned")

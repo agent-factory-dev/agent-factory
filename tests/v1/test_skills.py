@@ -75,6 +75,21 @@ def on_github(w):
     return gh.connect(w.core, ORG, board_fields.spec()["title"])
 
 
+def search(w, ideas):
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "drop.json").write_text(json.dumps({"ideas": ideas}))
+        return run(idea_cmd, "search", ORG, f"{d}/drop.json", core=w.core)
+
+
+def show(w, number):
+    """`factory idea show`, with the board of the World in place of GitHub's."""
+    real, idea_cmd.filing.gh.connect = idea_cmd.filing.gh.connect, lambda *_: w.gh
+    try:
+        return run(idea_cmd, "show", ORG, number, core=w.core)
+    finally:
+        idea_cmd.filing.gh.connect = real
+
+
 # ---- /braindump ----
 
 
@@ -82,7 +97,7 @@ def test_a_scripted_braindump_becomes_a_dump_with_the_kept_ideas():
     said = "\n\n".join(TALK["owner"])
     with World() as w:
         on_github(w)
-        code, table, _ = run(idea_cmd, "search", ORG, *(i["title"] for i in TALK["split"]), core=w.core)
+        code, table, _ = search(w, TALK["split"])
         assert code == 0 and table.count("nothing like it") == 4
         kept = [TALK["split"][n - 1] for n in TALK["keep"]]
         draft = {**example("braindump"), "dump": {"title": "Braindump: link checker"}, "ideas": kept}
@@ -159,22 +174,27 @@ def test_search_shows_what_is_like_an_idea_and_only_reads():
             ("Dark theme", "Feature", STATE.READY),
             ("Report the line number of a broken link", "Dump", None),
         ):
-            n = issues.create(w.core, WORK, title, "text", kind)["number"]
+            text = "Night colours, since white hurts. Late work." if title == "Dark theme" else "text"
+            n = issues.create(w.core, WORK, title, text, kind)["number"]
             if state:
                 client.set_fields(f"work.idea.{n}", {"Status": state})
         read_only(w)
-        code, out, err = run(idea_cmd, "search", ORG, "Report the line number of a broken link", "Zzz", core=w.core)
-        first, hit, second, none = out.splitlines()
-        assert (code, err) == (0, "") and first == "Report the line number of a broken link" and second == "Zzz"
+        lines = {"title": "Report the line number of a broken link", "what": "Name the line.", "why": "Long files."}
+        same_text = {"title": "Zzz", "what": "Night colours, since white hurts.", "why": "Late work."}
+        code, out, err = search(w, [lines, same_text, {"title": "Qqq", "what": "Qqq.", "why": "Qqq."}])
+        first, hit, second, by_text, third, none = out.splitlines()
+        assert (code, err) == (0, "") and [first, second, third] == [lines["title"], "Zzz", "Qqq"]
         assert re.fullmatch(r"  #1 \(Parked, \d\d% alike\) Report line numbers of broken links", hit), hit
+        assert by_text.endswith("alike) Dark theme") and by_text.startswith("  #2 (Ready, "), "the text counts too, as in triage"
         assert none == "  nothing like it"
+        assert run(idea_cmd, "search", ORG, "/no/such/file.json", core=w.core)[0] == 1
 
 
 def test_search_without_a_site_config_says_so():
     with World() as w:
         built(w)
         w.server.route("GET", f"/repos/{WORK}/contents/factory/config.yaml", lambda *_: (404, {"message": "Not Found"}))
-        code, out, err = run(idea_cmd, "search", ORG, "Zzz", core=w.core)
+        code, out, err = search(w, TALK["split"])
         assert code == 1 and out == "" and "triage" in err
 
 
@@ -185,16 +205,10 @@ def test_show_gives_the_text_and_why_it_is_in_rethink():
         contracts.take_claim(ctx, item, "being shaped")
         contracts.end(ctx, item, "idea-invalid", STATE.RETHINK, "idea-invalid: the tool does this already")
         issues.comment(w.core, WORK, 1, "<!-- mark -->\nIt also hits images.")
-        client = w.gh
         read_only(w)
-        idea_cmd.filing.gh.connect, real = lambda *_: client, idea_cmd.filing.gh.connect
-        try:
-            code, out, _ = run(idea_cmd, "show", ORG, "1", core=w.core)
-        finally:
-            idea_cmd.filing.gh.connect = real
-        assert code == 0 and out.startswith(
-            "work.idea.1  Rethink\n\nLast step: idea-invalid: the tool does this already\n\n# Report the line number"
-        )
+        code, out, _ = show(w, 1)
+        head = ["work.idea.1  Rethink", "Target repo: not set", "Last step: idea-invalid: the tool does this already"]
+        assert code == 0 and out.startswith("\n\n".join([*head, "# Report the line number"])), out
         assert "What text." in out and out.endswith("--- comment ---\nIt also hits images.") and "<!--" not in out and "run_id" not in out
 
 
@@ -202,7 +216,9 @@ def test_show_gives_the_text_and_why_it_is_in_rethink():
 
 
 def rethink(w, verdict, item, **changes):
-    """A scripted /rethink session: the skill's own example for this verdict, about this item."""
+    """A scripted /rethink session: reads the item, then hands in the skill's own example for this verdict."""
+    if item in w.gh.items:
+        assert show(w, item.rpartition(".")[2])[1].startswith(f"{item}  {w.status(item)}\n")
     draft = {**example("rethink", ("shape", "drop").index(verdict)), "item": item, **changes}
     assert draft["verdict"] == verdict and hand_over(draft)[0] == 0
     return draft
@@ -242,6 +258,14 @@ def test_a_scripted_rethink_drops_the_item():
         assert not tick(w).failed and len(comments(w, item)) == 1 and len(names(w, "done")) == 1
 
 
+def test_a_shape_verdict_opens_an_issue_that_was_closed():
+    with World() as w:
+        item = w.put(STATE.RETHINK)
+        issues.close(w.core, WORK, 1, "completed")
+        rethink(w, "shape", item)
+        assert not tick(w).failed and w.status(item) == STATE.SHAPING and issue(w, item)["state"] == "open"
+
+
 def test_a_verdict_for_an_item_that_is_not_in_rethink_is_refused():
     with World() as w:
         ready, dump = w.put(STATE.READY), issues.create(w.core, WORK, "talk", "text", "Dump")["number"]
@@ -256,13 +280,18 @@ def test_a_verdict_for_an_item_that_is_not_in_rethink_is_refused():
         assert w.status(ready) == STATE.READY and issue(w, ready)["body"] == body and comments(w, ready) == []
 
 
-def test_two_verdicts_for_one_item_the_second_is_refused():
+def test_a_new_verdict_replaces_the_one_that_waits():
     with World() as w:
         item = w.put(STATE.RETHINK)
-        for why in ("first", "second"):
-            rethink(w, "drop", item, why=why)
-        assert not tick(w).failed
-        assert w.status(item) == STATE.DROPPED and len(names(w, "done")) == len(names(w, "bad")) == len(comments(w, item)) == 1
+        rethink(w, "drop", item)
+        said = rethink(w, "shape", item)
+        assert len(names(w)) == 1 and not tick(w).failed
+        assert w.status(item) == STATE.SHAPING and issue(w, item)["body"] == said["body"] and len(comments(w, item)) == 1
+        rethink(w, "drop", item)  # too late: it is in Shaping
+        assert not tick(w).failed and w.status(item) == STATE.SHAPING and len(names(w, "bad")) == 1
+        w.gh.items[item].update({"Status": STATE.RETHINK, "Code status": STATE.RETHINK})  # stuck again
+        rethink(w, "drop", item)
+        assert not tick(w).failed and w.status(item) == STATE.DROPPED and len(names(w, "done")) == 2
 
 
 def test_a_github_failure_leaves_the_verdict_for_the_next_tick():
@@ -270,16 +299,18 @@ def test_a_github_failure_leaves_the_verdict_for_the_next_tick():
         item, other = w.put(STATE.RETHINK), w.put(STATE.RETHINK)
         rethink(w, "shape", item)
         rethink(w, "drop", other)
-        real = issues.edit_body
+        real = w.core.rest
 
-        def down(*_):
-            raise GHError(502, "down")
+        def down(method, path, body=None, **kw):
+            if method == "PATCH" and "body" in body:
+                raise GHError(502, "down")
+            return real(method, path, body, **kw)
 
-        issues.edit_body = down
+        w.core.rest = down
         try:
             what, _ = tick(w).failed[0]
         finally:
-            issues.edit_body = real
+            w.core.rest = real
         assert what == "rethink.on_tick" and w.status(item) == STATE.RETHINK and len(names(w)) == 1
         assert w.status(other) == STATE.DROPPED, "one file does not stop the others"
         assert not tick(w).failed and w.status(item) == STATE.SHAPING and len(comments(w, item)) == 1
@@ -323,6 +354,7 @@ def test_a_kill_after_any_write_applies_a_verdict_once():
                 assert issue(w, item)["body"] == (said["body"] if verdict == "shape" else "old text"), (verdict, n)
                 assert issue(w, item)["state"] == ("open" if verdict == "shape" else "closed"), (verdict, n)
                 assert names(w) == names(w, "bad") == [] and len(names(w, "done")) == 1, (verdict, n)
+                assert all(e["who"] == "code" and e["what"] != "close" for e in w.events()), (verdict, n, w.events())
         assert n > 4, "the writes were not counted"
 
 
@@ -340,8 +372,11 @@ def test_the_examples_in_the_skills_are_what_the_commands_take():
         assert f"name: {skill}\n" in head and "disable-model-invocation: true" in head, "only the owner starts it"
         for command in blocks(skill, "bash"):
             program, name, *args = shlex.split(command)
-            assert program == "factory" and f"Bash({program} {name} {args[0]} *)" in head or f"Bash({program} {name} *)" in head, command
-            assert name == "drop" or idea_cmd._parser().parse_args(args).action in ("search", "show"), command
+            assert program == "factory" and name in ("drop", "idea"), command
+            if name == "idea":
+                assert idea_cmd._parser().parse_args(args).action in ("search", "show"), command
+                assert f"Bash(factory idea {args[0]} *)" in head, command
+        assert "factory drop" not in head, "handing over is confirmed by the owner: --text can name any file"
         assert f"./skills/{skill}" in json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["skills"]
 
 
