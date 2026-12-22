@@ -97,7 +97,11 @@ workdir = session_dir(ctx, claim["run_id"], "checker", rounds)
 handle = session_of(claim, workdir)
 if handle is None:
     handle = start_session(
-        ctx, "checker", prompt, workdir, {"files": {"ticket.md": ticket, "diff.patch": diff}, "repo": repo, "branch": claim["branch"]}
+        ctx,
+        "checker",
+        prompt,
+        workdir,
+        {"files": {"ticket.md": ticket, "diff.patch": diff, "pull-request.md": text}, "repo": repo, "branch": claim["branch"]},
     )
     update_claim(ctx, item, session=handle)
 result = poll_session(ctx, handle)

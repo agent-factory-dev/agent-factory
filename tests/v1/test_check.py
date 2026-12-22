@@ -163,11 +163,17 @@ def test_a_verdict_on_a_branch_that_moved_does_not_count():
 
 
 def test_a_verdict_fits_a_comment_and_names_no_folder_of_the_session():
-    good = answer("checker").result
-    name = "r7-1-checker-0"
+    good, name = answer("checker", verdict="FAIL").result, "r7-1-checker-0"
     case = {**good["cases"][0], "command": f"cat /x/work/{name}/a.md /x/work/{name}-tmp/b.md", "actual": "z" * 70_000, "passed": False}
     got = CHECK["check"]._tidy({**good, "cases": [case]}, name)
-    assert got["cases"][0]["command"] == "cat ./a.md ./b.md" and len(got["cases"][0]["actual"]) < 3000
+    assert got["cases"][0]["command"] == "cat ./a.md $TMPDIR/b.md" and len(got["cases"][0]["actual"]) < 3000
+    assert CHECK["check"]._cut(f"PATH=/usr/bin:/x/work/{name}/.venv/bin", name, 100) == "PATH=/usr/bin:./.venv/bin"
+    long = {**good, "cases": [{**case, "actual": "<" * 9000, "expected": "<" * 9000}] * 20}
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.runner.script("checker", answer("checker", **long))
+        ticks(w, 2)
+        assert w.status(item) == STATE.SENT_BACK and max(len(c["body"]) for c in w.server.comments.values()) < 65_536
     assert got["lines"] == good["lines"] and got["claims"] == good["claims"]
 
 

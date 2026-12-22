@@ -445,7 +445,11 @@ class Keeper:
             fs |= {
                 "allowRead": [*fs["allowRead"], tmp],
                 "allowWrite": [*fs["allowWrite"], tmp],
-                "denyWrite": [*wall.path_variants(self.state / "shell" / "tmp"), *wall.tool_scratch()],
+                "denyWrite": [
+                    *wall.path_variants(self.state / "shell" / "tmp"),
+                    *wall.tool_scratch(),
+                    *map(os.path.expanduser, wall.DEFAULT_WRITE),
+                ],
             }
             own["env"] = {"TMPDIR": tmp, "CLAUDE_CODE_TMPDIR": tmp, "UV_CACHE_DIR": f"{tmp}/uv-cache"}
         agent = ["--agent", f"agent-factory:{name}"] if (plugin / "agents" / f"{name}.md").is_file() else []

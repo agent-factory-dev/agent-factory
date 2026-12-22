@@ -170,7 +170,7 @@ def test_kept_branch_is_continued():
         pr = next(iter(w.server.pulls.values()))
         body, pr["body"] = pr["body"], "what an earlier session said"
         w.until(item, STATE.CHECKING)
-        assert pr["body"] == body  # the checker reads there what the builder says now
+        assert pr["body"] == body and len(w.server.pulls) == 1  # the checker reads there what the builder says now
         assert "Your summary replaces the one on the pull request" in w.saw(1)["args"][1]
         assert "- No test covers the bug." in w.saw(1)["args"][1] and "stub: work-0.txt" in w.saw(1)["log"]
         assert len(w.server.pulls) == 1 and git(w.bare, "log", "-1", "--format=%s", "factory/1") == "stub: work-1.txt"

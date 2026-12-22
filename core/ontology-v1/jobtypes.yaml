@@ -23,6 +23,7 @@ jobtypes:
     steps: [save as one Dump issue, split into Ideas, check duplicates, owner ticks which to keep, file each Idea as a sub-issue]
     done: Every kept Idea is filed under the Dump in Inbox.
     checker-criteria: [every kept Idea is atomic, no Idea is lost or invented]
+    checker-cases: 2
     allowed-actions: [split-text, write-result]
   Idea:
     github-type: Idea
@@ -31,6 +32,7 @@ jobtypes:
     steps: [triage, shape into a job type, Ready gate]
     done: Shaped into a ticket that passes the Ready gate, or closed as Merged, Parked or Dropped.
     checker-criteria: [the rewrite has every required section of its job type, each Done-when line says how it is verified]
+    checker-cases: 2
     allowed-actions: [read-repo, rewrite-issue, write-result]
   Research:
     github-type: Research

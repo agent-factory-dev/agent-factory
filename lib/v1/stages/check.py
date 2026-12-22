@@ -27,6 +27,7 @@ from lib.v1.contracts import (  # fmt: skip
     parse_ref,
     quiet,
     read_claim,
+    render_note,
     send_back,
     session_failed,
     type_missing,
@@ -42,7 +43,8 @@ ROLE, NOTE = "checker", "checker-verdict"
 TOO_LARGE = 406  # GitHub's answer for a diff over its size limit  # lint: ok an HTTP status
 BAD_RESULT = "bad-result"
 RETRIED = ("lost", BAD_RESULT)
-LONGEST = 2000  # characters of one text of a verdict; GitHub refuses a comment over 65,536  # lint: ok
+COMMENT = 65_536  # characters; GitHub refuses a longer comment  # lint: ok
+LENGTHS = (2000, 500, 100)  # characters a text of a verdict may keep: the first that makes the comment fit  # lint: ok
 BLOCKS = {  # others: keeps-failing
     USAGE_LIMIT: REASON.OUTSIDE_DOWN,
     CLAUDE_DOWN: REASON.OUTSIDE_DOWN,
@@ -204,16 +206,25 @@ def _missed(ctx, issue, result):
     return None
 
 
-def _tidy(value, name):
-    """A verdict without the paths of the session's folders, which are gone, and with its texts cut to a length that fits a comment."""
+def _tidy(result, name):
+    """A verdict without the paths of the session's folders, which are gone, and with its texts cut so that it fits a comment, where
+    most of it stands twice: as data and for a person."""
+    for longest in LENGTHS:
+        tidy = _cut(result, name, longest)
+        if 2 * len(render_note(NOTE, tidy, "")) < COMMENT:
+            break
+    return tidy
+
+
+def _cut(value, name, longest):
     if isinstance(value, dict):
-        return {k: _tidy(v, name) for k, v in value.items()}
+        return {k: _cut(v, name, longest) for k, v in value.items()}
     if isinstance(value, list):
-        return [_tidy(v, name) for v in value]
+        return [_cut(v, name, longest) for v in value]
     if not isinstance(value, str):
         return value
-    text = re.sub(rf"/\S*/{re.escape(name)}(?:-files|-tmp)?/?", "./", value)
-    return text if len(text) <= LONGEST else f"{text[:LONGEST]} (cut)"
+    text = re.sub(rf"/[^\s:='\"]*/{re.escape(name)}(-files|-tmp)?/?", lambda m: "$TMPDIR/" if m[1] else "./", value)
+    return text if len(text) <= longest else f"{text[:longest]} (cut)"
 
 
 def _reasons(result):

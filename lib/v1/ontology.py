@@ -235,6 +235,8 @@ class Ontology:
         for name, jt in self.jobtypes.items():
             for a in jt["allowed-actions"]:
                 self._check("action", a, self.actions)
+            if type(jt.get("checker-cases")) is not int or jt["checker-cases"] < 0:
+                raise OntologyError(f"jobtypes: {name}.checker-cases must be a number from 0")
         for name in self.block_reasons:
             if name == self.data["blocks"].get("rethink-reason"):
                 raise OntologyError(f"blocks: {name} goes to Rethink and is not a Block reason")
