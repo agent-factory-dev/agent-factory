@@ -1,0 +1,35 @@
+"""CI stage: waits for the checks of the PR, then says who merges it.
+
+  red                                                   Sent back (Rounds + 1)
+  green, readiness level 1 and no protected path        Merging
+  green otherwise                                       Your merge
+  a conflict with the base                              Sent back: GitHub starts no pull_request workflow on such a PR
+  the PR was merged by a human already                  Your merge, whose stage closes the ticket
+  the PR was closed without a merge                     Blocked (needs-decision)
+No result yet: it returns and looks again next tick; the time limit is stages/timeouts.py's."""
+
+from lib.v1.contracts import STATE, send_back
+from lib.v1.stages import _pr
+
+handles = [STATE.CI]
+
+
+def run(ctx, item):
+    repo, pr = _pr.of(ctx, item)
+    if pr["merged"]:
+        ctx.move(item, STATE.YOUR_MERGE, "a human merged the PR before CI was done")
+        return
+    if pr["state"] != "open":
+        _pr.block_closed(ctx, item, pr)
+        return
+    names = _pr.required(ctx, repo, pr)
+    state, reasons = _pr.ci(ctx, repo, pr, names)
+    if state == "failure":
+        send_back(ctx, item, "ci", reasons)  # lint: ok who sent it back, not the timer
+    elif state == "pending":
+        if pr.get("mergeable") is False:  # None: GitHub has not worked it out yet
+            send_back(ctx, item, "merge", [_pr.conflict(pr)])
+    elif why := _pr.human_only(ctx, repo, pr, names):
+        ctx.move(item, STATE.YOUR_MERGE, f"CI green; {why}")
+    else:
+        ctx.move(item, STATE.MERGING, "CI green, readiness level 1")

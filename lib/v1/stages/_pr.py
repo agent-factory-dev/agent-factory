@@ -1,0 +1,60 @@
+"""What the ci and merge stages both ask about an item's PR. Not a stage itself (the name starts with `_`)."""
+
+from lib.v1 import config, contracts, readiness
+from lib.v1.gh import changes, pulls
+
+
+def of(ctx, item):
+    """("org/repo", the PR as GitHub has it now) of the item's claim."""
+    claim = contracts.read_claim(ctx, item)[1]
+    if not claim or not claim["pr"]:
+        raise contracts.ContractError(f"{item} has no PR in its claim")
+    repo, number = contracts.parse_ref(claim["pr"])
+    return repo, pulls.get(ctx.core, repo, number)
+
+
+def required(ctx, repo, pr):
+    """The names of the checks its base branch requires now."""
+    return readiness._required_checks(ctx.core, repo, pr["base"]["ref"])
+
+
+def ci(ctx, repo, pr, names):
+    """(pending, failure or success; the reasons of a failure) for the PR's last commit. `names`: the required checks, and only they
+    count; one that has not reported is pending. When none is required every check counts, and having none at all is a success:
+    there is nothing to wait for, and `human_only` keeps code from merging it."""
+    sha = pr["head"]["sha"]
+    runs = pulls.checks(ctx.core, repo, sha)
+    if names:
+        runs = [r for r in runs if r["name"] in names]
+        if set(names) - {r["name"] for r in runs}:
+            return "pending", []
+    elif not runs:
+        return "success", []
+    bad = [r for r in runs if pulls.checks_state([r]) == "failure"]
+    return pulls.checks_state(runs), [f"The check `{r['name']}` ended in {r['conclusion']} on commit {sha[:7]}." for r in bad]
+
+
+def human_only(ctx, repo, pr, names):
+    """Why code may not merge this PR, or None when it may."""
+    base = pr["base"]["ref"]
+    if contracts.level(ctx, repo) != 1:
+        return f"{repo} is at readiness level 0"
+    if not names:
+        return f"{base} of {repo} requires no check any more"
+    paths = changes.files(ctx.core, repo, pr["number"])
+    if paths is None:
+        return "the PR changes more files than GitHub lists"
+    guarded = [p for p in paths if config.is_protected(p, ctx.cfg)]
+    return f"the PR changes a protected path: {guarded[0]}" if guarded else None
+
+
+def conflict(pr):
+    """The send-back reason of a branch that does not fit on its base."""
+    base = pr["base"]["ref"]
+    return f"The branch conflicts with {base}: bring it up to date with {base} and resolve the conflict."
+
+
+def block_closed(ctx, item, pr):
+    contracts.block(
+        ctx, item, contracts.REASON.NEEDS_DECISION, f"{pr['html_url']} was closed without a merge: close the ticket too, or reopen the PR"
+    )
