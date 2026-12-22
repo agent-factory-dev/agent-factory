@@ -1,6 +1,6 @@
 """Discord, one-way: everything the factory posts by itself. Works no item.
 
-  an item enters Blocked or Rethink   one alert: why, the link, the owner's one step
+  an item enters Blocked or Rethink   one alert: why, the link, the owner's one step, and its buttons (lib/v1/buttons.py)
   outside-down is cleared by code     "cleared"
   once a day at `digest_time`         the digest (lib/v1/digest.py); on `digest_weekday` with the Parked list and the week's metrics
 
@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta
 
 from bot.core import ConfigError, config_path, escape, load_config
 from lib import notify
-from lib.v1 import digest, telemetry
+from lib.v1 import buttons, digest, telemetry
 from lib.v1.contracts import REASON, STATE, notes, read_claim, when
 from lib.v1.gh.core import GHError
 
@@ -26,22 +26,22 @@ DIGEST = "digest"  # the event of a digest that was sent
 def on_event(ctx, event):
     if not telemetry.is_move(event):
         return
-    item, to, why = event["item"], event["to"], event["why"]
+    item, to, why, names = event["item"], event["to"], event["why"], ()
     if to == STATE.BLOCKED:
         reason = why.partition(":")[0]
         known = ctx.onto.block_reasons.get(reason, {})
         step = known.get("owner-step", "Read the ticket.").replace("N times", f"{ctx.cfg['max_auto_clears']} times")
-        text, ping = _alert(ctx, item, to, why, step), not known.get("code-may-clear")
+        text, ping, names = _alert(ctx, item, to, why, step), not known.get("code-may-clear"), ("retry", "drop")
     elif to == STATE.RETHINK:
         repo, number = ctx.issue(item)
         step = f"In Claude Code, run `/rethink {repo.split('/')[1]}#{number}`. To drop it, close the issue as not planned."
-        text, ping = _alert(ctx, item, to, why, step), True
+        text, ping, names = _alert(ctx, item, to, why, step), True, ("drop",)
     elif (event["from"], to) == (STATE.BLOCKED, STATE.READY) and event["what"] == ctx.onto.move(STATE.BLOCKED, to, "code")["id"]:
         text, ping = f"**Cleared: {REASON.OUTSIDE_DOWN}** {digest.link(ctx, item)}\nNothing to do: it is in {to} again.", False
     else:
         return
     if notify.bot_ready():
-        _post(ctx, text, f"{event['ts']} {item} {event['what']}", ping)
+        _post(ctx, text, f"{event['ts']} {item} {event['what']}", ping, buttons.row(ctx.org, names, item) if names else None)
     else:
         log.warning("no Discord bot is set up in %s, so this alert is only here: %s", notify.bot_home(), text)
 
@@ -63,11 +63,11 @@ def _alert(ctx, item, state, why, step):
     return head + why + end
 
 
-def _post(ctx, text, key, ping=False):
+def _post(ctx, text, key, ping=False, components=None):
     cfg = load_config()
     if not cfg.guild:
         raise ConfigError(f"{config_path()} names no Discord server yet: run factory-bot once, it fills that in")
-    notify.BotChannel(cfg.token, cfg.guild, notify.bot_channel_name(ctx.org)).send(text, key, cfg.owner if ping else None)
+    notify.BotChannel(cfg.token, cfg.guild, notify.bot_channel_name(ctx.org)).send(text, key, cfg.owner if ping else None, components)
 
 
 def on_tick(ctx):

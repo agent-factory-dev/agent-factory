@@ -46,6 +46,10 @@ factory-bot run                           # leave it running
 
 `<bot home>/asks/<id>.json`: `{"id", "text", "kind": "yes-no"|"choice", "options": [...], "area": optional path}`. No area: it goes to `#factory`. The owner's tap writes `asks/<id>.answer.json` (`id`, `choice`, `at`, `user`; mode 600) and the buttons switch off. Anyone else gets "Only the owner can answer." An option that looks like approve, merge, drop, run or ship is shown as plain text, with no buttons.
 
+## The v1 loop
+
+`factory run` does not use `factory-bot run`. It uses this bot home's `bot.json` (token, server, owner) and holds its own connection with `gateway.py`, which needs only the standard library. Both may run at once: each ignores the other's buttons. What the buttons do: `docs/v1/README.md`.
+
 ## Test
 
 ```sh

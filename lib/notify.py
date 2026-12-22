@@ -402,10 +402,10 @@ class BotChannel:
                 return c["id"]
         return self._call("POST", path, {"name": self.name, "type": TEXT_CHANNEL})["id"]
 
-    def send(self, text, key, ping=None):
-        """Post `text`. `key` names the message: Discord drops a second one with the same key within a few minutes, so a retry
+    def send(self, text, key, ping=None, components=None):
+        """Post `text`, with buttons when `components` has them, and return the message. `key` names the message: Discord drops a second one with the same key within a few minutes, so a retry
         after a lost answer is not seen twice. `ping`: the id of the user to mention; nothing in the text can ping anyone."""
-        self._call(
+        return self._call(
             "POST",
             f"/channels/{self._id()}/messages",
             {
@@ -413,6 +413,7 @@ class BotChannel:
                 "allowed_mentions": {"users": [str(ping)]} if ping else {"parse": []},
                 "nonce": hashlib.sha256(key.encode("utf-8")).hexdigest()[:24],
                 "enforce_nonce": True,
+                "components": components or [],
             },
         )
 
