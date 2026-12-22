@@ -55,7 +55,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. Over its limit but with a good result waiting (after a pause): left to its stage for one tick, noted in the claim's `counts`; the next tick it is blocked. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
 | claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused) | Taken -> Ready, Building -> Ready |
 | shaping | on_tick | the Shaping timer; closes a split parent when its children are done | Shaping -> Rethink, Ready -> Done |
-| bot | on_start, on_tick (when_paused) | Discord buttons; its own thread, never a wait in the tick | |
+| bot | on_tick (when_paused) | keeps the bot's connection up, posts the message with the controls and the replies still owed. Presses are heard in its own thread; retry and drop wait for this hook and do what a person does on GitHub | Blocked -> Ready |
 | dropfolder | on_tick | files `ideas` drop files as Dumps and Ideas | New -> Inbox |
 | rethink | on_tick | applies `rethink` drop files | Rethink -> Shaping, Rethink -> Dropped |
 | triage | on_tick | keeps the Value of waiting Shaping items right | |

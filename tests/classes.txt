@@ -50,6 +50,7 @@ linux test_v1_alerts.sh
 linux test_v1_blocks.sh
 linux test_v1_board_fields.sh
 linux test_v1_board_views.sh
+linux test_v1_bot.sh
 mac   test_v1_build.sh
 linux test_v1_check.sh
 linux test_v1_claim.sh
@@ -58,6 +59,7 @@ linux test_v1_contracts.sh
 linux test_v1_filing.sh
 linux test_v1_gh_core.sh
 linux test_v1_gh_projects.sh
+linux test_v1_install.sh
 linux test_v1_loop.sh
 linux test_v1_merge.sh
 linux test_v1_models.sh
