@@ -28,6 +28,10 @@ def get(core, repo, number):
     return core.rest("GET", f"/repos/{repo}/pulls/{number}")
 
 
+def edit_body(core, repo, number, body):
+    return core.rest("PATCH", f"/repos/{repo}/pulls/{number}", {"body": body})
+
+
 def diff(core, repo, number):
     """The PR's unified diff as text."""
     return core.rest("GET", f"/repos/{repo}/pulls/{number}", accept=DIFF)
