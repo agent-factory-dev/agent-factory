@@ -71,6 +71,9 @@ def test_a_mistake_in_the_views_stops_build_and_check_before_any_write():
         ("filter:", "filtr:", "filtr"),
         ("    sort:", "    srt:", "sort, srt"),
         ("board", "bord", "'bord'"),
+        ("workflows-allowed:", "workflows-alowed:", "workflows-allowed, workflows-alowed"),
+        ("workflows-allowed:", "workflows-allowed:  # ", "workflows-allowed must be a list"),
+        ("workflows-allowed: [Auto-add to project, Auto-add sub-issues to project]", "workflows-allowed: Auto-add", "must be a list"),
     )
     with tempfile.TemporaryDirectory() as d:
         views.FILE = Path(d) / "views.yaml"

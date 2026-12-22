@@ -12,6 +12,7 @@ from lib.v1.gh import projects
 
 FILE = ontology.DIR / "views.yaml"
 DIRECTIONS = ("asc", "desc")
+TOP = {"built-in-fields", "workflows-allowed", "views"}
 REQUIRED, OPTIONAL = {"meaning", "layout", "status", "sort", "fields"}, {"filter", "group", "columns"}
 BY_HAND = {"fields": "the fields shown", "sort": "Sort by", "group": "Group by", "columns": "Column by"}
 
@@ -27,6 +28,11 @@ def spec(onto=None):
     """{view name: {layout, filter, fields, sort, group, columns}}, in the order they are made."""
     onto = onto or ontology.default()
     data, board = ontology.parse(FILE.read_text(encoding="utf-8"), str(FILE)), fields.spec(onto)
+    if wrong := TOP ^ set(data):
+        raise BoardError(f"{FILE.name}: missing or unknown keys: {', '.join(sorted(wrong))}")
+    for key in ("built-in-fields", "workflows-allowed"):
+        if not isinstance(data[key], list):
+            raise BoardError(f"{FILE.name}: {key} must be a list")
     status = board["status"][0]
     known = {status, *data["built-in-fields"], *board["project-fields"], *board["issue-fields"]}
     out = {}
