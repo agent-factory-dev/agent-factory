@@ -227,7 +227,17 @@ def test_the_form_check_names_what_is_missing_once():
 def test_what_the_form_check_counts_as_text():
     pasted = "### Raw text\n\n# My idea\n### Part one\nsome words"
     assert form_check("Dump", pasted) == ("every section is filled in\n", [])
-    for empty in ("", "- [ ]", "- ", "<!-- write\nhere -->", "    <!-- write\nhere -->", "- [ ] <!-- a --> <!-- b -->", "_No response_"):
+    for empty in (
+        "",
+        "- [ ]",
+        "- ",
+        "<!-- write\nhere -->",
+        "    <!-- write\nhere -->",
+        "- [ ] <!-- a --> <!-- b -->",
+        "- [ ] <!-- write\nhere -->",
+        "* <!-- write\nhere -->",
+        "_No response_",
+    ):
         body = f"### Problem\nx\n### Done when\n{empty}\n### How to reproduce\ny"
         assert form_check("Bug", body)[0] == "missing: Done when\n", empty
     inline = '### Problem\nA title like "<!--" hides links.\n### How to reproduce\nrun it\n### Done when\n- [ ] y\n\n<!-- shaped -->'
