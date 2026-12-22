@@ -14,6 +14,7 @@ Each later deliverable adds its own files and edits no one else's.
 | Site | `lib/v1/site.py` | `Site(org)`: the config in `<org>/work` at `factory/config.yaml`, and `core(cfg)`, the GitHub client signed in as it says. |
 | Loop | `lib/v1/loop.py`, `lib/v1/control.py` | See below. |
 | Triage | rules in `lib/v1/triage.py`, stage in `lib/v1/stages/triage.py`, prompt in `agents/v1/triager.md` | The model judges and scores; code computes Value and routes. `factory triage --dry-run --from-file ideas.jsonl` shows where the ideas of a file would go and writes nothing; use it to tune the `triage` group of the site config. |
+| Owner's skills | `skills/braindump/`, `skills/rethink/`; `factory idea search`, `factory idea show`, `factory drop` | The session sees what the commands print and hands over one drop file. It never holds a token and never writes to GitHub. |
 | Events | `lib/v1/events.py` | `write(...)` appends one event per call to `$AGENT_FACTORY_HOME/events/v1.jsonl` in the ontology's event schema. |
 | Telemetry | `lib/v1/telemetry.py` | Metrics from the events, for the dashboard, `factory summary --week` and the weekly results page. See [telemetry.md](telemetry.md). |
 

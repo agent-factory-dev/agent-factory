@@ -31,7 +31,7 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 | Backlog | triage | the scores | Value | Parked, Shaping |
 | Parked | triage | the scores, time in state | Value | Backlog, Dropped |
 | Shaping | shaping | the Idea, related items, shaper-result | body, issue type, Priority, Size, Target repo, blocked-by, children, split note, claim (its session) | Ready, Rethink |
-| Rethink | dropfolder | a rethink drop-file (an `on_tick` hook; nothing happens until the owner acts) | body | Shaping, Dropped |
+| Rethink | rethink | a rethink drop-file from the owner's `/rethink` session (an `on_tick` hook; nothing happens until the owner acts) | body or issue closed, a comment with the why | Shaping, Dropped |
 | Ready | claim | Priority, age, open blocked-by, `workers`, `is_split_parent`, `limited_until` | Worker, assignee, claim | Taken |
 | Taken | build | ticket, claim (branch) | claim.session | Building, Ready |
 | Building | build | claim.session, builder-result, bundle | branch, PR, claim.pr, drop-file (follow-ups) | Checking, Blocked, Rethink |
@@ -56,7 +56,8 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused) | Taken -> Ready, Building -> Ready |
 | shaping | on_tick | the Shaping timer; closes a split parent when its children are done | Shaping -> Rethink, Ready -> Done |
 | bot | on_start, on_tick (when_paused) | Discord buttons; its own thread, never a wait in the tick | |
-| dropfolder | on_tick | files drop files as Dumps and Ideas; applies /rethink results | New -> Inbox, Rethink -> Shaping, Rethink -> Dropped |
+| dropfolder | on_tick | files `ideas` drop files as Dumps and Ideas | New -> Inbox |
+| rethink | on_tick | applies `rethink` drop files | Rethink -> Shaping, Rethink -> Dropped |
 | triage | on_tick | keeps the Value of waiting Shaping items right | |
 | weekly | on_tick | the weekly results PR | |
 | alerts | on_event, on_tick (when_paused) | one alert per event into Blocked or Rethink; the daily digest | |
@@ -125,7 +126,7 @@ if result is None:
 | shaper-result | session -> shaping | result JSON |
 | triage-result | session -> triage | result JSON |
 | scores | triage -> triage | a comment on an Idea: the scores code wrote and the duplicates merged into it |
-| drop-file | a session or build -> dropfolder | `$AGENT_FACTORY_HOME/drop/<name>.json` |
+| drop-file | a session (through `factory drop`) or build -> dropfolder, rethink | `$AGENT_FACTORY_HOME/drop/<name>.json` |
 | PR body | build -> GitHub | `pr_body(...)`; `check_pr_body` returns the ticket it closes |
 | `level(ctx, repo)` | readiness -> ci, merge | 0 or 1 |
 
