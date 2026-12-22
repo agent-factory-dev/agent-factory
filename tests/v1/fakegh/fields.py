@@ -158,10 +158,24 @@ def install(server):
             store[fv["field_id"]] = fv["value"]
         return 200, [{"field_id": k, "value": v} for k, v in store.items()]
 
+    def values_of(issue):
+        """An issue's values as a read gives them: for a single-select the option is in `single_select_option`, and `value` is its id."""
+        known = {f["id"]: f for fs in server.issue_fields.values() for f in fs}
+        out = []
+        for k, v in server.issue_field_values.get(issue, {}).items():
+            row = {"issue_field_id": k, "data_type": known[k]["data_type"], "value": v}
+            option = next((o for o in known[k]["options"] if o["name"] == v), None)
+            if option:
+                row |= {"value": option["id"], "single_select_option": {"id": option["id"], "name": v}}
+            out.append(row)
+        return out
+
+    server.values_of = values_of
+
     def get_issue_values(srv, m, body, query, headers):
         if (m[1], int(m[2])) not in srv.issues:
             return 404, {"message": "Not Found"}
-        return 200, [{"issue_field_id": k, "value": v} for k, v in srv.issue_field_values.get((m[1], int(m[2])), {}).items()]
+        return 200, values_of((m[1], int(m[2])))
 
     def clear_issue_value(srv, m, body, query, headers):
         store = srv.issue_field_values.get((m[1], int(m[2])), {})

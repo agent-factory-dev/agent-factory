@@ -4,11 +4,12 @@ MAX_ISSUE_TYPES = 25  # GitHub's limit per org  # lint: ok
 PER_PAGE = 100  # lint: ok
 
 
-def paged(core, path):
-    """Every row of a REST list: follows pages of PER_PAGE until one comes back short."""
+def paged(core, path, **query):
+    """Every row of a REST list: follows pages of PER_PAGE until one comes back short. `query`: more URL parameters."""
+    more = "".join(f"&{k}={v}" for k, v in query.items())
     out, page = [], 1
     while True:
-        rows = core.rest("GET", f"{path}?per_page={PER_PAGE}&page={page}")
+        rows = core.rest("GET", f"{path}?per_page={PER_PAGE}&page={page}{more}")
         out += rows
         if len(rows) < PER_PAGE:
             return out
