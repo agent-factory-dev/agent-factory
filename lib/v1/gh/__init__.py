@@ -2,7 +2,7 @@
 
 Code reaches GitHub only through `client()`. A client has:
   get_fields(item) -> dict   the item's project fields (a missing Status means the item is new)
-  set_fields(item, fields)   write project fields
+  set_fields(item, fields)   write project fields; a None value clears the field (set_status's undo needs this)
 Only lib/v1/status.py may write the Status field (tests/v1/test_skeleton.py scans for it). Tests call `use(fake)`.
 """
 
