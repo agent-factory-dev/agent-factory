@@ -230,8 +230,10 @@ def test_another_rebase_error_is_tried_again():
 def test_merging_asks_again_who_may_merge():
     with world(STATE.MERGING) as (w, item):
         w.server.pr.files = [{"filename": ".github/workflows/ci.yml"}]
-        assert tick(w, item) == STATE.BLOCKED and w.server.merged == []
-        assert w.fields(item)[BLOCK_REASON] == REASON.NEEDS_DECISION
+        assert tick(w, item) == STATE.YOUR_MERGE and w.server.merged == []
+        pull(w, item).update(state="closed", merged=True)
+        tick(w, item)
+        assert_done(w, item)
 
 
 def test_a_kill_after_the_merge_is_finished_by_the_next_tick():

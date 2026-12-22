@@ -2,10 +2,10 @@
 merges the PR, code only closes the ticket.
 
 A rebase makes a new commit, so its checks run again: the item stays in Merging, and the merge happens at the tick that finds the branch
-up to date and its last commit green. What decides who merges is asked again right before the merge, since the PR or the config may
-have changed after CI: a PR that is a human's by now goes to Blocked (needs-decision), the way out of Merging the ontology has."""
+up to date and its last commit green. What decides who merges is asked again right before the merge, since the PR, the config or the
+required checks may have changed after CI: a PR that is a human's by now goes to Your merge."""
 
-from lib.v1.contracts import REASON, STATE, block, end, send_back
+from lib.v1.contracts import STATE, end, send_back
 from lib.v1.gh import changes, issues, pulls
 from lib.v1.gh.core import GHError
 from lib.v1.stages import _pr
@@ -30,7 +30,7 @@ def run(ctx, item):
 def _merge(ctx, item, repo, pr):
     names = _pr.required(ctx, repo, pr)
     if why := _pr.human_only(ctx, repo, pr, names):
-        block(ctx, item, REASON.NEEDS_DECISION, f"code may not merge {pr['html_url']}: {why}")
+        ctx.move(item, STATE.YOUR_MERGE, f"code may not merge it any more; {why}")
         return
     if changes.behind(ctx.core, repo, pr["base"]["ref"], pr["head"]["sha"]):
         _rebase(ctx, item, repo, pr)
