@@ -33,7 +33,7 @@ A new program with new commands. It replaces the prototype below: work now lives
 
 ### Reports (optional)
 
-- Discord: a message when a ticket is blocked or needs a rethink, a daily summary that also lists changes waiting for a person to merge, and buttons to pause, start, retry and drop.
+- Discord, in three channels (what needs a person, the daily summary, the controls): a message when a ticket is blocked or needs a rethink, a daily summary that also lists changes waiting for a person to merge, and buttons to pause, start, retry and drop.
 - An alert from an outside service (healthchecks.io) when the factory stops running.
 - `factory summary --week`, and a weekly results page that the factory proposes as a pull request.
 
