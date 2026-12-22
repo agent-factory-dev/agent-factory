@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from lib.v1 import events, gh, ontology, status
+from lib.v1.boardbuild import fields as board_fields
 from lib.v1.gh import fields as gh_fields
 from lib.v1.gh import issues
 from lib.v1.gh.core import GHError
@@ -62,7 +63,8 @@ IDEA_INVALID = _ont.data["blocks"]["rethink-reason"]
 # fields, as they are called on the board (Status, Since and Code status belong to lib/v1/status.py)
 ROUNDS, WORKER, TARGET_REPO, BLOCK_REASON = "Rounds", "Worker", "Target repo", "Block reason"
 PRIORITY, SIZE, IMPACT, CONFIDENCE, VALUE, SOURCE_FIELD = "Priority", "Size", "Impact", "Confidence", "Value", "Source"
-ISSUE_FIELDS = (PRIORITY, SIZE, IMPACT, CONFIDENCE, VALUE, SOURCE_FIELD, BLOCK_REASON)  # on the issue; the others are on the project
+_issue_fields = board_fields.spec(_ont)["issue-fields"]  # core/ontology-v1/fields.yaml
+ISSUE_FIELDS = tuple(_issue_fields)  # on the issue; the others are on the project
 STATUS_FIELDS = (status.STATUS, status.SINCE, status.CODE_STATUS)
 
 
@@ -376,8 +378,8 @@ _repo = _is("org/name", lambda v: isinstance(v, str) and re.fullmatch(r"[\w.-]+/
 _pr = _is("org/repo#number", lambda v: isinstance(v, str) and _REF.fullmatch(v))
 _item = _is("a full name repo.type.number", lambda v: isinstance(v, str) and re.fullmatch(r"[\w.-]+\.[\w-]+\.\d+", v))
 
-SIZES, CONFIDENCES = ("S", "M", "L"), ("low", "medium", "high")
-SHAPER_PRIORITIES = ("p1", "p2", "p3")  # only the owner sets p0
+SIZES, CONFIDENCES = _issue_fields[SIZE]["options"], _issue_fields[CONFIDENCE]["options"]
+SHAPER_PRIORITIES = _issue_fields[PRIORITY]["options"][1:]  # only the owner sets the first, p0
 _impact = _is("1 to 5", lambda v: _int(v) and 1 <= v <= 5)  # lint: ok the Impact scale
 
 USAGE_LIMIT = "usage-limit"
@@ -388,7 +390,9 @@ _scores = _shape(impact=(_impact, _none), confidence=(_one_of(*CONFIDENCES), _no
 _idea = _shape(title=_text, what=_text, why=_text, target_repo=(_repo, _none), scores=(_scores, lambda: _scores({}, "scores")))
 _session = _shape(role=_text, host=_text, pid=_number, workdir=_text, started_at=_time)
 _ending = _shape(
-    **{"from": (_text, _none), "to": (_text, _none), "why": (_is("text", lambda v: isinstance(v, str)), str)}, fields=(_map(_any), dict)
+    **{"from": (_text, _none), "to": (_text, _none), "why": (_is("text", lambda v: isinstance(v, str)), str)},
+    fields=(_map(_any), dict),
+    via=(_text, _none),
 )
 _claim = _shape(
     run_id=_text,
@@ -702,17 +706,17 @@ def update_claim(ctx, item, **changes):
     return claim
 
 
-def end(ctx, item, outcome, to=None, why="", fields=None, error=None, retry_at=None, **usage):
+def end(ctx, item, outcome, to=None, why="", fields=None, error=None, retry_at=None, via=None, **usage):
     """Stop holding the item, and move it to `to` (None: it stays in its state). Branch, PR and counts stay in the claim.
 
     The claim records the whole ending before anything else is written, so a kill at any later point is put right by `settle`
-    at the start of the next tick. An `error` without `retry_at` gets a back-off: `take_claim` waits for it."""
+    at the start of the next tick. `via="Gate"`: the Ready gate ran (lib/v1/status.py). An `error` without `retry_at` gets a back-off: `take_claim` waits for it."""
     frm = ctx.gh.get_fields(item).get(status.STATUS)
-    if to and not ctx.onto.allowed(frm, to, "code"):
-        raise status.IllegalTransition(f"{item}: {frm} -> {to} is not a transition code may make")
+    if to and not ctx.onto.move(frm, to, "code", via):
+        raise status.IllegalTransition(f"{item}: {frm} -> {to}{f' via {via}' if via else ''} is not a transition code may make")
     if error and not retry_at:
         retry_at = back_off(ctx)
-    ending = {"from": frm, "to": to, "why": why, "fields": fields or {}}
+    ending = {"from": frm, "to": to, "why": why, "fields": fields or {}, "via": via}
     update_claim(ctx, item, outcome=outcome, session=None, error=error, retry_at=retry_at, ending=ending)
     settle(ctx, item, **usage)
 
@@ -727,7 +731,7 @@ def settle(ctx, item, **usage):
     if ending and ending["to"] and ending["from"] == ctx.gh.get_fields(item).get(status.STATUS):
         if ending["fields"]:
             ctx.write_fields(item, ending["fields"])
-        ctx.move(item, ending["to"], ending["why"] or claim["outcome"], **usage)
+        ctx.move(item, ending["to"], ending["why"] or claim["outcome"], via=ending["via"], **usage)
     if claim and claim["assignee"]:
         issues.unassign(ctx.core, *ctx.issue(item), [claim["assignee"]])
     ctx.write_fields(item, {WORKER: None})

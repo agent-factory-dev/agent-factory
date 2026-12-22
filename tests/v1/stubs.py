@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from lib.v1 import config, contracts, events, gh, ontology, runner, stages
+from lib.v1.boardbuild import fields as board_fields
 from lib.v1.contracts import CONFIDENCE, IMPACT, JOB, PRIORITY, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO, VALUE, WORKER
 from lib.v1.gh import fields as gh_fields
 from lib.v1.gh import issues, pulls
@@ -165,12 +166,6 @@ CLAIMED = (STATE.TAKEN, STATE.BUILDING, STATE.SENT_BACK, STATE.CHECKING, STATE.C
 WITH_PR = (STATE.SENT_BACK, STATE.CHECKING, STATE.CI, STATE.YOUR_MERGE, STATE.MERGING, STATE.DONE)
 
 
-OPTIONS = {
-    PRIORITY: ["p0", "p1", "p2", "p3"], SIZE: list(contracts.SIZES), CONFIDENCE: list(contracts.CONFIDENCES),
-    SOURCE_FIELD: list(ontology.default().sources), contracts.BLOCK_REASON: list(ontology.default().block_reasons),
-}  # fmt: skip
-
-
 class World:
     """A site in memory: org lab, its work repo, one target repo at readiness level 1. Values: the template config, plus `cfg`."""
 
@@ -178,9 +173,8 @@ class World:
         self.cfg = config.parse(TEMPLATE.read_text(encoding="utf-8")) | {"enabled_repos": [TARGET]} | cfg
         self.core, self.server, *_ = make_core()
         self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(), {TARGET: 1}, timedelta(0)
-        for name in contracts.ISSUE_FIELDS:
-            options = OPTIONS.get(name)
-            gh_fields.create_issue_field(self.core, ORG, name, "single_select" if options else "number", options)
+        for name, f in board_fields.spec()["issue-fields"].items():
+            gh_fields.create_issue_field(self.core, ORG, name, f["type"], f["options"])
         self.filed = []  # (idea, source, parent) given to file_idea
 
     def __enter__(self):

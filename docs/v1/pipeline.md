@@ -50,7 +50,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 
 | Module | Hook | Does | Moves |
 |---|---|---|---|
-| readiness | on_start, on_tick | measures each target repo at start and once a day | |
+| readiness | on_tick | measures each target repo on the first tick after a start and once a day | |
 | moves | on_tick | accepts or undoes human moves; mirrors a human close, after stopping the item's session and ending its claim | Inbox -> Dropped, Rethink -> Dropped |
 | timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. Over its limit but with a good result waiting (after a pause): left to its stage for one tick, noted in the claim's `counts`; the next tick it is blocked. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
 | claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused) | Taken -> Ready, Building -> Ready |
@@ -68,7 +68,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 |---|---|
 | name a state, reason, source, job type or timer | `STATE.SENT_BACK`, `REASON.KEEPS_FAILING`, `SOURCE.YOU`, `JOB.FIX`, `LIMIT.LEASE` (a quoted name fails the lint) |
 | read an item | `ctx.fields(item)` (all fields); `issues.get(ctx.core, *ctx.issue(item))`; all cards: `ctx.board()` (project fields only, so no Priority) |
-| move an item | `ctx.move(item, STATE.X, why, **result.usage)`: the only way; it passes other arguments on to `status.set_status`. Human moves: the other calls in `lib/v1/status.py` (D51) |
+| move an item | `ctx.move(item, STATE.X, why, **result.usage)`: the only way; it passes other arguments on to `status.set_status`. After the Ready gate: `via="Gate"`, here and in `end`; Shaping to Ready is refused without it. Human moves: the other calls in `lib/v1/status.py` |
 | write another field | `ctx.write_fields(item, {ROUNDS: 2})`; None clears it |
 | record something that is not a move | `ctx.event(item, what, why)` |
 | know how long it has been in its state | `ctx.now() - ctx.entered(item, state)`; limits: `timers(ctx, state)` |

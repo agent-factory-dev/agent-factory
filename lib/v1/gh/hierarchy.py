@@ -27,6 +27,12 @@ def ensure_type(core, org, name, description="", color="gray"):
     )
 
 
+def update_type(core, org, issue_type, description):
+    """Enable an org issue type and set its description; its name and colour stay."""
+    body = {"name": issue_type["name"], "description": description, "color": issue_type["color"], "is_enabled": True}
+    return core.rest("PUT", f"/orgs/{org}/issue-types/{issue_type['id']}", body)
+
+
 def add_sub_issue(core, repo, parent_number, child_id):
     return core.rest("POST", f"/repos/{repo}/issues/{parent_number}/sub_issues", {"sub_issue_id": child_id})
 

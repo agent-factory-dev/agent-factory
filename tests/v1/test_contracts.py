@@ -8,7 +8,23 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib.v1 import contracts, events, ontology, runner, stages, status
-from lib.v1.contracts import BLOCK_REASON, LIMIT, REASON, ROUNDS, SOURCE, STATE, WORKER, ContractError
+from lib.v1.boardbuild import fields as board_fields
+from lib.v1.contracts import (  # fmt: skip
+    BLOCK_REASON,
+    CONFIDENCE,
+    IMPACT,
+    LIMIT,
+    PRIORITY,
+    REASON,
+    ROUNDS,
+    SIZE,
+    SOURCE,
+    SOURCE_FIELD,
+    STATE,
+    VALUE,
+    WORKER,
+    ContractError,
+)
 from tests.v1.stubs import BAD, GOOD, STAGES, TARGET, World, failed_check, failure
 
 DOC = ROOT / "docs" / "v1" / "pipeline.md"
@@ -433,6 +449,37 @@ def test_claiming_survives_a_kill_at_any_write():
         assert w.status(item) == STATE.BUILDING and len(claims) == 1 and w.fields(item)[WORKER] == "factory", n
 
     assert killed_at_each_write(STATE.READY, STAGES["claim"].run, check) > 3
+
+
+def test_the_gate_ending_survives_a_kill_at_any_write():
+    after = []
+
+    def act(ctx, item):
+        assert contracts.take_claim(ctx, item, "shaping")
+        contracts.end(ctx, item, "shaped", STATE.READY, "gate passed", via="Gate")
+
+    def check(w, item, n):
+        w.tick({})
+        claim, got = contracts.read_claim(w.ctx(), item)[1], w.fields(item)
+        after.append(w.status(item))
+        if claim and claim["outcome"]:  # the ending was recorded, so it is finished
+            assert w.status(item) == STATE.READY and not got.get(WORKER), (n, got)
+        else:  # not yet: shaping runs again
+            assert w.status(item) == STATE.SHAPING, (n, got)
+
+    killed_at_each_write(STATE.SHAPING, act, check)
+    assert STATE.SHAPING in after and after.count(STATE.READY) > 2, after  # killed on both sides of it
+    with World() as w:
+        item = w.put(STATE.SHAPING)
+        raises(status.IllegalTransition, contracts.end, w.ctx(), item, "shaped", STATE.READY, "no gate")
+
+
+def test_field_names_and_options_are_the_boards():
+    spec = board_fields.spec()
+    on_issue = {PRIORITY, SIZE, IMPACT, CONFIDENCE, VALUE, SOURCE_FIELD, BLOCK_REASON}
+    assert set(contracts.ISSUE_FIELDS) == on_issue
+    assert set(spec["project-fields"]) == {ROUNDS, WORKER, contracts.TARGET_REPO, status.SINCE, status.CODE_STATUS}
+    assert contracts.SHAPER_PRIORITIES == ["p1", "p2", "p3"]
 
 
 def test_block_refuses_a_state_code_may_not_block():
