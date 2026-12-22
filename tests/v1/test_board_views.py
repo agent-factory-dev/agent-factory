@@ -68,6 +68,8 @@ def test_a_mistake_in_the_views_stops_build_and_check_before_any_write():
         ("[Ready]", "[Redy]", "'Redy'"),
         ("Value desc", "Value down", "'Value down'"),
         ("Rounds,", "Rnds,", "'Rnds'"),
+        ("filter:", "filtr:", "filtr"),
+        ("    sort:", "    srt:", "sort, srt"),
         ("board", "bord", "'bord'"),
     )
     with tempfile.TemporaryDirectory() as d:

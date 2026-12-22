@@ -5,6 +5,7 @@ A form whose job type is gone stays; remove it by hand.
 """
 
 import json
+import re
 from pathlib import Path
 
 from lib.v1 import ontology
@@ -26,7 +27,7 @@ def render(onto=None):
     out = {}
     for name, jt in jobtypes.items():
         head = _fill("issue-forms/form.yml", NAME=name, MEANING=jt["meaning"], TYPE=jt["github-type"])
-        sections = [_fill("issue-forms/section.yml", ID=s.lower().replace(" ", "-"), SECTION=s) for s in jt["required-sections"]]
+        sections = [_fill("issue-forms/section.yml", ID=re.sub(r"[^a-z0-9]+", "-", s.lower()), SECTION=s) for s in jt["required-sections"]]
         out[f".github/ISSUE_TEMPLATE/{name.lower()}.yml"] = head + "".join(sections)
     by_type = {jt["github-type"]: {"name": name, "sections": jt["required-sections"]} for name, jt in jobtypes.items()}
     out[".github/workflows/issue-form-check.yml"] = _fill("workflows/issue-form-check.yml", FORMS=json.dumps(by_type))

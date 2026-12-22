@@ -12,6 +12,7 @@ from lib.v1.gh import projects
 
 FILE = ontology.DIR / "views.yaml"
 DIRECTIONS = ("asc", "desc")
+REQUIRED, OPTIONAL = {"meaning", "layout", "status", "sort", "fields"}, {"filter", "group", "columns"}
 BY_HAND = {"fields": "the fields shown", "sort": "Sort by", "group": "Group by", "columns": "Column by"}
 
 
@@ -23,13 +24,15 @@ def _sort(name, key):
 
 
 def spec(onto=None):
-    """{view name: {layout, filter, fields, sort, group, columns}}, in tab order."""
+    """{view name: {layout, filter, fields, sort, group, columns}}, in the order they are made."""
     onto = onto or ontology.default()
     data, board = ontology.parse(FILE.read_text(encoding="utf-8"), str(FILE)), fields.spec(onto)
     status = board["status"][0]
     known = {status, *data["built-in-fields"], *board["project-fields"], *board["issue-fields"]}
     out = {}
     for name, v in data["views"].items():
+        if wrong := (REQUIRED - set(v)) | (set(v) - REQUIRED - OPTIONAL):
+            raise BoardError(f"view {name}: missing or unknown keys: {', '.join(sorted(wrong))}")
         states = [onto.state(s) for s in v["status"]]
         shown = ",".join(f'"{s}"' if " " in s else s for s in states)
         out[name] = {
@@ -99,7 +102,10 @@ def build(core, org, title, apply, want=None, say=lambda line: None):
                 where = f"{project['url']}/views/{v['number']}"
                 steps.append(f"In {where} (view {name}), set {BY_HAND[key]} to {_shown(w[key])}, then save the view.")
 
+    allowed = ontology.parse(FILE.read_text(encoding="utf-8"), str(FILE))["workflows-allowed"]
     for w in projects.workflows(core, project["id"]) if project else []:
-        if w["enabled"]:
-            steps.append(f'In {project["url"]}/workflows, open "{w["name"]}" and turn it off (only the factory\'s loop moves items).')
+        if w["enabled"] and w["name"] not in allowed:
+            steps.append(
+                f'In {project["url"]}/workflows, open "{w["name"]}" and turn it off (only the factory\'s loop moves and closes items).'
+            )
     return lines, steps

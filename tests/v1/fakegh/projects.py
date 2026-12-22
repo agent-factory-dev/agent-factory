@@ -30,7 +30,7 @@ def install(server):
             "id": pid, "number": number, "title": inp["title"], "owner": inp["ownerId"], "closed": False,
             "url": f"https://github.com/orgs/x/projects/{number}", "fields": {}, "items": {}, "views": [],
             # as on a real new project: the workflows GitHub turns on by itself
-            "workflows": [{"name": n, "enabled": on} for n, on in (("Item added to project", False), ("Item closed", True), ("Pull request merged", True))],
+            "workflows": [{"name": n, "enabled": on} for n, on in (("Auto-add sub-issues to project", True), ("Item added to project", False), ("Item closed", True), ("Pull request merged", True))],
         }  # fmt: skip
         # a new project already has a Status field, as on GitHub; D12 reshapes it
         status = {"id": nid("PVTF"), "name": "Status", "dataType": "SINGLE_SELECT", "options": []}
