@@ -143,8 +143,9 @@ def starter_claim(meta, did):
     return m.group(1) if m and meta.get("status") == "claimed" else None
 
 
-def free_dead(folder, name):
+def free_dead(folder):
     """Release each item claimed by a starter's session on this Mac that has ended (its item lock is free)."""
+    name = projects.project_name(folder)[0]
     for did, (path, meta) in projects.all_items(folder).items():
         if not starter_claim(meta, did):
             continue
@@ -279,20 +280,21 @@ def one_pass(children, now=None, settle=None):
     now = time.time() if now is None else now
     settle = SETTLE if settle is None else settle
     children[:] = [c for c in children if c.poll() is None]  # reap the ones that ended
-    folders = []
     for folder in projects.registered():
-        if not (Path(folder) / "project.md").is_file():
-            log(f"skip {folder}: no project.md")
-            continue
-        folders.append((folder, projects.project_name(folder)[0]))
-    for folder, name in folders:
-        free_dead(folder, name)
+        try:
+            free_dead(folder)
+        except (projects.Fail, OSError) as e:  # an unreadable project must not stop the others
+            log(f"could not look for ended sessions in {folder}: {str(e)[:300]}")
     until = paused_until(now)
     if until:
         log(f"usage limit: nothing starts until {claude_result.stamp(until)}")
         return 0
     started = 0
-    for folder, name in folders:
+    for folder in projects.registered():
+        if not (Path(folder) / "project.md").is_file():
+            log(f"skip {folder}: no project.md")
+            continue
+        name = projects.project_name(folder)[0]
         for did in ready_ids(folder):
             try:
                 if projects.hold_if_stalled(folder, did, max_releases()):

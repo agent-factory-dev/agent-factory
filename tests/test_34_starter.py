@@ -191,7 +191,7 @@ try:
     pass_()
     check("(dead) the ended session left its claim, not lapsed", projects.why_not("D01", projects.all_items(folder), projects.now()))
     who = meta(folder, "D01")["claimed-by"]
-    starter.free_dead(folder, projects.project_name(folder)[0])
+    starter.free_dead(folder)
     log_text = projects.meta_log(next(folder.glob("D01-*.md")))
     check("(dead) the release is in the Log", f"{who}: release: session ended without finishing" in log_text, log_text)
     check(
@@ -304,9 +304,13 @@ try:
         return real_acquire(d, i)
 
     starter.lock.acquire = finished_first
-    starter.free_dead(folder, f"demo{counter[0]}")
+    _, out = logged(lambda: starter.free_dead(folder))
     starter.lock.acquire = real_acquire
-    check("(dead) a session that finished just before the lock was taken is not released", meta(folder, "D01")["status"] == "done")
+    check(
+        "(dead) a session that finished just before the lock was taken: seen under the lock, no release tried",
+        meta(folder, "D01")["status"] == "done" and out == "",
+        out,
+    )
     repo, folder = project({"D01-a.md": deliverable("D01", status="claimed", claimed_by=mine, expires=far)})
     item, lock_held = f"demo{counter[0]}-D01", []
 
@@ -319,9 +323,24 @@ try:
             lock_held.append(True)
 
     projects.release_dead = watched
-    starter.free_dead(folder, f"demo{counter[0]}")
+    starter.free_dead(folder)
     projects.release_dead = real_release
     check("(dead) the item lock is held through the release", lock_held == [True] and meta(folder, "D01")["status"] == "open")
+
+    bad = tmp / "bad"
+    bad.mkdir()
+    (bad / "project.md").write_text("---\nproject: bad\n---\n")
+    (bad / "D01-x.md").write_text("no front matter\n")
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    (home / "projects.json").write_text(json.dumps({"projects": [str(folder), str(bad)]}))
+    mode("take")
+    children = []
+    try:
+        starter.one_pass(children, settle=0)
+    except projects.Fail:
+        pass  # the unreadable project still ends the pass at its own turn; the service logs it
+    wait(children)
+    check("(dead) a project with an unreadable file does not stop the one before it", len(runs(1)) == 1)
 
     # 7e. such releases count toward the no-progress limit; one on a usage limit does not, and is freed during the pause
     repo, folder = project({"D01-a.md": deliverable("D01")})
