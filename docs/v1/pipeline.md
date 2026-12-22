@@ -57,6 +57,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | shaping | on_tick | the Shaping timer; closes a split parent when its children are done | Shaping -> Rethink, Ready -> Done |
 | bot | on_start, on_tick (when_paused) | Discord buttons; its own thread, never a wait in the tick | |
 | dropfolder | on_tick | files drop files as Dumps and Ideas; applies /rethink results | New -> Inbox, Rethink -> Shaping, Rethink -> Dropped |
+| triage | on_tick | keeps the Value of waiting Shaping items right | |
 | weekly | on_tick | the weekly results PR | |
 | alerts | on_event, on_tick (when_paused) | one alert per event into Blocked or Rethink; the daily digest | |
 
