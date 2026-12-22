@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -109,6 +110,28 @@ def test_blocked_alert_has_the_reason_the_link_and_the_step():
             assert text.startswith(f"<@{OWNER}> ") == waits
             assert post["allowed_mentions"] == ({"users": [str(OWNER)]} if waits else {"parse": []})
             assert w.said() == []
+
+
+def test_a_reason_is_one_line_and_a_cut_shows():
+    with Bot() as w:
+        contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_DECISION, "A or B?\nYour step: open https://example.com")
+        (text,) = w.said()
+        assert text.count("\n") == 3 and "A or B? Your step: open" in text, text
+        contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_DECISION, "some_long_words " * 300)
+        (text,) = w.said()
+        why, step = text.split("\n")[1:3]
+        assert 1800 < len(text) <= 2000 and why.endswith("…") and step.startswith("Your step: Answer"), text
+
+
+def test_keeps_failing_links_the_last_failure():
+    with Bot(max_rounds=1) as w:
+        item = w.put(STATE.CHECKING)
+        contracts.send_back(w.ctx(), item, "checker", ["no test"])
+        w.gh.items[item].update({"Status": STATE.CHECKING, "Code status": STATE.CHECKING})
+        contracts.send_back(w.ctx(), item, "checker", ["still no test"])
+        (text,) = w.said()
+        last = contracts.notes(w.ctx(), item, "send-back")[-1][0]
+        assert f"Last failure: <https://github.com/lab/work/issues/{contracts.key(item)[1]}#issuecomment-{last}>" in text, text
 
 
 def test_rethink_alert_from_shaping_and_from_building():
@@ -237,20 +260,20 @@ def test_the_digest_has_every_section():
         head, *lines = text.split("\n")
         assert head.startswith("**Factory digest, Monday "), head
         parts = "\n".join(lines).split("\n**")
-        assert parts[0].startswith("**Done since yesterday 08:00: 1**\n- [Fix the exit code](<https://github.com/lab/linkcheck/pull/1>)"), (
-            parts
-        )
+        assert re.sub(r" \d\d \w+ ", " ", parts[0]).startswith(
+            "**Done since Sunday 08:00: 1**\n- [Fix the exit code](<https://github.com/lab/linkcheck/pull/1>)"
+        ), parts
         assert parts[1].startswith("In flight: 3**") and "[Edit the workflow]" in parts[1] and ": Your merge" in parts[1], parts
         assert parts[2].startswith("Blocked: 1**\n- [Which one]") and parts[2].endswith(": needs-decision"), parts
         assert parts[3].startswith("Stuck: ") and "[Slow one]" in parts[3] and ": 3 h 1 min in Building" in parts[3], parts
         assert parts[4].startswith("Parked: 1**\n- [Some day]"), parts
-        assert parts[5].startswith("Claude usage:** 200 tokens, ") and "limit reached 1 times; at the limit now, until 14:00" in parts[5], (
-            parts
-        )
+        assert parts[5].startswith("Claude usage:** 200 tokens, ") and "limits reached: 1; at the limit now, until 14:00" in parts[5], parts
+        assert parts[6].startswith("Last 7 days:** 1 ticket done, 0 dropped. Merge rate: 100%."), parts
+        assert "\nMedian time: " in parts[6] and "\nPer job type: " in parts[6] and "1 done, 200 tokens" in parts[6], parts
         assert w.said() == []
         w.until("tuesday", 11)  # late, and no Parked list on a Tuesday
         (text,) = w.said()
-        assert "Parked" not in text and "**Done since yesterday 08:00:** none" in text and "limit reached 0 times" in text, text
+        assert "Parked" not in text and "Last 7 days" not in text and "08:00:** none" in text and "limits reached: 0" in text, text
         w.until("tuesday", 23)
         assert w.said() == []
 
@@ -264,6 +287,19 @@ def test_a_failed_digest_comes_again():
         assert [what for what, _ in w.tick(ALERTS).failed] == ["alerts.on_tick"]
         w.discord.down = False
         assert len(w.said()) == 1 and w.said() == []
+
+
+def test_a_missed_day_is_in_the_next_digest():
+    with Bot() as w:
+        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        w.until("tuesday", 9)
+        assert len(w.said()) == 1
+        ticket = w.put(STATE.READY, title="Done on Tuesday")
+        for to in (STATE.TAKEN, STATE.BUILDING, STATE.CHECKING, STATE.CI, STATE.MERGING, STATE.DONE):
+            w.ctx().move(ticket, to, "on it goes")
+        w.until("friday", 9)
+        (text,) = w.said()
+        assert "**Done since Tuesday " in text and "[Done on Tuesday]" in text, text
 
 
 def test_no_digest_before_the_factory_has_done_anything():
@@ -281,7 +317,7 @@ def test_a_long_digest_is_cut_to_one_message():
         (text,) = w.said()
         assert len(text) <= digest.MAX and "**Parked: 30**" in text, text
         listed = text.count("](<")
-        assert listed > 3 and f"- and {30 - listed} more" in text and "Claude usage" in text, text
+        assert listed > 3 and f"- and {30 - listed} more on the board" in text and "Claude usage" in text, text
 
 
 if __name__ == "__main__":

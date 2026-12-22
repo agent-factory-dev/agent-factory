@@ -2,26 +2,25 @@
 
   an item enters Blocked or Rethink   one alert: why, the link, the owner's one step
   outside-down is cleared by code     "cleared"
-  once a day at `digest_time`         the digest (lib/v1/digest.py); on `digest_weekday` with the Parked list
+  once a day at `digest_time`         the digest (lib/v1/digest.py); on `digest_weekday` with the Parked list and the week's metrics
 
 It posts as the Discord bot, to the channel named after the org. The bot's home (bot/README.md) holds the token; without one, an
 alert is a line in the loop's log. A post that fails raises, so the event comes again next tick (stages/__init__.py) and none is lost.
 """
 
 import logging
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from bot.core import ConfigError, config_path, escape, load_config
 from lib import notify
 from lib.v1 import digest, telemetry
-from lib.v1.contracts import REASON, STATE, read_claim, when
+from lib.v1.contracts import REASON, STATE, notes, read_claim, when
 from lib.v1.gh.core import GHError
 
 log = logging.getLogger("factory.alerts")
 
 when_paused = True
 DIGEST = "digest"  # the event of a digest that was sent
-WHY = 500  # lint: ok characters of a reason: the whole alert has to fit in one Discord message
 
 
 def on_event(ctx, event):
@@ -48,14 +47,20 @@ def on_event(ctx, event):
 
 
 def _alert(ctx, item, state, why, step):
-    lines = [f"**{state}** {digest.link(ctx, item)}", f"Why: {escape(why[:WHY])}", f"Your step: {step}"]
+    head, lines = f"**{state}** {digest.link(ctx, item)}\nWhy: ", [f"Your step: {step}"]
     try:
-        claim = read_claim(ctx, item)[1]
+        claim, failures = read_claim(ctx, item)[1], notes(ctx, item, "send-back")
     except GHError:
-        claim = None  # an alert without the PR is better than none
+        claim = failures = None  # an alert without these links is better than none
+    if failures and why.startswith(REASON.KEEPS_FAILING):
+        lines.append(f"Last failure: <{digest.issue_url(ctx, item)}#issuecomment-{failures[-1][0]}>")
     if claim and claim["pr"]:
         lines.append(f"PR: <{digest.pr_url(claim['pr'])}>")
-    return "\n".join(lines)
+    end = "\n" + "\n".join(lines)
+    why, room = escape(" ".join(why.split())), digest.MAX - len(head) - len(end)  # one line: a session wrote it, so it may not add lines
+    if len(why) > room:
+        why = why[: room - 1].rstrip("\\") + "…"
+    return head + why + end
 
 
 def _post(ctx, text, key, ping=False):
@@ -68,12 +73,18 @@ def _post(ctx, text, key, ping=False):
 def on_tick(ctx):
     """The digest, once it is time. One that is late (the Mac was off) still goes out the same day."""
     today = ctx.now().astimezone().date()
-    start, end = (datetime.combine(d, time.fromisoformat(ctx.cfg["digest_time"])).astimezone() for d in (today - timedelta(days=1), today))
+    end = _due(ctx, today)
     if ctx.now() < end or not notify.bot_ready():
         return
-    name, events = f"site.{DIGEST}.{today}", telemetry.read()
-    if any(e["item"] == name for e in events) or not any(when(e["ts"]) < end for e in events):  # sent, or a factory younger than that
+    events, name = telemetry.read(), f"site.{DIGEST}."
+    sent = [date.fromisoformat(e["item"].removeprefix(name)) for e in events if e["item"].startswith(name)]
+    last = max(sent, default=today - timedelta(days=1))
+    if last >= today or not any(when(e["ts"]) < end for e in events):  # sent, or a factory younger than that
         return
-    parked = telemetry.DAYS[today.weekday()] == ctx.cfg["digest_weekday"]
-    _post(ctx, digest.text(ctx, start, end, parked), name)
-    ctx.event(name, DIGEST, "sent")
+    weekly = telemetry.DAYS[today.weekday()] == ctx.cfg["digest_weekday"]
+    _post(ctx, digest.text(ctx, _due(ctx, last), end, weekly), f"{name}{today}")  # from the last one, so a missed day is in it
+    ctx.event(f"{name}{today}", DIGEST, "sent")
+
+
+def _due(ctx, day):
+    return datetime.combine(day, time.fromisoformat(ctx.cfg["digest_time"])).astimezone()
