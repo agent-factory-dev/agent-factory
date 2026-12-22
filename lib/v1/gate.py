@@ -1,11 +1,11 @@
 """The Ready gate: code decides whether a shaped ticket may enter Ready. No model, and it changes nothing.
 
-    text = render(onto, ticket, before(issue))  # the issue body of a ticket from a shaper-result (lib/v1/contracts.py)
+    text = render(onto, ticket)                # the issue body of a ticket from a shaper-result (lib/v1/contracts.py)
     found = problems(ctx, item)                # [] = pass; else one line per thing to fix, for the next shaping try
     found = link_problems(ctx, item, numbers)  # the same for the issues a ticket says it waits for, before they are linked
 
 `render` and `problems` are two sides of one format: `### <section>` headings from the job type (jobtypes.yaml), and one line
-`- [ ] <what is true> (verify: <kind>: <how>)` per Done-when line. The title and text the issue had before go in a folded part at the end.
+`- [ ] <what is true> (verify: <kind>: <how>)` per Done-when line. A hidden last line marks a body as shaped. Nothing else is added: the body goes into a public PR.
 """
 
 import re
@@ -21,49 +21,35 @@ VERIFY = ("test", "command", "file", "url", "review")  # how a Done-when line ca
 BY_RUNNING = VERIFY[:2]
 GONE = (HTTPStatus.NOT_FOUND, HTTPStatus.GONE)
 _LINE = re.compile(r"- \[ \] \S.* \(verify: (\w+)\W+\w.*\)")
-_ORIGINAL = "\n\n<details><summary>The text before shaping</summary>\n\n"
-_END = "\n\n</details>"
+_SHAPED = "<!-- shaped -->"
 
 
 def _one_line(text):
     return " ".join(text.split())
 
 
-def render(onto, ticket, before=None):
-    """The issue body. A section the ticket lacks is left out, so the gate reports it. `before`: (title, text), see `before()`."""
+def render(onto, ticket):
+    """The issue body. A section the ticket lacks is left out, so the gate reports it."""
     lines = [f"- [ ] {_one_line(d['line'])} (verify: {_one_line(d['verify'])})" for d in ticket["done_when"]]
     texts = {**ticket["sections"], DONE_WHEN: "\n".join(lines)}
     names = list(dict.fromkeys([*onto.jobtypes[ticket["job_type"]]["required-sections"], *texts]))
-    body = "\n\n".join(f"### {n}\n\n{texts[n].strip()}" for n in names if n in texts)
-    return f"{body}{_ORIGINAL}# {before[0]}\n\n{before[1]}".strip() + _END if before else body
+    return "\n\n".join([*(f"### {n}\n\n{texts[n].strip()}" for n in names if n in texts), _SHAPED])
 
 
-def _parts(body):
-    """(the shaped text, the text before shaping or None)"""
-    body = (body or "").replace("\r\n", "\n")  # GitHub's web editor saves CRLF
-    shaped, folded, before = body.rpartition(_ORIGINAL)
-    return (shaped, before.strip().removesuffix(_END.strip()).strip()) if folded else (body, None)
+def is_shaped(body):
+    """Did `render` make this body? A person may have edited it since."""
+    return _SHAPED in (body or "")
 
 
-def before(issue):
-    """(title, text) the issue had before it was shaped, however often it was shaped since."""
-    text, old = _parts(issue["body"])
-    if old is None:
-        return issue["title"], text.strip()
-    title, _, text = old.partition("\n")
-    return title.removeprefix("# "), text.strip()
-
-
-def shaped(issue):
-    """The ticket as it is now, without the folded part; None when the issue was not shaped yet."""
-    text, old = _parts(issue["body"])
-    return None if old is None else text.strip()
+def text_of(body):
+    """The body without the mark."""
+    return (body or "").replace("\r\n", "\n").replace(_SHAPED, "").strip()  # GitHub's web editor saves CRLF
 
 
 def sections(body, names):
     """{name: text} of the wanted headings. Only a wanted heading ends a section: its text may hold headings of its own."""
     found, now = {}, None
-    for line in _parts(body)[0].splitlines():
+    for line in text_of(body).splitlines():
         heading = line.removeprefix("### ").strip()
         if line.startswith("### ") and heading in names:
             now = heading

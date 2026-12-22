@@ -70,6 +70,12 @@ class Shop(World):
         return f"work.ticket.{number}"
 
 
+def kept(w, item):
+    """The comments that hold what the issue was before shaping."""
+    number = contracts.key(item)[1]
+    return [c["body"] for c in issues.comments(w.core, WORK, number) if c["body"].startswith("<!-- the issue before shaping -->\n")]
+
+
 def blockers(w, number):
     return [i["number"] for i in hierarchy.blocked_by(w.core, WORK, number)]
 
@@ -91,7 +97,8 @@ def test_an_idea_becomes_a_ready_ticket():
         assert issue["type"]["name"] == "Bug" and issue["title"] == TICKET["title"]
         assert issue["body"].startswith("### Problem\n\nNo line number.\n\n### How to reproduce\n\n")
         assert "\n- [ ] The output names the line (verify: test: tests/test_lines.py)\n" in issue["body"]
-        assert gate.before(issue) == ("Report the line number", before)
+        assert kept(w, item) == [f"<!-- the issue before shaping -->\n# Report the line number\n\n{before}"]
+        assert "What text." not in contracts.pr_body(w.ctx(), item, issue["title"], issue["body"], "x")  # a PR is public
         assert (fields[PRIORITY], fields[SIZE], fields[TARGET_REPO]) == ("p2", "S", TARGET) and WORKER not in fields
         assert blockers(w, issue["number"]) == [contracts.key(near)[1]]
         assert w.events()[-1]["tokens"] == 100 and w.claim(item)["outcome"] == "passed the Ready gate"
@@ -130,7 +137,7 @@ def test_a_title_is_all_some_ideas_have():
         w.runner.script("shaper", refused())
         w.go(4)
         assert w.inputs()["files"]["idea.md"].startswith("# Line numbers please\n\nNo text.")
-        assert w.status(item) == STATE.READY and gate.before(w.issue(item)) == ("Line numbers please", "")
+        assert w.status(item) == STATE.READY and len(kept(w, item)) == 1
 
 
 def test_the_target_repo():
@@ -175,7 +182,7 @@ def test_refused_once_is_shaped_again():
         files = w.inputs()["files"]
         assert "section 'How to reproduce' is missing or empty" in files["last-try.md"] and "### Problem" in files["idea.md"]
         assert w.status(item) == STATE.READY and len(w.runner.started) == 2
-        assert gate.before(w.issue(item))[1] == before and before in w.inputs()["files"]["idea.md"]  # kept once, not nested
+        assert len(kept(w, item)) == 1 and before in w.inputs()["files"]["idea.md"]
 
 
 def test_refused_twice_goes_to_rethink():
@@ -292,7 +299,7 @@ def test_a_split_files_its_children_and_closes_when_they_are_done():
         w.go(2)
         one, two = w.child(n + 1), w.child(n + 2)
         assert [w.status(i) for i in (item, one, two)] == [STATE.READY] * 3
-        assert blockers(w, n) == [other, n + 1, n + 2] and blockers(w, n + 1) == [] and blockers(w, n + 2) == [n + 1, other]
+        assert blockers(w, n) == [other, n + 1, n + 2] and blockers(w, n + 1) == [other] and blockers(w, n + 2) == [other, n + 1]
         assert [i["title"] for i in hierarchy.sub_issues(w.core, WORK, n)] == ["One", "Two"]
         assert w.moves(one) == [("15b", "New", "Shaping"), ("16", "Shaping", "Ready")] and len(w.runner.started) == 1
         assert w.issue(one)["type"]["name"] == "Bug" and w.issue(item)["type"]["name"] == "Feature"
@@ -300,24 +307,24 @@ def test_a_split_files_its_children_and_closes_when_they_are_done():
         assert (have[PRIORITY], have[SIZE], have[TARGET_REPO], have[VALUE], have["Source"]) == ("p2", "S", TARGET, 3, "you")
         assert contracts.notes(w.ctx(), item, "split")[0][1] == {"children": [n + 1, n + 2]}
         for number in (n + 1, n + 2):
-            issues.close(w.core, WORK, number, "completed")
-        w.go(1)
+            assert w.status(item) == STATE.READY
+            w.gh.items[w.child(number)] |= {"Status": STATE.DONE, "Code status": STATE.DONE}
+            w.go(1)
         assert w.status(item) == STATE.DONE and w.issue(item)["state_reason"] == "completed"
         assert w.moves(item)[-1] == ("21", "Ready", "Done")
 
 
-def test_a_split_parent_waits_while_a_child_is_open_or_dropped():
+def test_a_split_parent_waits_for_children_that_are_done_not_just_closed():
     with Shop() as w:
-        item = w.put(STATE.SHAPING)
+        item = w.put(STATE.SHAPING, **{PRIORITY: "p0"})
         n = contracts.key(item)[1]
         w.runner.script("shaper", split(child("One"), child("Two")))
         w.go(2)
-        issues.close(w.core, WORK, n + 1, "completed")
+        assert w.fields(w.child(n + 1))[PRIORITY] == "p0"  # the owner's, so the work it stands for has it too
+        w.gh.items[w.child(n + 1)] |= {"Status": STATE.DONE, "Code status": STATE.DONE}
+        issues.close(w.core, WORK, n + 2, "completed")  # by hand, not built
         w.go(1)
         assert w.status(item) == STATE.READY and w.issue(item)["state"] == "open"
-        issues.close(w.core, WORK, n + 2, "not_planned")
-        w.go(1)
-        assert w.status(item) == STATE.READY
 
 
 def test_a_refused_child_is_shaped_by_itself():
@@ -400,7 +407,7 @@ def test_a_ticket_survives_a_kill_at_any_write():
     def check(w, item, n):
         got = w.fields(item)
         assert w.status(item) == STATE.READY and WORKER not in got and len(w.runner.started) == 1, (n, got)
-        assert gate.problems(w.ctx(), item) == [] and w.issue(item)["body"].count("<details>") == 1
+        assert gate.problems(w.ctx(), item) == [] and len(kept(w, item)) == 1
 
     assert killed_at_each_write(lambda: [answer("shaper")], check) > 6
 
@@ -456,9 +463,36 @@ def test_a_write_that_keeps_failing_does_not_hold_the_queue_for_ever():
         for _ in range(3):
             w.tick(SHAPING)
         assert w.fields(item).get(WORKER) and len(w.runner.started) == 1  # it may pass: the result is kept and tried again
-        w.advance(2 * w.cfg["limits_seconds"]["shaping"] + 1)
+        w.advance(w.cfg["limits_seconds"]["shaping"] + 1)
         w.tick(SHAPING)
         assert not w.fields(item).get(WORKER) and w.status(item) == STATE.SHAPING
+        assert w.events()[-1]["tokens"] == 100  # the session's cost is not lost
+    with Shop() as w:  # the Mac slept: one error after hours is not a reason to give up
+        item, w.runner.hold = w.put(STATE.SHAPING), True
+        w.go(2)
+        w.advance(9 * 3600)
+        w.runner.hold = False
+        refusing(w, "PATCH", f"/issues/{contracts.key(item)[1]}", 403, times=1)
+        w.tick(SHAPING)
+        w.go(1)
+        assert w.status(item) == STATE.READY and len(w.runner.started) == 1
+
+
+def test_a_split_cut_short_is_finished_not_made_again():
+    for path, status in (("/dependencies/blocked_by", 500), ("/dependencies/blocked_by", 422)):
+        with Shop() as w:
+            item = w.put(STATE.SHAPING)
+            n = contracts.key(item)[1]
+            plan = split(child("One"), child("Two"))
+            w.runner.script("shaper", plan, plan)
+            refusing(w, "POST", f"/issues/{n}{path}", status, times=2 if status == 500 else 1)
+            w.tick(SHAPING)
+            w.tick(SHAPING)
+            assert w.status(item) == STATE.SHAPING and not w.gh.items[w.child(n + 1)].get("Status")  # no child starts alone
+            for _ in range(4):
+                w.tick(SHAPING)
+            assert [w.status(i) for i in (item, w.child(n + 1), w.child(n + 2))] == [STATE.READY] * 3
+            assert blockers(w, n) == [n + 1, n + 2] and len(w.server.issues) == 3
 
 
 def test_a_child_that_cannot_be_linked_is_made_once():
@@ -525,18 +559,16 @@ def test_what_the_gate_refuses():
         assert "issue type Idea is not a job type" in found(kind="Idea")[0] and "issue type None" in found(kind=None)[0]
 
 
-def test_a_section_may_hold_headings_and_the_old_text_is_no_section():
+def test_a_section_may_hold_headings_of_its_own():
     onto = ontology.default()
     t = ticket(sections={"Problem": "```\n### Setup\n```", "How to reproduce": "y"})
-    for old in (("Old title", "### Problem\n\nold\n\n### Done when\n\n- nothing"), ("Only a title", "")):
-        issue = {"title": "New", "body": gate.render(onto, t, old)}
-        got = gate.sections(issue["body"], onto.jobtypes[JOB.FIX]["required-sections"])
+    body = gate.render(onto, t)
+    for text in (body, body.replace("\n", "\r\n")):  # the second: saved in GitHub's web editor
+        got = gate.sections(text, onto.jobtypes[JOB.FIX]["required-sections"])
         assert got["Problem"] == "```\n### Setup\n```"
         assert got["Done when"] == "- [ ] The output names the line (verify: test: tests/test_lines.py)"
-        again = {"title": "Newer", "body": gate.render(onto, t, gate.before(issue))}
-        crlf = {"title": "New", "body": issue["body"].replace("\n", "\r\n")}  # saved in GitHub's web editor
-        assert gate.before(issue) == gate.before(again) == gate.before(crlf) == old, gate.before(issue)
-        assert gate.shaped(issue).endswith("tests/test_lines.py)") and gate.shaped({"title": "x", "body": "raw"}) is None
+        assert gate.is_shaped(text) and gate.text_of(text).endswith("tests/test_lines.py)")
+    assert not gate.is_shaped("raw") and not gate.is_shaped(None)
 
 
 def test_link_problems():

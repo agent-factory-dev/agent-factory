@@ -54,7 +54,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | moves | on_tick | accepts or undoes human moves; mirrors a human close, after stopping the item's session and ending its claim | Inbox -> Dropped, Rethink -> Dropped |
 | timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. Over its limit but with a good result waiting (after a pause): left to its stage for one tick, noted in the claim's `counts`; the next tick it is blocked. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
 | claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused) | Taken -> Ready, Building -> Ready |
-| shaping | on_tick | claims waiting Shaping items, highest Value first; closes a split parent when its children are done (the Shaping timer is in its `run`) | Ready -> Done |
+| shaping | on_tick | the Shaping timer; closes a split parent when its children are done | Shaping -> Rethink, Ready -> Done |
 | bot | on_start, on_tick (when_paused) | Discord buttons; its own thread, never a wait in the tick | |
 | dropfolder | on_tick | files drop files as Dumps and Ideas; applies /rethink results | New -> Inbox, Rethink -> Shaping, Rethink -> Dropped |
 | weekly | on_tick | the weekly results PR | |
