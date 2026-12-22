@@ -17,7 +17,7 @@ Tickets written by hand enter at the Ready gate too.
 
 ## One ticket's journey
 
-1. **Idea:** a note (a test, written by Claude) reported a fault in [linkcheck](https://github.com/eoin-james-factory-lab/linkcheck), a tool that lists a file's links.
+1. **Idea:** an example note, written by Claude, reported a fault in [linkcheck](https://github.com/eoin-james-factory-lab/linkcheck), a tool that lists a file's links.
 2. **Score, Shape, Ready gate:** Claude scored the idea and rewrote it as a ticket. The program let it in.
 3. **Build:** a Claude session wrote the fix and its tests; the program opened [pull request 13](https://github.com/eoin-james-factory-lab/linkcheck/pull/13).
 4. **Check:** a second Claude session compared the change with the ticket and passed it.
@@ -27,7 +27,7 @@ Tickets written by hand enter at the Ready gate too.
 
 ## Who merges
 
-- **The program merges by itself** when the change has passed the Check step and the repository's required checks, such as its tests.
+- **The program merges by itself** when the change has passed Claude's check and the repository's own required checks, such as tests.
 - **A person must merge** when the repository has no GitHub Actions or no required checks, when the settings say so, or when the change touches protected files: `.github/` and, by default, the top-level `CLAUDE.md`, `AGENTS.md` and `factory/`.
 
 ## Try it
@@ -40,7 +40,7 @@ cd agent-factory
 tests/run-all.sh --noclaude v1_research
 ```
 
-This test takes a research ticket through the factory's real steps to Done. Small programs stand in for GitHub and Claude, so it needs no login. `FAIL  0` in the output is good: it means no failures.
+This test takes a ticket that asks for a report through the factory's real steps to Done. Small programs stand in for GitHub and Claude, so it needs no login. `FAIL  0` in the output is good: it means no failures.
 
 For real work, [set it up on a GitHub organization](docs/try-it.md). That needs a Mac that stays on, and it uses the allowance of a Claude login.
 
