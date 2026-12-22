@@ -101,6 +101,13 @@ def list_issue_fields(core, org):
     return paged(core, f"/orgs/{org}/issue-fields")
 
 
+def project_issue_fields(core, org, project_number):
+    """[{id, name}] of the issue fields shown on a project, with the id that an issue's values use. The factory's App may read
+    these; `list_issue_fields` needs a permission it does not have, so only the owner's board build calls that one."""
+    rows = core.rest("GET", f"/orgs/{org}/projectsV2/{project_number}/fields?per_page=100")
+    return [{"id": f["issue_field_id"], "name": f["name"]} for f in rows if f.get("issue_field_id")]
+
+
 def create_issue_field(core, org, name, data_type, options=None, description=""):
     body = {"name": name, "data_type": data_type, "description": description}
     if options:
@@ -142,7 +149,7 @@ def get_issue_field_values(core, repo, number):
 
 def by_name(values, known):
     """{field name: value} of an issue's `values`, as get_issue_field_values or issues.list_all gives them; a single-select value is
-    the option's name. `known`: the org's fields, from list_issue_fields."""
+    the option's name. `known`: the fields' ids and names, from project_issue_fields or list_issue_fields."""
     names = {f["id"]: f["name"] for f in known}
     out = {}
     for v in values or []:

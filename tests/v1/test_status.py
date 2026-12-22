@@ -279,7 +279,7 @@ def test_real_client_skips_a_closed_project_with_the_same_title():
     raises(LookupError, gh.connect(c.core, "lab", "Work").get_fields, ITEM)
     new = projects.create(c.core, "lab", "Work")["id"]
     again = gh.connect(c.core, "lab", "Work")
-    assert again.get_fields(ITEM) == {} and again._project() == new
+    assert again.get_fields(ITEM) == {} and again._project()["id"] == new
 
 
 def test_real_client_a_write_github_refuses_halfway_is_undone():

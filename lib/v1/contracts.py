@@ -181,11 +181,12 @@ class Ctx:
     def fields(self, item):
         """The item's fields as GitHub has them now: project fields and issue fields, by name. One that is not set is absent."""
         out = {k: v for k, v in self.gh.get_fields(item).items() if v is not None and k not in ISSUE_FIELDS}
-        return out | gh_fields.by_name(gh_fields.get_issue_field_values(self.core, *self.issue(item)), self._issue_field_defs().values())
+        return out | gh_fields.by_name(gh_fields.get_issue_field_values(self.core, *self.issue(item)), self.issue_field_defs().values())
 
-    def _issue_field_defs(self):
+    def issue_field_defs(self):
+        """{name: {id, name}} of the issue fields on the board."""
         if self._issue_fields is None:
-            self._issue_fields = {f["name"]: f for f in gh_fields.list_issue_fields(self.core, self.org)}
+            self._issue_fields = {f["name"]: f for f in self.gh.issue_fields()}
         return self._issue_fields
 
     def issue(self, item):
@@ -224,10 +225,10 @@ class Ctx:
             self._on_card(item, on_project)
 
     def _write_issue_fields(self, item, fields):
-        known, (repo, number) = self._issue_field_defs(), self.issue(item)
+        known, (repo, number) = self.issue_field_defs(), self.issue(item)
         missing = [f for f in fields if f not in known]
         if missing:
-            raise ContractError(f"{self.org} has no issue field {missing[0]!r} (`factory board build` makes it)")
+            raise ContractError(f"the board of {self.org} has no issue field {missing[0]!r} (`factory board build` makes it)")
         values = {known[f]["id"]: v for f, v in fields.items() if v is not None}
         if values:
             gh_fields.set_issue_field_values(self.core, repo, number, values)

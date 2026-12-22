@@ -3,6 +3,7 @@
 Code reaches an item's fields only through `client()`. A client has:
   get_fields(item) -> dict   the item's project fields (a missing Status means the item is new)
   set_fields(item, fields)   write project fields; a None value clears the field (set_status's undo needs this)
+  issue_fields() -> list     {id, name} of each issue field; their values are read and written through fields.py
 `connect(core, org, project_title)` makes the real one (client.py) the client; tests call `use(fake)`.
 Only lib/v1/status.py may write the Status field (tests/v1/test_skeleton.py scans for it).
 """

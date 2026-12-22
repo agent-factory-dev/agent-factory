@@ -292,6 +292,8 @@ def built(w):
     fields.set_options(w.core, project, status["id"], list(ontology.default().states))
     for name, f in board_fields.spec()["project-fields"].items():
         fields.create_project_field(w.core, project, name, f["type"].upper())
+    for f in w.server.issue_fields[ORG]:
+        fields.show_issue_field(w.core, project, f["node_id"])
 
 
 def run(cmd, w, *args, **kw):

@@ -10,31 +10,36 @@ from lib.v1.gh import fields, projects
 class Client:
     def __init__(self, core, org, project_title):
         self.core, self.org, self.project_title = core, org, project_title
-        self._project_id = None
+        self._found = None
 
     def _project(self):
-        if self._project_id is None:
+        """The org's open project with the title: {id, number, ...}."""
+        if self._found is None:
             open_ones = [
                 p for p in projects.list_projects(self.core, self.org) if not p["closed"]
             ]  # an old closed board may share the title
             found = next((p for p in open_ones if p["title"] == self.project_title), None)
             if not found:
                 raise LookupError(f"org {self.org} has no open project titled {self.project_title!r}")
-            self._project_id = found["id"]
-        return self._project_id
+            self._found = found
+        return self._found
 
     def _locate(self, item):
         repo, _, number = item.rsplit(".", 2)  # a repo name may hold dots
-        return projects.item_of_issue(self.core, self._project(), f"{self.org}/{repo}", int(number))
+        return projects.item_of_issue(self.core, self._project()["id"], f"{self.org}/{repo}", int(number))
 
     def get_fields(self, item):
         """{field name: value} of the fields that are set; {} for an issue that is not on the project."""
         return self._locate(item)["values"]
 
+    def issue_fields(self):
+        """[{id, name}] of the issue fields the project shows."""
+        return fields.project_issue_fields(self.core, self.org, self._project()["number"])
+
     def set_fields(self, item, values):
         """Write project fields, in the order given; None clears one. An issue that is not on the project is added to it.
         An unknown field or option raises before anything is written."""
-        project = self._project()
+        project = self._project()["id"]
         known = {f["name"]: f for f in fields.list_project_fields(self.core, project)}
         for name, value in values.items():
             if name not in known:

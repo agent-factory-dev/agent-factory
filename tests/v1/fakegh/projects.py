@@ -122,7 +122,8 @@ def install(server):
         p = by_number(srv, m[1], m[2])
         if not p:
             return 404, {"message": "Not Found"}
-        return 200, [{"id": f["databaseId"], "node_id": f["id"], "name": f["name"]} for f in field_rows(p)]
+        shown = {f["id"]: {"issue_field_id": f["issue"]} for f in p["fields"].values() if f.get("issue")}  # only issue fields have the key
+        return 200, [{"id": f["databaseId"], "node_id": f["id"], "name": f["name"], **shown.get(f["id"], {})} for f in field_rows(p)]
 
     def create_view(srv, m, body, query, headers):
         p = by_number(srv, m[1], m[2])

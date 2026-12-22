@@ -87,7 +87,7 @@ def _items(ctx, item):
     """{number: Item} of the work repo's issues that are on the board, read once per tick. Also a Chores ticket that is not on it:
     `_fold` was killed while it was being filed."""
     if _read.get("ctx") is not ctx:
-        known = gh_fields.list_issue_fields(ctx.core, ctx.org)
+        known = ctx.issue_field_defs().values()
         cards = {key(c.name): c for c in ctx.board()}
         found = {}
         for row in issues.list_all(ctx.core, ctx.issue(item)[0]):
