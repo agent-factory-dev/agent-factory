@@ -188,6 +188,22 @@ def test_refused_once_is_shaped_again():
         assert len(kept(w, item)) == 1 and before in w.inputs()["files"]["idea.md"]
 
 
+def test_a_check_that_needs_the_origin_remote_is_shaped_again():
+    """The builder's clone has no `origin` (lib/v1/session.py, make_clone)."""
+    line = "Nothing is implemented: `src/` is unchanged"
+    asks = [{"line": line, "verify": f"command: `git diff --stat {ref}...HEAD -- src` prints nothing"} for ref in ("origin/main", "main")]
+    with Shop() as w:
+        item = w.put(STATE.SHAPING)
+        w.runner.script("shaper", *(answer("shaper", ticket=ticket(done_when=[ask])) for ask in asks))
+        w.go(2)
+        assert w.status(item) == STATE.SHAPING and w.moves(item) == [("17", "Shaping", "Shaping")]
+        assert "has no `origin` remote" in w.inputs()["files"]["shapes.md"]  # it was told before the first try
+        w.go(2)
+        last = w.inputs()["files"]["last-try.md"]
+        assert "origin/main...HEAD" in last and "has no `origin` remote" in last
+        assert w.status(item) == STATE.READY and "`git diff --stat main...HEAD" in w.issue(item)["body"]
+
+
 def test_refused_twice_goes_to_rethink():
     with Shop() as w:
         item = w.put(STATE.SHAPING)
@@ -549,6 +565,34 @@ def test_what_the_gate_refuses():
         "'- [ ] It works (verify: hope": [("command", "hope")],
         "verified by a test or command": [("command", "review")],
     }
+    needs_origin = (
+        "git diff --stat origin/main...HEAD",
+        "`git log main..origin/main` prints nothing",
+        'git diff "origin/main"',
+        "git show refs/remotes/origin/main:a.py",
+        "git diff origin...HEAD",
+        "git diff origin",
+        "git diff origin/${BASE}",
+        "git -C . fetch --prune origin && git diff FETCH_HEAD",
+        "git push -u origin HEAD",
+        "git fetch origin, then pytest",
+        "pytest after git fetch origin.",
+        "git remote get-url origin",
+        "pre-commit run --from-ref origin/dev --to-ref HEAD",
+        "diff-cover coverage.xml --compare-branch=origin/dev",
+        "the diff against origin/main is empty",
+    )
+    runs_without = (
+        "git diff --stat main...HEAD",
+        "git diff main...HEAD -- origin/a.py",
+        "git diff --stat prints nothing, and the origin header is kept",
+        "pytest -q origin/tests tests/origin/test_a.py ./origin/b.py",
+        "cat origin/main.txt",
+        "grep -c 'origin/main' docs/projects.md",
+        "grep -q 'git push origin main' README.md",
+        "git grep 'origin/main' docs",
+        "curl -H 'origin: a' example.com/origin/main?ref=origin/main",
+    )
     with Shop() as w:
         item = w.put(STATE.READY)
         number = contracts.key(item)[1]
@@ -565,6 +609,10 @@ def test_what_the_gate_refuses():
                 body = body.replace(old, new)
             got = found(body)
             assert any(want in g for g in got) if want else got == [], (want, got)
+        for how in needs_origin + runs_without:
+            got = found(good.replace("make test", how))
+            assert len(got) == (how in needs_origin) and all("has no `origin` remote" in g for g in got), (how, got)
+        assert found(good.replace("It works", "The README names origin/main")) == []  # only the check is run
         assert found(good.replace("\n", "\r\n") + "\r\n") == []  # saved in GitHub's web editor
         assert "Priority is not set" in found(**{PRIORITY: None}) and "Size is not set" in found(**{SIZE: None})
         assert (
