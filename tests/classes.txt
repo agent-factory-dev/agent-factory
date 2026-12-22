@@ -63,6 +63,7 @@ linux test_v1_models.sh
 linux test_v1_moves.sh
 linux test_v1_ontology.sh
 linux test_v1_readiness.sh
+linux test_v1_research.sh
 linux test_v1_shaping.sh
 linux test_v1_skeleton.sh
 linux test_v1_status.sh
