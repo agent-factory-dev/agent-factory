@@ -680,6 +680,10 @@ def soon(seconds):
     return "within about a minute" if minutes == 1 else f"within about {minutes} minutes"
 
 
+def _fixes(n):
+    return "1 fix" if n == 1 else f"{n} fixes"
+
+
 def reason_words(reason):
     return _ont.block_reasons.get(reason, {}).get("in-words", "no reason is set")
 
@@ -707,7 +711,9 @@ def claim_text(item, claim):
         text = f"**The factory is working on this.** Now: {STEPS.get(claim['step'], claim['step'])}. {NOTHING}"
         if claim.get("pr"):  # the claim does not know the Status, and in Your merge there is something to do
             text = f"{text[:-1]}, unless its card is in {STATE.YOUR_MERGE}: then merge its pull request {claim['pr']}."
-    branch = f"\n\nBranch: `{claim['branch']}`. It is on GitHub once the work is published." if claim.get("branch") else ""
+    branch = (
+        f"\n\nBranch with its code: `{claim['branch']}`" if claim.get("branch") and claim.get("pr") else ""
+    )  # else it may not be on GitHub
     return text + branch
 
 
@@ -744,7 +750,7 @@ def _ended(item, claim):
     if claim["outcome"] == CUT_SHORT:
         return f"**The last try ended without a result.** The factory tries again by itself, in a new comment below. {NOTHING}"
     if claim.get("error"):
-        return f"**The factory waits, and tries this again by itself.** {NOTHING}\n\nWhy: {claim['outcome']}"
+        return f"**This try came to nothing. The factory waits, and starts another one by itself.** {NOTHING}\n\nWhy: {claim['outcome']}"
     return f"**The factory stopped working on this:** {claim['outcome']}."
 
 
@@ -901,13 +907,13 @@ def send_back(ctx, item, by, reasons, **usage):
         note = {"round": n, "by": by, "reasons": list(reasons)}
         most = ctx.cfg["max_rounds"]
         if n > most:
-            then = f"Fixes needed so far: {n}. The most allowed: {most}. The factory stops here. The comment on this ticket that says Blocked tells you what to do."
+            then = f"It has now needed {_fixes(n)}, and the most allowed is {most}. The factory stops here. The comment on this ticket that says Blocked tells you what to do."
         else:
             then = f"The factory fixes this by itself. This is fix {n} of at most {most}. {NOTHING}"
         found = "\n".join(f"- {r}" for r in reasons)
         add_note(ctx, item, "send-back", note, f"**This needs a fix.** {FOUND_BY[by]}\n{found}\n\n{then}")
     if n > ctx.cfg["max_rounds"]:
-        why = f"it needs a fix again. Fixes needed so far: {n}, the most allowed: {ctx.cfg['max_rounds']}. The last one: {reasons[0]}"
+        why = f"it needed {_fixes(n)}, and the most allowed is {ctx.cfg['max_rounds']}. The last one: {reasons[0]}"
         block(ctx, item, REASON.KEEPS_FAILING, why, fields={ROUNDS: n}, **usage)
         return
     ctx.move(item, STATE.SENT_BACK, f"{by}: {reasons[0]}", **usage)

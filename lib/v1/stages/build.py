@@ -302,11 +302,13 @@ def _checked(item, claim, workdir, ref, texts=()):
         raise Refused(f"the work was not published, because it cannot be read: {e}") from None
     if bad:
         raise Refused(
-            f"the work was not published, because it changes files that the factory may not change: {', '.join(f'{p!a} ({why})' for p, why in bad)}"
+            f"the work was not published, and the next try starts without it, because it changes files that the factory may not change: {', '.join(f'{p!a} ({why})' for p, why in bad)}"
         )
     if found:
         raise Refused(
-            f"the work was not published. Parts of it that must not become public: {len(found)}. They are: {'; '.join(found)}"[:500]
+            f"the work was not published, and the next try starts without it. Parts of it that must not become public: {len(found)}. They are: {'; '.join(found)}"[
+                :500
+            ]
         )
     return tip
 

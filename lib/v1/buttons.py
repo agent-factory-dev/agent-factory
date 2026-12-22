@@ -72,7 +72,7 @@ def _status(ctx):
         cfg = config.parse(site_.fetch()[0])
         cards = loop.board(site_, cfg)
     except (site.SiteError, config.ConfigError, core.GHError, core.ConfigError) as e:
-        return f"**The factory runs, but it cannot read its settings or its board on GitHub.** It tries again by itself.\nThe error: {escape(str(e))}"
+        return f"**The factory runs, but it cannot read its settings or its board on GitHub.** It looks again by itself.\nThe error: {escape(str(e))}\nIf the error names a command, run it in a terminal, on the Mac that runs the factory."
     count, named = Counter(card.status for card in cards), lambda s: _named(ctx, [c.name for c in cards if c.status == s])
     head = "**Paused.** When you press Start, work goes on where it stopped." if cfg["paused"] else "**Running.**"
     have = [f"{sum(count[s] for s in states)} {words}" for words, states in COUNTED if any(count[s] for s in states)]
@@ -81,8 +81,10 @@ def _status(ctx):
     if stopped := count[STATE.BLOCKED]:  # some of these the factory clears by itself
         lines[2:] = [
             *(lines[2:] if yours else ()),
-            f"{STATE.BLOCKED}: {stopped} ({named(STATE.BLOCKED)}). The comment on it that says Blocked tells you what to do.",
+            f"{STATE.BLOCKED}: {stopped} ({named(STATE.BLOCKED)}).",
         ]
+    if yours or stopped:
+        lines.append("The comments on each ticket say what to do.")
     return "\n".join(lines)
 
 

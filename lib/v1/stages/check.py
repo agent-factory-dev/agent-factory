@@ -100,7 +100,7 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
             ctx,
             item,
             REASON.KEEPS_FAILING,
-            "the change is too large for GitHub to show, so it cannot be checked. Make this ticket smaller, and file the rest as new ideas",
+            "the change is too large for GitHub to show, so it cannot be checked. Make this ticket smaller, and give the factory the rest as new ideas, with `/braindump` in Claude Code",
         )
         return False
     inputs = {
