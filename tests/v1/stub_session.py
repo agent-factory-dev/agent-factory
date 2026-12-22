@@ -42,6 +42,7 @@ mode = next((line.removeprefix("stub: ") for line in ticket.splitlines() if line
 n = len(list(HOME.glob("saw-*.json")))
 saw = {"env": dict(os.environ), "args": ARGS, "cwd": os.getcwd(), "log": git("log", "--format=%s"), "remotes": git("remote", "-v")}
 saw |= {"venv": Path(".venv", "installed").exists(), "pid": os.getpid()}
+saw["files"] = {p.name: p.read_text(encoding="utf-8") for p in files.iterdir()}
 (HOME / f"saw-{n}.json").write_text(json.dumps(saw), encoding="utf-8")
 
 answer = {"verdict": "done", "summary": f"Built it in {os.getcwd()}/src and tested it."}
@@ -52,6 +53,8 @@ if mode == "hang":
     left = subprocess.Popen(["sleep", "300"], start_new_session=True)  # outlives its parent's process group
     (HOME / f"left-{n}").write_text(str(left.pid), encoding="utf-8")
     time.sleep(300)
+if mode == "leak":
+    end(json.dumps({"verdict": "done", "summary": "The token is ghp_" + "a" * 36}))
 if mode == "nothing":
     end(json.dumps(answer))
 if mode == "rewrite":

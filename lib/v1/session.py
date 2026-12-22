@@ -58,6 +58,7 @@ LOGIN, SCRUB = "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
 CLAUDE_ITEM = starter.KEYCHAIN_ITEM  # the keychain item with the long-lived Claude token; tests name one that does not exist
 START_WAIT = 20  # seconds `start` waits for the keeper's handle  # lint: ok
 GIT_SECONDS = 600  # the longest one git command may take  # lint: ok
+NO_ACCESS = re.compile(r"not found|authentication failed|could not read username|error: 40[13]", re.IGNORECASE)  # git: GitHub said no
 MERGE_RULE = "Bash(git merge *)"  # a v1 builder merges the default branch into its own to settle a conflict; it cannot push
 
 
@@ -191,7 +192,8 @@ def _kill(pids):
 
 def _sweep(mark, folders):
     """Kill what a session left running: what holds its marker file, and what runs in one of its own throwaway folders (a child
-    started with its files closed does not hold the marker). Returns why that could not be checked, or ""."""
+    started with its files closed does not hold the marker). A process with a terminal is a person's shell in that folder, not the
+    session's: it is left alone. Returns why that could not be checked, or ""."""
     cmd = ["/usr/sbin/lsof", "-n", "-w", "-a", "-u", str(os.getuid()), "-d", "cwd", "-F", "pn"]
     for _ in range(START_WAIT):
         r = subprocess.run(cmd, check=False, capture_output=True, text=True, env=sandbox.TOOL_ENV)
@@ -201,9 +203,14 @@ def _sweep(mark, folders):
                 pid = int(line[1:])
             elif line.startswith("n") and any(Path(line[1:]).is_relative_to(f) for f in folders):
                 pids.add(pid)
-        if not pids - {os.getpid()}:
+        pids -= {os.getpid()}
+        if pids:
+            ps = ["/bin/ps", "-o", "pid=,tty=", "-p", ",".join(map(str, pids))]
+            rows = subprocess.run(ps, check=False, capture_output=True, text=True, env=sandbox.TOOL_ENV).stdout.split()
+            pids = {int(pid) for pid, tty in zip(rows[::2], rows[1::2], strict=True) if tty == "??"}
+        if not pids:
             break
-        _kill(pids - {os.getpid()})
+        _kill(pids)
         time.sleep(0.05)  # lint: ok
     return sandbox.leftovers(mark, [])[1]
 
@@ -360,8 +367,7 @@ class Keeper:
         if r.returncode == 0:
             return r.stdout
         said = _text(r.stderr).strip()[-300:]
-        refused = re.search(r"not found|authentication failed|could not read username|error: 40[13]", said, re.IGNORECASE)
-        raise Fault("needs-login" if refused else "api-error", f"GitHub did not give the code of {self.repo}: {said}")
+        raise Fault("needs-login" if NO_ACCESS.search(said) else "api-error", f"GitHub did not give the code of {self.repo}: {said}")
 
     def sgit(self, cwd, *args, write=(), read=()):
         """git inside sandbox-exec: the only way git runs in a clone."""
@@ -477,7 +483,8 @@ class Keeper:
         kind = {"usage-limit": USAGE_LIMIT, "needs-login": "needs-login", "api-error": "api-error"}.get(res.kind, "bad-result")
         try:
             if res.kind != "ok":
-                raise Fault(kind, res.why, iso(datetime.fromtimestamp(res.reset, UTC)) if res.reset else None)
+                login = f"; log in with: factory-login {self.state.parent}" if kind == "needs-login" else ""
+                raise Fault(kind, res.why + login, iso(datetime.fromtimestamp(res.reset, UTC)) if res.reset else None)
             try:
                 return validate(RESULT_SHAPE[self.job["role"]], last_json(res.text)), usage
             except ContractError as e:

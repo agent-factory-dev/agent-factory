@@ -3,15 +3,21 @@ local folder that plays GitHub are real. macOS only. Run: `tests/run-all.sh --no
 
 import json
 import os
+import pty
+import signal
 import subprocess
 import sys
+import threading
 import time
+from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib.v1 import contracts, session
 from lib.v1.contracts import BLOCK_REASON, REASON, STATE, send_back
+from lib.v1.gh import issues
 from lib.v1.runner import poll_session, session_dir, start_session, stop_session
 from lib.v1.stages import build
 from tests.v1.fakegh.core import MACHINE_BEARER
@@ -118,6 +124,9 @@ def test_ready_ticket_becomes_a_pr():
             "Built it in src and tested it." in pr["body"] and "The output names the line" in pr["body"] and str(w.home) not in pr["body"]
         )
         assert git(w.bare, "log", "--format=%s", "factory/1").split("\n") == ["stub: work-0.txt", "source: README.md"]
+        job = json.loads(next((w.home / "v1" / "sessions").glob("*/job.json")).read_text())
+        cfg, spare = w.ctx().cfg, timedelta(seconds=job["inputs"]["seconds"])  # it ends before the state's timer would stop it
+        assert spare == timedelta(seconds=cfg["limits_seconds"]["building-budget"] - cfg["heartbeat_seconds"])
         dropped = [json.loads(p.read_text()) for p in (w.home / "drop").glob("*.json")]
         assert [(d["source"], d["parent"], d["ideas"][0]["title"]) for d in dropped] == [("agent-in-work", item, "Colour the output")]
 
@@ -177,6 +186,40 @@ def test_work_that_may_not_be_pushed_blocks():
         with Site() as w:
             said = blocked(w, w.ticket(STATE.TAKEN, mode), REASON.KEEPS_FAILING)
             assert why in said and "ghp_" not in said and w.branches() == ["trunk"], said
+    with Site() as w:  # nothing new was committed, but the summary goes into the PR
+        w.commit("half.txt", "an earlier session's work", "factory/1")
+        said = blocked(w, w.ticket(STATE.TAKEN, "leak"), REASON.KEEPS_FAILING)
+        assert "github token" in said and "ghp_" not in said, said
+
+
+def test_the_builder_reads_what_people_said_on_the_ticket():
+    with Site() as w:
+        item, ctx = w.ticket(STATE.TAKEN), w.ctx()
+        issues.comment(ctx.core, *ctx.issue(item), "Use JSON.")
+        w.until(item, STATE.CHECKING)
+        assert w.saw()["files"]["comments.md"] == "Use JSON.\n"  # and not the factory's own claim comment
+
+
+def test_a_push_that_github_forbids_needs_access():
+    class Forbids(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(403)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Forbids)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with Site() as w:
+        git(w.home, "clone", "-q", "--bare", str(w.bare), "s/origin.git")
+        w.core.cfg["git_url"] = f"http://127.0.0.1:{server.server_port}"
+        try:
+            build._push(w.ctx(), TARGET, {"branch": "factory/1"}, w.home / "s", git(w.bare, "rev-parse", "trunk"))
+            raise AssertionError("pushed")
+        except build.Refused as e:
+            assert e.reason == REASON.NEEDS_ACCESS and "403" in str(e), e
+    server.shutdown()
 
 
 def test_invalid_bundle_blocks_after_one_retry():
@@ -210,6 +253,15 @@ def test_blocked_and_usage_limit_keep_the_branch():
         taken, back = w.ticket(STATE.TAKEN), w.ticket(STATE.SENT_BACK)  # nothing new starts before the reset
         w.once()
         assert (w.status(taken), w.status(back)) == (STATE.READY, STATE.BLOCKED) and not (w.home / "saw-1.json").exists()
+    with Site() as w:  # a second try is a new session too
+        item = w.ticket(STATE.TAKEN, "bad-once")
+        while "builder-retry" not in [e["what"] for e in w.events()]:
+            w.once()
+            time.sleep(0.1)
+        ctx = w.ctx()
+        ctx.event("site.login.claude", contracts.USAGE_LIMIT, contracts.iso(ctx.now() + timedelta(hours=1)))
+        blocked(w, item, REASON.OUTSIDE_DOWN)
+        assert not (w.home / "saw-1.json").exists()
 
 
 def test_a_kill_after_the_push_opens_one_pr():
@@ -270,6 +322,22 @@ def test_runner_stops_loses_and_times_out():
             raise AssertionError("a folder outside the factory was accepted")
         except contracts.ContractError:
             pass
+
+
+def test_the_sweep_leaves_a_persons_shell_alone():
+    with Site() as w:
+        mark = w.home / "mark"
+        mark.touch()
+        left = subprocess.Popen(["sleep", "300"], cwd=w.src, start_new_session=True)
+        shell, _ = pty.fork()
+        if not shell:
+            os.chdir(w.src)
+            os.execvp("sleep", ["sleep", "300"])
+        time.sleep(0.5)
+        assert session._sweep(mark, [w.src]) == "" and left.wait(timeout=5) == -signal.SIGKILL
+        assert os.waitpid(shell, os.WNOHANG) == (0, 0)  # it still runs
+        os.kill(shell, signal.SIGKILL)
+        os.waitpid(shell, 0)
 
 
 def test_the_same_runner_serves_a_read_only_role():

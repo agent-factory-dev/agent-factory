@@ -7,7 +7,8 @@
 Code reads the work only as the bundle the runner verified, in the session's own bare repo (lib/v1/session.py). Before a push it
 refuses (Blocked, keeps-failing, nothing pushed) a change to DENIED paths and anything lib/scan.py says must not go public.
 The config's protected_paths are not refused here: they stop the merge (Your merge). What a session committed is pushed to the
-branch even when it did not finish, so the next one continues it. Every step may be done twice: a kill anywhere is safe.
+branch even when it failed or ran out of time, so the next one continues it; only the commits of a session that was killed are lost.
+Every step may be done twice: a kill anywhere is safe.
 """
 
 import logging
@@ -38,7 +39,7 @@ from lib.v1.contracts import (
 )
 from lib.v1.gh import issues, pulls
 from lib.v1.runner import poll_session, session_dir, session_of, start_session
-from lib.v1.session import RESULT_REF, git, out, remote
+from lib.v1.session import NO_ACCESS, RESULT_REF, git, out, remote
 
 log = logging.getLogger("factory.build")
 
@@ -97,7 +98,7 @@ def _retry_key(claim, last):
 def _start(ctx, item, claim, state, last, workdir):
     """Start the session (or find the one this workdir has) and put it in the claim. None: not now, and the item has moved on."""
     until = limited_until(ctx)
-    if until and state != STATE.BUILDING:
+    if until and not workdir.exists():  # one that was started before a kill is only found again
         why = f"the Claude login is at its usage limit until {iso(until)}"
         if state == STATE.TAKEN:  # Taken cannot be Blocked
             end(ctx, item, "usage limit", STATE.READY, why, error=USAGE_LIMIT, retry_at=iso(until))
@@ -112,8 +113,13 @@ def _start(ctx, item, claim, state, last, workdir):
     budget = next(seconds for row, seconds in timers(ctx, STATE.BUILDING) if row["to"] == STATE.BLOCKED)
     if state == STATE.BUILDING:
         budget -= int((ctx.now() - ctx.entered(item, state)).total_seconds())
+    budget -= min(ctx.cfg["heartbeat_seconds"], budget // 2)  # it ends before the state's timer stops it, so its commits are pushed
+    files = {"ticket.md": f"# {issue['title']}\n\n{issue['body']}\n"}
+    said = [c["body"] for c in issues.comments(ctx.core, *ctx.issue(item)) if not c["body"].startswith("<!--")]  # not the factory's own
+    if said:
+        files["comments.md"] = "\n\n---\n\n".join(said) + "\n"
     inputs = {
-        "files": {"ticket.md": f"# {issue['title']}\n\n{issue['body']}\n"},
+        "files": files,
         "repo": repo,
         "branch": branch,
         "seconds": max(1, budget),
@@ -187,7 +193,7 @@ def _keep(ctx, item, claim, workdir, got):
     """Push what an unfinished session committed, for the next one. Work that may not be pushed is left out."""
     if got.bundle:
         try:
-            _push(ctx, ctx.fields(item)[TARGET_REPO], claim, workdir, _checked(workdir))
+            _push(ctx, ctx.fields(item)[TARGET_REPO], claim, workdir, _checked(workdir, RESULT_REF))
         except Refused as e:
             log.warning("%s: the unfinished work is not kept: %s", item, e)
 
@@ -201,10 +207,12 @@ def _publish(ctx, item, claim, workdir, got):
     )
     body = pr_body(ctx, item, issue["title"], issue["body"], summary)
     default = _default(origin)
-    if got.bundle:
-        _push(ctx, repo, claim, workdir, _checked(workdir, (("PR title", issue["title"]), ("PR body", body))))
-    elif not _branch_has_work(origin, default, claim["branch"]):
+    if not got.bundle and not _branch_has_work(origin, default, claim["branch"]):
         return None
+    made = RESULT_REF if got.bundle else f"refs/heads/{claim['branch']}"
+    tip = _checked(workdir, made, (("PR title", issue["title"]), ("PR body", body)))
+    if got.bundle:
+        _push(ctx, repo, claim, workdir, tip)
     if claim["pr"] and pulls.get(ctx.core, *parse_ref(claim["pr"]))["state"] == "open":
         return claim["pr"]
     pr = pulls.find_open(ctx.core, repo, claim["branch"]) or pulls.open_pr(ctx.core, repo, claim["branch"], default, issue["title"], body)
@@ -224,10 +232,10 @@ def _branch_has_work(origin, default, branch):
     return out(origin, "rev-list", "--count", f"refs/heads/{default}..{ref}") != "0"
 
 
-def _checked(workdir, texts=()):
-    """The commit to push, once nothing in it (or in `texts`) is refused."""
+def _checked(workdir, ref, texts=()):
+    """The commit of `ref`, once nothing in it (or in `texts`) is refused."""
     origin = workdir / "origin.git"
-    tip, default = out(origin, "rev-parse", RESULT_REF), f"refs/heads/{_default(origin)}"
+    tip, default = out(origin, "rev-parse", ref), f"refs/heads/{_default(origin)}"
 
     def read(*args, input=None):
         return git(origin, *args, input=input).stdout
@@ -257,4 +265,6 @@ def _push(ctx, repo, claim, workdir, tip):
     if refused:
         access = "permission" in refused[0] or "refusing to allow" in refused[0]
         raise Refused(f"GitHub refused the push: {refused[0].strip()}"[:300], REASON.NEEDS_ACCESS if access else REASON.KEEPS_FAILING)
+    if NO_ACCESS.search(said):
+        raise Refused(f"GitHub refused the push: {said.strip()[-300:]}", REASON.NEEDS_ACCESS)
     raise RuntimeError(f"the push failed, the next tick tries again: {said.strip()[-300:]}")
