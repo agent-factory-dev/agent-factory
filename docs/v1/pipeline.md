@@ -51,7 +51,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | Module | Hook | Does | Moves |
 |---|---|---|---|
 | readiness | on_tick | measures each target repo on the first tick after a start and once a day | |
-| moves | on_start, on_tick | finishes a Status move of the factory that a kill cut short; accepts or undoes human moves; mirrors a human close, after stopping the item's session and ending its claim | Inbox -> Dropped, Rethink -> Dropped |
+| moves | on_tick (when_paused) | finishes a Status move of the factory that a kill cut short; not while paused: accepts or undoes human moves; mirrors a human close, after stopping the item's session and ending its claim | Inbox -> Dropped, Rethink -> Dropped |
 | timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. Over its limit but with a good result waiting (after a pause): left to its stage for one tick, noted in the claim's `counts`; the next tick it is blocked. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
 | claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused) | Taken -> Ready, Building -> Ready |
 | shaping | on_tick | the Shaping timer; closes a split parent when its children are done | Shaping -> Rethink, Ready -> Done |

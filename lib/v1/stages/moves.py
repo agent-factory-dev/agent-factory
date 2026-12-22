@@ -13,15 +13,12 @@ from lib.v1 import contracts, events, runner, status
 from lib.v1.contracts import BLOCK_REASON, STATE
 from lib.v1.gh import issues
 
-
-def on_start(ctx):
-    """Also while the factory is paused, when no on_tick comes."""
-    _report(_finish_cut_moves()[0])
+when_paused = True  # only to finish cut moves
 
 
 def on_tick(ctx):
     failed, half_moved = _finish_cut_moves()
-    for card in list(ctx.board()):
+    for card in [] if ctx.cfg["paused"] else list(ctx.board()):
         if contracts.key(card.name) in half_moved:
             continue
         try:
@@ -29,7 +26,8 @@ def on_tick(ctx):
         except Exception as e:  # noqa: BLE001 one bad card must not leave the others unsettled
             e.add_note(card.name)
             failed.append((card.name, e))
-    _report(failed)
+    if failed:
+        raise ExceptionGroup("; ".join(f"{name}: {e!r}" for name, e in failed), [e for _, e in failed])
 
 
 def _finish_cut_moves():
@@ -44,11 +42,6 @@ def _finish_cut_moves():
                 e.add_note(name)
                 failed.append((name, e))
     return failed, half_moved
-
-
-def _report(failed):
-    if failed:
-        raise ExceptionGroup("; ".join(f"{name}: {e!r}" for name, e in failed), [e for _, e in failed])
 
 
 def _settle(ctx, card):

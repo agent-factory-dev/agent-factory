@@ -407,23 +407,38 @@ def test_a_move_another_process_is_writing_is_left_to_it():
         assert w.status(item) == marker(w, item) == STATE.TAKEN and len(moves(w)) == 1
 
 
+def cut_after_status(w, item, to, stop=KeyboardInterrupt):
+    """The factory's move of the item to `to`, stopped after its first field. The undo does not come either."""
+    write, frm = w.gh.set_fields, w.status(item)
+
+    def dies(name, fields):
+        if fields.get("Status") == to:
+            write(name, {"Status": to})
+        raise stop("stopped")
+
+    w.gh.set_fields = dies
+    try:
+        status.set_status(item, to, "test")
+        raise AssertionError("not stopped")
+    except stop:
+        pass
+    w.gh.set_fields = write
+    assert (w.status(item), marker(w, item)) == (to, frm)
+
+
 def test_a_cut_move_that_cannot_be_finished_yet_waits_and_the_other_cards_go_on():
     with World() as w:
         cut, dragged = w.put(STATE.READY), w.put(STATE.BUILDING)
+        cut_after_status(w, cut, STATE.TAKEN)
+        w.drag(dragged, STATE.DONE)
         write = w.gh.set_fields
 
-        def dies(name, fields):
-            if "Code status" in fields and len(fields) == 3 and next(iter(fields)) == "Status":
-                write(name, {"Status": fields["Status"]})
-            raise RuntimeError("GitHub is down")
+        def down(name, fields):
+            if name == cut:
+                raise RuntimeError("GitHub is down")
+            write(name, fields)
 
-        w.gh.set_fields = dies
-        try:
-            status.set_status(cut, STATE.TAKEN, "test")
-        except RuntimeError:
-            pass
-        w.drag(dragged, STATE.DONE)
-        w.gh.set_fields = lambda name, fields: dies(name, fields) if name == cut else write(name, fields)
+        w.gh.set_fields = down
         assert len(w.tick(FOUND).failed) == 1
         assert w.status(dragged) == STATE.BUILDING and w.status(cut) == STATE.TAKEN and said(w, cut) == []
         w.gh.set_fields = write
@@ -432,30 +447,58 @@ def test_a_cut_move_that_cannot_be_finished_yet_waits_and_the_other_cards_go_on(
         assert [(who, a, b) for who, _, a, b in moves(w)] == [("code", STATE.DONE, STATE.BUILDING), ("code", STATE.READY, STATE.TAKEN)]
 
 
-def cut_after_status(w, item, to):
-    """The factory's move of the item to `to`, killed after its first field: the undo does not come either."""
-    write = w.gh.set_fields
+def test_a_failed_move_whose_undo_failed_is_undone_at_the_next_tick():
+    with World() as w:
+        item = w.put(STATE.BLOCKED)
+        before = dict(w.gh.items[item])
+        cut_after_status(w, item, STATE.READY, RuntimeError)
+        tick(w)
+        assert w.gh.items[item] == before and w.fields(item)[BLOCK_REASON] and moves(w) == [] and said(w, item) == []
 
-    def dies(name, fields):
-        if fields.get("Status") == to:
-            write(name, {"Status": to})
-        raise RuntimeError("killed")
 
-    w.gh.set_fields = dies
-    try:
-        status.set_status(item, to, "test")
-    except RuntimeError:
-        pass
-    w.gh.set_fields = write
-    assert (w.status(item), marker(w, item)) == (to, STATE.READY)
+def test_a_failed_gate_killed_at_any_step_is_logged_once():
+    """Shaping stays Shaping: the ending in the claim makes the move again (contracts.settle), the moves stage must not make it too."""
+    for steps in range(5):
+        with World() as w:
+            item, ctx = w.put(STATE.SHAPING), w.ctx()
+            w.gh.items[item]["Since"] = "2026-12-01"
+            contracts.take_claim(ctx, item, "shaping")
+            left, write, log = [steps], w.gh.set_fields, events.write
+
+            def step(real, *a, left=left):
+                if left[0] == 0:
+                    raise KeyboardInterrupt
+                left[0] -= 1
+                return real(*a)
+
+            def one_by_one(name, fields, write=write, step=step):
+                for f, v in fields.items():
+                    step(write, name, {f: v})
+
+            w.gh.set_fields, events.write = one_by_one, lambda *a, log=log, step=step: (step(log, *a), step(lambda: None))[0]
+            try:
+                contracts.end(ctx, item, "the gate refused it", STATE.SHAPING, "the gate refused it", via="Gate")
+                raise AssertionError("not killed")
+            except KeyboardInterrupt:
+                pass
+            finally:
+                w.gh.set_fields, events.write = write, log
+            for paused in (True, False, False):
+                w.cfg["paused"] = paused
+                tick(w)
+            assert w.status(item) == marker(w, item) == STATE.SHAPING and not w.gh.items[item].get(WORKER)
+            assert moves(w) == [("code", "17", STATE.SHAPING, STATE.SHAPING)], (steps, moves(w))
 
 
 def test_a_cut_move_is_finished_at_the_restart_of_a_paused_factory():
     with World(paused=True) as w:
         item = w.put(STATE.READY)
         cut_after_status(w, item, STATE.TAKEN)
-        assert stages.start(w.ctx(), FOUND).failed == []
+        dragged = w.put(STATE.BUILDING)
+        w.drag(dragged, STATE.DONE)
+        tick(w)
         assert w.status(item) == marker(w, item) == STATE.TAKEN and len(moves(w)) == 1
+        assert w.status(dragged) == STATE.DONE  # judged once the factory runs again
 
 
 def test_the_records_of_another_org_are_left_alone():

@@ -108,11 +108,10 @@ def test_failed_write_undoes_the_status_change():
             f.set_fields = lambda i, x: write(i, x) if not f.writes else (_ for _ in ()).throw(RuntimeError("GitHub down"))
             e = raises(OSError, status.set_status, ITEM, "Shaping", "why")
             assert "GitHub down" in e.__notes__[0] and "no event" in e.__notes__[0]
-            # the move is not lost: it is finished once GitHub and the log work again
+            # it is undone once GitHub works again
             f.set_fields, events.write = write, orig[1]
-            assert status.unfinished() == [ITEM] and status.finish(ITEM)["to"] == f.get_fields(ITEM)["Code status"] == "Shaping"
-            assert len(ev.read_text().splitlines()) == 1 and status.unfinished() == [] and status.finish(ITEM) is None
-            ev.unlink()
+            assert status.unfinished() == [ITEM] and status.finish(ITEM) is None
+            assert f.get_fields(ITEM) == old and status.unfinished() == [] and not ev.exists()
             # GitHub fails after writing Status: undone as well, and no event
             f = fake({ITEM: old})
             write = f.set_fields

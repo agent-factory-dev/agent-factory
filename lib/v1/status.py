@@ -12,6 +12,7 @@ GitHub takes the fields one by one, so a kill can leave a move half-written, whi
 written, a record of it is kept beside the event log; `unfinished` lists the records left behind and `finish` settles one.
 """
 
+import contextlib
 import json
 import os
 from datetime import UTC, datetime
@@ -95,29 +96,33 @@ def _today():
 
 
 def unfinished():
-    """The items with a move that was started and not finished: cut short by a kill, or being written by another process now."""
-    places = [f.stem.removeprefix("card-").rpartition(".") for f in sorted(_records().glob("*.json"))]
-    return [ontology.full_name(repo, "ticket", number) for repo, _, number in places]
+    """The items whose Status a move left half-written: cut short by a kill, or being written by another process now. Not a move from
+    a state to itself (a failed gate): the card looks the same, and its stage makes the move again, which finishes it."""
+    cuts = [_read(f) for f in sorted(_records().glob("*.json"))]
+    return [item for item, _, _, frm, to, *_ in (cut["event"] for cut in cuts if cut) if frm != to]
 
 
 def finish(item):
     """Settle a move of the item that was cut short, and return its event. When GitHub shows no trace of it, it is dropped (None):
-    it never happened, and whoever wanted it asks again. Raises lock.Locked while another process is writing it."""
+    it never happened, and whoever wanted it asks again. A move that failed, and whose undo failed too, is undone (None): its caller was
+    told that it failed. Raises lock.Locked while another process is writing it."""
     record = _record(item)
     if not record.exists():
         return None
     with _alone(item):
-        if not record.exists():  # its writer finished it just now
-            return None
-        try:
-            cut = json.loads(record.read_text(encoding="utf-8"))
-        except ValueError:  # damaged, and nobody can tell what it said: the card is judged as it is
-            record.unlink()
+        cut = _read(record)
+        if cut is None:
             return None
         event = _logged(cut)
         if event is None:
             before, fields, now = cut["before"], cut["fields"], gh.client().get_fields(item)
             names = list(fields)  # in the order they are written, so all before the last one there were written too
+            if cut["failed"]:
+                back = {f: before[f] for f in reversed(names) if now.get(f) == fields[f] != before[f]}
+                if back:
+                    gh.client().set_fields(item, back)
+                record.unlink()
+                return None
             there = [n for n, f in enumerate(names) if now.get(f) == fields[f] != before[f]]
             if there:
                 rest = {f: fields[f] for f in names[there[-1] + 1 :]}
@@ -142,6 +147,23 @@ def _record(item):
     return _records() / f"{_place(item)}.json"
 
 
+def _read(record):
+    """What a record says; None when it is gone (its writer finished) or damaged (nobody can tell: the card is judged as it is)."""
+    try:
+        return json.loads(record.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _save(record, cut):
+    tmp = record.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(json.dumps(cut))
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(record)  # whole or not at all
+
+
 def _alone(item):
     """The lock on the item's moves; the OS frees it when its holder dies."""
     _records().mkdir(parents=True, exist_ok=True)
@@ -164,15 +186,11 @@ def _write(client, item, before, fields, who, what, frm, to, why, tokens=0, cost
         "before": {f: before.get(f) for f in fields},
         "fields": fields,
         "log_size": log.stat().st_size if log.exists() else 0,
+        "failed": False,
     }
     with _alone(item):
         record = _record(item)
-        tmp = record.with_suffix(".tmp")
-        with tmp.open("w", encoding="utf-8") as f:
-            f.write(json.dumps(cut))
-            f.flush()
-            os.fsync(f.fileno())
-        tmp.replace(record)  # whole or not at all
+        _save(record, cut)
         try:
             client.set_fields(item, fields)
             done = events.write(*event)
@@ -180,7 +198,11 @@ def _write(client, item, before, fields, who, what, frm, to, why, tokens=0, cost
             try:  # last field first, so that a kill or a failure in here leaves what `finish` knows. None clears a field that was not set
                 client.set_fields(item, {f: before.get(f) for f in reversed(fields)})
             except Exception as undo:  # noqa: BLE001 the first failure is the one to raise
-                e.add_note(f"{item}: undoing {frm} -> {to} failed too, so Status may be {to} with no event until it is finished: {undo!r}")
+                e.add_note(
+                    f"{item}: undoing {frm} -> {to} failed too, so Status may be {to} with no event until the next tick undoes it: {undo!r}"
+                )
+                with contextlib.suppress(OSError):  # a full disk
+                    _save(record, cut | {"failed": True})
             else:
                 record.unlink()
             raise
