@@ -1,9 +1,10 @@
 """Human card moves: works no state. Before any stage acts, `on_tick(ctx)` finishes the factory's own moves that a kill cut short, which
 look like a person's (lib/v1/control/status.py), then settles each card a person touched since the last tick:
 
-  the issue was closed and its work is not done  its session is stopped, its claim ended, and Status follows (Dropped)
-  Status changed, and human-moves.yaml has it    kept: the marker follows
-  Status changed in any other way                put back, with a one-line comment saying why
+  the issue was closed                          its session is stopped, its claim ended, and Status follows: Dropped, or Done when
+                                                its PR is merged
+  Status changed, and human-moves.yaml has it   kept: the marker follows
+  Status changed in any other way               put back, with a one-line comment saying why
 
 What a person may do is read from core/ontology-v1/human-moves.yaml. The Status writes and their events are in lib/v1/control/status.py.
 """
@@ -52,11 +53,12 @@ def _settle(ctx, card):
     marker, now = card.fields.get(status.CODE_STATUS) or status.NEW, card.status or status.NEW
     if marker == now == status.NEW:
         return  # code never gave this card a Status, and neither did a person
-    if not _is_end(ctx, marker) and _closed_by_a_person(ctx, card.name, marker):
-        _let_go(ctx, card.name, marker, "a person closed the issue")
+    if not _is_end(ctx, marker) and (end := _end_of_closed(ctx, card.name, marker)):
+        merged = end == STATE.DONE
+        _let_go(ctx, card.name, marker, "a person merged its pull request" if merged else "a person closed the issue")
         if card.human_moved:
             status.revert(card.name, "dragged, then closed: only the close counts")  # so the log says which state it really left
-        status.mirror_close(card.name)
+        status.mirror_close(card.name, merged)
     elif not card.human_moved:
         return
     elif _allowed(ctx, marker, now):
@@ -71,15 +73,17 @@ def _is_end(ctx, state):
     return ctx.onto.states.get(state, {}).get("terminal", False)
 
 
-def _closed_by_a_person(ctx, item, state):
-    """Is the issue closed, for whatever reason, while its work is not done? The merge stage and the "Closes" line of a merged PR close
-    it too, before the card is Done: that stage finishes those. The issue is read before the PR, so a merge in between is seen."""
+def _end_of_closed(ctx, item, state):
+    """Where the card of a closed issue goes, or None when a stage moves it. The merge stage and the "Closes" line of a merged PR close
+    the issue too, before the card is Done. The issue is read before the PR, so a merge in between is seen."""
     issue = issues.get(ctx.core, *ctx.issue(item))
     if issue["state"] != "closed":
-        return False
+        return None
+    if _merged(ctx, item):  # the stages of these three states see it themselves; the others would go on with work that is merged already
+        return None if state in (STATE.CI, STATE.MERGING, STATE.YOUR_MERGE) else STATE.DONE
     if issue["state_reason"] != "not_planned" and not _on_the_line(ctx, state):
-        return False  # triage closes duplicates itself, and /rethink may open a closed item again (ideas/stages/)
-    return not _merged(ctx, item) and not contracts.split_is_done(ctx, item)
+        return None  # triage closes duplicates itself, and /rethink may open a closed item again (ideas/stages/)
+    return None if contracts.split_is_done(ctx, item) else STATE.DROPPED
 
 
 def _on_the_line(ctx, state):

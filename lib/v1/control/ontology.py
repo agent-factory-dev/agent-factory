@@ -222,7 +222,8 @@ class Ontology:
         for name, mv in self.human_moves.items():
             for tid in mv.get("transitions") or []:
                 self._check("transition id", str(tid), ids)  # (37, merge: the human acts on the PR, code writes Done)
-        self._check("state", self.human_moves["close"]["mirrored-as"], self.states)
+        for end in ("mirrored-as", "mirrored-when-merged"):
+            self._check("state", self.human_moves["close"][end], self.states)
         self._check("invalid-move action", self.invalid_move["action"], ("revert",))
         by_id = {t["id"]: t for t in self.transitions}
         for name, u in self.usage_limits.items():

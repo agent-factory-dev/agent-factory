@@ -16,7 +16,7 @@ from lib.v1.control.contracts import BLOCK_REASON, PRIORITY, ROUNDS, STATE, WORK
 from lib.v1.delivery import runner
 from lib.v1.github import fields as gh_fields
 from lib.v1.github import issues, pulls
-from tests.v1.stubs import CLAIMED, ORG, STAGES, WORK, World
+from tests.v1.stubs import CLAIMED, ORG, STAGES, TARGET, WORK, World
 from tests.v1.test_filing import built
 
 ONTO = ontology.default()
@@ -186,8 +186,8 @@ def test_a_close_wins_over_a_drag():
         assert w.status(dropped) == STATE.DROPPED and len(said(w, dropped)) == 1
 
 
-def test_a_ticket_closed_by_its_merged_pr_is_not_dropped():
-    for state in (STATE.CHECKING, STATE.CI, STATE.MERGING, STATE.YOUR_MERGE):
+def test_a_ticket_closed_by_its_merged_pr_is_left_to_the_stage_that_looks_for_it():
+    for state in (STATE.CI, STATE.MERGING, STATE.YOUR_MERGE):
         with World() as w:
             item = w.put(state)
             pulls.squash_merge(w.core, *contracts.parse_ref(w.claim(item)["pr"]))
@@ -195,6 +195,31 @@ def test_a_ticket_closed_by_its_merged_pr_is_not_dropped():
             before = dict(w.gh.items[item]), w.claim(item)
             tick(w)
             assert (w.gh.items[item], w.claim(item)) == before and moves(w) == [], state
+
+
+def test_a_pr_that_a_person_merges_in_any_other_state_ends_the_ticket_done():
+    for state in (STATE.READY, STATE.TAKEN, STATE.BUILDING, STATE.SENT_BACK, STATE.CHECKING, STATE.BLOCKED):
+        for reason in ("completed", "not_planned"):
+            with World() as w:
+                w.runner.hold = True
+                item = w.put(STATE.BLOCKED if state == STATE.READY else state)
+                if state == STATE.READY:  # sent on from Blocked
+                    w.ctx().write_fields(item, {BLOCK_REASON: None})
+                    w.gh.items[item] |= {"Status": state, "Code status": state}
+                if state == STATE.CHECKING:
+                    tick(w, STAGES)
+                comment, claim = contracts.read_claim(w.ctx(), item)
+                if not claim["pr"]:  # opened in an earlier round
+                    pr = pulls.open_pr(w.core, TARGET, claim["branch"], "main", "Lines", f"Closes {WORK}#1")
+                    contracts.save_claim(w.ctx(), item, claim | {"pr": f"{TARGET}#{pr['number']}"}, comment)
+                pulls.squash_merge(w.core, *contracts.parse_ref(w.claim(item)["pr"]))
+                close(w, item, reason)
+                started = [workdir for _, workdir in w.runner.started]
+                for _ in range(3):
+                    tick(w, STAGES | FOUND)
+                assert w.status(item) == marker(w, item) == STATE.DONE and moves(w)[-1] == ("human", "close", state, STATE.DONE), state
+                assert w.claim(item)["outcome"] and not w.gh.items[item].get(WORKER) and not w.fields(item).get(BLOCK_REASON)
+                assert [workdir for _, workdir in w.runner.started] == started == w.runner.stopped and len(w.server.pulls) == 1, state
 
 
 def test_a_ticket_whose_pr_is_gone_can_be_closed():
