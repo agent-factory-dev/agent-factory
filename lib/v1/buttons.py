@@ -21,6 +21,7 @@ from lib.v1.gh import core, issues
 from lib.v1.status import CODE_STATUS, STATUS
 
 SITE = ("pause", "start", "status")  # on the message with the controls
+NAMED = 5  # lint: ok so many tickets are named, for a phone
 COUNTED = (  # the words of the Status button for the cards the factory deals with by itself
     ("done", (STATE.DONE,)),
     ("being built", (STATE.TAKEN, STATE.BUILDING, STATE.SENT_BACK)),
@@ -29,7 +30,7 @@ COUNTED = (  # the words of the Status button for the cards the factory deals wi
     ("new or being made into a ticket", (STATE.INBOX, STATE.SHAPING)),
     ("kept for later", (STATE.BACKLOG, STATE.PARKED)),
 )
-YOURS = {STATE.RETHINK: "to rethink", STATE.YOUR_MERGE: "to merge"}
+YOURS = {STATE.RETHINK: "to rethink", STATE.YOUR_MERGE: "with a pull request to merge"}
 COLOURS = {"pause": "grey", "start": "green", "status": "blue", "retry": "blue", "drop": "red"}
 
 
@@ -53,7 +54,7 @@ def label(name, item):
 def press(ctx, name, item):
     """Do it, and return the text of the answer."""
     if name == "status":
-        return _status(ctx.org)[: digest.MAX]
+        return _status(ctx)[: digest.MAX]
     if name in SITE:
         return control.set_paused(ctx.org, name == "pause")
     link, card = f"[{_short(item)}](<{digest.issue_url(ctx, item)}>)", ctx.gh.get_fields(item)
@@ -64,21 +65,30 @@ def press(ctx, name, item):
     return (_retry if name == "retry" else _drop)(ctx, item, card.get(STATUS), link)
 
 
-def _status(org):
+def _status(ctx):
     """What the factory is doing: it runs, or it could not have heard the button."""
-    site_ = site.Site(org)
+    site_ = site.Site(ctx.org)
     try:
         cfg = config.parse(site_.fetch()[0])
-        count = Counter(card.status for card in loop.board(site_, cfg))
+        cards = loop.board(site_, cfg)
     except (site.SiteError, config.ConfigError, core.GHError, core.ConfigError) as e:
         return f"**The factory runs, but it cannot read its settings or its board on GitHub.** It tries again by itself.\nThe error: {escape(str(e))}"
-    head = "**Paused.** It does no work until you press Start." if cfg["paused"] else "**Running.**"
+    count, named = Counter(card.status for card in cards), lambda s: _named(ctx, [c.name for c in cards if c.status == s])
+    head = "**Paused.** When you press Start, work goes on where it stopped." if cfg["paused"] else "**Running.**"
     have = [f"{sum(count[s] for s in states)} {words}" for words, states in COUNTED if any(count[s] for s in states)]
-    yours = [f"{count[s]} {words}" for s, words in YOURS.items() if count[s]]
+    yours = [f"{count[s]} {words} ({named(s)})" for s, words in YOURS.items() if count[s]]
     lines = [head, f"Tickets and ideas: {', '.join(have) or 'none'}.", f"Waiting for you: {', '.join(yours) or 'nothing'}."]
     if stopped := count[STATE.BLOCKED]:  # some of these the factory clears by itself
-        lines[2:] = [*(lines[2:] if yours else ()), f"{STATE.BLOCKED}: {stopped}. The message about it here says what to do."]
+        lines[2:] = [
+            *(lines[2:] if yours else ()),
+            f"{STATE.BLOCKED}: {stopped} ({named(STATE.BLOCKED)}). The comment on it that says Blocked tells you what to do.",
+        ]
     return "\n".join(lines)
+
+
+def _named(ctx, items):
+    links = [f"[{_short(i)}](<{digest.issue_url(ctx, i)}>)" for i in items[:NAMED]]
+    return ", ".join(links + ["…"] * (len(items) > NAMED))
 
 
 def _short(item):

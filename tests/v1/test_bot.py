@@ -6,11 +6,13 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import socket
 import struct
 import sys
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
@@ -24,6 +26,7 @@ from lib import notify
 from lib.v1 import buttons, contracts, control, site, stages
 from lib.v1.contracts import BLOCK_REASON, REASON, STATE
 from lib.v1.gh import issues
+from lib.v1.stages import bot
 from tests.v1 import words
 from tests.v1.stubs import ORG
 from tests.v1.test_blocks import Site
@@ -339,12 +342,14 @@ def test_status_says_in_words_what_is_going_on():
         w.work.make_board(("Fix", STATE.DONE), ("Fix", STATE.DONE), ("Fix", STATE.CI), ("Idea", STATE.PARKED), ("Fix", STATE.DROPPED))
         assert w.press("status") == "**Running.**\nTickets and ideas: 2 done, 1 being tested, 1 kept for later.\nWaiting for you: nothing."
         control.set_paused(ORG, True)
-        assert w.press("status").startswith("**Paused.** It does no work until you press Start.\n")
+        assert w.press("status").startswith("**Paused.** When you press Start, work goes on where it stopped.\n")
     with Buttons() as w:
         w.work.make_board(("Fix", STATE.BLOCKED), ("Idea", STATE.RETHINK), ("Fix", STATE.YOUR_MERGE))
-        assert w.press("status").endswith(
-            "Tickets and ideas: none.\nWaiting for you: 1 to rethink, 1 to merge.\nBlocked: 1. The message about it here says what to do."
-        )
+        text = re.sub(r"\[(work#\d+)\]\(<https://github.com/lab/work/issues/\d+>\)", r"\1", w.press("status"))
+        assert text.endswith(
+            "Tickets and ideas: none.\nWaiting for you: 1 to rethink (work#2), 1 with a pull request to merge (work#3).\n"
+            "Blocked: 1 (work#1). The comment on it that says Blocked tells you what to do."
+        ), text
 
 
 def test_every_state_is_counted_for_the_status_button_or_is_over():
@@ -514,10 +519,7 @@ def test_down_so_long_that_discord_forgot_says_from_when_to_when():
         w.discord.session = None
         w.up()
         (text,) = until(w.said, "a line about the time it was down")
-        assert (
-            text.startswith("The factory was not running, or had no connection to Discord, from <t:")
-            and "it did nothing: press it again" in text
-        )
+        assert text.startswith("The factory is back. It was off, or not connected to Discord, from <t:") and "press it again" in text
         assert w.discord.hellos == ["identify", "resume", "identify"] and "paused: false" in w.work.text
 
 
@@ -530,7 +532,13 @@ def test_a_heartbeat_before_the_session_is_ready_does_not_hide_the_gap():
         w.up()
         assert w.discord.beats > beats
         (text,) = until(w.said, "a line about the time it was down")
-        assert "from <t:1700000000> to" in text, text
+        assert "from <t:1700000000:f> to" in text, text
+
+
+def test_the_time_it_was_off_has_a_date_only_when_it_began_on_another_day():
+    noon = int(datetime(2026, 1, 12, 12, 17).timestamp())
+    assert f"from <t:{noon}:t> to <t:{noon + 28 * 60}:t> (28 min)." in bot.back(noon, noon + 28 * 60)
+    assert f"from <t:{noon}:f> to <t:{noon + 24 * 3600}:f> (24 h 0 min)." in bot.back(noon, noon + 24 * 3600)
 
 
 def test_a_first_start_says_nothing():

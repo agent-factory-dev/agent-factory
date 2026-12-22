@@ -306,6 +306,11 @@ def test_a_claim_comment_says_what_happens_and_what_to_do():
     for to in contracts.SCORED:
         assert "scored this idea" in text("triaged", STATE.INBOX, to)
     assert "waits" in text("Claude did not answer", STATE.SHAPING, error="claude-down")
+    assert "Follow #3 instead" in text("merged into #3", STATE.INBOX, STATE.MERGED)
+    assert "by a person" in text("a person closed it as duplicate", STATE.INBOX, STATE.MERGED)
+    assert "a new comment below" in text(contracts.CUT_SHORT)
+    assert "then merge its pull request lab/linkcheck#3." in text(step="checker", pr="lab/linkcheck#3")
+    assert "merge" not in text(step="the builder is working", pr=None)
     assert text("a person closed the issue").startswith("**The factory stopped working on this:** a person closed the issue.")
 
 

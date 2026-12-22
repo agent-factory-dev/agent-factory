@@ -410,7 +410,7 @@ def test_an_expired_lease_goes_back_to_ready():
         event = w.events()[-1]
         assert (event["from"], event["to"]) == (STATE.BUILDING, STATE.READY) and "lease" in event["why"] and old["branch"] in event["why"]
         text = [c["body"] for c in w.server.comments.values()][-1]
-        assert "tries again when its turn comes" in text and f"Branch with its code: `{old['branch']}`" in text  # what a person reads
+        assert "tries again when its turn comes" in text and f"Branch: `{old['branch']}`" in text  # what a person reads
         tick(w)
         new = w.claim(item)
         assert w.status(item) == STATE.TAKEN and new["branch"] == old["branch"] and new["run_id"] != old["run_id"]

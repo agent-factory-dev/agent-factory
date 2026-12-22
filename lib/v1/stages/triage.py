@@ -19,6 +19,7 @@ from lib.v1 import triage as rules
 from lib.v1.contracts import (  # fmt: skip
     CLAUDE_DOWN,
     CONFIDENCE,
+    COVERED_BY,
     NOTHING,
     SOURCE,
     SOURCE_FIELD,
@@ -230,7 +231,7 @@ def _apply(ctx, item, me, result, shown, usage):
             item,
             "scores",
             {**ours, "duplicates": note["duplicates"]},
-            f"**The factory scored this idea:** {text}. To change a score, set it on this issue: yours counts.\n\nWhy: {result['why']}",
+            f"**The factory scored this idea:** {text}. To change a score, change its field at the side of this issue: yours counts.\n\nWhy: {result['why']}",
         )
     if ours:
         ctx.write_fields(item, {rules.SCORES[k]: v for k, v in ours.items()})
@@ -259,10 +260,10 @@ def _merge(ctx, item, me, d, usage):
     """`me` says the same as `d.twin`: the survivor `d.into` gains Confidence, unless it is a Chores ticket or was dropped."""
     text = f"Duplicate of #{d.twin.number}"
     if d.into is not d.twin:
-        text += f", which went into #{d.into.number}"
+        text += f", which is covered by #{d.into.number}"
     if d.into.status != STATE.DROPPED and not rules.chores_repo(d.into):
         _gain(ctx, d.into, me)
-    _close(ctx, item, f"{text}. This one is closed: follow #{d.into.number} instead.", d.why, usage)
+    _close(ctx, item, f"{text}. This one is closed: follow #{d.into.number} instead.", d.into.number, d.why, usage)
 
 
 def _gain(ctx, survivor, me):
@@ -302,14 +303,19 @@ def _fold(ctx, item, me, d, usage):
     if not rules.has_line(body, me.number):
         issues.edit_body(ctx.core, repo, number, rules.add_line(body, line))
     _close(
-        ctx, item, f"Folded into #{number}, a list of small jobs for {me.repo}. This one is closed: follow #{number} instead.", d.why, usage
+        ctx,
+        item,
+        f"Folded into #{number}, a list of small jobs for {me.repo}. This one is closed: follow #{number} instead.",
+        number,
+        d.why,
+        usage,
     )
 
 
-def _close(ctx, item, text, why, usage):
+def _close(ctx, item, text, into, why, usage):
     _say(ctx, item, text)
     issues.close(ctx.core, *ctx.issue(item), "duplicate")
-    end(ctx, item, "merged", STATE.MERGED, why, **usage)
+    end(ctx, item, f"{COVERED_BY}#{into}", STATE.MERGED, why, **usage)
     _read.clear()
 
 

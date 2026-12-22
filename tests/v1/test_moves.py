@@ -117,7 +117,7 @@ def test_a_status_set_or_cleared_by_hand():
         w.gh.items[untouched] = {}  # another team's issue on the same board
         close(w, untouched)
         tick(w)
-        assert (w.status(new), marker(w, new)) == (None, None) and "took the Status" in said(w, new)[0]
+        assert (w.status(new), marker(w, new)) == (None, None) and "took this card out of Ready again" in said(w, new)[0]
         assert w.status(cleared) == STATE.BUILDING and "no Status" in said(w, cleared)[0]
         assert w.gh.items[untouched] == {} and said(w, untouched) == []
 

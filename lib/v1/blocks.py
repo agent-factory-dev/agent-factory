@@ -23,6 +23,7 @@ from lib.v1.contracts import (
     ask_again_at,
     claude_down,
     last_outage,
+    plain,
     read_claim,
     settle,
     update_claim,
@@ -83,7 +84,8 @@ def review(ctx, item):
     cleared, most = counts.get(AUTO_CLEARS, 0), ctx.cfg["max_auto_clears"]
     if counted and cleared >= most:
         # the event first: written twice after a kill, it is one alert too many; never written, the owner hears nothing
-        why = f"{REASON.KEEPS_FAILING}: something outside the factory still fails. Times the factory tried again by itself: {cleared}, the most allowed"
+        was = plain((claim["ending"] or {}).get("why") or "") or "something outside the factory fails"
+        why = f"{REASON.KEEPS_FAILING}: {was}. Times the factory tried again by itself: {cleared}, the most allowed"
         ctx.event(item, "reason-changed", why, STATE.BLOCKED, STATE.BLOCKED)
         ctx.write_fields(item, {BLOCK_REASON: REASON.KEEPS_FAILING})
         return

@@ -106,7 +106,10 @@ def _let_go(ctx, item, state, outcome):
 def _why(ctx, frm, to):
     """One line: what was undone, and what a person may do from here."""
     if frm == status.NEW:
-        return f"The factory took the Status {to} off this card again: it works only on what was filed with it, not on cards added by hand. {contracts.NOTHING}"
+        return (
+            f"The factory took this card out of {to} again. It works only on ideas that were given to it, not on cards that a person "
+            "adds to the board. To have it build this, give it the idea with `/braindump` in Claude Code."
+        )
     undone = f"The factory moved this card back to {frm}, because a card cannot go from {frm} to {to if to != status.NEW else 'no Status'} by hand."
     if _is_end(ctx, frm):
         return f"{undone} {frm} is final: nothing more happens to this ticket. {contracts.NOTHING}"

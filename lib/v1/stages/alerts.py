@@ -81,7 +81,7 @@ def _outage(ctx):
         text = (
             f"**No answer from Claude** ({ctx.org})\nWhy: {escape(' '.join(last.why.split()))[: digest.MAX // 2]}\n"
             f"The factory starts nothing new. It asks Claude again every {minutes} min, and goes on by itself when Claude answers.\n"
-            "Your step: nothing, if Claude has an outage. If the line above says that a login has ended, log in again."
+            "Your step: nothing, if Claude has an outage. If the lines above say that a login has ended, run the command they name in a terminal, on the Mac that runs the factory."
         )
     elif last.works and TOLD_WORKS not in last.told:
         what, ping = TOLD_WORKS, False

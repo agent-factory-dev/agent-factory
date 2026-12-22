@@ -28,7 +28,7 @@ WORKING = tuple(_views["Stuck"]["status"])  # the states the board's Stuck view 
 SESSIONS = (STATE.BUILDING, STATE.CHECKING)  # a Claude session works all through these; Shaping is also a queue
 _KINDS = {name.lower(): name for name in _ont.jobtypes}  # work.idea.7 is an Idea; work.ticket.7 does not say
 # contracts.send_back's words when the last round is used up, now and in older event logs
-_OVER = re.compile(r"\bit needed a fix \d+ times, and \d+ is the most|\bround \d+ of at most \d+")
+_OVER = re.compile(r"\bFixes needed so far: \d+, the most allowed: \d+|\bround \d+ of at most \d+")
 
 
 @dataclass

@@ -157,7 +157,7 @@ def test_a_ticket_whose_follow_ups_are_half_filed_files_them_all():
 
 
 def test_a_change_without_a_real_findings_file_blocks():
-    for link, why in ((None, "no file with the findings"), ("../../README.md", "not an ordinary file")):
+    for link, why in ((None, "no file with the findings"), ("../../README.md", "research may only write")):
         with Site() as w:
             item = w.put(STATE.READY, JOB.RESEARCH)
             w.runner.writes, w.runner.link = [], link

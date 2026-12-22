@@ -134,9 +134,9 @@ def test_a_duplicate_of_a_merged_item_goes_to_its_survivor():
         w.runner.hold = False
         ticks(w)
         assert [w.status(i) for i in (second, third)] == [STATE.MERGED] * 2
-        assert comments(w, third) == ["Duplicate of #2, which went into #1. This one is closed: follow #1 instead."] and notes(w, first)[
-            -1
-        ]["duplicates"] == [2, 3]
+        assert comments(w, third) == ["Duplicate of #2, which is covered by #1. This one is closed: follow #1 instead."] and notes(
+            w, first
+        )[-1]["duplicates"] == [2, 3]
 
 
 def test_the_first_list_of_shown_items_is_kept():
@@ -221,7 +221,7 @@ def test_nitpicks_fold_into_one_chores_ticket():
         again = triaged(w, says(NITPICK, **{f"_{number(first)}": "duplicate"}), title="README typo", ticks_=2, **near)
         assert w.status(again) == STATE.MERGED and len(triage.chores_lines(issue(w, ticket)["body"])) == 2  # no line twice
         assert comments(w, again) == [
-            f"Duplicate of #{number(first)}, which went into #{number(ticket)}. This one is closed: follow #{number(ticket)} instead."
+            f"Duplicate of #{number(first)}, which is covered by #{number(ticket)}. This one is closed: follow #{number(ticket)} instead."
         ]
         triaged(w, says(NITPICK), title="Blank lines", ticks_=3, **near)
         assert (w.status(ticket), w.fields(ticket)[VALUE]) == (STATE.BACKLOG, 1.5)  # agents' own, so it waits for a person

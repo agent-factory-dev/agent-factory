@@ -286,17 +286,17 @@ def test_the_digest_has_every_section():
         assert parts[3].startswith("Taking unusually long: ") and "[Slow one]" in parts[3] and ": being built for 3 h 1 min" in parts[3], (
             parts
         )
-        assert parts[4] == "Cannot start, because it needs something nobody works on:** none", parts
+        assert parts[3].endswith("You have nothing to do.") and parts[4] == "Ready, but needs something nobody works on:** none", parts
         assert parts[5] == f"{digest.TO_PICK}:** none", parts
         assert parts[6].startswith("Set aside (Parked): 1**\n- [Some day]"), parts
         assert (
             parts[7].startswith("Claude:** ")
-            and " 200 tokens. Times the usage limit was reached: 1. It is reached now: work goes on after 14:00" in parts[7]
+            and " 200 tokens. Times the usage limit was reached: 1. It is reached now: nothing new starts until 14:00" in parts[7]
         ), parts
         assert parts[8].startswith("Last 7 days:** 1 done, 0 given up."), parts
         assert (
             "\nUsual time in each column" in parts[8]
-            and "\nBy kind of ticket: " in parts[8]
+            and "\nBy type of issue: " in parts[8]
             and "1 done, 200 tokens, would cost $0.00" in parts[8]
         ), parts
         assert w.said() == []
@@ -407,7 +407,8 @@ def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on()
         w.put(STATE.READY, title="Waits on nothing")
         w.until("wednesday", 9)
         (text,) = w.said()
-        rows = lines_under(text, "Cannot start, because it needs something nobody works on: 3")
+        *rows, step = lines_under(text, "Ready, but needs something nobody works on: 3")
+        assert step.startswith("To free one: drag what it needs to Shaping"), step
         assert [r.split("[")[1].split("]")[0] for r in rows] == ["Waits on Parked", "Waits on Backlog", "Waits on Dropped"], text
         assert rows[0].endswith(": needs #2 (Parked)") and rows[2].endswith(": needs #6 (Dropped)"), rows
 

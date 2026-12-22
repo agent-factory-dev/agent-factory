@@ -38,7 +38,12 @@ DOING = {  # the state of a ticket that is being worked on, in words
     STATE.YOUR_MERGE: "waits for you to merge its pull request",
 }
 IN_FLIGHT = (*telemetry.WORKING, STATE.YOUR_MERGE)
-TO_PICK = f"Ideas that wait for you (to have one built, drag it to {STATE.SHAPING})"
+TO_PICK = f"Ideas that wait for you, highest Value first (to have one built, drag it to {STATE.SHAPING})"
+STUCK, HELD_UP = "Taking unusually long", f"{STATE.READY}, but needs something nobody works on"
+NOTES = {  # under a list that is not empty
+    STUCK: "If one hangs, the factory stops it by itself and tells you. You have nothing to do.",
+    HELD_UP: f'To free one: drag what it needs to {STATE.SHAPING}, or remove its link "blocked by" on GitHub.',
+}
 LATER = f"Set aside ({STATE.PARKED})"
 WHEN = "%A %d %B %H:%M"
 NOBODY_WORKS_ON = (STATE.PARKED, STATE.BACKLOG, STATE.DROPPED)
@@ -85,11 +90,11 @@ def text(ctx, start, end, weekly):
             lambda c: f"{link(ctx, c.name)}: {reason_words(ctx.fields(c.name).get(BLOCK_REASON))}",
         ),
         (
-            "Taking unusually long",
+            STUCK,
             [c for c in cards if limit is not None and stays.get(c.name, 0) >= limit],
             lambda c: f"{link(ctx, c.name)}: {DOING.get(c.status, c.status)} for {telemetry.span(stays[c.name])}",
         ),
-        ("Cannot start, because it needs something nobody works on", _held_up(ctx, cards), lambda h: f"{link(ctx, h[0])}: needs {h[1]}"),
+        (HELD_UP, _held_up(ctx, cards), lambda h: f"{link(ctx, h[0])}: needs {h[1]}"),
     ]
     if weekly and triage.is_on(ctx.cfg):
         lists.append((TO_PICK, _to_pick(ctx, cards), lambda p: f"{link(ctx, p[0])}: {_scores(p[1])}"))
@@ -144,7 +149,8 @@ def _list(heading, lines, total, shown):
         return f"**{heading}:** none"
     rows = [f"**{heading}: {total}**", *(f"- {line}" for line in lines[:shown])]
     left = total - len(lines[:shown])
-    return "\n".join([*rows, f"- and {left} more on the board"] if left else rows)
+    more = [f"- and {left} more on the board"] if left else []
+    return "\n".join([*rows, *more, *([NOTES[heading]] if heading in NOTES else [])])
 
 
 def usage(ctx, day):
@@ -154,7 +160,7 @@ def usage(ctx, day):
     if down := claude_down(ctx):
         return f"{line} Claude has not answered since {down.since.astimezone():%H:%M on %A}; the factory waits for it."
     until = limited_until(ctx)
-    return f"{line} It is reached now: work goes on after {until.astimezone():%H:%M on %A}." if until else line
+    return f"{line} It is reached now: nothing new starts until {until.astimezone():%H:%M on %A}." if until else line
 
 
 def metrics(week):
@@ -170,8 +176,8 @@ def metrics(week):
     if week["job_types"]:
         # the price Claude Code reports; a subscription does not pay it
         kinds = (
-            f"{k['job_type']} {k['done']} done, {k['tokens']:,} tokens, would cost ${k['cost']:.2f} without a subscription"
+            f"{'type not known' if k['job_type'] == telemetry.UNKNOWN else k['job_type']}: {k['done']} done, {k['tokens']:,} tokens, would cost ${k['cost']:.2f} without a subscription"
             for k in week["job_types"]
         )
-        lines.append("By kind of ticket: " + "; ".join(kinds))
+        lines.append("By type of issue: " + "; ".join(kinds))
     return lines

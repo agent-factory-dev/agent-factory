@@ -100,7 +100,7 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
             ctx,
             item,
             REASON.KEEPS_FAILING,
-            "the change is too large for GitHub to show, so it cannot be checked. Split the ticket into smaller ones",
+            "the change is too large for GitHub to show, so it cannot be checked. Make this ticket smaller, and file the rest as new ideas",
         )
         return False
     inputs = {

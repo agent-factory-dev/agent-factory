@@ -16,11 +16,12 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 from bot import gateway
 from bot.core import ConfigError, config_path, escape, load_config
 from lib import notify
-from lib.v1 import buttons, digest
+from lib.v1 import buttons, digest, telemetry
 from lib.v1.contracts import soon
 
 log = logging.getLogger("factory.bot")
@@ -45,6 +46,17 @@ def on_tick(ctx):
     if ctx.org not in _bots:
         _bots[ctx.org] = Bot(ctx)
     _bots[ctx.org].tick(ctx)
+
+
+def back(since, now):
+    """Discord never tells which buttons were pressed in the gap. The date is left out when it is today's."""
+    today = datetime.fromtimestamp(since).date() == datetime.fromtimestamp(now).date()
+    frm, to = (f"<t:{t}:{'t' if today else 'f'}>" for t in (since, now))  # Discord shows it in the reader's own time
+    gap = telemetry.span(max(60, now - since))  # lint: ok at least a minute
+    return (
+        f"The factory is back. It was off, or not connected to Discord, from {frm} to {to} ({gap}). "
+        "If you pressed a button in that time, press it again."
+    )
 
 
 class Bot:
@@ -118,11 +130,7 @@ class Bot:
 
     def connected(self, down_since):
         if down_since:
-            text = (
-                f"The factory was not running, or had no connection to Discord, from <t:{down_since}> to <t:{int(time.time())}>. "
-                "If you pressed a button in that time, it did nothing: press it again."
-            )
-            self.memory.owe(f"down-{down_since}", text)
+            self.memory.owe(f"down-{down_since}", back(down_since, int(time.time())))
         self._try_post_owed()
 
     def pressed(self, interaction):
@@ -141,10 +149,10 @@ class Bot:
         self.busy.add(press_id)  # before it is owed, or a tick could post the reply now
         self.memory.owe(
             press_id,
-            f"The factory did not answer {name}, which you pressed <t:{at}:R>. It was not running, or had no connection to Discord. If you still want it, press it again.",
+            f"The factory did not answer {name}, which you pressed <t:{at}:R>. It was off, or not connected to Discord. If you still want it, press it again.",
         )
         now = found[0] in buttons.SITE
-        wait = f"{name}: noted. It is done {soon(self.ctx.cfg['poll_seconds'])}, and the result then shows here."
+        wait = f"{name}: noted. It will be done {soon(self.ctx.cfg['poll_seconds'])}, and the result then shows here."
         first = LATER if now else {"type": 4, "data": {"content": wait}}  # lint: ok "this is the answer"
         try:
             self._call("POST", answer, first)  # Discord takes it for 3 seconds only, so nothing is ever done for an old press

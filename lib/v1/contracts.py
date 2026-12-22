@@ -638,7 +638,7 @@ STEPS = {  # a claim's `step`; another one is shown as it is
     "the builder is working": "a Claude session is building it",
     "the researcher is working": "a Claude session is doing the research",
     "built, waits for the checker": "it is built, and a second Claude session checks it next",
-    "checker": "it is built, and is now being checked, tested and merged",
+    "checker": "it is built, and is being checked, tested and merged",
     "triage": "the idea is being scored",
     "being shaped": "the idea is being made into a ticket",
     "at the Ready gate": "the factory is checking that the ticket is complete",
@@ -705,7 +705,10 @@ def claim_text(item, claim):
         text = _ended(item, claim)
     else:
         text = f"**The factory is working on this.** Now: {STEPS.get(claim['step'], claim['step'])}. {NOTHING}"
-    return text + (f"\n\nBranch with its code: `{claim['branch']}`" if claim.get("branch") else "")
+        if claim.get("pr"):  # the claim does not know the Status, and in Your merge there is something to do
+            text = f"{text[:-1]}, unless its card is in {STATE.YOUR_MERGE}: then merge its pull request {claim['pr']}."
+    branch = f"\n\nBranch: `{claim['branch']}`. It is on GitHub once the work is published." if claim.get("branch") else ""
+    return text + branch
 
 
 def _ended(item, claim):
@@ -721,7 +724,10 @@ def _ended(item, claim):
     if to == STATE.DONE:
         return "**Done.** " + (f"Its pull request {claim['pr']} is merged. " if claim.get("pr") else "") + NOTHING
     if to == STATE.MERGED:
-        return f"**Closed, because another issue covers this.** {NOTHING}"
+        by = claim["outcome"].removeprefix(COVERED_BY)
+        if by == claim["outcome"]:  # a person closed it on GitHub
+            return f"**Closed as a duplicate, by a person.** {NOTHING}"
+        return f"**Closed, because {by} covers this.** Follow {by} instead."
     if to == STATE.READY and frm == STATE.SHAPING:
         if claim["outcome"].startswith("split"):
             return f"**This work is {claim['outcome']}.** This ticket closes by itself when they are done. {NOTHING}"
@@ -735,6 +741,8 @@ def _ended(item, claim):
         return f"**The factory scored this idea.** {SCORED[to]}"
     if claim["outcome"] == LOST_RACE:
         return f"**The factory is working on this already, on another machine.** {NOTHING}"
+    if claim["outcome"] == CUT_SHORT:
+        return f"**The last try ended without a result.** The factory tries again by itself, in a new comment below. {NOTHING}"
     if claim.get("error"):
         return f"**The factory waits, and tries this again by itself.** {NOTHING}\n\nWhy: {claim['outcome']}"
     return f"**The factory stopped working on this:** {claim['outcome']}."
@@ -763,6 +771,8 @@ def lease_end(ctx):
 
 
 LOST_RACE = "another loop had it first"
+CUT_SHORT = "the last try ended without a result"
+COVERED_BY = "merged into "  # and the issue that covers it
 
 
 def read_claim(ctx, item):
@@ -789,7 +799,7 @@ def take_claim(ctx, item, step, assignee=None):
             return update_claim(ctx, item, step=step, lease_until=lease_end(ctx))
         if when(last["lease_until"]) > ctx.now():
             return None
-        last["outcome"] = "the last try ended without a result"
+        last["outcome"] = CUT_SHORT
         save_claim(ctx, item, last, comment_id)
     if last and last["retry_at"] and when(last["retry_at"]) > ctx.now():
         return None
@@ -891,13 +901,13 @@ def send_back(ctx, item, by, reasons, **usage):
         note = {"round": n, "by": by, "reasons": list(reasons)}
         most = ctx.cfg["max_rounds"]
         if n > most:
-            then = f"That makes {n} times, and {most} is the most allowed. The factory stops here and asks the owner."
+            then = f"Fixes needed so far: {n}. The most allowed: {most}. The factory stops here. The comment on this ticket that says Blocked tells you what to do."
         else:
-            then = f"The factory fixes this by itself. This was time {n} of at most {most}. {NOTHING}"
+            then = f"The factory fixes this by itself. This is fix {n} of at most {most}. {NOTHING}"
         found = "\n".join(f"- {r}" for r in reasons)
         add_note(ctx, item, "send-back", note, f"**This needs a fix.** {FOUND_BY[by]}\n{found}\n\n{then}")
     if n > ctx.cfg["max_rounds"]:
-        why = f"it needed a fix {n} times, and {ctx.cfg['max_rounds']} is the most allowed. The last one: {reasons[0]}"
+        why = f"it needs a fix again. Fixes needed so far: {n}, the most allowed: {ctx.cfg['max_rounds']}. The last one: {reasons[0]}"
         block(ctx, item, REASON.KEEPS_FAILING, why, fields={ROUNDS: n}, **usage)
         return
     ctx.move(item, STATE.SENT_BACK, f"{by}: {reasons[0]}", **usage)
