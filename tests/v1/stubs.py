@@ -60,6 +60,7 @@ GOOD = {
         "matches": [{"number": 3, "judgement": "distinct", "why": "Another command."}],
         "impact": 3, "confidence": "medium", "size": "S", "why": "Saves time on every run.",
     },
+    "scores": {"impact": 3, "confidence": "medium", "size": None, "duplicates": [8]},
     "idea": _IDEA,
     "drop-file": {"kind": "ideas", "source": "you", "dump": {"title": "Braindump", "text": "line numbers would help"}, "ideas": [_IDEA]},
 }  # fmt: skip
@@ -95,6 +96,7 @@ BAD = {
         _but("shaper-result", verdict="split", children=[{**_TICKET, "after": [0]}]),  # waits on itself
     ],
     "triage-result": [_but("triage-result", impact=6), _but("triage-result", matches=[{"number": 3, "judgement": "same", "why": "x"}])],
+    "scores": [_but("scores", confidence="sure"), _but("scores", duplicates=["#8"])],
     "idea": [_but("idea", why=" ")],
     "drop-file": [
         _but("drop-file", dump=None),
@@ -175,6 +177,7 @@ class World:
         self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(), {TARGET: 1}, timedelta(0)
         for name, f in board_fields.spec()["issue-fields"].items():
             gh_fields.create_issue_field(self.core, ORG, name, f["type"], f["options"])
+        self.server.now = lambda: contracts.utcnow() + self.offset
         self.filed = []  # (idea, source, parent) given to file_idea
 
     def __enter__(self):
