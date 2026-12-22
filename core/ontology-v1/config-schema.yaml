@@ -58,16 +58,80 @@ keys:
     meaning: Value below this is Parked; must be below the shape bar.
   models:
     type: group
-    meaning: Which model each kind of session uses (claude -p --model <name>).
+    meaning: The model, effort and fallback model of each role's sessions; lib/v1/models.py turns them into claude flags.
     keys:
-      triage:
-        type: str
-      shape:
-        type: str
-      build:
-        type: str
-      check:
-        type: str
+      builder:
+        type: group
+        meaning: Builds a ticket.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
+      reviewer:
+        type: group
+        meaning: Reviews a PR before merge.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
+      checker:
+        type: group
+        meaning: Judges a PR against its ticket.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
+      shaper:
+        type: group
+        meaning: Turns an Idea into a Ready ticket.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
+      triager:
+        type: group
+        meaning: Judges duplicates and scores Inbox items.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
+      researcher:
+        type: group
+        meaning: Works a Research ticket.
+        keys:
+          model:
+            type: str
+          effort:
+            type: enum
+            values: [low, medium, high, xhigh, max]
+          fallback:
+            type: str
+            optional: true
   digest_weekday:
     type: enum
     values: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
