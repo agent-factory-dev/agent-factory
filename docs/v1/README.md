@@ -13,7 +13,7 @@ The v1 code sits beside the prototype's: `lib/v1/`, `core/ontology-v1/`, `tests/
 | `setup/` | The installer, and the code that creates the board |
 | `github/` | Everything that talks to GitHub |
 
-`control/` and `delivery/` are the core. They work without `ideas/`, `reports/` and `setup/`, and `tests/v1/test_layout.py` fails when they (or `github/`, which they build on) import from one of those. The loop and the command line find stages and commands by looking in the folders, so nothing has to list them. What the core and another folder both need goes in the core: `config.refinement_on`, `contracts.span`, `lib/v1/control/board_fields.py`.
+`control/` and `delivery/` are the core. They load without `ideas/`, `reports/` and `setup/`, and `tests/v1/test_layout.py` fails when they (or `github/`, which they build on) import from one of those. The loop and the command line find stages and commands by looking in the folders, so nothing has to list them. One job of the core still hangs on `reports/`: the alerts stage calls `end_outage` (`lib/v1/control/blocks.py`), which ends a Claude outage that no session ends. What the core and another folder both need goes in the core: `config.refinement_on`, `contracts.span`, `lib/v1/control/board_fields.py`.
 
 | What | Where | Rule |
 |---|---|---|
