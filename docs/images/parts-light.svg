@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 424" width="640" height="424" role="img" aria-labelledby="t d">
 <title id="t">The six parts of the factory</title>
-<desc id="d">The factory itself: delivery (ticket to merged code), control (the loop, time limits, pause, blocked tickets) and github (everything that talks to GitHub). Extras: ideas (raw idea to clear ticket), reports (Discord messages, daily and weekly results) and setup (the installer and the project board).</desc>
+<desc id="d">The factory itself: delivery (ticket to merged code), control (the loop, time limits, pause, blocked tickets) and github (everything that talks to GitHub). Around it: ideas (raw idea to clear ticket), reports (Discord messages, daily and weekly results) and setup (the installer and the project board).</desc>
 <style>
 text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f2328}
 .h{font-size:24px;font-weight:700}.b{font-size:24px;font-weight:700;text-anchor:middle}.s{font-size:21px;fill:#4b5563}
@@ -14,7 +14,7 @@ text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;f
 <rect class="main" x="2" y="2" width="312" height="420" rx="14"/>
 <rect class="panel" x="327" y="1" width="312" height="422" rx="14"/>
 <text class="h" x="18" y="36">The factory itself</text>
-<text class="h" x="343" y="36">Extras</text>
+<text class="h" x="343" y="36">Around it</text>
 <rect class="code" x="16" y="54" width="284" height="108" rx="10"/>
 <text class="h" x="32" y="88">delivery</text>
 <text class="s" x="32" y="118">ticket to merged code:</text>
