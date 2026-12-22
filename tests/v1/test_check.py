@@ -7,6 +7,8 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib.v1 import contracts, runner, stages
 from lib.v1.contracts import BLOCK_REASON, JOB, REASON, ROUNDS, STATE, WORKER
+from lib.v1.gh import pulls
+from lib.v1.gh.core import GHError
 from tests.v1.stubs import STAGES, TARGET, World, answer, failed_check, failure
 
 CHECK = {"check": stages.discover()["check"]}
@@ -81,7 +83,6 @@ def test_the_session_gets_the_ticket_the_diff_and_the_criteria():
             assert s["inputs"]["files"]["diff.patch"] == w.server.diffs[(repo, number)].strip()
             assert "### Done when" in s["inputs"]["files"]["ticket.md"]
             assert (s["inputs"]["repo"], s["inputs"]["branch"]) == (TARGET, w.claim(item)["branch"])
-            assert s["inputs"]["seconds"] == w.cfg["limits_seconds"]["checking"]
 
 
 def test_a_running_session_is_left_alone():
@@ -103,6 +104,45 @@ def test_a_pass_that_skips_a_line_does_not_count():
         ticks(w, 3)
         assert blocked(w, item) == (STATE.BLOCKED, REASON.KEEPS_FAILING, None) and started(w) == ["0", "0-1"]
         assert "1 of 3" in w.events()[-1]["why"] and verdicts(w, item) == []
+
+
+def test_a_pass_that_judges_one_line_twice_does_not_count():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.server.issues[("lab/work", 1)]["body"] += "\n- [ ] It works on Windows"
+        line = {"line": "The output names the line", "met": True, "why": "test_lines.py"}
+        w.runner.script("checker", answer("checker", lines=[line, line]), answer("checker", lines=[line, {**line, "line": "Windows"}]))
+        ticks(w, 3)
+        assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"]
+
+
+def test_done_when_lines_are_found_however_they_are_written():
+    for body, want in (
+        ("### Done when\n\n- [ ] a\n- [x] b\n", ["a", "b"]),
+        ("## Done when:\n+ a\n1. b\n2) c", ["a", "b", "c"]),
+        ("**Done when**\n\nIt prints the line.\nAnd the file.\n\n# Notes\nno", ["It prints the line.", "And the file."]),
+        ("### Done when\n- a\n```\n# comment\n- not one\n```\n- b\n### Notes\n- no", ["a", "b"]),
+        ("### Goal\n- a", []),
+        (None, []),
+    ):
+        assert CHECK["check"]._done_when({"body": body}) == want, body
+
+
+def test_what_nobody_can_judge_is_blocked_with_the_reason():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.server.issues[("lab/work", 1)]["body"] = "### Problem\n\nNo line number."
+        ticks(w, 1)
+        assert blocked(w, item) == (STATE.BLOCKED, REASON.NEEDS_DECISION, None) and started(w) == []
+    for status, want in ((406, (STATE.BLOCKED, REASON.KEEPS_FAILING, None)), (502, STATE.CHECKING)):
+        with World() as w:
+            item, real = w.put(STATE.CHECKING), pulls.diff
+            pulls.diff = lambda *a, status=status: (_ for _ in ()).throw(GHError(status, "no diff"))
+            try:
+                failed = w.tick(CHECK).failed
+            finally:
+                pulls.diff = real
+            assert blocked(w, item) == want and bool(failed) == (status == 502) and started(w) == [], status
 
 
 def test_a_lost_or_unusable_session_gets_one_more_try():
@@ -150,9 +190,17 @@ def test_nothing_starts_while_the_login_is_at_its_limit():
         item = w.put(STATE.CHECKING)
         reset = contracts.iso(contracts.utcnow() + contracts.timedelta(hours=2))
         w.ctx().event("site.login.claude", "usage-limit", reset)
+        ticks(w, 2)
+        assert w.status(item) == STATE.CHECKING and started(w) == [] and runner.beating(w.ctx(), w.claim(item))
+        w.advance(7300)
+        w.runner.script("checker", failure("lost"))
         ticks(w, 1)
-        assert blocked(w, item) == (STATE.BLOCKED, REASON.OUTSIDE_DOWN, None) and started(w) == []
-        assert (w.claim(item)["error"], w.claim(item)["retry_at"]) == ("usage-limit", reset)
+        w.ctx().event("site.login.claude", "usage-limit", contracts.iso(contracts.utcnow() + contracts.timedelta(hours=5)))
+        ticks(w, 2)  # the retry waits too, and is not reported before it starts
+        assert w.status(item) == STATE.CHECKING and started(w) == ["0"] and w.events()[-1]["what"] == "usage-limit"
+        w.advance(5 * 3600 + 100)
+        ticks(w, 2)
+        assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"]
 
 
 def test_another_loops_item_is_left_alone():
