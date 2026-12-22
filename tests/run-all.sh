@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Run every tests/test_*.sh (and test_01_dashboard.py) in parallel, one line per test, one summary.
-# usage: tests/run-all.sh [--noclaude] [--live] [-j N] [--shard I/N | --list-shards N] [pattern]
+# usage: tests/run-all.sh [--noclaude] [--live] [-j N] [--class linux|mac] [--shard I/N | --list-shards N] [pattern]
 #   --noclaude  PATH = a folder this script builds (python3 + cc symlinks only) + /usr/bin:/bin:/usr/sbin:/sbin,
 #               so there is no `claude` on PATH (tests that need the stub build their own).
 #   --live      also run the live tests (marked "# LIVE-TEST"; they touch the real factory home), serially, after the rest.
 #   --shard I/N run only share I of N (1-based): every test lands in exactly one share, balanced by the time table SHARD_WEIGHTS
 #               below (CI runs one share per job). --list-shards N prints each share's tests and exits (nothing is run).
+#   --class C   only the tests tests/classes.txt lists as C; stops when a test file is not listed there (CI's Linux job runs --class linux).
 #   -j N        parallel jobs (default: CPU count, at most 6).   pattern: only tests whose file name contains it.
 # Each run has its own temp folder (mktemp), so two run-alls at once share no path. Every test's full log is kept there.
 # Exit 0 only if every test ran, exited 0, printed no FAIL line and printed at least one ok line (or SKIP and nothing else).
@@ -72,15 +73,16 @@ while True:
   exit 0
 fi
 
-JOBS=""; NOCLAUDE=0; LIVE=0; PATTERN=""; SHARD=""; LISTSH=""
+JOBS=""; NOCLAUDE=0; LIVE=0; PATTERN=""; SHARD=""; LISTSH=""; CLASS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --noclaude) NOCLAUDE=1;; --live) LIVE=1;;
     --shard) SHARD="${2:-}"; shift;;
+    --class) CLASS="${2:-}"; shift;;
     --list-shards) LISTSH="${2:-}"; shift;;
     -j) JOBS="${2:-}"; shift;;
     -j*) JOBS="${1#-j}";;
-    -h|--help) sed -n 2,11p "$SELF"; exit 0;;
+    -h|--help) sed -n 2,12p "$SELF"; exit 0;;
     -*) echo "run-all: unknown option $1" >&2; exit 2;;
     *) PATTERN="$1";;
   esac; shift
@@ -120,10 +122,10 @@ if [ "$NOCLAUDE" = 1 ]; then
 fi
 export RUN ROOT PYBIN
 
-# Shards (CI): seconds a test took on a GitHub macOS runner (CI run 2026-12-20, 5 shards); any test not listed counts SHARD_DEFAULT. Longest first,
+# Shards (CI): seconds a test took on a GitHub macOS runner (macos-15-intel, the slower of CI runs 50942942679 and 50948360816, 2026-12-22, -j 3); any test not listed counts SHARD_DEFAULT. Longest first,
 # each into the lightest share, so a new test lands in a share by itself and none can be forgotten.
-SHARD_DEFAULT=60
-SHARD_WEIGHTS="test_18c_drop.sh=408 test_22_queue.sh=308 test_11_governance.sh=262 test_24b_stages_every_kind.sh=229 test_25b_roles.sh=218 test_20_notifier.sh=205 test_21_kill_safe.sh=158 test_31c_prepare_together.sh=160 test_31_prepare.sh=153 test_17b_one_parser.sh=149 test_11c_clone.sh=145 test_24a_conventions_deny.sh=122 test_30_push_pr.sh=106 test_27b_site_file.sh=104 test_27a_area.sh=101 test_21c_kill_edges.sh=92 test_18_drop.sh=74 test_10_ontology.sh=72 test_01_dashboard.py=72 test_18b_lock.sh=64 test_27e_migrate.sh=56 test_15_source.sh=55 test_09_wall.sh=55 test_06_run_driver.sh=47 test_23d_board.sh=46 test_32_setup.sh=45 test_25_friction.sh=41 test_23_review_queue.sh=38 test_31b_prepare_real_uv.sh=36 test_27d_plugin_floors.sh=21 test_17_kinds.sh=21 test_13_two_sites.sh=17 test_33_projects.py=10 test_02_config.sh=9 test_04_sites.sh=8 test_16_polish.sh=7 test_29_bot.sh=6 test_28_login.sh=6 test_05_item_check.sh=5 test_14_docs.sh=2 test_26m_explainer.sh=1 test_v1_gh_core.sh=2 test_v1_gh_projects.sh=2 test_v1_config.sh=3"
+SHARD_DEFAULT=10
+SHARD_WEIGHTS="test_18c_drop.sh=561 test_22_queue.sh=505 test_17b_one_parser.sh=473 test_21_kill_safe.sh=471 test_20_notifier.sh=435 test_24b_stages_every_kind.sh=410 test_25b_roles.sh=384 test_31c_prepare_together.sh=375 test_11_governance.sh=342 test_31_prepare.sh=340 test_11c_clone.sh=284 test_21c_kill_edges.sh=229 test_27a_area.sh=225 test_24a_conventions_deny.sh=203 test_27b_site_file.sh=187 test_10_ontology.sh=173 test_30_push_pr.sh=172 test_06_run_driver.sh=149 test_09_wall.sh=131 test_18b_lock.sh=115 test_25_friction.sh=114 test_01_dashboard.py=111 test_15_source.sh=101 test_31b_prepare_real_uv.sh=95 test_32_setup.sh=86 test_18_drop.sh=82 test_27e_migrate.sh=75 test_23d_board.sh=51 test_17_kinds.sh=46 test_27d_plugin_floors.sh=44 test_34_starter.py=44 test_13_two_sites.sh=38 test_23_review_queue.sh=37 test_33_projects.py=26 test_04_sites.sh=21 test_16_polish.sh=20 test_02_config.sh=17 test_28_login.sh=17 test_ci_scope.sh=12 test_v1_status.sh=11 test_v1_contracts.sh=8 test_05_item_check.sh=7 test_29_bot.sh=7 test_v1_board_views.sh=5 test_v1_gh_core.sh=5 test_v1_readiness.sh=5 test_source_scans.sh=4 test_v1_board_fields.sh=3 test_v1_models.sh=3 test_26m_explainer.sh=2 test_v1_gh_projects.sh=2 test_v1_ontology.sh=2 test_v1_skeleton.sh=2 test_14_docs.sh=1 test_v1_config.sh=1"
 shard_plan() {  # <N> <tests...>: prints "<share> <test>" lines
   "$PYBIN" -I -c '
 import os, sys
@@ -151,6 +153,12 @@ for f in "$ROOT"/tests/test_*.sh "$ROOT"/tests/test_*.py; do
   case "$n" in *"$PATTERN"*) ;; *) continue;; esac
   if grep -q '^# LIVE-TEST' "$f"; then LIVEL+=("$n"); else ALL+=("$n"); fi
 done
+if [ -n "$CLASS" ]; then  # keep only the tests of this class
+  OFCLASS=" $(cd "$ROOT" && "$PYBIN" -I tools/ci_scope.py tests "$CLASS")" || { echo "run-all: --class $CLASS: fix tests/classes.txt" >&2; exit 1; }
+  OFCLASS="$(printf '%s' "$OFCLASS" | tr '\n' ' ') "
+  KEEP=(); for n in ${ALL[@]+"${ALL[@]}"}; do case "$OFCLASS" in *" $n "*) KEEP+=("$n");; esac; done
+  ALL=(${KEEP[@]+"${KEEP[@]}"}); LIVEL=()
+fi
 if [ -n "$SHARD" ]; then  # keep only this share of the tests (live tests are never part of a share)
   case "$SHARD" in [0-9]*/[0-9]*) ;; *) echo "run-all: --shard needs I/N" >&2; exit 2;; esac
   SI="${SHARD%/*}"; SN="${SHARD#*/}"; [ "$SI" -ge 1 ] && [ "$SI" -le "$SN" ] || { echo "run-all: --shard I/N needs 1 <= I <= N" >&2; exit 2; }
@@ -160,9 +168,9 @@ if [ -n "$SHARD" ]; then  # keep only this share of the tests (live tests are ne
 fi
 [ $(( ${#ALL[@]} + ${#LIVEL[@]} )) -gt 0 ] || { echo "run-all: no test matches '$PATTERN'"; exit 1; }
 [ -n "$LISTSH" ] || [ "$LIVE" = 1 ] || [ ${#LIVEL[@]} = 0 ] || echo "skipped (live, use --live): ${LIVEL[*]}"
-# the known slow ones first, so the parallel run does not end waiting on one of them started last
-ORDER=(); for slow in test_31 test_18c test_11_ test_11c test_21 test_18b test_18_ test_10 test_06 test_09; do
-  for n in ${ALL[@]+"${ALL[@]}"}; do case "$n" in "$slow"*) ORDER+=("$n");; esac; done; done
+# the slowest first (SHARD_WEIGHTS is in that order), so the parallel run does not end waiting on one of them started last
+ORDER=(); for slow in $SHARD_WEIGHTS; do
+  for n in ${ALL[@]+"${ALL[@]}"}; do [ "$n" = "${slow%=*}" ] && ORDER+=("$n"); done; done
 for n in ${ALL[@]+"${ALL[@]}"}; do case " ${ORDER[*]+"${ORDER[*]}"} " in *" $n "*) ;; *) ORDER+=("$n");; esac; done
 ALL=(${ORDER[@]+"${ORDER[@]}"})
 WANT=("${ALL[@]+"${ALL[@]}"}"); [ "$LIVE" = 1 ] && WANT+=("${LIVEL[@]+"${LIVEL[@]}"}")

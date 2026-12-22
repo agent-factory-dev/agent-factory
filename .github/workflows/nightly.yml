@@ -1,0 +1,79 @@
+# The full Mac suite on main, once a night: finds a Mac-only fault in a change that was tested on Linux only (docs/ci.md).
+# By hand: gh workflow run nightly.yml
+name: nightly
+
+on:
+  schedule:
+    - cron: "23 4 * * *" # UTC; not on the hour, when GitHub's queue is longest
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  shard:
+    # The same five shards as in tests.yml; every test file is in exactly one.
+    name: nightly (shard ${{ matrix.shard }}/5)
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - name: Create /opt/homebrew (absent on Intel; the sandbox tests expect the folder to exist)
+        run: sudo mkdir -p /opt/homebrew
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.7" # the same uv as the Mac (CLAUDE.md, "Run")
+
+      - name: Tests, shard ${{ matrix.shard }} of 5 (no claude on PATH; the live test is skipped)
+        shell: bash # with pipefail, so a failed run is not hidden by tee
+        run: tests/run-all.sh --noclaude -j 3 --shard ${{ matrix.shard }}/5 | tee "$RUNNER_TEMP/shard-${{ matrix.shard }}.txt"
+
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-${{ matrix.shard }}.txt
+
+  report:
+    # Any end but success is reported, a shard that never got a machine too: main was then not fully tested that night.
+    needs: shard
+    if: ${{ always() && needs.shard.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # only here
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true # no shard got far enough to leave its output: the issue says so
+        with:
+          pattern: shard-*
+          path: ${{ runner.temp }}/out
+          merge-multiple: true
+
+      - name: Open an issue that names the failing tests, or comment on the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I tools/ci_scope.py report "$RUNNER_TEMP/out" 5 "$URL"
