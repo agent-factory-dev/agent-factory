@@ -24,7 +24,7 @@ GONE = (HTTPStatus.NOT_FOUND, HTTPStatus.GONE)
 NO_ORIGIN = "the builder's clone has no `origin` remote: name the default branch itself, as in `git diff main...HEAD`, and fetch, pull or push nothing"
 _LINE = re.compile(r"- \[ \] \S.* \(verify: (\w+)(\W+\w.*)\)")
 _ORIGIN = re.compile(  # the remote or a branch of it, not a folder with that name or a text to search for
-    r"""(?<!['"])\bgit\ (?!grep)(?:(?!\ --\ )[^`|;&,])*?(?:[\s'"^:]|\.\.|remotes/)origin(?=/|\.\.|[\s`'");&|]|$)  # in a git command
+    r"""(?<!['"])\bgit\ (?!grep)(?:(?!\ --\ )[^`|;&,])*?(?:[\s'"^:]|\.\.|remotes/)origin(?=/|\.\.|\.?(?:[\s`'");&|,]|$))  # in a git command
     | \s--[\w-]+[ =]['"]?origin/\w                                    # the value of another tool's option
     | (?<![\w/='"-])origin/(?:main|master|HEAD)(?![\w/]|\.\w)         # in words: the diff against origin/main
     """,

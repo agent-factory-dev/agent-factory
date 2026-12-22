@@ -575,6 +575,8 @@ def test_what_the_gate_refuses():
         "git diff origin/${BASE}",
         "git -C . fetch --prune origin && git diff FETCH_HEAD",
         "git push -u origin HEAD",
+        "git fetch origin, then pytest",
+        "pytest after git fetch origin.",
         "git remote get-url origin",
         "pre-commit run --from-ref origin/dev --to-ref HEAD",
         "diff-cover coverage.xml --compare-branch=origin/dev",
