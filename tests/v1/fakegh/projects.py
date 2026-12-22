@@ -97,7 +97,9 @@ def install(server):
             repo, issue = next(((r, i) for (r, _), i in srv.issues.items() if i["node_id"] == it["content"]))
             nodes.append({
                 "id": it["id"],
-                "content": {"id": issue["node_id"], "number": issue["number"], "repository": {"nameWithOwner": repo}},
+                "content": {
+                    "id": issue["node_id"], "number": issue["number"], "issueType": issue["type"], "repository": {"nameWithOwner": repo},
+                },
                 "fieldValues": {"nodes": field_values(p, it)},
             })  # fmt: skip
         more = start + srv.page_size < len(rows)
