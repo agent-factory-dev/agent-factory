@@ -15,6 +15,7 @@ from pathlib import Path
 
 from lib.v1 import triage as rules
 from lib.v1.contracts import (  # fmt: skip
+    CLAUDE_DOWN,
     CONFIDENCE,
     SOURCE,
     SOURCE_FIELD,
@@ -45,7 +46,7 @@ from lib.v1.runner import poll_session, session_dir, session_of, start_session, 
 handles = list(rules.WAITING)
 
 TRIES = "triage-tries"  # in the claim's counts: sessions that gave no usable answer
-WAIT = (USAGE_LIMIT, "needs-login", "api-error")  # not the item's fault: no try is used up
+WAIT = (USAGE_LIMIT, CLAUDE_DOWN, "needs-login", "api-error")  # not the item's fault: no try is used up
 MERGED_INTO = re.compile(r"(?:Duplicate of|Folded into) #(\d+)")
 
 _read = {}  # the issues as this tick read them: {"ctx": ctx, "items": {number: Item}}

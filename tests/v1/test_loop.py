@@ -478,7 +478,11 @@ def test_service_install_writes_a_plist_that_keeps_the_loop_alive():
             quiet(control.install, ORG)
             pl = plistlib.loads((h / "agents & co" / "com.agent-factory.loop.plist").read_bytes())
             assert pl["RunAtLoad"] is True and pl["KeepAlive"] is True
-            assert pl["ProgramArguments"][1:] == ["-I", str(ROOT / "bin" / "factory"), "run", ORG]
+            head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+            code = h / "v1" / "service" / f"agent-factory-{head[:12]}"
+            assert pl["ProgramArguments"][1:] == ["-I", str(code / "bin" / "factory"), "run", ORG]
+            ran = subprocess.run([*pl["ProgramArguments"][:3], "--help"], check=False, capture_output=True, text=True, cwd=h)
+            assert ran.returncode == 0 and "service" in ran.stdout, ran  # it needs nothing of this checkout
             assert pl["EnvironmentVariables"]["AGENT_FACTORY_HOME"] == str(h)
             assert calls == ["enable", "bootout", "print", "bootstrap"]
             assert control.service_state() == (True, "loaded: state = running, pid = 7")
@@ -497,6 +501,84 @@ def test_service_install_writes_a_plist_that_keeps_the_loop_alive():
             control.launchctl, _, site.Site.__init__.__defaults__ = origs
             os.environ.pop("FACTORY_LAUNCHAGENTS_DIR")
             site.Site.fetch = fetch
+
+
+def test_the_service_runs_the_files_of_a_named_commit_and_no_worktree():
+    with factory_home() as h:
+        repo = h / "session-worktree"
+        (repo / "bin").mkdir(parents=True)
+
+        def git(*args):
+            who = ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false"]
+            return subprocess.run(["git", "-C", str(repo), *who, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+        def commit(text):
+            (repo / "bin" / "factory").write_text(text)
+            git("add", "-A")
+            git("commit", "-q", "-m", text)
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q")
+        first, second = commit("one"), commit("two")
+        root, control.ROOT = control.ROOT, repo.resolve()
+        try:
+            named, latest = control.code_of(first[:8]), control.code_of()
+            (repo / "bin" / "factory").write_text("not committed")
+            assert control.code_of() == latest and control.code_of(first) == named  # made once
+            assert [(p / "bin" / "factory").read_text() for p in (named, latest)] == ["one", "two"]
+            assert [p.name for p in (named, latest)] == [f"agent-factory-{sha[:12]}" for sha in (first, second)]
+            assert named.parent == h / "v1" / "service" and len(list(named.parent.iterdir())) == 2
+            for bad in ("no-such-commit", "--help"):
+                try:
+                    control.code_of(bad)
+                    raise AssertionError(bad)
+                except site.SiteError:
+                    pass
+            control.ROOT = latest.resolve()  # `service install` run from the copy itself: there is no git there
+            assert control.code_of() == control.ROOT
+        finally:
+            control.ROOT = root
+
+
+def test_the_mac_is_kept_awake_while_the_loop_runs_and_is_not_paused():
+    with factory_home() as h:
+        w = Work(h)
+        w.make_board()
+        held, texts = [], [edited("paused: false", "paused: true"), TEMPLATE]
+
+        def sleep(seconds):
+            if not texts:
+                raise KeyboardInterrupt
+            w.text = texts.pop(0)
+
+        with contextlib.suppress(KeyboardInterrupt):
+            quiet(loop.run, ORG, site_=w.site, found={}, ping=lambda cfg: None, sleep=sleep, awake=held.append)
+        assert held == [True, False, True], held
+
+        said, orig = h / "said", loop.CAFFEINATE
+        loop.CAFFEINATE = str(h / "caffeinate")
+        try:
+            awake = loop.KeepAwake()
+            awake(True)
+            assert awake.held is None  # not a Mac: nothing to call
+            Path(loop.CAFFEINATE).write_text(f'#!/bin/sh\necho "$@" >> "{said}"\nexec sleep 60\n')
+            Path(loop.CAFFEINATE).chmod(0o755)
+            awake(True)
+            first = awake.held
+            awake(True)
+            assert awake.held is first and first.poll() is None  # one at a time
+            end = time.monotonic() + 10
+            while not (said.exists() and said.read_text()) and time.monotonic() < end:
+                time.sleep(0.02)
+            assert said.read_text() == f"-i -w {os.getpid()}\n"  # no idle sleep, and only while this process lives
+            awake(False)
+            assert first.poll() is not None
+            awake(False)
+            awake(True)
+            assert awake.held is not first and awake.held.poll() is None
+            awake(False)
+        finally:
+            loop.CAFFEINATE = orig
 
 
 def test_help_and_unknown_flags_run_nothing():

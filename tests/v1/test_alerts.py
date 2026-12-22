@@ -290,6 +290,43 @@ def test_the_digest_has_every_section():
         assert w.said() == []
 
 
+def test_one_alert_when_claude_goes_down_and_one_when_it_answers():
+    found = ALERTS | {name: stages.discover()[name] for name in ("timeouts", "claim", "build", "check")}
+    with Bot() as w:
+        w.runner.hold = False
+        w.runner.script("checker", *[failure("claude-down")] * 2)
+        w.runner.script("triager", *[failure("claude-down")] * 3)
+        checking = [w.put(STATE.CHECKING) for _ in range(2)]
+        w.put(STATE.READY)
+
+        def posts(ticks, seconds=0):
+            n = len(w.discord.posts)
+            for _ in range(ticks):
+                w.go(seconds, found)
+            return w.discord.posts[n:]
+
+        w.discord.down = True
+        for _ in range(3):
+            w.tick(found)  # a post that fails comes again
+        w.discord.down = False
+        (post,) = posts(3)
+        assert [w.status(i) for i in checking] == [STATE.BLOCKED] * 2
+        assert post["content"].startswith(f"<@{OWNER}> **Claude is down** (lab)\nWhy: stub: claude"), post
+        assert "every 15 min" in post["content"] and "\nYour step: " in post["content"], post
+        assert posts(6, 600) == []  # asked in vain, 3 times
+        w.runner.hold = True
+        w.runner.scripts["triager"] = []
+        assert posts(1, 1000) == [] and contracts.claude_down(w.ctx())
+        w.runner.hold = False
+        w.tick(found)
+        w.runner.hold = True
+        assert contracts.claude_down(w.ctx()) is None
+        w.go(0, found)
+        (post,) = w.discord.posts[1:]
+        assert post["content"].startswith("**Claude answers again** (lab)\nIt was down since Thursday 12:0"), post
+        assert STATE.BLOCKED not in [w.status(i) for i in checking] and posts(2) == []
+
+
 def test_a_failed_digest_comes_again():
     with Bot() as w:
         w.put(STATE.READY)

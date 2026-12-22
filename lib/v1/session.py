@@ -46,7 +46,7 @@ if __name__ == "__main__":
 
 from lib import area, claude_result, items, plugincopy, prepare, sandbox, starter, wall
 from lib.v1 import models
-from lib.v1.contracts import USAGE_LIMIT, ContractError, iso, validate
+from lib.v1.contracts import CLAUDE_DOWN, USAGE_LIMIT, ContractError, iso, validate
 from lib.v1.runner import RESULT_SHAPE, SessionResult
 
 GITHUB = "https://github.com"  # the github config may name another place (`git_url`)
@@ -233,8 +233,10 @@ def _write(path, data):
     tmp.replace(path)
 
 
-def _result(ok=False, result=None, bundle=False, usage=None, error=None, why="", retry_at=None):
-    return {"ok": ok, "result": result, "bundle": bundle, "usage": usage or {}, "error": error, "why": why, "retry_at": retry_at}
+def _result(ok=False, result=None, bundle=False, usage=None, error=None, why="", retry_at=None, repo=None):
+    return {
+        "ok": ok, "result": result, "bundle": bundle, "usage": usage or {}, "error": error, "why": why, "retry_at": retry_at, "repo": repo,
+    }  # fmt: skip
 
 
 # ---- git outside the sandbox: only in origin.git, which no session can reach ----
@@ -320,7 +322,7 @@ class Keeper:
         items.remove_tree(self.files)
         items.remove_tree(self.tmp)
         if fault:
-            return _result(bundle=bundle, usage=usage, error=fault.error, why=str(fault), retry_at=fault.retry_at)
+            return _result(bundle=bundle, usage=usage, error=fault.error, why=str(fault), retry_at=fault.retry_at, repo=self.repo)
         return _result(ok=True, result=answer, bundle=bundle, usage=usage)
 
     # the area and the clone
@@ -457,7 +459,7 @@ class Keeper:
         try:
             binary = wall.claude_binary()
         except wall.NoClaude as e:
-            raise Fault("needs-login", str(e)) from None
+            raise Fault(CLAUDE_DOWN, str(e)) from None
         cmd, env = self.command(binary)
         late, said = False, (self.dir / "claude.json", self.dir / "claude.err")
         with open(said[0], "wb") as o, open(said[1], "wb") as e:  # files, not pipes: what it leaves running may hold a pipe open
@@ -481,10 +483,10 @@ class Keeper:
 
     def answer(self, res):
         usage = {"tokens": res.tokens, "cost": res.raw.get("total_cost_usd") or 0}
-        kind = {"usage-limit": USAGE_LIMIT, "needs-login": "needs-login", "api-error": "api-error"}.get(res.kind, "bad-result")
+        kind = {"usage-limit": USAGE_LIMIT, "needs-login": CLAUDE_DOWN, "api-error": CLAUDE_DOWN}.get(res.kind, "bad-result")
         try:
             if res.kind != "ok":
-                login = f"; log in with: factory-login {self.state.parent}" if kind == "needs-login" else ""
+                login = f"; log in with: factory-login {self.state.parent}" if res.kind == "needs-login" else ""
                 raise Fault(kind, res.why + login, iso(datetime.fromtimestamp(res.reset, UTC)) if res.reset else None)
             try:
                 return validate(RESULT_SHAPE[self.job["role"]], last_json(res.text)), usage

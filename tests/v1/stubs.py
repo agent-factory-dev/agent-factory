@@ -7,12 +7,13 @@
         assert w.status(item) == STATE.SENT_BACK
 
 `w.ctx()` is a ctx for calling a stage or a contracts function directly. Issues, comments and PRs are in `w.server`
-(tests/v1/fakegh); `w.fields(item)` has all fields. `w.advance(seconds)` moves the clock; `w.runner.hold = True` keeps sessions running.
+(tests/v1/fakegh); `w.fields(item)` has all fields. `w.advance(seconds)` moves the clock (`asleep=True`: while the Mac sleeps); `w.runner.hold = True` keeps sessions running.
 """
 
 import copy
 import os
 import tempfile
+import time
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -175,6 +176,7 @@ class World:
         self.cfg = config.parse(TEMPLATE.read_text(encoding="utf-8")) | {"enabled_repos": [TARGET]} | cfg
         self.core, self.server, *_ = make_core()
         self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(), {TARGET: 1}, timedelta(0)
+        self.slept = timedelta(0)
         for name, f in board_fields.spec()["issue-fields"].items():
             gh_fields.create_issue_field(self.core, ORG, name, f["type"], f["options"])
         self.server.as_app = True
@@ -196,14 +198,16 @@ class World:
             os.environ["AGENT_FACTORY_HOME"] = self._home
         self._tmp.cleanup()
 
-    def advance(self, seconds):
+    def advance(self, seconds, asleep=False):
         self.offset += timedelta(seconds=seconds)
+        self.slept += timedelta(seconds=seconds if asleep else 0)
 
     def ctx(self, **over):
         """A new ctx, as the loop makes one each tick (and as a restarted loop would)."""
         args = {
             "org": ORG, "cfg": self.cfg, "core": self.core, "read_board": self.board, "host": "mac", "sessions": self.runner,
-            "clock": lambda: contracts.utcnow() + self.offset, "filing": self, "levels": lambda repo, cfg: self.levels.get(repo, 0),
+            "clock": lambda: contracts.utcnow() + self.offset, "filing": self,
+            "uptime": lambda: time.monotonic() + (self.offset - self.slept).total_seconds(), "levels": lambda repo, cfg: self.levels.get(repo, 0),
         }  # fmt: skip
         return contracts.Ctx(**{**args, **over})
 

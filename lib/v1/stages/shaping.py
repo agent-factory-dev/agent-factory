@@ -16,11 +16,13 @@ stays in Shaping and is shaped again by itself. The parent waits in Ready, block
 Killed between two writes, the next tick goes on from the session's result.
 """
 
+from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
 
 from lib.v1 import gate, ontology, status
 from lib.v1.contracts import (
+    CLAUDE_DOWN,
     CONFIDENCE,
     IDEA_INVALID,
     IMPACT,
@@ -58,7 +60,7 @@ handles = [STATE.SHAPING]
 ROLE = "shaper"
 PROMPT = Path(__file__).resolve().parents[3] / "agents" / "v1" / "shaper.md"  # lint: ok the repo's root
 AT_WORK, GATE_ONLY = "being shaped", "at the Ready gate"  # claim steps
-NOT_A_TRY = (USAGE_LIMIT, "needs-login", "api-error")  # nothing is wrong with the item
+NOT_A_TRY = (USAGE_LIMIT, CLAUDE_DOWN, "needs-login", "api-error")  # nothing is wrong with the item
 PASSED = "passed the Ready gate"
 BEFORE = "<!-- the issue before shaping -->"
 ERROR_AT = "shaping-error-at"  # in the claim's counts: when a step first failed (epoch seconds)
@@ -88,7 +90,7 @@ def run(ctx, item):
             if first < int(when(claim["claimed_at"]).timestamp()):  # none yet in this claim
                 update_claim(ctx, item, counts={**claim["counts"], ERROR_AT: now})
                 raise
-            if now - first <= _limit(ctx):
+            if ctx.awake_since(datetime.fromtimestamp(first, UTC)).total_seconds() <= _limit(ctx):
                 raise  # it may work next tick
         got = poll_session(ctx, claim["session"]) if claim["session"] else None
         _failed(ctx, item, f"{type(e).__name__}: {e}", error="bad-result", **(got.usage if got else {}))
@@ -144,7 +146,7 @@ def _held(ctx, card):
 def _check_timer(ctx, item, claim):
     """Our session ran too long: stop it. A result that is waiting is for `run`."""
     handle = claim["session"]
-    if not handle or not _ours(ctx, claim) or (ctx.now() - when(handle["started_at"])).total_seconds() <= _limit(ctx):
+    if not handle or not _ours(ctx, claim) or ctx.awake_since(when(handle["started_at"])).total_seconds() <= _limit(ctx):
         return
     if poll_session(ctx, handle) is None:
         stop_session(ctx, handle)

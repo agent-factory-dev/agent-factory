@@ -10,17 +10,18 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, session
+from lib.v1 import contracts, events, session
 from lib.v1.contracts import BLOCK_REASON, REASON, STATE, send_back
 from lib.v1.gh import issues
 from lib.v1.runner import poll_session, session_dir, start_session, stop_session
-from lib.v1.stages import build
+from lib.v1.stages import build, timeouts
 from tests.v1.fakegh.core import MACHINE_BEARER
 from tests.v1.stubs import STAGES, TARGET, World
 
@@ -292,6 +293,36 @@ def test_blocked_and_usage_limit_keep_the_branch():
         ctx.event("site.login.claude", contracts.USAGE_LIMIT, contracts.iso(ctx.now() + timedelta(hours=1)))
         blocked(w, item, REASON.OUTSIDE_DOWN)
         assert not (w.home / "saw-1.json").exists()
+
+
+def test_a_dead_claude_is_asked_again_with_the_login_that_was_dead():
+    for said in ("Not logged in · Please run /login", "API Error: 529 Overloaded"):
+        with Site() as w:
+            real, events.datetime = events.datetime, SimpleNamespace(now=lambda tz, w=w: datetime.now(tz) + w.offset)
+            try:
+                (w.home / "down").write_text(said)
+                item = w.ticket(STATE.TAKEN)
+                why = blocked(w, item, REASON.OUTSIDE_DOWN)
+                assert w.claim(item)["error"] == contracts.CLAUDE_DOWN and ("factory-login" in why) == ("login" in said), why
+
+                def ask(n, w=w):
+                    """Wait for the next try, and for what it found."""
+                    w.advance(w.cfg["outage_retry_seconds"] + 1)
+                    end = time.monotonic() + 60
+                    while len(found := [e["what"] for e in w.events() if e["item"] == contracts.LOGIN]) < n:
+                        assert time.monotonic() < end, w.logs()
+                        assert not w.tick({"timeouts": timeouts}).failed
+                        time.sleep(0.1)
+                    return found[-1]
+
+                assert ask(2) == contracts.CLAUDE_DOWN and w.status(item) == STATE.BLOCKED
+                (w.home / "down").unlink()
+                assert ask(3) == contracts.CLAUDE_ANSWERS and w.status(item) == STATE.READY
+                first, *tries = (w.saw(n) for n in range(3))
+                assert [t["env"]["CLAUDE_CONFIG_DIR"] for t in tries] == [first["env"]["CLAUDE_CONFIG_DIR"]] * 2
+                assert tries[1]["args"][tries[1]["args"].index("--tools") + 1] == "Read"
+            finally:
+                events.datetime = real
 
 
 def test_a_kill_after_the_push_opens_one_pr():

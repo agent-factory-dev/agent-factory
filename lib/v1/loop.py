@@ -5,13 +5,17 @@ Each tick re-reads the site config from the work repo, makes a fresh `ctx`, runs
 ping goes on: a paused factory is not a dead one.
 The loop keeps nothing between ticks, so killing it anywhere and starting it again just reads the board again; a stage
 must be safe to call again on an item it was half-way through. One loop per org: an OS file lock, freed when it dies.
+Between ticks it keeps the Mac from idle sleep, except while paused (`KeepAwake`).
 """
 
 import fcntl
 import json
+import os
+import subprocess
 import time
 from collections import Counter
 from datetime import UTC, datetime
+from pathlib import Path
 
 from lib import lock
 from lib.v1 import gh, ontology, site, stages
@@ -19,6 +23,8 @@ from lib.v1.boardbuild import fields
 from lib.v1.contracts import BoardItem, Ctx
 from lib.v1.gh import projects
 from lib.v1.gh.core import keychain_read, urllib_transport
+
+CAFFEINATE = "/usr/bin/caffeinate"  # part of macOS; elsewhere nothing is held
 
 
 def now():
@@ -110,7 +116,23 @@ def running(org):
             return {}
 
 
-def run(org, once=False, site_=None, found=None, ping=ping, sleep=time.sleep):
+class KeepAwake:
+    """Call it with True to keep the Mac from idle sleep, with False to let it. A process of macOS's own does it, and ends when this
+    one does, however that dies. A closed lid or an empty battery still puts the Mac to sleep."""
+
+    def __init__(self):
+        self.held = None
+
+    def __call__(self, on):
+        holding = self.held is not None and self.held.poll() is None
+        if on and not holding and Path(CAFFEINATE).exists():
+            self.held = subprocess.Popen([CAFFEINATE, "-i", "-w", str(os.getpid())], stdin=subprocess.DEVNULL)
+        elif holding and not on:
+            self.held.terminate()
+            self.held.wait()
+
+
+def run(org, once=False, site_=None, found=None, ping=ping, sleep=time.sleep, awake=None):
     """Tick for ever (or once). 1 at once when another loop runs for this org."""
     site.home().mkdir(parents=True, exist_ok=True)
     try:
@@ -127,7 +149,7 @@ def run(org, once=False, site_=None, found=None, ping=ping, sleep=time.sleep):
         site_ = site_ or site.Site(org)
         found = stages.discover() if found is None else found
         log(f"started for {org}; stages: {', '.join(found) or 'none yet'}")
-        wait, todo = None, [stages.start]
+        wait, todo, awake = None, [stages.start], awake or KeepAwake()
         while True:
             rc = 0
             try:
@@ -139,11 +161,14 @@ def run(org, once=False, site_=None, found=None, ping=ping, sleep=time.sleep):
             if once:
                 return rc
             try:
-                wait = site_.last_good()["poll_seconds"]
+                cfg = site_.last_good()
+                wait = cfg["poll_seconds"]
+                awake(not cfg["paused"])
             except Exception as e:  # noqa: BLE001 (keep the last known wait)
                 if wait is None:
                     log(f"no config has ever been read, so there is nothing to run on: {e}")
                     return 1
+                log(f"after the tick: {type(e).__name__}: {e}")
             sleep(wait)
 
 

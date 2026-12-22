@@ -263,7 +263,7 @@ transitions:
     from: Building
     to: Blocked
     mover: code
-    trigger: session verdict picks a Block reason, timer Building budget, or a usage limit
+    trigger: session verdict picks a Block reason, timer Building budget, a usage limit, or a session that keeps dying
     condition: needs-access, needs-decision, keeps-failing or outside-down (budget gives keeps-failing; a usage limit gives outside-down)
   - id: 39
     from: Checking

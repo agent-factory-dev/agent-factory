@@ -2,6 +2,7 @@
 
   an item enters Blocked or Rethink   one alert: why, the link, the owner's one step, and its buttons (lib/v1/buttons.py)
   outside-down is cleared by code     "cleared"
+  Claude is down, Claude answers      one alert each for the whole outage; the items it blocks and frees get none of their own
   once a day at `digest_time`         the digest (lib/v1/digest.py); on `digest_weekday` with the Parked list and the week's metrics
 
 It posts as the Discord bot, to the channel named after the org. The bot's home (bot/README.md) holds the token; without one, an
@@ -14,7 +15,7 @@ from datetime import date, datetime, time, timedelta
 from bot.core import ConfigError, config_path, escape, load_config
 from lib import notify
 from lib.v1 import buttons, digest, telemetry
-from lib.v1.contracts import REASON, STATE, notes, read_claim, when
+from lib.v1.contracts import CLAUDE_DOWN, LOGIN, REASON, STATE, TOLD_ANSWERS, TOLD_DOWN, ask_again_at, last_outage, notes, read_claim, when
 from lib.v1.gh.core import GHError
 
 log = logging.getLogger("factory.alerts")
@@ -27,6 +28,9 @@ def on_event(ctx, event):
     if not telemetry.is_move(event):
         return
     item, to, why, names = event["item"], event["to"], event["why"], ()
+    if why.startswith(REASON.OUTSIDE_DOWN) and CLAUDE_DOWN in why:  # contracts.block and blocks.review put it there
+        _outage(ctx)
+        return
     if to == STATE.BLOCKED:
         reason = why.partition(":")[0]
         known = ctx.onto.block_reasons.get(reason, {})
@@ -44,6 +48,31 @@ def on_event(ctx, event):
         _post(ctx, text, f"{event['ts']} {item} {event['what']}", ping, buttons.row(ctx.org, names, item) if names else None)
     else:
         log.warning("no Discord bot is set up in %s, so this alert is only here: %s", notify.bot_home(), text)
+
+
+def _outage(ctx):
+    """Tell the owner once that Claude is down, and once that it answers again."""
+    last = last_outage(ctx)
+    if last is None:
+        return
+    if not last.over and TOLD_DOWN not in last.told:
+        what, ping = TOLD_DOWN, True
+        minutes = (ask_again_at(ctx, last) - last.seen) // timedelta(minutes=1)
+        text = (
+            f"**Claude is down** ({ctx.org})\nWhy: {escape(' '.join(last.why.split()))[: digest.MAX // 2]}\n"
+            f"The factory starts nothing new. It asks again every {minutes} min and goes on by itself once Claude answers.\n"
+            "Your step: nothing for an outage. If the login has ended, renew it."
+        )
+    elif last.over and TOLD_DOWN in last.told and TOLD_ANSWERS not in last.told:
+        what, ping = TOLD_ANSWERS, False
+        text = f"**Claude answers again** ({ctx.org})\nIt was down since {last.since.astimezone():%A %H:%M}. Nothing to do: the factory goes on."
+    else:
+        return
+    if notify.bot_ready():
+        _post(ctx, text, f"{LOGIN} {last.since} {what}", ping)
+    else:
+        log.warning("no Discord bot is set up in %s, so this alert is only here: %s", notify.bot_home(), text)
+    ctx.event(LOGIN, what, "sent")
 
 
 def _alert(ctx, item, state, why, step):
@@ -71,7 +100,8 @@ def _post(ctx, text, key, ping=False, components=None):
 
 
 def on_tick(ctx):
-    """The digest, once it is time. One that is late (the Mac was off) still goes out the same day."""
+    """What there is to say about Claude, and the digest, once it is time. One that is late (the Mac was off) still goes out the same day."""
+    _outage(ctx)
     today = ctx.now().astimezone().date()
     end = _due(ctx, today)
     if ctx.now() < end or not notify.bot_ready():

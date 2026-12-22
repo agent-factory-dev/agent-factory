@@ -12,8 +12,8 @@ Run it, do the steps it lists, run it again with the same options, until it prin
 ## Before the first run
 
 - macOS, the `gh` command signed in as an owner of the org, and a login that may do this: `gh auth refresh -s admin:org,project,workflow`.
-- A checkout of this repo that stays where it is: the service runs the code from the checkout that installed it.
-
+- A git checkout of this repo. The service runs from its own copy of the commit checked out there, in `$AGENT_FACTORY_HOME/v1/service/`, so the checkout may change or go afterwards.
+- A Mac that stays on power with its lid open: the service holds off idle sleep, not the sleep of a closed lid.
 - A `work` repo that exists already must be private and have at least one commit.
 
 ## What it does, in order
@@ -25,7 +25,7 @@ Run it, do the steps it lists, run it again with the same options, until it prin
 | 3. Site config | Writes `factory/config.yaml` there from `templates/v1/site-config.yaml`, with the options below, `paused: true` and keychain item names that end in the org | never edits it, and names the options that differ from it |
 | 4. Board | `factory board build`, then `factory board check`: the project, its fields and views, the issue types and the issue forms | repairs what differs from the ontology |
 | 5. Access and readiness | With the factory's own identity: checks that it reaches the work repo, the board, each enabled repo and the results repo, and prints the readiness level of each enabled repo | the same |
-| 6. Loop service | `factory service install`, once the identity can read the config and the board | leaves a loaded one, also when it runs from another checkout. One that is not loaded, or whose program is gone, is installed again |
+| 6. Loop service | `factory service install`, once the identity can read the config and the board | leaves a loaded one, also when it runs another commit. One that is not loaded, whose program is gone, or that runs from a checkout is installed again |
 | 7. Alerts | Checks the dead-man check and the Discord bot (below). Also when part 1 stopped the run | the same |
 
 The exit code is 0 when the site is complete and 1 when steps are left or something failed.
@@ -95,5 +95,6 @@ Alerts, the daily digest and the buttons. Without it, alerts are only lines in t
 - **GitHub's own project workflows** and a few view settings cannot be changed through the API. The installer prints the address and the setting of each.
 - **Repos.** Name at least one under `enabled_repos` in the config.
 - **One service per Mac.** When the service is set up for another org, loaded or not, the installer leaves it. To switch it: `bin/factory service install <org>`
+- **Newer code.** The service keeps its commit until it is installed again: `bin/factory service install <org>`, or with `--commit <commit>` for a commit that is not checked out.
 
 Tests: `tests/run-all.sh --noclaude v1_install`.

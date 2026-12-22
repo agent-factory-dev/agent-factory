@@ -9,7 +9,7 @@ timeouts:
     limit: lease
     to: Ready
     transition: 46
-    note: no heartbeat; branch kept; item retaken
+    note: no heartbeat; branch kept; item retaken, at most max_retakes times in a row, then Blocked (keeps-failing, transition 38)
   - state: Building
     limit: building-budget
     to: Blocked

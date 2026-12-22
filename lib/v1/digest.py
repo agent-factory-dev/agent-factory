@@ -7,7 +7,7 @@ going on now from the board. It is one message, so a long list is cut short and 
 
 from bot.core import escape
 from lib.v1 import telemetry
-from lib.v1.contracts import BLOCK_REASON, STATE, limited_until, parse_ref
+from lib.v1.contracts import BLOCK_REASON, STATE, claude_down, limited_until, parse_ref
 from lib.v1.gh import issues
 from lib.v1.gh.core import GHError
 
@@ -85,6 +85,8 @@ def usage(ctx, day):
     """One line for the day."""
     tokens, seconds = (sum(kind[k] for kind in day["job_types"]) for k in ("tokens", "session_seconds"))
     line = f"**Claude usage:** {tokens:,} tokens, {telemetry.span(seconds)} of building and checking, limits reached: {day['usage_limits']}"
+    if down := claude_down(ctx):
+        return f"{line}; Claude is down since {down.since.astimezone():%H:%M on %A}"
     until = limited_until(ctx)
     return f"{line}; at the limit now, until {until.astimezone():%H:%M on %A}" if until else line
 

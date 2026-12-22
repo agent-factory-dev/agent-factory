@@ -16,6 +16,7 @@ from tests.v1.stubs import TARGET, World, failure
 from tests.v1.test_contracts import killed_at_each_write
 
 TIMEOUTS = {"timeouts": stages.discover()["timeouts"]}
+LINE = {name: stages.discover()[name] for name in ("timeouts", "claim", "build", "check")}
 
 
 class Site(World):
@@ -204,6 +205,64 @@ def test_time_under_a_usage_limit_does_not_count_where_no_session_can_start():
         assert (w.status(waiting), w.reason(waiting)) == (STATE.BLOCKED, REASON.KEEPS_FAILING)
 
 
+def test_time_asleep_does_not_count():
+    for state, limit in ((STATE.TAKEN, LIMIT.TAKEN), (STATE.BUILDING, LIMIT.BUILDING_BUDGET), (STATE.SENT_BACK, LIMIT.RESTART_WINDOW),
+                         (STATE.CI, LIMIT.CI), (STATE.MERGING, LIMIT.MERGING), (STATE.CHECKING, LIMIT.CHECKING)):  # fmt: skip
+        with Site() as w:
+            item = w.put(state)
+            w.go(w.limit(limit) // 2)
+            for hours in (9, 3):  # two gaps in the ticks, each longer than any limit
+                w.advance(hours * 3600, asleep=True)
+                w.go()
+            slept = [e["duration"] for e in w.events() if e["what"] == contracts.ASLEEP]
+            assert w.status(item) == state and [round(s, -1) for s in slept] == [9 * 3600, 3 * 3600], (state, slept)
+            w.go(w.limit(limit) // 2 - 30)
+            assert w.status(item) == state and not w.runner.stopped, state
+            w.go(60)
+            if state == STATE.CHECKING:
+                assert w.runner.stopped == [] and w.status(item) == state  # its one more try, which the next sleep does not use up
+                w.advance(9 * 3600, asleep=True)
+                w.go(w.limit(limit) - 60)
+                assert w.status(item) == state
+                w.go(120)
+            assert w.status(item) == (STATE.READY if state == STATE.TAKEN else STATE.BLOCKED), state
+
+
+def test_a_shaping_session_is_not_stopped_for_time_asleep():
+    found = {**TIMEOUTS, "shaping": stages.discover()["shaping"]}
+    with Site() as w:
+        item = w.put(STATE.SHAPING)
+        w.go(0, found)
+        w.advance(9 * 3600, asleep=True)
+        w.go(w.limit(LIMIT.SHAPING) - 60, found)
+        assert len(w.runner.started) == 1 and w.runner.stopped == []
+        w.go(120, found)
+        assert len(w.runner.stopped) == 1 and w.status(item) == STATE.SHAPING
+
+
+def test_sleep_before_a_state_is_not_taken_off_its_time():
+    with Site() as w:
+        w.go()
+        w.advance(9 * 3600, asleep=True)
+        w.go()
+        w.advance(5)
+        item = w.put(STATE.READY)
+        contracts.take_claim(w.ctx(), item, "claimed")
+        w.ctx().move(item, STATE.TAKEN, "top")
+        w.go(w.limit(LIMIT.TAKEN) + 60)
+        assert w.status(item) == STATE.READY
+
+
+def test_a_restart_of_the_mac_counts_as_sleep_until_it_was_on_again():
+    with Site() as w:
+        item = w.put(STATE.CI)
+        w.go()
+        w.advance(9 * 3600)
+        r = stages.tick(w.ctx(uptime=lambda: 60), TIMEOUTS)  # switched on a minute ago
+        assert r.failed == [] and w.status(item) == STATE.CI
+        assert round(w.events()[-1]["duration"], -1) == 9 * 3600 - 60
+
+
 def test_one_bad_item_stops_no_other_timer_and_a_dragged_card_is_left_alone():
     with Site() as w:
         bad, good, dragged = w.put(STATE.CI), w.put(STATE.TAKEN), w.put(STATE.BUILDING)
@@ -332,6 +391,87 @@ def test_a_usage_limit_is_cleared_after_the_reset_and_not_counted():
             w.go(120, found)
             assert (w.status(item), w.reason(item), w.claim(item)["counts"]) == (STATE.READY, None, {})
             assert contracts.take_claim(w.ctx(), item, "claimed")["branch"]  # free to be taken again, on its branch
+
+
+# ---- Claude is down ----
+
+
+def line(w, seconds=0):
+    """One tick of the real stages of the line."""
+    w.go(seconds, LINE)
+
+
+def asked(w):
+    return [d for role, d in w.runner.started if role == "triager"]
+
+
+def test_a_dead_claude_uses_up_one_ticket_not_the_queue():
+    down = "claude-down"
+    with Site(outage_retry_seconds=1200) as w:
+        w.runner.hold = False
+        w.runner.script("builder", failure(down))
+        w.runner.script("triager", failure(down), failure("bad-result"), failure(down))
+        first, *others = [w.put(STATE.READY) for _ in range(10)]
+        untouched = {i: dict(w.gh.items[i]) for i in others}
+
+        def nine_untouched():
+            return {i: w.gh.items[i] for i in others} == untouched and not any(w.claim(i) for i in others)
+
+        for _ in range(3):
+            line(w)
+        assert (w.status(first), w.reason(first), w.claim(first)["error"]) == (STATE.BLOCKED, REASON.OUTSIDE_DOWN, down)
+        assert nine_untouched()
+        line(w, 1100)
+        assert asked(w) == []  # the wait is the config's
+        for n in (1, 2, 3):
+            line(w, 1201 if n > 1 else 101)
+            line(w)
+            assert len(asked(w)) == n and w.status(first) == STATE.BLOCKED and nine_untouched(), n
+        assert len(w.runner.started) == 4  # nothing but the questions was started
+        w.cfg["paused"] = True
+        line(w, 1201)
+        assert len(asked(w)) == 3  # a paused factory asks nothing
+        w.cfg["paused"] = False
+        w.runner.hold = True
+        line(w)  # it answers
+        assert len(asked(w)) == 4 and w.status(first) == STATE.BLOCKED
+        w.runner.hold = False
+        line(w)
+        w.runner.hold = True
+        assert contracts.claude_down(w.ctx()) is None and w.claim(first)["counts"]["auto-clears"] == 1
+        for _ in range(2):
+            line(w)
+        assert w.status(first) == STATE.BUILDING and nine_untouched()  # the ticket that met the outage goes on first
+        assert [e["what"] for e in w.events() if e["item"] == contracts.LOGIN] == [down] * 4 + ["claude-answers"]
+
+
+def test_while_claude_is_down_waiting_work_waits_and_no_timer_runs_out():
+    with Site() as w:
+        w.runner.hold = False
+        w.runner.script("triager", *[failure("claude-down")] * 100)
+        w.ctx().event(contracts.LOGIN, contracts.CLAUDE_DOWN, "no answer", frm=TARGET)
+        checking, sent_back = w.put(STATE.CHECKING), w.put(STATE.SENT_BACK)
+        for _ in range(5):
+            line(w, 3600)
+        assert w.status(checking) == STATE.CHECKING and {role for role, _ in w.runner.started} == {"triager"}
+        assert (w.status(sent_back), w.claim(sent_back)["error"]) == (STATE.BLOCKED, contracts.CLAUDE_DOWN)
+        assert w.runner.sessions[asked(w)[0]]["inputs"]["repo"] == TARGET  # with the login that was found dead
+        w.runner.scripts["triager"] = [failure("usage-limit", contracts.iso(w.ctx().now() + timedelta(hours=9)))]
+        line(w, 3600)
+        assert contracts.claude_down(w.ctx()) is None and contracts.limited_until(w.ctx())  # it answers, with a limit
+        assert w.status(checking) == STATE.CHECKING
+
+
+def test_a_ticket_that_claude_always_fails_on_ends_blocked():
+    with Site(max_auto_clears=1) as w:
+        w.runner.hold = False
+        w.runner.script("builder", *[failure("claude-down")] * 2)
+        bad, good = w.put(STATE.READY), w.put(STATE.READY)
+        for _ in range(12):
+            line(w, 300)
+            if w.reason(bad) == REASON.KEEPS_FAILING:
+                break
+        assert (w.status(bad), w.reason(bad)) == (STATE.BLOCKED, REASON.KEEPS_FAILING) and w.status(good) in (STATE.READY, STATE.TAKEN)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,8 @@ limits_seconds:
   parked-archive: 7776000   # 90 days
 max_rounds: 3
 max_auto_clears: 3          # outside-down clears by code before keeps-failing (builder's call)
+max_retakes: 3              # a ticket whose build session keeps dying is taken again this often in a row, then Blocked (builder's call)
+outage_retry_seconds: 900   # 15 min; while Claude is down nothing new starts, and it is asked again this often (builder's call)
 stuck_seconds: 7200         # 2 h in one working state (not in SPEC; builder's call); null: report none
 shape_bar: 1.5
 park_bar: 0.75
