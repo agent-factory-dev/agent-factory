@@ -5,22 +5,16 @@ session starts. A role that the plan does not name, or names `real`, gets the re
   unreachable   the real Claude Code, with a closed local port for the address of its API: a true connection failure
   hang          works for ever: a session to kill
   blocked       ends at once with a valid builder result: blocked, needs-decision
-  /a/program    that program, started in the session's folder; what it prints is the session's result text
 """
 
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
 
 CLOSED = {"ANTHROPIC_BASE_URL": "http://127.0.0.1:9", "CLAUDE_CODE_MAX_RETRIES": "1"}
 BLOCKED = {"verdict": "blocked", "summary": "A test: there is nothing to build.", "block_reason": "needs-decision", "follow_ups": []}
-
-
-def end(text):
-    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text, "total_cost_usd": 0, "usage": {}}))
 
 
 def main():
@@ -34,9 +28,17 @@ def main():
     if does == "hang":
         time.sleep(4 * 60 * 60)
     elif does == "blocked":
-        end(json.dumps(BLOCKED))
+        result = {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": json.dumps(BLOCKED),
+            "total_cost_usd": 0,
+            "usage": {},
+        }
+        print(json.dumps(result))
     else:
-        end(subprocess.run([does], env=env, check=True, stdout=subprocess.PIPE, text=True).stdout)
+        sys.exit(f"the plan has no {does!r}")
 
 
 if __name__ == "__main__":

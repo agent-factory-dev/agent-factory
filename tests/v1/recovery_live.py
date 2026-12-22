@@ -7,11 +7,11 @@
   dead-man      the loop stops, and healthchecks.io says so in the Discord channel for what waits for the owner
   claude-down   (only by name) Claude cannot be reached for two ticks or more: nothing is taken or blocked, one alert, then work goes on
 
-Needs: macOS; a set-up org (`factory install`) with no loop running and nothing in Inbox, Shaping, Ready or at work; `gh` signed in as an
-owner of it; the keychain items of the site config; for dead-man also the item DEAD_MAN and the bot's home.
+Needs: macOS; a set-up org (`factory install`), paused, with no loop running and every card in Backlog, Parked, Done, Dropped or Merged;
+`gh` signed in as an owner of it; the keychain items of the site config; for dead-man also the item DEAD_MAN and the bot's home.
 Faults are made in front of the code, never in it: tests/v1/recovery_claude.py stands in for the `claude` program, a kill is `kill -9`, and
 the card is moved with the owner's `gh` login. The dead-man ping is switched on here when the site config leaves it off; nothing in the
-site config is changed but `paused`. Only claude-down posts through the Discord bot; the alerts of the others are in the loop's log.
+site config is changed but `paused`. Only a run with claude-down posts through the Discord bot; without it, alerts are in the loop's log.
 Leaves: the org paused, no loop running, its test tickets closed as not planned (Dropped).
 """
 
@@ -20,7 +20,6 @@ import contextlib
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import tempfile
@@ -31,16 +30,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from bot.core import load_config
-from lib import notify, wall
+from lib import notify, sandbox, wall
 from lib.v1 import github
 from lib.v1.control import board_fields, config, contracts, events, loop, site
 from lib.v1.control.contracts import BLOCK_REASON, REASON, STATE, WORKER
-from lib.v1.github import issues
+from lib.v1.delivery import runner, session
+from lib.v1.github import core, issues
 from lib.v1.github.client import Client
 from lib.v1.github.owner import OwnerCore
 
 FIVE = ("config", "clears", "human-move", "killed-build", "dead-man")
 DEAD_MAN = "agent-factory-healthchecks"  # the keychain item with the ping address, as in templates/v1/site-config.yaml
+PINGED = "dead-man ping: 200"
 IDLE = {None, STATE.BACKLOG, STATE.PARKED, STATE.DONE, STATE.DROPPED, STATE.MERGED}
 TICK = re.compile(r"^\S+Z loop: (paused, no work done|\d+ items on the board|tick failed).*", re.MULTILINE)
 NOTHING_WANTED = """### Problem
@@ -85,7 +86,7 @@ class Lab:
         github.connect(self.site.core(self.cfg), org, title)
         self.person = Client(OwnerCore(), org, title)
         self.dir = Path(tempfile.mkdtemp(prefix="factory-recovery-"))
-        self.log, self.proc, self.open = self.dir / "loop.log", None, []
+        self.log, self.proc, self.open, self.bot = self.dir / "loop.log", None, [], False
         self.log.touch()
         real = wall.claude_binary()
         self.fake = self.dir / "claude"
@@ -107,9 +108,9 @@ class Lab:
         need(r.returncode == 0, f"factory {args[0]}: {r.stderr.strip()}")
         return r.stdout.strip()
 
-    def start(self, bot=False):
+    def start(self):
         env = {**os.environ, "FACTORY_CLAUDE": str(self.fake)}
-        if not bot:
+        if not self.bot:
             env["FACTORY_BOT_HOME"] = str(self.dir / "no-bot")
         with open(self.log, "a", encoding="utf-8") as out:
             self.proc = subprocess.Popen(
@@ -122,10 +123,10 @@ class Lab:
             self.proc.wait()
             self.proc = None
 
-    def ticket(self, title, text=NOTHING_WANTED, kind="Fix"):
+    def ticket(self, title):
         path = self.dir / "ticket.md"
-        path.write_text(text, encoding="utf-8")
-        item = self.factory("ticket", "file", self.org, "--title", title, "--type", kind, "--priority", "p0", "--size", "S", str(path))
+        path.write_text(NOTHING_WANTED, encoding="utf-8")
+        item = self.factory("ticket", "file", self.org, "--title", title, "--type", "Fix", "--priority", "p0", "--size", "S", str(path))
         self.open.append(item)
         say(f"filed {item}: {self.url(item)}")
         return item
@@ -163,6 +164,9 @@ class Lab:
         found = [e for e in contracts.read_events(events.path())[0] if contracts.when(e["ts"]) >= self.started.replace(microsecond=0)]
         return [e for e in found if contracts.about_item(e) and contracts.key(e["item"]) == contracts.key(item)] if item else found
 
+    def settings(self):
+        return [e for e in self.events() if e["what"] == config.EVENT_WHAT]
+
     def moves(self, item):
         return [e for e in self.events(item) if e["from"] != e["to"]]
 
@@ -192,6 +196,7 @@ class Lab:
 
 def check_config(lab):
     need(lab.next_tick().split(": ", 1)[1].startswith("paused"), "the loop did not begin paused")
+    had = len(lab.settings())
     lab.factory("start", lab.org)
     line = lab.next_tick()
     need("items on the board" in line, f"started, but the next tick says: {line}")
@@ -200,7 +205,8 @@ def check_config(lab):
     need("paused" in paused, f"paused, but the next tick says: {paused}")
     lab.factory("start", lab.org)
     lab.next_tick()
-    return f"`paused` changed on GitHub twice, each obeyed at the next tick: {line} / {paused}"
+    need((n := len(lab.settings()) - had) == 3, f"3 changes of the settings wrote {n} events")
+    return f"`paused` changed on GitHub, obeyed at the next tick, one event for each change: {line} / {paused}"
 
 
 def check_clears(lab):
@@ -257,8 +263,13 @@ def check_killed_build(lab):
     before = lab.claim(item)
     pid = before["session"]["pid"]
     lab.stop()
-    os.killpg(pid, signal.SIGKILL)
-    say(f"killed the loop and the builder session (process group {pid}); the lease of run {before['run_id']} ends {before['lease_until']}")
+    killed = [pid, *session._below(pid)]  # the process that looks after the session, the builder, and what they started
+    need(len(killed) > 1, "no builder was running")
+    session._kill(killed)
+    until("they are gone", 1, lambda: not sandbox._ps_table().keys() & set(killed), every=1)
+    say(
+        f"killed the loop and the {len(killed)} processes of the builder session; the lease of run {before['run_id']} ends {before['lease_until']}"
+    )
     lab.sessions(builder="blocked")  # the next build ends at once
     lab.start()
     back = lab.reached(item, STATE.BUILDING, STATE.READY, lab.cfg["limits_seconds"]["lease"] / 60 + 5 * lab.poll)
@@ -275,7 +286,8 @@ def check_killed_build(lab):
 def check_dead_man(lab):
     lab.factory("pause", lab.org)
     lab.next_tick(2)
-    need("dead-man ping" not in lab.log.read_text(encoding="utf-8")[-500:], f"the last pings failed, see {lab.log}")
+    pings = re.findall(r"dead-man ping.*", lab.log.read_text(encoding="utf-8"))
+    need(pings and pings[-1] == PINGED, f"the last ping: {pings[-1:]}, see {lab.log}")
     lab.stop()
     stopped = datetime.now(UTC)
     say("stopped the loop; waiting for healthchecks.io")
@@ -283,10 +295,8 @@ def check_dead_man(lab):
     return f"loop stopped {stopped:%H:%M:%SZ}, alert {alert[0]}"
 
 
-def check_claude_down(
-    lab, text=NOTHING_WANTED, title="Recovery test, no work wanted: filed while Claude is down", kind="Fix", builder="hang"
-):
-    """Returns the PASS line and the ticket. An Idea meets the outage first, because an Idea cannot be Blocked."""
+def check_claude_down(lab):
+    """An Idea meets the outage first, because an Idea cannot be Blocked."""
     lab.sessions(**dict.fromkeys(("builder", "checker", "shaper", "triager", "researcher"), "unreachable"))
     what, why = "Nothing: this Idea tests how the factory waits while Claude cannot be reached.", "It is closed after the test."
     scores = ("--impact", "2", "--confidence", "medium", "--size", "M")  # between the bars: it ends in Backlog
@@ -298,14 +308,14 @@ def check_claude_down(
         return [e for e in lab.events() if e["item"] == contracts.LOGIN and e["what"] == what]
 
     until("a session has failed", 8 * lab.poll, lambda: login(contracts.CLAUDE_DOWN))
-    item = lab.ticket(title, text, kind)
+    item = lab.ticket("Recovery test, no work wanted: filed while Claude is down")
     until("the owner is told", 6 * lab.poll, lambda: login(contracts.TOLD_DOWN))
     lab.next_tick(3)
     got = lab.ctx().gh.get_fields(item)
     need(got["Status"] == STATE.READY and not got.get(WORKER), f"while Claude was down {item} became {got}")
     stopped = [e for e in lab.events() if e["to"] in (STATE.TAKEN, STATE.BLOCKED)]
     need(not stopped, f"while Claude was down: {stopped}")
-    lab.sessions(builder=builder)
+    lab.sessions(builder="hang")
     wait = contracts.outage_wait(lab.ctx())
     say(f"Claude can be reached again; the factory asks it every {wait}")
     taken = lab.reached(item, STATE.READY, STATE.TAKEN, wait / timedelta(minutes=1) + 8 * lab.poll)
@@ -318,12 +328,10 @@ def check_claude_down(
     need((len(down), len(up)) == (1, 1), f"on Discord: {down} and {up}")
     until("the Idea is scored", 5 * lab.poll, lambda: lab.moves(idea)[-1]["to"] == STATE.BACKLOG)
     lab.drop(idea)
-    if builder == "hang":
-        lab.drop(item)
+    lab.drop(item)
     first = login(contracts.CLAUDE_DOWN)[0]["ts"][11:19]
     return (
-        f"down {first}, nothing taken or blocked until {taken['ts'][11:19]}, then {lab.url(item)} was taken; alerts {down[0]} and {up[0]}",
-        item,
+        f"down {first}, nothing taken or blocked until {taken['ts'][11:19]}, then {lab.url(item)} was taken; alerts {down[0]} and {up[0]}"
     )
 
 
@@ -332,13 +340,26 @@ CHECKS = {"config": check_config, "clears": check_clears, "human-move": check_hu
 
 
 def finish(lab):
-    """Leave the org as it was: paused, no loop. Open test tickets are named, not touched."""
+    """Leave the org paused, with no loop and no session. Test tickets that are still open are named."""
     with contextlib.suppress(AssertionError):
         lab.factory("pause", lab.org)
     lab.stop()
+    for item in lab.open:
+        if (claim := lab.claim(item)) and claim["session"]:
+            runner.stop_session(lab.ctx(), claim["session"])
     if lab.open:
         say(f"left open: {', '.join(lab.url(i) for i in lab.open)}")
     say(f"the loop's log: {lab.log}")
+
+
+def go_on(lab):
+    """After a check that failed: a running loop, not paused, and none of its tickets left for the next check to meet."""
+    lab.sessions()
+    if not (lab.proc and lab.proc.poll() is None):
+        lab.start()
+    lab.factory("start", lab.org)
+    for item in list(lab.open):
+        lab.drop(item)
 
 
 def ready(lab):
@@ -349,8 +370,17 @@ def ready(lab):
 
 
 def run_loop(org):
-    """`factory run`, with the dead-man ping on when the site config leaves it off."""
-    return loop.run(org, ping=lambda cfg: loop.ping({**cfg, "dead_man_keychain_item": cfg["dead_man_keychain_item"] or DEAD_MAN}))
+    """`factory run`, with the dead-man ping on when the site config leaves it off, and each answer to it in the log."""
+
+    def told(*args):
+        answer = core.urllib_transport(*args)
+        loop.log(f"dead-man ping: {answer[0]}")
+        return answer
+
+    def ping(cfg):
+        loop.ping({**cfg, "dead_man_keychain_item": cfg["dead_man_keychain_item"] or DEAD_MAN}, transport=told)
+
+    return loop.run(org, ping=ping)
 
 
 def main():
@@ -367,18 +397,18 @@ def main():
     ready(lab)
     say(f"{a.org}: {', '.join(wanted)}; the loop's log: {lab.log}")
     try:
-        lab.start(bot="claude-down" in wanted)
+        lab.bot = "claude-down" in wanted
+        lab.start()
         if "config" not in wanted:
             lab.factory("start", lab.org)
         for name in wanted:
             try:
                 got = CHECKS[name](lab)
-                say(f"PASS {name}: {got[0] if isinstance(got, tuple) else got}")
+                say(f"PASS {name}: {got}")
             except Exception as e:  # noqa: BLE001 the other checks still say something
                 failed += 1
                 say(f"FAIL {name}: {type(e).__name__}: {e}")
-                if not (lab.proc and lab.proc.poll() is None):
-                    lab.start(bot="claude-down" in wanted)
+                go_on(lab)
     finally:
         finish(lab)
     return 1 if failed else 0
