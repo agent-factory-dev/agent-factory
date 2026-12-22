@@ -63,10 +63,15 @@ class Api(BaseHTTPRequestHandler):
         if parts[1] == "interactions":
             return self._answer(204 if d.acknowledge(parts[2], body) else 404, None)
         if parts[1] == "guilds":
-            d.channels.append({"id": str(100 + len(d.channels)), **body})
+            if "make" in d.may_not:
+                return self._answer(403, {"code": 50013})
+            d.made += 1
+            d.channels.append({"id": str(100 + d.made), **body})
             return self._answer(201, d.channels[-1])
         if d.down:
             return self._answer(500, {})
+        if parts[2] in d.may_not:
+            return self._answer(403, {"code": 50001})
         if body["nonce"] not in [m["nonce"] for m in d.posts]:
             words.heard("discord", body["content"])
             d.posts.append({"id": str(500 + len(d.posts)), "channel_id": parts[2], **body})
@@ -79,6 +84,11 @@ class Api(BaseHTTPRequestHandler):
                 return self._answer(500, {})
             words.heard("discord", body["content"])
             d.answers[parts[3].removeprefix("token-")] = body["content"]
+            return self._answer(200, {})
+        if len(parts) == 3:
+            if d.may_not & {"move", parts[2]}:
+                return self._answer(403, {"code": 50001 if parts[2] in d.may_not else 50013})
+            next(c for c in d.channels if c["id"] == parts[2]).update(body)
             return self._answer(200, {})
         found = [m for m in d.posts if m["id"] == parts[4]]
         for m in found:
@@ -110,6 +120,8 @@ class Discord:
         self.events, self.session, self.sessions, self.hellos, self.live, self.beats = [], None, 0, [], None, 0
         self.every, self.answers_beats, self.close_with, self.fresh, self.pongs = 60_000, True, None, set(), []
         self.lock = threading.Lock()
+        self.made = 0  # channels and categories
+        self.may_not = set()  # what Discord refuses: "make" or "move" a channel, or anything in the channel of this id
         self.slow = 0  # seconds before a new session is ready
         self.before_beat_answer = []  # called once, between a heartbeat and its answer
         self.api = HttpServer(("127.0.0.1", 0), Api)
@@ -286,14 +298,20 @@ class Buttons(Site):
         press_id = self.discord.press(custom_id(name, item), **who)
         if item:
             self.queued(1)
-            assert (
-                self.discord.replies[press_id]["type"] == 4
-                and "within about 5 minutes" in self.discord.replies[press_id]["data"]["content"]
-            )
+            reply, n = self.discord.replies[press_id], len(self.discord.posts)
+            assert (reply["type"], reply["data"]["flags"]) == (4, 64), reply  # only the owner sees it
+            assert "within about 5 minutes, and the result then shows in #controls." in reply["data"]["content"], reply
             self.go(found=BOT)
+            (post,) = self.discord.posts[n:]
+            assert self.named(post) == "controls" and post["allowed_mentions"] == {"parse": []} and not self.bot.memory.get("owed")
+            return post["content"]
         until(lambda: press_id in self.discord.answers and not self.bot.memory.get("owed"), f"an answer to {name}")
-        assert item or self.discord.replies[press_id] == {"type": 5}
+        assert self.discord.replies[press_id] == {"type": 5}
         return self.discord.answers[press_id]
+
+    def named(self, post):
+        """The name of the channel a message is in."""
+        return next(c["name"] for c in self.discord.channels if c["id"] == post["channel_id"])
 
     def queued(self, n):
         until(lambda: len(self.bot.waiting) == n, "the press waits for the tick")
@@ -501,6 +519,95 @@ def test_the_controls_are_posted_once():
         assert len(w.discord.posts) == 1
 
 
+# ---- the channels ----
+
+
+def tree(w):
+    """{name of a text channel: name of its category or None}."""
+    names = {c["id"]: c["name"] for c in w.discord.channels}
+    return {c["name"]: names.get(c.get("parent_id")) for c in w.discord.channels if c["type"] == 0}
+
+
+def test_a_site_s_channels_are_made_once():
+    with Buttons() as w:
+        ours = {"needs-you": "lab", "daily": "lab", "controls": "lab"}
+        assert tree(w) == ours and w.named(w.discord.posts[0]) == "controls"
+        w.go(found=BOT)
+        assert tree(w) == ours and len(w.discord.channels) == 4
+        w.discord.channels[:] = [c for c in w.discord.channels if c["name"] != "daily"]  # a person deleted it
+        w.go(found=BOT)
+        assert tree(w) == ours and len(w.discord.channels) == 4
+
+
+def test_old_channels_move_into_the_archive_and_none_is_deleted():
+    with Buttons() as w:
+        old = [{"id": "1", "name": "Voice", "type": 4}, {"id": "2", "name": "general", "type": 2, "parent_id": "1"}]
+        old += [{"id": "3", "name": "general", "type": 0, "parent_id": None}, {"id": "4", "name": "test", "type": 0, "parent_id": "1"}]
+        old += [{"id": "5", "name": "daily", "type": 0, "parent_id": None}, {"id": "6", "name": "mine", "type": 0, "parent_id": None}]
+        w.discord.channels += old
+        w.cfg["discord"] = w.cfg["discord"] | {"archive": ["general", "test", "daily", "not-there"]}
+        w.go(found=BOT)
+        archive = next(c["id"] for c in w.discord.channels if c["name"] == "Archive")
+        now = {c["id"]: c.get("parent_id") for c in w.discord.channels}
+        assert [now[str(i)] for i in range(1, 7)] == [None, "1", archive, archive, archive, None]  # not the voice channel
+        ours = next(c["id"] for c in w.discord.channels if c["name"] == "lab")
+        assert [c["name"] for c in w.discord.channels if c.get("parent_id") == ours] == ["needs-you", "daily", "controls"]
+        w.go(found=BOT)
+        assert len(w.discord.channels) == len(now) == 11
+
+
+def test_the_controls_move_when_the_settings_name_another_channel():
+    with Buttons() as w:
+        w.cfg["discord"] = w.cfg["discord"] | {"controls": "buttons"}
+        w.go(found=BOT)
+        old, new = w.discord.posts
+        assert (w.named(old), old["content"], old["components"]) == ("controls", "The buttons are now in the channel buttons.", [])
+        assert w.named(new) == "buttons" and pressable(new) == ["Pause", "Start", "Status"]
+        w.go(found=BOT)
+        assert len(w.discord.posts) == 2
+
+
+def test_a_bot_that_may_not_make_channels_says_so_and_posts_where_it_can():
+    with Buttons() as w:
+        w.kill()
+        d = w.discord
+        d.posts.clear()
+        d.channels[:] = [{"id": "7", "name": "secret", "type": 0, "position": 0}, {"id": "8", "name": "general", "type": 0, "position": 1}]
+        d.may_not = {"make", "7"}
+        w.up()
+        item = w.blocked()
+        w.go(found=ALERTS)
+        controls, alert = d.posts
+        assert w.named(controls) == w.named(alert) == "general" and "**Blocked**" in alert["content"]
+        line = "**The bot may not make its channels. Give its role the permission Manage Channels (Server settings, Roles).**"
+        assert controls["content"].endswith(line), controls
+        d.may_not = set()
+        w.go(found=BOT)
+        assert d.posts[0]["content"].startswith("The buttons are now in") and w.named(d.posts[-1]) == "controls"
+        assert "may not" not in d.posts[-1]["content"] and "went from Blocked to Ready" in w.press("retry", item)
+
+
+def test_a_bot_that_may_not_move_a_channel_says_so():
+    for refused, permission in (("move", "Manage Channels"), ("5", "View Channels")):
+        with Buttons() as w:
+            d = w.discord
+            d.channels.append({"id": "5", "name": "test", "type": 0, "parent_id": None})
+            d.channels.append({"id": "6", "name": "old", "type": 0, "parent_id": None})
+            w.cfg["discord"] = w.cfg["discord"] | {"archive": ["test", "old"]}
+            d.may_not = {refused}
+            w.go(found=BOT)
+            (controls,) = d.posts
+            assert (
+                f"The bot may not move the channel {'old' if refused == 'move' else 'test'} into the archive. Give its role the permission {permission} "
+                in controls["content"]
+            ), controls
+            assert w.press("status") and tree(w)["test"] is None
+            assert tree(w)["old"] == ("Archive" if refused == "5" else None)
+            d.may_not = set()
+            w.go(found=BOT)
+            assert tree(w)["test"] == "Archive" and "may not" not in d.posts[0]["content"]
+
+
 # ---- presses the loop could not answer ----
 
 
@@ -514,7 +621,7 @@ def test_a_press_while_the_loop_is_down_is_answered_at_the_next_start_and_not_do
         until(lambda: len(w.said()) == 2, "two replies")
         assert w.discord.hellos == ["identify", "resume"]
         for text, what in zip(w.said(), ("**Pause**", f"**Retry** on work#{contracts.key(item)[1]}"), strict=True):
-            assert text.startswith(f"<@{OWNER}> The factory did not answer {what}, which you pressed <t:") and "press it again" in text
+            assert text.startswith(f"The factory did not answer {what}, which you pressed <t:") and "press it again" in text
         assert "paused: false" in w.work.text and w.status(item) == STATE.BLOCKED
         assert abs(int(w.said()[0].split("<t:")[1].split(":")[0]) - (time.time() - 20)) < 5
         w.kill()
@@ -561,17 +668,17 @@ def test_a_result_that_comes_while_replies_are_posted_is_the_one_posted():
         w.bot.busy.add("1")
         w.bot.memory.owe("0", "first")
         w.bot.memory.owe("1", "press it again")
-        channel = w.bot._channel()
+        channels = w.bot._channels()
 
-        def send(text, *args):
+        def send(kind, text, *args):
             if text == "first":  # now the answer to the other press cannot be sent
                 w.bot.memory.owe("1", "it is done")
                 w.bot.busy.discard("1")
-            return real(text, *args)
+            return real(kind, text, *args)
 
-        real, channel.send, w.bot._channel = channel.send, send, lambda: channel
+        real, channels.send, w.bot._channels = channels.send, send, lambda: channels
         w.bot.post_owed()
-        assert w.said() == [f"<@{OWNER}> first", f"<@{OWNER}> it is done"] and w.bot.memory.get("owed") == {}
+        assert w.said() == ["first", "it is done"] and w.bot.memory.get("owed") == {}
 
 
 def test_killed_while_answering_still_gets_a_reply():
@@ -610,7 +717,7 @@ def test_an_answer_that_cannot_be_sent_is_posted_later():
         w.discord.down = False
         w.go(found=BOT)
         w.go(found=BOT)
-        assert w.said() == [f"<@{OWNER}> {PAUSED}"]  # it was done, so not "press it again"
+        assert w.said() == [PAUSED]  # it was done, so not "press it again"
 
 
 # ---- the connection ----
@@ -698,14 +805,26 @@ def test_messages_in_pieces_pings_and_long_ones():
 
 
 def test_a_bot_discord_refuses_is_in_the_tick_s_report():
-    with Buttons() as w:
-        w.kill()
-        w.discord.close_with = 4004
-        w.go(found=BOT)
-        until(lambda: not w.bot.thread.is_alive(), "the end of the connection")
-        ((what, e),) = w.tick(BOT).failed
-        assert what == "bot.on_tick" and "the token is wrong" in str(e) and TOKEN not in repr(e)
-        until(lambda: w.discord.live, "it tried again with the next tick")
+    connect = BOT["bot"].Bot._connect
+
+    def slowly(self, cfg):
+        """On a slow machine the connection may have ended before the tick goes on."""
+        connect(self, cfg)
+        self.thread.join(1)
+
+    for how in (connect, slowly):
+        with Buttons() as w:
+            w.kill()
+            w.discord.close_with = 4004
+            BOT["bot"].Bot._connect = how
+            try:
+                w.go(found=BOT)
+            finally:
+                BOT["bot"].Bot._connect = connect
+            until(lambda w=w: not w.bot.thread.is_alive(), "the end of the connection")
+            ((what, e),) = w.tick(BOT).failed
+            assert what == "bot.on_tick" and "the token is wrong" in str(e) and TOKEN not in repr(e)
+            until(lambda w=w: w.discord.live, "it tried again with the next tick")
 
 
 def test_no_session_is_started_when_none_is_left():

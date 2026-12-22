@@ -246,6 +246,36 @@ keys:
           fallback:
             type: str
             optional: true
+  discord:
+    type: group
+    optional: true
+    meaning: The site's channels on the Discord server, made when they are missing (lib/notify.py). Null means one channel, named after the org, for everything.
+    keys:
+      category:
+        type: str
+        optional: true
+        pattern: '^[A-Za-z0-9]([A-Za-z0-9 _-]{0,98}[A-Za-z0-9])?$'
+        meaning: The category (group) that holds the channels; null means the org's name.
+      needs_you:
+        type: str
+        pattern: '^[a-z0-9][a-z0-9-]{0,99}$'
+        meaning: The channel for what waits for the owner; the only one that mentions them.
+      daily:
+        type: str
+        pattern: '^[a-z0-9][a-z0-9-]{0,99}$'
+        meaning: The channel for the daily digest.
+      controls:
+        type: str
+        pattern: '^[a-z0-9][a-z0-9-]{0,99}$'
+        meaning: The channel for the buttons and what they answer.
+      archive_category:
+        type: str
+        pattern: '^[A-Za-z0-9]([A-Za-z0-9 _-]{0,98}[A-Za-z0-9])?$'
+        meaning: The category old channels are moved into.
+      archive:
+        type: list
+        of: str
+        meaning: Names of old channels. Every text channel of such a name, outside this site's category, is moved into the archive; none is deleted.
   digest_weekday:
     type: enum
     values: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]

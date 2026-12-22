@@ -77,10 +77,16 @@ Not tried on a live org: whether such a token may read the checks of a private r
 
 It alerts when the loop stops. The installer does not ping it, so it stays "new" until the loop runs.
 
-1. Make a check at https://healthchecks.io with a period longer than `poll_seconds` (twice that leaves room for one slow tick), and choose where it alerts.
+1. Make a check at https://healthchecks.io with a period longer than `poll_seconds` (twice that leaves room for one slow tick), and choose where it alerts (for Discord, see below).
 2. Store its ping URL; the command asks for it: `security add-generic-password -U -s <item> -a <org> -w`
 
 To go without: `dead_man_keychain_item: null` in the config.
+
+To get this alarm in the Discord channel `needs-you`, which exists once the loop has run with the bot:
+
+1. On https://healthchecks.io open the project, then Integrations. Under "Add More", at Discord, press "Add Integration", then "Connect Discord".
+2. Discord asks for the server and the channel: choose the bot's server and `needs-you`, then Authorize. The new integration is switched on for every check of the project.
+3. If the alarm went to another channel before, remove that older Discord integration from the same list. An integration keeps the channel it was made with.
 
 ### Discord bot
 
@@ -89,6 +95,18 @@ Alerts, the daily digest and the buttons. Without it, alerts are only lines in t
 - New bot; do the clicks it prints: `FACTORY_BOT_HOME=<home> bin/factory-bot setup --replace --guild <server ID> --owner <your user ID>`
 - A bot that has its home elsewhere, with no folder at `<home>` yet; `<parent>` is the folder above it: `mkdir -p <parent> && ln -s <bot home> <home>`
 - The loop refuses settings that other users can read: `chmod 600 <file>`, where `<file>` is `bot.json` in `<home>`.
+
+The bot makes the site's channels on its server, in one category named after the org. The site config's `discord` holds the names:
+
+| Channel | What is posted there | Mentions the owner |
+|---|---|---|
+| `needs-you` | A ticket that is Blocked or needs a Rethink, and when the factory cleared it by itself; Claude does not answer, and works again | yes, when something waits for them |
+| `daily` | The daily digest | no |
+| `controls` | The buttons Pause, Start and Status, the replies to every button, "the factory is back" | no |
+
+- **Old channels.** The bot moves every text channel whose name is listed under `archive`, wherever it is outside the site's category, into the category `archive_category`. It never deletes one. To take a channel out again, remove its name from the list first.
+- **Permission.** The bot needs Manage Channels, which its invite link asks for. Without it, it says so on the message with the buttons and in the loop's log, and posts to the channels it finds.
+- **A config without `discord`** still works: one channel, named after the org, gets everything.
 
 ### Board, repos and service
 
