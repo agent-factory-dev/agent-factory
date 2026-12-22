@@ -153,8 +153,9 @@ def by_name(values, known):
     names = {f["id"]: f["name"] for f in known}
     out = {}
     for v in values or []:
-        option = v.get("single_select_option")
-        out[names.get(v["issue_field_id"])] = option["name"] if option else v["value"]
+        if v["issue_field_id"] in names:  # the org may have fields that the board does not show
+            option = v.get("single_select_option")
+            out[names[v["issue_field_id"]]] = option["name"] if option else v["value"]
     return out
 
 

@@ -139,6 +139,7 @@ def test_issue_fields_keep_values_per_issue():
     fields.set_issue_field_values(c, REPO, a, {prio["id"]: "p0", impact["id"]: 3})
     fields.set_issue_field_values(c, REPO, a, {prio["id"]: "p1"})  # changes one, keeps the other
     assert fields.by_name(fields.get_issue_field_values(c, REPO, a), [prio, impact]) == {"Priority": "p1", "Impact": 3}
+    assert fields.by_name(fields.get_issue_field_values(c, REPO, a), [impact]) == {"Impact": 3}  # Priority is not on the board
     assert fields.get_issue_field_values(c, REPO, b) == []
     assert raises(ghcore.GHError, fields.set_issue_field_values, c, REPO, a, {prio["id"]: "p9"}).status == 422
     assert raises(ghcore.GHError, fields.set_issue_field_values, c, REPO, a, {"IF_none": 1}).status == 422
