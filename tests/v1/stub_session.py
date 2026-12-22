@@ -51,7 +51,10 @@ if (HOME / "down").exists():
 if not ticket:
     end('{"impact": 1, "confidence": "low", "size": "S", "why": "connection test"}')
 answer = {"verdict": "done", "summary": f"Built it in {os.getcwd()}/src and tested it."}
-if mode == "check":
+if mode == "meddle":  # a checker that tries to change what it checks
+    Path("README.md").write_text("changed by the checker\n", encoding="utf-8")
+    commit("planted.txt", "from the checker\n")
+if mode in ("check", "meddle"):
     line = {"line": "The output names the line", "met": True, "why": "seen"}
     end(json.dumps({"verdict": "PASS", "summary": "Met.", "lines": [line]}))
 if mode == "hang":

@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
+from lib import wall
 from lib.v1 import contracts, events, session
 from lib.v1.contracts import BLOCK_REASON, REASON, STATE, send_back
 from lib.v1.gh import issues
@@ -166,7 +167,11 @@ def test_kept_branch_is_continued():
         assert "source: half.txt" in w.saw()["log"]
         assert git(w.bare, "log", "--format=%s", "factory/1").split("\n") == ["stub: work-0.txt", "source: half.txt", "source: README.md"]
         send_back(w.ctx(), item, "checker", ["No test covers the bug."])
+        pr = next(iter(w.server.pulls.values()))
+        body, pr["body"] = pr["body"], "what an earlier session said"
         w.until(item, STATE.CHECKING)
+        assert pr["body"] == body and len(w.server.pulls) == 1  # the checker reads there what the builder says now
+        assert "Your summary replaces the one on the pull request" in w.saw(1)["args"][1]
         assert "- No test covers the bug." in w.saw(1)["args"][1] and "stub: work-0.txt" in w.saw(1)["log"]
         assert len(w.server.pulls) == 1 and git(w.bare, "log", "-1", "--format=%s", "factory/1") == "stub: work-1.txt"
 
@@ -403,16 +408,58 @@ def test_the_sweep_leaves_a_persons_shell_alone():
         os.waitpid(shell, 0)
 
 
-def test_the_same_runner_serves_a_read_only_role():
+def test_the_same_runner_serves_other_roles_with_and_without_a_repo():
     with Site() as w:
-        ctx = w.ctx()
-        for n, repo in enumerate((TARGET, None)):
-            files = {"ticket.md": "stub: check", "diff.patch": "+x"}
-            handle = start_session(ctx, "checker", "check it", session_dir(ctx, "r1", "checker", n), {"files": files, "repo": repo})
-            got = wait(ctx, handle)
-            assert got.ok and got.verdict == "PASS" and got.bundle is None, got
-            args = w.saw(n)["args"]
-            assert args[args.index("--tools") + 1] == "Read,Grep,Glob" and "Bash" not in args[args.index("--allowedTools") + 1]
+        ctx, files = w.ctx(), {"ticket.md": "stub: check"}
+        for n, (role, repo) in enumerate((("shaper", TARGET), ("shaper", None), ("checker", None))):
+            handle = start_session(ctx, role, "look", session_dir(ctx, "r1", role, n), {"files": files, "repo": repo})
+            got, args = wait(ctx, handle), w.saw(n)["args"]
+            if role == "checker":  # the weekly results page is checked without a clone
+                assert got.ok and got.verdict == "PASS" and got.bundle is None, got
+            else:
+                assert args[args.index("--tools") + 1] == "Read,Grep,Glob" and "Bash" not in args[args.index("--allowedTools") + 1]
+
+
+def check(w, mode):
+    """One checker session on the branch factory/1; (its result, its folder, the settings it was given)."""
+    ctx, workdir = w.ctx(), session_dir(w.ctx(), "r1", "checker", 0)
+    files = {"ticket.md": f"stub: {mode}", "diff.patch": "+x"}
+    got = wait(ctx, start_session(ctx, "checker", "check it", workdir, {"files": files, "repo": TARGET, "branch": "factory/1"}))
+    args = w.saw()["args"]
+    return got, workdir, args, json.loads(args[args.index("--settings") + 1])
+
+
+def test_a_checker_runs_code_in_the_builders_sandbox_and_leaves_nothing_behind():
+    with Site() as w:
+        w.commit("work.txt", "built", "factory/1")
+        got, workdir, args, own = check(w, "check")
+        assert got.ok and got.verdict == "PASS", got
+        assert (
+            args[args.index("--tools") + 1] == "Read,Write,Edit,Bash,Grep,Glob"
+            and "Bash(uv run *)" in args[args.index("--allowedTools") + 1]
+        )
+        work = w.home / "v1" / "areas" / TARGET.replace("/", "__") / ".factory" / "work"
+        clone, temp, fs = str(work / workdir.name), str(work / f"{workdir.name}-tmp"), own["sandbox"]["filesystem"]
+        assert w.saw()["cwd"] == clone and w.saw()["remotes"] == "" and session.LOGIN not in w.saw()["env"]
+        assert fs["allowWrite"] == [clone, temp] and set(fs["denyWrite"]) >= {str(work.parent / "shell" / "tmp"), *wall.tool_scratch()}
+        assert own["env"]["TMPDIR"] == own["env"]["CLAUDE_CODE_TMPDIR"] == temp
+        assert not list(work.glob(f"{workdir.name}*"))  # the clone, its files and its temp folder are gone
+
+
+def test_nothing_a_checker_writes_reaches_the_pull_request():
+    with Site() as w:
+        w.commit("work.txt", "built", "factory/1")
+        before = git(w.bare, "for-each-ref")
+        got, workdir, *_ = check(w, "meddle")  # it edits a file, adds one and commits
+        assert (
+            got.ok
+            and got.commit == git(w.bare, "rev-parse", "factory/1")
+            and got.bundle is None
+            and not (workdir / "result.bundle").exists()
+        ), got
+        assert git(w.bare, "for-each-ref") == before
+        r = subprocess.run(["grep", "-rl", "from the checker", str(w.home / "v1" / "areas")], capture_output=True, text=True, check=False)
+        assert r.stdout == "", r.stdout
 
 
 def test_locked_packages_are_installed_before_the_session():

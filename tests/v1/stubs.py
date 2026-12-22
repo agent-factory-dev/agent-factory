@@ -44,6 +44,12 @@ _TICKET = {
     "priority": "p2",
     "size": "S",
 }
+
+
+def _case(case, expected, actual):
+    return {"case": case, "command": "linkcheck a.md", "expected": expected, "actual": actual, "passed": expected == actual}
+
+
 GOOD = {
     "claim": {
         "run_id": "r7-1", "worker": "factory", "host": "mac", "claimed_at": T0, "lease_until": T1, "step": "building",
@@ -55,7 +61,13 @@ GOOD = {
     "split": {"children": [8, 9]},
     "builder-result": {"verdict": "done", "summary": "Added line numbers and a test.", "follow_ups": [_IDEA]},
     "checker-verdict": {
-        "verdict": "PASS", "summary": "All met.", "lines": [{"line": "The output names the line", "met": True, "why": "test_lines.py"}],
+        "verdict": "PASS", "summary": "All met.",
+        "lines": [{
+            "line": "The output names the line", "met": True, "why": "seen in the output",
+            "command": "linkcheck README.md", "result": "README.md:3: a.md",
+        }],
+        "cases": [_case("An empty file", "nothing", "nothing"), _case("Two links on one line", "both, line 1", "both, line 1")],
+        "claims": [{"claim": "Added line numbers.", "holds": True, "why": "seen in the output"}],
     },
     "shaper-result": {"verdict": "shaped", "summary": "A small fix.", "ticket": _TICKET},
     "triage-result": {
@@ -89,6 +101,9 @@ BAD = {
         _but("checker-verdict", lines=[{"line": "The output names the line", "met": False, "why": "it does not"}]),
         _but("checker-verdict", verdict="FAIL"),  # no reason
         _but("checker-verdict", lines=[]),
+        _but("checker-verdict", cases=[_case("An empty file", "nothing", "a traceback")]),  # PASS with a case that failed
+        _but("checker-verdict", claims=[{"claim": "It never fails.", "holds": False, "why": "it does"}]),
+        _but("checker-verdict", cases=[{"case": "An empty file", "passed": True}]),  # not what was run, nor what came out
     ],
     "shaper-result": [
         _but("shaper-result", verdict="split"),  # no children
@@ -127,7 +142,8 @@ def failure(error, retry_at=None):
 class StubRunner:
     """A session runner in memory. Sessions end at once unless `hold`; `lose(handle)` is a killed process."""
 
-    def __init__(self):
+    def __init__(self, pulls):
+        self.pulls = pulls  # the fake GitHub's
         self.scripts, self.sessions, self.started, self.stopped, self.hold = {}, {}, [], [], False
 
     def script(self, role, *results):
@@ -146,6 +162,9 @@ class StubRunner:
                 "started_at": contracts.iso(ctx.now()),
             }
             result = self.scripts[role].pop(0) if self.scripts.get(role) else answer(role)
+            for (repo, _), pr in self.pulls.items():
+                if result.ok and (repo, pr["head"]["ref"]) == (inputs["repo"], inputs["branch"]):
+                    result.commit = pr["head"]["sha"]
             s = self.sessions[str(workdir)] = {"handle": handle, "result": result, "prompt": prompt, "inputs": inputs}
         return s["handle"]
 
@@ -176,7 +195,7 @@ class World:
     def __init__(self, **cfg):
         self.cfg = config.parse(TEMPLATE.read_text(encoding="utf-8")) | {"enabled_repos": [TARGET]} | cfg
         self.core, self.server, *_ = make_core()
-        self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(), {TARGET: 1}, timedelta(0)
+        self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(self.server.pulls), {TARGET: 1}, timedelta(0)
         self.slept = timedelta(0)
         for name, f in board_fields.spec()["issue-fields"].items():
             gh_fields.create_issue_field(self.core, ORG, name, f["type"], f["options"])

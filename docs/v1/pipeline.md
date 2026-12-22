@@ -38,7 +38,7 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 | Taken | build | ticket, claim (branch) | claim.session | Building, Ready |
 | Building | build | claim.session, builder-result, bundle | branch, PR, claim.pr, drop-file (follow-ups) | Checking, Blocked, Rethink |
 | Sent back | build | `feedback(ctx, item)`, claim (branch) | claim.session | Building, Blocked |
-| Checking | check | the PR's diff, ticket, checker-verdict | claim.session, checker-verdict note, send-back note, Rounds | CI, Sent back, Blocked |
+| Checking | check | the PR's diff and text, ticket, checker-verdict | claim.session, checker-verdict note, send-back note, Rounds | CI, Sent back, Blocked |
 | CI | ci | claim.pr, its checks, changed paths, `level(ctx, repo)` | send-back note, Rounds | Merging, Your merge, Sent back, Blocked |
 | Merging | merge | claim.pr, its checks, changed paths, `level(ctx, repo)` | rebase, squash-merge, issue closed, send-back note, Rounds | Done, Your merge, Sent back, Blocked |
 | Your merge | merge | claim.pr: did a human merge it? | issue closed | Done |
@@ -96,7 +96,13 @@ An Idea that is shaped keeps its issue but its name changes from `work.idea.7` t
 workdir = session_dir(ctx, claim["run_id"], "checker", rounds)
 handle = session_of(claim, workdir)
 if handle is None:
-    handle = start_session(ctx, "checker", prompt, workdir, {"files": {"ticket.md": ticket, "diff.patch": diff}})
+    handle = start_session(
+        ctx,
+        "checker",
+        prompt,
+        workdir,
+        {"files": {"ticket.md": ticket, "diff.patch": diff, "pull-request.md": text}, "repo": repo, "branch": claim["branch"]},
+    )
     update_claim(ctx, item, session=handle)
 result = poll_session(ctx, handle)
 if result is None:
@@ -105,6 +111,9 @@ if result is None:
 
 - One workdir is one session. Starting again in the same workdir returns the session already there, so a crash between the start and `update_claim` starts nothing twice. For a retry use another `n`: `f"{rounds}-1"`, and keep the number of retries in the claim's `counts`.
 - A session never holds a token. It gets files and a clone; it gives back a result JSON and, for builder and researcher, a git bundle. `poll_session` has checked the JSON against the role's shape.
+- The checker runs the change. It gets the builder's sandbox and an installed clone of the branch, writes only there and in a temp folder of its own, and all of it is thrown away. Only its result JSON is read, and it counts only while the PR is still at the commit the session was given (`result.commit`); else the check is run once more.
+- A checker's PASS counts only with a command and its result for each Done-when line, enough cases beyond the builder's tests (`checker-cases` of the job type), and the builder's claims compared with what happened (`_moved` and `_missed` in `lib/v1/stages/check.py`). After a FAIL the builder gets the reasons, each failed case (command, expected, actual) and each claim that does not hold.
+- The builder's summary is the "What changed" part of the PR, which the checker tests. When a ticket was sent back, the new summary replaces it.
 - A Research ticket goes through the same stages. The build stage starts a `researcher` for it instead of a `builder`, refuses a change to anything but the ticket's own `docs/research/<number>-<short-name>.md`, and files its follow-ups with Source research-factory (`lib/v1/stages/_research.py`).
 - After a restart the handle in the claim comment is all the loop needs. There is no local state file.
 - Shaping and triage sessions use a claim comment too, so they are found again the same way.

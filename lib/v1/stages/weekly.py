@@ -154,7 +154,12 @@ def _merge(ctx, repo, pr, events):
     if got is None:
         return
     if got.verdict != "PASS":
-        log.warning("%s#%s has no PASS, so a person must merge it: %s", repo, number, (got.result or {}).get("reasons") or got.why)
+        log.warning(
+            "%s#%s has no PASS, so a person must merge it: %s",
+            repo,
+            number,
+            got.result["reasons"] or got.result["summary"] if got.ok else got.why,
+        )
         return
     try:
         pulls.squash_merge(ctx.core, repo, number, sha=sha)

@@ -54,6 +54,7 @@ objects:
       steps: ordered steps
       done: what DONE means
       checker-criteria: what the checker looks at
+      checker-cases: how many cases of its own, beyond the builder's tests, the checker must try before a PASS
       allowed-actions: what the worker may do
   worker:
     meaning: The process that claims a Ready ticket and drives it. v1 runs one.

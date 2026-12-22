@@ -63,6 +63,7 @@ class SessionResult:
     error: str = None  # one of contracts.ERRORS, unless ok
     why: str = ""  # one line for a person
     retry_at: str = None  # usage-limit only: the reset, ISO, when it is known
+    commit: str = None  # the commit of its branch that it was given, when it ended well
     repo: str = None  # the repo in whose area it ran, and with whose login; None: the area for sessions without a repo
 
     @property
