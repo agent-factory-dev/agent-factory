@@ -1,4 +1,4 @@
-"""Build: a Taken or Sent back ticket gets a builder session, and what it built becomes a pull request.
+"""Build: a Taken or Sent back ticket gets a builder session (Research: a researcher, _research.py), and its work becomes a pull request.
 
   Taken, Sent back   (no job type: Blocked, needs-decision) start the session on the claim's branch (a branch GitHub has is continued) -> Building
   Building           done: check the commits, push, open the PR -> Checking
@@ -43,6 +43,7 @@ from lib.v1.gh import issues, pulls
 from lib.v1.gh.core import GHError
 from lib.v1.runner import poll_session, session_dir, session_of, start_session
 from lib.v1.session import NO_ACCESS, RESULT_REF, git, out, remote
+from lib.v1.stages import _research
 
 log = logging.getLogger("factory.build")
 
@@ -74,14 +75,15 @@ def run(ctx, item):
     state, last = ctx.gh.get_fields(item)[status.STATUS], feedback(ctx, item)
     retry = _retry_key(claim, last)
     n = f"{last['round'] if last else 0}" + ("-1" if claim["counts"].get(retry) else "")
-    workdir = session_dir(ctx, claim["run_id"], "builder", n)
+    role = _role(ctx, item, claim, state)
+    workdir = session_dir(ctx, claim["run_id"], role, n)
     handle = session_of(claim, workdir)
     if handle is None:
-        handle = _start(ctx, item, claim, state, last, workdir)
+        handle = _start(ctx, item, claim, state, last, role, workdir)
         if handle is None:
             return
     if state != STATE.BUILDING:
-        ctx.move(item, STATE.BUILDING, f"builder session {workdir.name} started")
+        ctx.move(item, STATE.BUILDING, f"{role} session {workdir.name} started")
         return
     got = poll_session(ctx, handle)
     if got is None or got.error == "lost":
@@ -94,11 +96,18 @@ def run(ctx, item):
         _failed(ctx, item, claim, retry, got.error, got.why, got.usage, got.retry_at)
 
 
+def _role(ctx, item, claim, state):
+    """Who works this ticket. While Building it is who was started: an issue type changed meanwhile must not start a second session."""
+    if state == STATE.BUILDING and claim["session"]:
+        return claim["session"]["role"]
+    return _research.ROLE if _research.is_research(ctx, issues.get(ctx.core, *ctx.issue(item))) else "builder"
+
+
 def _retry_key(claim, last):
     return f"builder-retry {claim['run_id']} {last['round'] if last else 0}"
 
 
-def _start(ctx, item, claim, state, last, workdir):
+def _start(ctx, item, claim, state, last, role, workdir):
     """Start the session (or find the one this workdir has) and put it in the claim. None: not now, and the item has moved on."""
     until = limited_until(ctx)
     if until and not workdir.exists():  # one that was started before a kill is only found again
@@ -135,8 +144,8 @@ def _start(ctx, item, claim, state, last, workdir):
         "branch": branch,
         "seconds": max(1, budget),
     }
-    handle = start_session(ctx, "builder", text, workdir, inputs)
-    update_claim(ctx, item, session=handle, branch=branch, step="the builder is working")
+    handle = start_session(ctx, role, text, workdir, inputs)
+    update_claim(ctx, item, session=handle, branch=branch, step=f"the {role} is working")
     return handle
 
 
@@ -154,6 +163,8 @@ def prompt(ctx, item, issue, last):
         f"Done means: {job['done']} Code opens and merges the pull request and closes the issue.",
         f"The checker will judge: {'; '.join(job['checker-criteria'])}.",
     ]
+    if _research.is_research(ctx, issue):
+        text += ["", *_research.task(ctx, item)]
     if last:
         text += ["", f"The work so far is on your branch. It was sent back by {last['by']} (round {last['round']}). Fix exactly this:"]
         text += [f"- {r}" for r in last["reasons"]]
@@ -165,7 +176,7 @@ def prompt(ctx, item, issue, last):
 
 def _finish(ctx, item, claim, retry, workdir, got):
     said = got.result
-    _follow_ups(ctx, item, workdir, said)
+    _follow_ups(ctx, item, claim, workdir, said)
     if said["verdict"] == "done":
         try:
             pr = _publish(ctx, item, claim, workdir, got)
@@ -173,7 +184,7 @@ def _finish(ctx, item, claim, retry, workdir, got):
             block(ctx, item, e.reason, str(e), **got.usage)
             return
         if pr is None:
-            _failed(ctx, item, claim, retry, "bad-result", "the builder said done but committed nothing", got.usage)
+            _failed(ctx, item, claim, retry, "bad-result", "the session said done but committed nothing", got.usage)
             return
         update_claim(ctx, item, pr=pr, step="built, waits for the checker")
         ctx.move(item, STATE.CHECKING, f"built: {pr}", **got.usage)
@@ -193,9 +204,10 @@ def _failed(ctx, item, claim, retry, error, why, usage, retry_at=None):
     block(ctx, item, FAILED[error], why, error=error, retry_at=retry_at, **usage)
 
 
-def _follow_ups(ctx, item, workdir, said):
+def _follow_ups(ctx, item, claim, workdir, said):
     if said["follow_ups"]:
-        ideas = {"kind": "ideas", "source": SOURCE.AGENT_IN_WORK, "parent": item, "ideas": said["follow_ups"]}
+        source = SOURCE.RESEARCH_FACTORY if claim["session"]["role"] == _research.ROLE else SOURCE.AGENT_IN_WORK
+        ideas = {"kind": "ideas", "source": source, "parent": item, "ideas": said["follow_ups"]}
         drop(ctx.home, workdir.name, ideas)
 
 
@@ -203,7 +215,7 @@ def _keep(ctx, item, claim, workdir, got):
     """Push what an unfinished session committed, for the next one. Work that may not be pushed is left out."""
     if got.bundle:
         try:
-            _push(ctx, ctx.fields(item)[TARGET_REPO], claim, workdir, _checked(workdir, RESULT_REF))
+            _push(ctx, ctx.fields(item)[TARGET_REPO], claim, workdir, _checked(claim, workdir, RESULT_REF))
         except Refused as e:
             log.warning("%s: the unfinished work is not kept: %s", item, e)
 
@@ -220,7 +232,7 @@ def _publish(ctx, item, claim, workdir, got):
     if not got.bundle and not _branch_has_work(origin, default, claim["branch"]):
         return None
     made = RESULT_REF if got.bundle else f"refs/heads/{claim['branch']}"
-    tip = _checked(workdir, made, (("PR title", title), ("PR body", body)))
+    tip = _checked(claim, workdir, made, (("PR title", title), ("PR body", body)))
     if got.bundle:
         _push(ctx, repo, claim, workdir, tip)
     if claim["pr"] and pulls.get(ctx.core, *parse_ref(claim["pr"]))["state"] == "open":
@@ -250,8 +262,8 @@ def _branch_has_work(origin, default, branch):
     return out(origin, "rev-list", "--count", f"refs/heads/{default}..{ref}") != "0"
 
 
-def _checked(workdir, ref, texts=()):
-    """The commit of `ref`, once nothing in it (or in `texts`) is refused."""
+def _checked(claim, workdir, ref, texts=()):
+    """The commit of `ref`, once nothing in it (or in `texts`) is refused. A researcher may change its findings folder only."""
     origin = workdir / "origin.git"
     tip, default = out(origin, "rev-parse", ref), f"refs/heads/{_default(origin)}"
 
@@ -259,7 +271,10 @@ def _checked(workdir, ref, texts=()):
         return git(origin, *args, input=input).stdout
 
     try:
-        bad = denypaths.problems(read, out(origin, "merge-base", default, tip), tip, DENIED)
+        base = out(origin, "merge-base", default, tip)
+        bad = denypaths.problems(read, base, tip, DENIED)
+        if claim["session"]["role"] == _research.ROLE:
+            bad += _research.outside(read, base, tip)
         public = out(origin, "for-each-ref", "--format=%(objectname)", "refs/heads").split()
         found = scan.findings(read, tip, public, extra=texts)
     except (denypaths.DenyError, scan.ScanError) as e:
