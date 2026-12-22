@@ -10,9 +10,9 @@ lib/v1/runner.py (`start_session`, `poll_session`, `stop_session`); every role u
   -> result.json, the last thing written; the clone is removed
 
 Where things are, under the factory home ($AGENT_FACTORY_HOME):
-  v1/sessions/<session>/       job.json, handle.json, claude.json (what claude printed), prepare.log, origin.git, result.bundle,
-                               result.json. No session can read it. `lock` is held while the keeper lives; `mark` is held open by
-                               everything it started, so what a kill left running is found and stopped.
+  v1/sessions/<session>/       job.json, handle.json, claude.json and claude.err (what claude printed), keeper.log, prepare.log,
+                               origin.git, result.bundle, result.json. No session can read it. `lock` is held while the keeper lives;
+                               `mark` is held open by everything it started, so what a kill left running is found and stopped.
   v1/areas/<owner>__<repo>/    the repo's area, as in the prototype (lib/area.py): .factory/config is its own Claude config
                                folder, .factory/plugin its pinned plugin copy (agents/v1 of the code that runs, checked against
                                its lock before each session), .factory/work the clones. NO_REPO is for sessions without a repo.
@@ -29,6 +29,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -541,7 +542,8 @@ def set_up_area(state):
     fixed = {
         "path": f"{state.parent}\n",
         "gitconfig": "[user]\n\tname = Agent Factory\n\temail = factory@localhost\n[commit]\n\tgpgsign = false\n",
-        "shell/.zshenv": "",
+        # SCRUB drops this name from the settings' env, and git then stops at the home gitconfig, which the sandbox closes
+        "shell/.zshenv": f"export GIT_CONFIG_GLOBAL={shlex.quote(str(state / 'gitconfig'))}\n",
         "shell/.zshrc": "",
         "work/pyproject.toml": wall.STOP_FILE,
     }

@@ -130,6 +130,10 @@ def test_session_gets_an_allowlisted_env_and_no_token():
         assert set(saw["env"]) <= ENV_ALLOWED, set(saw["env"]) - ENV_ALLOWED
         assert session.LOGIN not in saw["env"] and saw["env"][session.SCRUB] == "1"
         assert saw["env"]["CLAUDE_CONFIG_DIR"] == str(area / "config")
+        # the session's shell: Claude Code drops GIT_CONFIG_GLOBAL from it, so the area's start file sets it
+        shell = {"ZDOTDIR": str(area / "shell"), "PATH": os.environ["PATH"], "HOME": "/var/empty"}
+        r = subprocess.run(["zsh", "-c", "git config --global user.name"], env=shell, capture_output=True, text=True, check=False)
+        assert r.stdout.strip() == "Agent Factory", r.stderr
         for secret in (MACHINE_BEARER, *SECRETS.values()):
             assert secret not in json.dumps(saw), secret
             files = [p for p in (w.home / "v1").rglob("*") if p.is_file()]
