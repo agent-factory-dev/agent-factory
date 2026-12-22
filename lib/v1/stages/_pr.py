@@ -54,6 +54,14 @@ def conflict(pr):
     return f"The branch conflicts with {base}: bring it up to date with {base} and resolve the conflict."
 
 
+def merge_message(ctx, item, pr):
+    """(title, message) of the squash commit. GitHub's own message holds the builder's commit messages; there, as in a title, a
+    "fixes #3" would close issue 3, so the message is ours and the title keeps the word and the number apart."""
+    repo, number = ctx.issue(item)
+    title = contracts._CLOSING.sub(r"\1 issue\2", pr["title"])
+    return f"{title} (#{pr['number']})", f"Closes {repo}#{number}"
+
+
 def block_closed(ctx, item, pr):
     contracts.block(
         ctx, item, contracts.REASON.NEEDS_DECISION, f"{pr['html_url']} was closed without a merge: close the ticket too, or reopen the PR"

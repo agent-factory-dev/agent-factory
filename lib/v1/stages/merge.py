@@ -39,10 +39,7 @@ def _merge(ctx, item, repo, pr):
     if state == "failure":
         send_back(ctx, item, "ci", reasons)  # lint: ok who sent it back, not the timer
     elif state == "success":
-        # the message is given because GitHub's own holds the builder's commit messages, and a "fixes #3" in one would close issue 3
-        ticket_repo, number = ctx.issue(item)
-        title, message = f"{pr['title']} (#{pr['number']})", f"Closes {ticket_repo}#{number}"
-        pulls.squash_merge(ctx.core, repo, pr["number"], title, message, sha=pr["head"]["sha"])
+        pulls.squash_merge(ctx.core, repo, pr["number"], *_pr.merge_message(ctx, item, pr), sha=pr["head"]["sha"])
         _done(ctx, item, pr, "squash-merged")
 
 

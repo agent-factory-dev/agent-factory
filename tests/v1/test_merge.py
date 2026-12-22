@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib.v1 import contracts, stages
 from lib.v1.contracts import BLOCK_REASON, REASON, ROUNDS, STATE, WORKER
+from lib.v1.stages import _pr
 from tests.v1.fakegh import changes
 from tests.v1.stubs import TARGET, World
 
@@ -97,6 +98,15 @@ def test_a_conflict_while_ci_waits_is_sent_back():
         assert_sent_back(w, item, "merge", "conflicts with main")
 
 
+def test_a_conflict_with_green_checks_is_sent_back_at_any_level():
+    for level in (0, 1):
+        with world(STATE.CI) as (w, item):
+            w.levels[TARGET] = level
+            pull(w, item)["mergeable"] = False
+            tick(w, item)
+            assert_sent_back(w, item, "merge", "conflicts with main")
+
+
 # ---- who merges ----
 
 
@@ -182,6 +192,13 @@ def test_behind_is_rebased_and_merged_only_when_green_again():
         tick(w, item)
         assert_done(w, item)
         assert len(w.server.rebased) == 1
+
+
+def test_the_merge_commit_closes_only_the_ticket():
+    with world(STATE.MERGING) as (w, item):
+        pull(w, item)["title"] = "Fix #3 in the parser"
+        title, message = _pr.merge_message(w.ctx(), item, pull(w, item))
+        assert (title, message) == ("Fix issue #3 in the parser (#1)", "Closes lab/work#1")
 
 
 def test_red_after_the_rebase_is_sent_back():
