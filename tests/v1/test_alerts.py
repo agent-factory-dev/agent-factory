@@ -31,7 +31,7 @@ START = datetime(2026, 1, 8, 12, tzinfo=UTC)  # a Thursday noon: no test is near
 
 
 class Discord(BaseHTTPRequestHandler):
-    """The three calls of Discord's API the factory makes. `down`: every post is refused."""
+    """The four calls of Discord's API the factory makes. `down`: every post is refused."""
 
     def do_GET(self):
         self._answer(200, self.server.channels)
@@ -47,6 +47,11 @@ class Discord(BaseHTTPRequestHandler):
             words.heard("discord", body["content"])
             s.posts.append({"channel": self.path.split("/")[2], **body})
         return self._answer(200, {"id": "1"})
+
+    def do_PATCH(self):
+        """The order of the channels, which no test here looks at."""
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self._answer(200, {})
 
     def _answer(self, code, data):
         good = self.headers["Authorization"] == f"Bot {TOKEN}" and self.headers["User-Agent"].startswith("DiscordBot (")
@@ -168,6 +173,7 @@ def test_cleared_only_when_code_clears_outside_down():
         assert w.status(item) == STATE.READY
         (text,) = w.said()
         assert text.startswith("**Cleared** [") and text.endswith("You have nothing to do.") and "<@" not in text, text
+        assert len({m["channel"] for m in w.discord.posts}) == 1  # beside the alert it ends
         w.gh.items[item].update({"Status": STATE.BUILDING, "Code status": STATE.BUILDING})
         contracts.take_claim(w.ctx(), item, "again")
         contracts.block(w.ctx(), item, REASON.OUTSIDE_DOWN, "GitHub is down")
@@ -220,14 +226,56 @@ def test_a_failed_post_comes_again_and_holds_up_nothing():
 
 def test_the_channel_is_made_once_or_reused():
     with Bot() as w:
+        voice, elsewhere = w.discord.channels[0], {"id": "10", "name": "needs-you", "type": 0, "parent_id": "11"}
+        w.discord.channels.append(elsewhere)  # another site's
         for _ in range(2):
             contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_ACCESS, "no rights")
             w.said()
-        assert [c for c in w.discord.channels if c["type"] == 0] == [{"id": "101", "name": "lab", "type": 0}]
-        assert {m["channel"] for m in w.discord.posts} == {"101"}
-        w.discord.channels[-1]["name"] = "L-ab"
+        category = {"id": "102", "name": "lab", "type": 4, "parent_id": None}  # no name in the settings: the org's
+        made = {"id": "103", "name": "needs-you", "type": 0, "parent_id": "102"}
+        assert w.discord.channels == [voice, elsewhere, category, made]
+        assert {m["channel"] for m in w.discord.posts} == {"103"}
+        w.discord.channels[2]["name"], w.discord.channels[3]["name"] = "L-ab", "Needs_You"
         contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_ACCESS, "no rights")
-        assert len(w.said()) == 1 and len(w.discord.channels) == 2
+        assert len(w.said()) == 1 and len(w.discord.channels) == 4
+
+
+def test_each_kind_of_message_has_its_channel_and_only_one_mentions_the_owner():
+    with Bot() as w:
+        w.cfg["discord"] = w.cfg["discord"] | {"category": "Factory lab", "needs_you": "for-you", "daily": "news"}
+        contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_ACCESS, "no rights")
+        w.ctx().move(w.put(STATE.BUILDING), STATE.RETHINK, "it exists already")
+        w.said()
+        for what, to in ((contracts.CLAUDE_DOWN, "builder:r1-s"), (contracts.CLAUDE_DOWN, "")):
+            w.ctx().event(contracts.LOGIN, what, "x", to=to)
+        w.said()
+        for what in (contracts.CLAUDE_ANSWERS, contracts.CLAUDE_WORKS):
+            w.ctx().event(contracts.LOGIN, what, "x")
+        w.said()
+        w.until("wednesday", 9)
+        w.said()
+        (category,) = [c for c in w.discord.channels if c["type"] == 4]
+        names = {c["id"]: c["name"] for c in w.discord.channels if c.get("parent_id") == category["id"]}
+        heads = [(names[m["channel"]], re.split(r"[*,]+", m["content"])[1]) for m in w.discord.posts]
+        assert category["name"] == "Factory lab" and heads == [
+            ("for-you", "Blocked"),
+            ("for-you", "Rethink"),
+            ("for-you", "No answer from Claude"),
+            ("for-you", "Claude works again"),
+            ("news", "Daily summary"),
+        ], heads
+        assert {names[m["channel"]] for m in w.discord.posts if "<@" in m["content"] or m["allowed_mentions"] != {"parse": []}} == {
+            "for-you"
+        }
+
+
+def test_without_channels_in_the_settings_one_gets_everything():
+    with Bot() as w:
+        w.cfg["discord"] = None
+        contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_ACCESS, "no rights")
+        w.until("monday", 9)
+        assert len(w.said()) == 2 and {m["channel"] for m in w.discord.posts} == {"101"}
+        assert w.discord.channels[1:] == [{"id": "101", "name": "lab", "type": 0, "parent_id": None}]
 
 
 def test_without_a_bot_nothing_fails_and_paused_still_alerts():
