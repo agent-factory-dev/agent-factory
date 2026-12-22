@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEASE = timedelta(hours=3)
 STATUSES = ("open", "claimed", "held", "done")
+LIMIT_RELEASE = "release: session ended on a usage limit"  # the starter's own; not counted as a release without progress
 EVENT_STAGE = {"open": "queued", "claimed": "building", "held": "held", "done": "done"}
 
 
@@ -258,11 +259,19 @@ def releases_without_progress(path):
             continue
         m = re.match(r"- \S+ \S+?: (\w+)", line)
         kind = m.group(1) if m else ""
+        if kind == "release" and LIMIT_RELEASE in line:
+            continue
         if kind == "release" or (kind == "take" and "(lease of " in line):  # a lapsed claim retaken counts as a release
             n += 1
         elif kind in ("tick", "proof"):
             n = 0
     return n
+
+
+def release_dead(folder, did, who, usage_limit):
+    """Release the claim of a session that ended without finishing (the caller holds the item lock)."""
+    note = LIMIT_RELEASE if usage_limit else "release: session ended without finishing"
+    change(folder, did, who, "open", {"claimed-by": "none", "expires": "none"}, note)
 
 
 def hold_if_stalled(folder, did, limit):
