@@ -104,6 +104,35 @@ def test_follow_ups_go_under_their_ticket_without_the_agents_scores():
         assert w.status(ticket) == STATE.BUILDING
 
 
+def test_a_parent_takes_a_hundred_ideas_and_no_more():
+    with world() as w:
+        ticket = w.put(STATE.BUILDING)
+        for n in range(99):
+            child = issues.create(w.core, WORK, f"child {n}", "text")
+            hierarchy.add_sub_issue(w.core, WORK, 1, child["id"])
+        follow_ups = {"kind": "ideas", "source": SOURCE.AGENT_IN_WORK, "parent": ticket}
+        contracts.drop(w.ctx().home, "a-two", {**follow_ups, "ideas": [IDEA, SECOND]})
+        assert not tick(w).failed and names(w, "bad") == ["a-two.json"] and len(opened(w)) == 100
+        contracts.drop(w.ctx().home, "b-one", {**follow_ups, "ideas": [IDEA]})
+        w.gh.set_fields, real = None, w.gh.set_fields  # linked, but not in Inbox yet
+        assert tick(w).failed and len(children(w, 1)) == 100
+        w.gh.set_fields = real
+        assert not tick(w).failed and names(w, "done") == ["b-one.json"], "its own Idea does not count against it"
+        assert w.status("work.idea.101") == STATE.INBOX and len(opened(w)) == 101
+
+
+def test_an_answer_from_github_that_makes_no_sense_does_not_condemn_the_file():
+    with world() as w:
+        ticket = w.put(STATE.BUILDING)
+        contracts.drop(w.ctx().home, "r1", {"kind": "ideas", "source": SOURCE.AGENT_IN_WORK, "parent": ticket, "ideas": [IDEA]})
+        real, issues.get = issues.get, lambda *a: json.loads("<html>")
+        try:
+            assert tick(w).failed
+        finally:
+            issues.get = real
+        assert names(w) == ["r1.json"] and names(w, "bad") == [] and not tick(w).failed and names(w, "done") == ["r1.json"]
+
+
 def test_a_dump_alone_is_filed():
     with world() as w:
         contracts.drop(w.ctx().home, "talk-1", {**DROP, "ideas": []})
@@ -120,6 +149,8 @@ def test_a_malformed_file_is_kept_in_bad_with_an_event():
         "elsewhere.json": {"kind": "ideas", "source": "agent-in-work", "parent": "linkcheck.ticket.1", "ideas": [IDEA]},
         "title.json": {**DROP, "ideas": [IDEA, {**IDEA, "title": "x" * 257}]},
         "text.json": {**DROP, "dump": {"title": "t", "text": "x" * 65536}},
+        "many.json": {**DROP, "ideas": [IDEA] * 101},
+        "deep.json": "[" * 200000,
         "x.idea.7.json": "not json",
     }
     with world() as w:
@@ -132,7 +163,7 @@ def test_a_malformed_file_is_kept_in_bad_with_an_event():
         assert names(w) == [] and names(w, "bad") == sorted([*bad, "bytes.json"]) and names(w, "done") == ["good.json"]
         refused = [e for e in w.events() if e["what"] == "drop-file-refused"]
         assert sorted(e["item"] for e in refused) == sorted(f"site.drop.{n}" for n in [*bad, "bytes.json"])
-        assert not any(contracts.about_item(e) for e in refused) and all("kept as bad/" in e["why"] for e in refused)
+        assert not any(contracts.about_item(e) for e in refused) and all("moved to drop/bad" in e["why"] for e in refused)
         assert "source" in next(e["why"] for e in refused if e["item"] == "site.drop.shape.json")
 
 

@@ -2,7 +2,7 @@
 
   file_dump(ctx, title, text, source)        a Dump: raw text, off the board
   file_idea(ctx, idea, source, parent)       an Idea: under its Dump or ticket, in Inbox (contracts.file_idea calls this)
-  read_drop(ctx, path)                       the checked contents of a drop file; raises ValueError when it can never be filed
+  read_drop(ctx, path)                       the checked contents of a drop file; raises ContractError when it can never be filed
   file_drop(ctx, name, data, written_at)     a drop file's Dump and Ideas
 
 `file_drop` can be cut short anywhere and called again. Each issue it opens carries a mark (the file's name and a place in it), and
@@ -22,6 +22,7 @@ from lib.v1.gh.core import GHError
 
 IDEAS = "ideas"  # the kind of drop file that is filed; `rethink` is about an item that exists already
 MAX_TITLE, MAX_BODY = 256, 65536  # GitHub's limits for an issue, in characters  # lint: ok
+MAX_CHILDREN = 100  # GitHub's limit of sub-issues per issue  # lint: ok
 GONE = (404, 410)  # lint: ok HTTP: no such issue, deleted issue
 
 
@@ -72,7 +73,8 @@ def _check_parent(ctx, parent):
         (repo, number), kind = contracts.key(parent), parent.rsplit(".", 2)[1]
     except ValueError:
         raise ContractError(f"parent {parent!r} is not a full name (repo.type.number)") from None
-    ontology.default().object_type(kind)
+    if kind not in ontology.default().objects:
+        raise ContractError(f"parent {parent}: {kind!r} is not an object type")
     if repo != work_repo():
         raise ContractError(f"parent {parent}: only an issue in {work_repo()} can have Ideas")
     try:
@@ -141,27 +143,52 @@ def file_idea(ctx, idea, source, parent=None):
 # ---- a drop file ----
 
 
+def _marks(name, data):
+    """{mark: place} of everything in a drop file; place 0 is the Dump."""
+    return {_mark(name, place): place for place in range(len(data["ideas"]) + 1)}
+
+
+def _place(marks, issue):
+    """The place in the file this issue was opened for, or None. The mark is the last line of its body."""
+    return marks.get((issue["body"] or "").rstrip().rpartition("\n")[2])
+
+
+def _check_room(ctx, path, data):
+    """Raise when the parent cannot take these Ideas. Those an earlier try put there do not count twice."""
+    others = 0
+    if data["parent"]:
+        number, marks = _check_parent(ctx, data["parent"]), _marks(path.stem, data)
+        children = hierarchy.sub_issues(ctx.core, ctx.issue(data["parent"])[0], number)
+        others = sum(_place(marks, child) is None for child in children)
+    if others + len(data["ideas"]) > MAX_CHILDREN:
+        raise ContractError(f"{others} sub-issues there and {len(data['ideas'])} Ideas here: GitHub takes {MAX_CHILDREN} per parent")
+
+
 def read_drop(ctx, path):
-    """The checked contents of a drop file. ValueError: it can never be filed. Any other error: try again later."""
-    data = contracts.validate("drop-file", json.loads(path.read_text(encoding="utf-8")))
+    """The checked contents of a drop file. ContractError: it can never be filed. Any other error: try again later."""
+    text = path.read_bytes()
+    try:
+        data = json.loads(text.decode("utf-8"))
+    except (ValueError, RecursionError) as e:
+        raise ContractError(f"not JSON that can be read: {type(e).__name__}: {e}") from None
+    data = contracts.validate("drop-file", data)
     if data["kind"] == IDEAS:
         if data["dump"]:
             _dump_text(data["dump"], _mark(path.stem, 0))
         for place, idea in enumerate(data["ideas"], 1):
             _idea_text(idea, _mark(path.stem, place))
-        if data["parent"]:
-            _check_parent(ctx, data["parent"])
+        _check_room(ctx, path, data)
     return data
 
 
 def _filed(ctx, marks, since):
-    """{place: issue} of what an earlier, cut-short call opened: the issues whose last line is one of `marks` ({mark: place})."""
+    """{place: issue} of what an earlier, cut-short call opened: the issues that carry one of `marks`."""
     found, page = {}, 1
     while True:
         query = f"state=all&since={since:%Y-%m-%dT%H:%M:%SZ}&per_page={hierarchy.PER_PAGE}&page={page}"
         rows = ctx.core.rest("GET", f"/repos/{ctx.org}/{work_repo()}/issues?{query}")
         for issue in rows:
-            place = marks.get((issue["body"] or "").rstrip().rpartition("\n")[2])
+            place = _place(marks, issue)
             if place is not None:
                 found[place] = issue
         if len(rows) < hierarchy.PER_PAGE:
@@ -172,8 +199,8 @@ def _filed(ctx, marks, since):
 def file_drop(ctx, name, data, written_at):
     """File a checked drop file; what is on GitHub already is not filed again. `written_at`: when the file was written, so only
     issues changed since then are looked at (a day of margin, for clocks that differ)."""
-    marks = {_mark(name, place): place for place in range(len(data["ideas"]) + 1)}  # 0 is the Dump
-    have, source, parent = _filed(ctx, marks, written_at - timedelta(days=1)), data["source"], data["parent"]
+    have = _filed(ctx, _marks(name, data), written_at - timedelta(days=1))
+    source, parent = data["source"], data["parent"]
     if data["dump"]:
         dump = have.get(0) or _open(ctx, JOB.DUMP, _dump_text(data["dump"], _mark(name, 0)))
         parent = _name("dump", dump)
