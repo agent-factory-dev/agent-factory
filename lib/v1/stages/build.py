@@ -182,6 +182,7 @@ def prompt(ctx, item, issue, last):
     if last:
         text += ["", f"The work so far is on your branch. It was sent back by {last['by']} (round {last['round']}). Fix exactly this:"]
         text += [f"- {r}" for r in last["reasons"]]
+        text += ["", "Your summary replaces the one on the pull request: say what the whole change does, not only this fix."]
     return "\n".join(text)
 
 
@@ -254,9 +255,11 @@ def _publish(ctx, item, claim, workdir, got):
         raise Refused(f"the work was not published: it has no file with the findings, {_research.findings_file(key(item)[1])}")
     if got.bundle:
         _push(ctx, repo, claim, workdir, tip)
-    if claim["pr"] and pulls.get(ctx.core, *parse_ref(claim["pr"]))["state"] == "open":
-        return claim["pr"]
-    pr = pulls.find_open(ctx.core, repo, claim["branch"])
+    pr = pulls.get(ctx.core, *parse_ref(claim["pr"])) if claim["pr"] else None
+    if not pr or pr["state"] != "open":
+        pr = pulls.find_open(ctx.core, repo, claim["branch"])
+    if pr and pr["body"] != body:  # the checker holds the change against this text, so it must be the last session's
+        pulls.edit_body(ctx.core, repo, pr["number"], body)
     if not pr:
         try:
             pr = pulls.open_pr(ctx.core, repo, claim["branch"], default, title, body)

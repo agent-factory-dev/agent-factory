@@ -49,6 +49,13 @@ def install(server):
         size, page = int(q.get("per_page", 30)), int(q.get("page", 1))
         return 200, {"total_count": len(runs), "check_runs": runs[(page - 1) * size : page * size]}
 
+    def edit(srv, m, body, query, headers):
+        pr = srv.pulls.get((m[1], int(m[2])))
+        if not pr:
+            return 404, {"message": "Not Found"}
+        pr |= body
+        return 200, pr
+
     def merge(srv, m, body, query, headers):
         pr = srv.pulls.get((m[1], int(m[2])))
         if not pr:
@@ -73,5 +80,6 @@ def install(server):
     server.route("GET", REPO + "/pulls", find)
     server.route("GET", REPO + r"/pulls/(\d+)", get)
     server.route("GET", REPO + r"/commits/([\w.-]+)/check-runs", checks)
+    server.route("PATCH", REPO + r"/pulls/(\d+)", edit)
     server.route("PUT", REPO + r"/pulls/(\d+)/merge", merge)
     server.graphql_handlers += [("pullRequest(number", pr_id), ("updatePullRequestBranch", rebase)]

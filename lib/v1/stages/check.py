@@ -1,10 +1,13 @@
-"""Check stage: a Claude session that only reads judges the PR's diff against the ticket, and code acts on its verdict.
+"""Check stage: a second Claude session runs the PR's change in a clone of its own and judges it against the ticket; code acts on its verdict.
 
 PASS -> CI. FAIL -> Sent back, Rounds + 1 (past max_rounds: Blocked). The verdict is kept as a comment on the issue.
 A session that was lost or gave no usable verdict is started once more in the same round; the workdir in the claim says which
 of the two it is, so a restarted loop knows it too.
 While the Claude login is at its usage limit, or Claude is down, nothing is started and the item waits. The Checking time limit and its one re-run belong to
 stages/timeouts.py: a checker it stopped is a lost one here, so the session gets no time limit of its own.
+Nothing the session writes is taken out of its clone but the verdict (lib/v1/session.py), and that counts only for the commit it was
+given (`_moved`). A PASS counts only when it names what was run for each line, enough cases of the checker's own (`checker-cases` of
+the job type), and the builder's claims it compared (`_missed`).
 The checker's brief is agents/v1/checker.md, which the session runner loads by role. The prompt made here adds what differs per
 ticket: its Done-when lines and the criteria of its job type (core/ontology-v1/jobtypes.yaml).
 """
@@ -24,6 +27,7 @@ from lib.v1.contracts import (  # fmt: skip
     parse_ref,
     quiet,
     read_claim,
+    render_note,
     send_back,
     session_failed,
     type_missing,
@@ -39,6 +43,8 @@ ROLE, NOTE = "checker", "checker-verdict"
 TOO_LARGE = 406  # GitHub's answer for a diff over its size limit  # lint: ok an HTTP status
 BAD_RESULT = "bad-result"
 RETRIED = ("lost", BAD_RESULT)
+COMMENT = 65_536  # characters; GitHub refuses a longer comment  # lint: ok
+LENGTHS = (2000, 500, 100)  # characters a text of a verdict may keep: the first that makes the comment fit  # lint: ok
 BLOCKS = {  # others: keeps-failing
     USAGE_LIMIT: REASON.OUTSIDE_DOWN,
     CLAUDE_DOWN: REASON.OUTSIDE_DOWN,
@@ -62,7 +68,7 @@ def run(ctx, item):
     got = poll_session(ctx, handle)
     if got is None:
         return
-    if got.ok and (missed := _missed(issue, got.result)):
+    if got.ok and (missed := _moved(ctx, claim, got) or _missed(ctx, issue, got.result)):
         got = SessionResult(ok=False, usage=got.usage, error=BAD_RESULT, why=missed)
     if not got.ok and got.error in RETRIED and not retry:
         if _start(ctx, item, claim, issue, second, retries=1):
@@ -71,11 +77,12 @@ def run(ctx, item):
         why = f"the work could not be checked: {session_failed(got.error, got.why)}"
         block(ctx, item, BLOCKS.get(got.error, REASON.KEEPS_FAILING), why, error=got.error, retry_at=got.retry_at, **got.usage)
     else:
+        got.result = _tidy(got.result, handle["workdir"].rpartition("/")[2])
         _keep(ctx, item, got.result, handle)
         if got.verdict == "PASS":
             ctx.move(item, STATE.CI, "checker PASS", **got.usage)
         else:
-            send_back(ctx, item, ROLE, got.result["reasons"], **got.usage)
+            send_back(ctx, item, ROLE, _reasons(got.result), **got.usage)
 
 
 def _start(ctx, item, claim, issue, workdir, retries=0):
@@ -87,12 +94,12 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
         block(ctx, item, REASON.NEEDS_DECISION, "the ticket has no list under `Done when`, so nobody can check the work. Add one")
         return False
     kind = (issue["type"] or {}).get("name")
-    job = next((j for j in ctx.onto.jobtypes.values() if j["github-type"] == kind), None)
+    job = _job(ctx, issue)
     if job is None:
         block(ctx, item, REASON.NEEDS_DECISION, type_missing(ctx, kind))
         return False
     try:
-        diff = pulls.diff(ctx.core, *parse_ref(claim["pr"]))
+        diff, pr = pulls.diff(ctx.core, *parse_ref(claim["pr"])), pulls.get(ctx.core, *parse_ref(claim["pr"]))
     except GHError as e:
         if e.status != TOO_LARGE:
             raise
@@ -107,6 +114,7 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
         "files": {
             "ticket.md": f"# {issue['title']}\n\n{issue['body']}",
             "diff.patch": diff.strip() or "(this PR changes no file)",
+            "pull-request.md": pr["body"] or "(this PR has no text)",
         },
         "repo": parse_ref(claim["pr"])[0],
         "branch": claim["branch"],
@@ -117,12 +125,18 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
     return True
 
 
+def _job(ctx, issue):
+    kind = (issue["type"] or {}).get("name")
+    return next((j for j in ctx.onto.jobtypes.values() if j["github-type"] == kind), None)
+
+
 def _prompt(kind, job, wanted):
     criteria = "\n".join(f"- {c}" for c in job["checker-criteria"])
     lines = "\n".join(f"{i}. {line}" for i, line in enumerate(wanted, 1))
     return (
-        "Judge the change in diff.patch against the ticket in ticket.md.\n\n"
-        f"## The ticket's Done-when lines\n\n{lines}\n\n## Criteria for this job type ({kind})\n\n{criteria}\n"
+        "Judge the change in diff.patch against the ticket in ticket.md. What the builder says about it is in pull-request.md.\n\n"
+        f"## The ticket's Done-when lines\n\n{lines}\n\n## Criteria for this job type ({kind})\n\n{criteria}\n\n"
+        f"A PASS needs a command and its result for every line, at least {job['checker-cases']} cases of your own, and the claims you compared.\n"
     )
 
 
@@ -164,13 +178,64 @@ def _done_when(issue):
     return items or plain
 
 
-def _missed(issue, result):
-    """Why a PASS does not count: it left out a line of the ticket. None when it judged them all."""
+def _moved(ctx, claim, got):
+    """Why a verdict does not count for the PR as it is now: its branch has another commit than the session was given. Else None."""
+    head = pulls.get(ctx.core, *parse_ref(claim["pr"]))["head"]["sha"]
+    return (
+        None if got.commit == head else f"{claim['branch']} went from {(got.commit or 'nothing')[:10]} to {head[:10]} while it was checked"
+    )
+
+
+def _missed(ctx, issue, result):
+    """Why a PASS does not count: it left out a line of the ticket, or does not show what was run. None when it is complete."""
+    if result["verdict"] != "PASS":
+        return None
     wanted = _done_when(issue)
     left_out = [str(i) for i, line in enumerate(wanted, 1) if not any(_judges(x["line"].strip(), i, line) for x in result["lines"])]
-    if result["verdict"] == "PASS" and left_out:
+    if left_out:
         return f"PASS, but Done-when line {', '.join(left_out)} of {len(wanted)} was not judged"
+    if not_run := [x["line"] for x in result["lines"] if not (x["command"] and x["result"])]:
+        return f"PASS, but it names no command and result for: {'; '.join(not_run)}"
+    job = _job(ctx, issue)
+    if job is None:
+        return "the ticket has lost its type"  # the retry blocks it, with what to do
+    if (n := len({x["case"] for x in result["cases"]})) < job["checker-cases"]:
+        return f"PASS with {n} cases of the checker's own, and it needs {job['checker-cases']}"
+    if not result["claims"]:
+        return "PASS, but nothing the builder says about the change was compared with what it does"
     return None
+
+
+def _tidy(result, name):
+    """A verdict without the paths of the session's folders, which are gone, and with its texts cut so that it fits a comment, where
+    most of it stands twice: as data and for a person."""
+    for longest in LENGTHS:
+        tidy = _cut(result, name, longest)
+        if 2 * len(render_note(NOTE, tidy, "")) < COMMENT:
+            break
+    return tidy
+
+
+def _cut(value, name, longest):
+    if isinstance(value, dict):
+        return {k: _cut(v, name, longest) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_cut(v, name, longest) for v in value]
+    if not isinstance(value, str):
+        return value
+    text = re.sub(rf"/[^\s:='\"]*/{re.escape(name)}(-files|-tmp)?/?", lambda m: "$TMPDIR/" if m[1] else "./", value)
+    return text if len(text) <= longest else f"{text[:longest]} (cut)"
+
+
+def _reasons(result):
+    """What the builder must fix: the checker's reasons, each case that failed, and each claim that does not hold."""
+    cases = [
+        f"This case fails: {x['case']}\n  Run: {x['command']}\n  Expected: {x['expected']}\n  Actual: {x['actual']}"
+        for x in result["cases"]
+        if not x["passed"]
+    ]
+    claims = [f'This says more than the change does: "{x["claim"]}" ({x["why"]})' for x in result["claims"] if not x["holds"]]
+    return [*result["reasons"], *cases, *claims]
 
 
 def _judges(entry, number, line):
@@ -195,5 +260,9 @@ def _keep(ctx, item, result, handle):
         if result["verdict"] == "PASS"
         else "The next comment says what happens now."
     )
-    text = f"**{head}** A second Claude session compared it with this ticket. {then}\n\n{quiet(result['summary'])}\n\n{lines}"
+    ran = "\n".join(f"- {'works' if x['passed'] else '**fails**'}: {quiet(x['case'])}" for x in result["cases"])
+    false = "\n".join(f"- {quiet(x['claim'])} ({quiet(x['why'])})" for x in result["claims"] if not x["holds"])
+    text = f"**{head}** A second Claude session ran it and compared it with this ticket. {then}\n\n{quiet(result['summary'])}\n\n{lines}"
+    text += f"\n\nIt also tried:\n{ran}" if ran else ""
+    text += f"\n\nSaid about the work, but not so:\n{false}" if false else ""
     add_note(ctx, item, NOTE, result, f"{text}\n\n<!-- {mark} -->")

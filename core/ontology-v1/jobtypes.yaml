@@ -23,6 +23,7 @@ jobtypes:
     steps: [save as one Dump issue, split into Ideas, check duplicates, owner ticks which to keep, file each Idea as a sub-issue]
     done: Every kept Idea is filed under the Dump in Inbox.
     checker-criteria: [every kept Idea is atomic, no Idea is lost or invented]
+    checker-cases: 2
     allowed-actions: [split-text, write-result]
   Idea:
     github-type: Idea
@@ -31,6 +32,7 @@ jobtypes:
     steps: [triage, shape into a job type, Ready gate]
     done: Shaped into a ticket that passes the Ready gate, or closed as Merged, Parked or Dropped.
     checker-criteria: [the rewrite has every required section of its job type, each Done-when line says how it is verified]
+    checker-cases: 2
     allowed-actions: [read-repo, rewrite-issue, write-result]
   Research:
     github-type: Research
@@ -39,6 +41,7 @@ jobtypes:
     steps: [read sources, write findings file, list follow-up Ideas, open PR by code]
     done: A findings PR is merged by code (CI green and checker PASS); follow-up Ideas are filed into Inbox.
     checker-criteria: [the question is answered, claims have sources, follow-ups are in the result JSON]
+    checker-cases: 2
     allowed-actions: [read-repo, search-web, edit-files, write-result]
   Fix:
     github-type: Bug
@@ -47,6 +50,7 @@ jobtypes:
     steps: [reproduce, write a failing test, fix, run tests, write result]
     done: The reproduction passes, tests and lint are green, the PR is merged and the issue closed.
     checker-criteria: [a test covers the bug, the diff touches only what the fix needs, every Done-when line is met]
+    checker-cases: 2
     allowed-actions: [read-repo, edit-files, run-tests, write-result]
   Feature:
     github-type: Feature
@@ -55,4 +59,5 @@ jobtypes:
     steps: [plan, write tests, build, run tests, write result]
     done: Every Done-when line is verified, tests and lint are green, the PR is merged and the issue closed.
     checker-criteria: [every Done-when line is met, nothing outside Not in scope is changed, tests cover the new behaviour]
+    checker-cases: 2
     allowed-actions: [read-repo, edit-files, run-tests, write-result]

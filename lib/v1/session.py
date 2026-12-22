@@ -6,7 +6,8 @@ lib/v1/runner.py (`start_session`, `poll_session`, `stop_session`); every role u
   the target repo -> origin.git (bare, fetched by code, HEAD on its default branch) -> a clone in the area's work folder, made inside sandbox-exec
   -> `uv sync --frozen` when the repo has a uv.lock (lib/prepare.py), on the default branch only
   -> the session's branch, continued when GitHub has it -> one `claude -p`
-  -> its commits as a git bundle, made inside sandbox-exec, copied out, verified and fetched into origin.git (RESULT_REF)
+  -> its commits as a git bundle, made inside sandbox-exec, copied out, verified and fetched into origin.git (RESULT_REF); of a role
+     that does not edit (the checker runs the change, and may write in its clone) only the result JSON is taken
   -> result.json, the last thing written; the clone is removed
 
 Where things are, under the factory home ($AGENT_FACTORY_HOME):
@@ -73,7 +74,7 @@ _READ, _EDIT = ("Read", "Grep", "Glob"), ("Read", "Write", "Edit", "Bash", "Grep
 ROLES = {
     "builder": Role(_EDIT, edits=True, prepared=True),
     "researcher": Role((*_EDIT, "WebSearch", "WebFetch"), edits=True),
-    "checker": Role(_READ),
+    "checker": Role(_EDIT, prepared=True),  # it runs the change and may write tests of its own, but nothing it writes is taken out
     "shaper": Role(_READ),
     "triager": Role(("Read",)),
 }
@@ -168,7 +169,11 @@ def _lost(ctx, workdir, why):
     out = _result(error="lost", why=why)
     if not workdir.is_dir():
         return out
-    made = [w / n for w in (ctx.home / "v1" / "areas").glob(f"*/{area.STATE}/work") for n in (workdir.name, f"{workdir.name}-files")]
+    made = [
+        w / n
+        for w in (ctx.home / "v1" / "areas").glob(f"*/{area.STATE}/work")
+        for n in (workdir.name, f"{workdir.name}-files", f"{workdir.name}-tmp")
+    ]
     if (workdir / "mark").exists():
         _sweep(workdir / "mark", made)
     for folder in made:
@@ -233,9 +238,10 @@ def _write(path, data):
     tmp.replace(path)
 
 
-def _result(ok=False, result=None, bundle=False, usage=None, error=None, why="", retry_at=None, repo=None):
+def _result(ok=False, result=None, bundle=False, usage=None, error=None, why="", retry_at=None, repo=None, commit=None):
     return {
         "ok": ok, "result": result, "bundle": bundle, "usage": usage or {}, "error": error, "why": why, "retry_at": retry_at, "repo": repo,
+        "commit": commit,
     }  # fmt: skip
 
 
@@ -292,6 +298,7 @@ class Keeper:
         self.state = area.state(self.home / "v1" / "areas" / (self.login_of.replace("/", "__") if self.login_of else NO_REPO))
         self.files = self.state / "work" / f"{workdir.name}-files"
         self.clone = self.state / "work" / workdir.name if self.repo else self.files
+        self.scratch = self.state / "work" / f"{workdir.name}-tmp"  # the temp folder of a session that runs code but gives none back
         self.origin, self.tmp = workdir / "origin.git", workdir / "tmp"
         self.default = self.base = self.start_at = None  # the default branch, its commit, the commit the session starts from
         self.first = None  # start_at, once the clone is ready: from then on there may be commits to bring back
@@ -319,12 +326,11 @@ class Keeper:
             bundle = self.role.edits and self.first is not None and self.collect()
         except Exception as e:  # noqa: BLE001
             fault = fault or Fault("bad-result", f"its commits cannot be used: {e}"[:500])
-        items.remove_tree(self.clone)
-        items.remove_tree(self.files)
-        items.remove_tree(self.tmp)
+        for folder in (self.clone, self.files, self.scratch, self.tmp):
+            items.remove_tree(folder)
         if fault:
             return _result(bundle=bundle, usage=usage, error=fault.error, why=str(fault), retry_at=fault.retry_at, repo=self.login_of)
-        return _result(ok=True, result=answer, bundle=bundle, usage=usage)
+        return _result(ok=True, result=answer, bundle=bundle, usage=usage, commit=self.start_at)
 
     # the area and the clone
 
@@ -334,7 +340,7 @@ class Keeper:
             self.fetch()
         with self.area_lock():
             set_up_area(self.state)
-        for folder in (self.clone, self.files):
+        for folder in (self.clone, self.files, self.scratch):
             items.remove_tree(folder)
             folder.mkdir(parents=True, exist_ok=True)
         for name, text in self.inputs["files"].items():
@@ -432,7 +438,20 @@ class Keeper:
         rules += [*wall.scoped_rules("Read", self.files), *(t for t in role.tools if t not in ("Read", "Write", "Edit", "Bash"))]
         if "Bash" in role.tools:
             rules += [r for r in wall.builder_allowed(self.clone).split(",") if r.startswith("Bash(")] + [MERGE_RULE, "Bash(uv run *)"]
-        own = {"sandbox": {"filesystem": {"allowRead": [str(self.clone), str(self.files)], "allowWrite": [str(self.clone)]}}}
+        fs = {"allowRead": [str(self.clone), str(self.files)], "allowWrite": [str(self.clone)]}
+        own = {"sandbox": {"filesystem": fs}}
+        if "Bash" in role.tools and not role.edits:  # its temp files go with the clone, not into the folder later sessions use
+            tmp = str(self.scratch)
+            fs |= {
+                "allowRead": [*fs["allowRead"], tmp],
+                "allowWrite": [*fs["allowWrite"], tmp],
+                "denyWrite": [
+                    *wall.path_variants(self.state / "shell" / "tmp"),
+                    *wall.tool_scratch(),
+                    *map(os.path.expanduser, wall.DEFAULT_WRITE),
+                ],
+            }
+            own["env"] = {"TMPDIR": tmp, "CLAUDE_CODE_TMPDIR": tmp, "UV_CACHE_DIR": f"{tmp}/uv-cache"}
         agent = ["--agent", f"agent-factory:{name}"] if (plugin / "agents" / f"{name}.md").is_file() else []
         cmd = [
             binary, "-p", self.prompt(), "--output-format", "json", "--no-session-persistence", "--plugin-dir", str(plugin),
@@ -451,7 +470,10 @@ class Keeper:
         if self.repo:
             text.append(f"The repo {self.repo}, your working folder: {self.clone}. Its default branch: {self.default}.")
         if self.branch:
-            text.append(f"Checked out: branch {self.branch}. " + ("Commit your work on it." if self.role.edits else "You only read it."))
+            text.append(
+                f"Checked out: branch {self.branch}. "
+                + ("Commit your work on it." if self.role.edits else "Nothing you change in it is kept.")
+            )
         text.append("Your last message is your result: one JSON object and nothing else.")
         return "\n".join(text)
 
@@ -475,7 +497,7 @@ class Keeper:
                     os.killpg(p.pid, signal.SIGKILL)
                 p.wait()
                 _kill(below)
-        why = _sweep(sandbox.MARK, [self.clone, self.files])
+        why = _sweep(sandbox.MARK, [self.clone, self.files, self.scratch])
         if late:
             raise Fault("timeout", f"it ran longer than its {self.inputs['seconds']} seconds")
         if why:

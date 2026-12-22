@@ -439,10 +439,11 @@ def _builder_rule(r):
 
 def _checker_rule(r):
     unmet = [x["line"] for x in r["lines"] if not x["met"]]
-    if r["verdict"] == "PASS" and (unmet or r["reasons"]):
-        return "PASS with a line not met, or with reasons to send it back"
-    if r["verdict"] == "FAIL" and not r["reasons"]:
-        return "FAIL needs at least one reason"
+    broken = [x for x in r["cases"] if not x["passed"]] + [x for x in r["claims"] if not x["holds"]]
+    if r["verdict"] == "PASS" and (unmet or r["reasons"] or broken):
+        return "PASS with a line not met, a case that failed, a claim that does not hold, or reasons to send it back"
+    if r["verdict"] == "FAIL" and not (r["reasons"] or broken):
+        return "FAIL needs at least one reason, failed case or claim that does not hold"
     return None
 
 
@@ -500,8 +501,12 @@ SHAPES = {
         _checker_rule,
         verdict=_one_of("PASS", "FAIL"),
         summary=_text,
-        lines=_many(_shape(line=_text, met=_bool, why=_text), 1),  # one per Done-when line
-        reasons=(_many(_text), list),  # what the builder must fix
+        # one per Done-when line; what the checker ran to see it, and what came out. stages/check.py refuses a PASS without them
+        lines=_many(_shape(line=_text, met=_bool, why=_text, command=(_text, _none), result=(_text, _none)), 1),
+        # what the checker tried beyond the builder's tests
+        cases=(_many(_shape(case=_text, command=_text, expected=_text, actual=_text, passed=_bool)), list),
+        claims=(_many(_shape(claim=_text, holds=_bool, why=_text)), list),  # what the builder or the repo's texts say the change does
+        reasons=(_many(_text), list),  # what else the builder must fix
     ),
     "shaper-result": _shape(
         _shaper_rule,

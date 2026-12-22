@@ -82,6 +82,7 @@ def test_the_session_gets_the_ticket_the_diff_and_the_criteria():
             repo, number = contracts.parse_ref(w.claim(item)["pr"])
             assert s["inputs"]["files"]["diff.patch"] == w.server.diffs[(repo, number)].strip()
             assert "### Done when" in s["inputs"]["files"]["ticket.md"]
+            assert "## What changed\n\nAdded line numbers." in s["inputs"]["files"]["pull-request.md"]
             assert (s["inputs"]["repo"], s["inputs"]["branch"]) == (TARGET, w.claim(item)["branch"])
 
 
@@ -122,11 +123,73 @@ def test_a_pass_that_judges_one_line_twice_does_not_count():
     with World() as w:
         item = w.put(STATE.CHECKING)
         w.server.issues[("lab/work", 1)]["body"] += "\n- [ ] It works on Windows"
-        line = {"line": "The output names the line", "met": True, "why": "test_lines.py"}
+        line = answer("checker").result["lines"][0]
         again = {**line, "line": "1. Said in other words"}
         w.runner.script("checker", answer("checker", lines=[line, again]), answer("checker", lines=[line, {**line, "line": "2. Windows"}]))
         ticks(w, 3)
         assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"]
+
+
+def test_a_pass_that_does_not_show_what_was_run_does_not_count():
+    good = answer("checker").result
+    line, case = good["lines"][0], good["cases"][0]
+    for changes, why in (
+        ({"lines": [{**line, "command": None}]}, "no command and result for: The output names the line"),
+        ({"lines": [{**line, "result": None}]}, "no command and result for: The output names the line"),
+        ({"cases": []}, "0 cases of the checker's own"),
+        ({"cases": [case, case]}, "1 cases of the checker's own"),  # the same one twice
+        ({"claims": []}, "nothing the builder says"),
+    ):
+        with World() as w:
+            item = w.put(STATE.CHECKING)
+            w.runner.script("checker", *[answer("checker", **changes)] * 2)
+            ticks(w, 3)
+            assert blocked(w, item) == (STATE.BLOCKED, REASON.KEEPS_FAILING, None) and started(w) == ["0", "0-1"], changes
+            assert why in w.events()[-1]["why"] and verdicts(w, item) == [], w.events()[-1]["why"]
+
+
+def test_a_verdict_on_a_branch_that_moved_does_not_count():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.runner.hold = True
+        ticks(w, 1)
+        pr = next(iter(w.server.pulls.values()))
+        pr["head"]["sha"] = "another-commit"  # a push while the checker works
+        w.runner.hold = False
+        ticks(w, 1)
+        assert w.status(item) == STATE.CHECKING and verdicts(w, item) == [] and "while it was checked" in w.events()[-1]["why"]
+        ticks(w, 1)  # the second session judged the new commit
+        assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"]
+
+
+def test_a_verdict_fits_a_comment_and_names_no_folder_of_the_session():
+    good, name = answer("checker", verdict="FAIL").result, "r7-1-checker-0"
+    case = {**good["cases"][0], "command": f"cat /x/work/{name}/a.md /x/work/{name}-tmp/b.md", "actual": "z" * 70_000, "passed": False}
+    got = CHECK["check"]._tidy({**good, "cases": [case]}, name)
+    assert got["cases"][0]["command"] == "cat ./a.md $TMPDIR/b.md" and len(got["cases"][0]["actual"]) < 3000
+    assert CHECK["check"]._cut(f"PATH=/usr/bin:/x/work/{name}/.venv/bin", name, 100) == "PATH=/usr/bin:./.venv/bin"
+    long = {**good, "cases": [{**case, "actual": "<" * 9000, "expected": "<" * 9000}] * 20}
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.runner.script("checker", answer("checker", **long))
+        ticks(w, 2)
+        assert w.status(item) == STATE.SENT_BACK and max(len(c["body"]) for c in w.server.comments.values()) < 65_536
+    assert got["lines"] == good["lines"] and got["claims"] == good["claims"]
+
+
+def test_the_builder_gets_the_failing_case_and_the_claim_that_does_not_hold():
+    good = answer("checker").result
+    case = {"case": "A link in code", "command": "linkcheck c.md", "expected": "nothing", "actual": "c.md:1: a.md", "passed": False}
+    claim = {"claim": "Finds every link.", "holds": False, "why": "README.md: links with a title are left out"}
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.runner.script("checker", answer("checker", verdict="FAIL", cases=[*good["cases"], case], claims=[*good["claims"], claim]))
+        ticks(w, 2)
+        assert w.status(item) == STATE.SENT_BACK
+        assert contracts.feedback(w.ctx(), item)["reasons"] == [
+            "This case fails: A link in code\n  Run: linkcheck c.md\n  Expected: nothing\n  Actual: c.md:1: a.md",
+            'This says more than the change does: "Finds every link." (README.md: links with a title are left out)',
+        ]
 
 
 def test_done_when_lines_are_found_however_they_are_written():

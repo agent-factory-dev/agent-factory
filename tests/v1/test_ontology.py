@@ -39,6 +39,15 @@ def test_every_topic_loads():
     assert set(o.objects) == {"dump", "idea", "ticket", "job-type", "worker", "run", "pr", "block", "event"}
 
 
+def test_every_job_type_says_how_many_cases_the_checker_tries():
+    data = {t: dict(v) for t, v in ont.load().data.items()}
+    jobs = data["jobtypes"]["jobtypes"]
+    for bad in ({}, {"checker-cases": "2"}, {"checker-cases": -1}):
+        fix = {k: v for k, v in jobs["Fix"].items() if k != "checker-cases"} | bad
+        data["jobtypes"] = {**data["jobtypes"], "jobtypes": {**jobs, "Fix": fix}}
+        assert "Fix.checker-cases" in str(raises(ont.OntologyError, ont.Ontology, data)), bad
+
+
 def test_diagram2_rows_all_allowed_and_no_others():
     o = ont.load()
     rows = fixture_rows()
