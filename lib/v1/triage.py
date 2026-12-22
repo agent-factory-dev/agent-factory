@@ -162,7 +162,7 @@ def more(confidence, steps=1):
 
 
 def _survivor(new, twin, items):
-    """The item that takes an agent's `new` in when it is a duplicate of `twin`, or None when none may.
+    """The item that takes `new` in, when an agent files it, as a duplicate of `twin`, or None when none may.
     A closed one may not: the same thing reported again can mean it came back. Only a Dropped one takes what agents file again."""
     seen = {new.number}
     while twin.status == STATE.MERGED and twin.number not in seen and twin.into in items:
@@ -178,9 +178,11 @@ def decide(cfg, new, result, items, shown, gained=0):
     `shown`: the numbers of the items the model was asked about. A judgement about any other changes nothing.
     `gained`: how many duplicates were merged into it before it had a Confidence to raise."""
     judged = {m["number"]: m["judgement"] for m in result["matches"] if m["number"] in shown and m["number"] in items}
-    for n in sorted(n for n, j in judged.items() if j == "duplicate" and is_agents(new.source)):
+    repeats = False  # the owner's, of an item that would take in an agent's: linked, and not one more line in a Chores ticket
+    for n in sorted(n for n, j in judged.items() if j == "duplicate"):
         into = _survivor(new, items[n], items)
-        if into:
+        repeats = repeats or into is not None
+        if into and is_agents(new.source):
             return Decision(STATE.MERGED, f"duplicate of #{n}", into=into, twin=items[n])
     related = sorted(n for n, j in judged.items() if j != "distinct")
     own = new.scores
@@ -188,7 +190,8 @@ def decide(cfg, new, result, items, shown, gained=0):
     if own["confidence"] is None:
         scores["confidence"] = more(scores["confidence"], gained)
     v, t = value(cfg, scores), cfg["triage"]
-    if re.fullmatch(_REPO, new.repo or "") and v <= t["nitpick_value"] and SIZES.index(scores["size"]) <= SIZES.index(t["nitpick_size"]):
+    small = v <= t["nitpick_value"] and SIZES.index(scores["size"]) <= SIZES.index(t["nitpick_size"])
+    if small and not repeats and re.fullmatch(_REPO, new.repo or ""):
         return Decision(STATE.MERGED, f"nitpick, Value {v:g}", nitpick=True, related=related, scores=scores, value=v)
     return Decision(route(cfg, v, new.source), explain(cfg, v, new.source), related=related, scores=scores, value=v)
 

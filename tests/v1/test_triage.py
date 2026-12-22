@@ -248,6 +248,17 @@ def test_a_chores_ticket_cut_short_is_finished_by_its_own_nitpick():
         assert found == {SOURCE.YOU: {number(owners): 0.5}, SOURCE.AGENT_IN_WORK: {number(agents): 0.5}}, found
 
 
+def test_a_repeated_nitpick_of_the_owner_is_linked_and_adds_no_line():
+    with World() as w:
+        first = triaged(w, says(NITPICK), title="Typo in README", ticks_=2, **{TARGET_REPO: TARGET})
+        [ticket] = chores(w)
+        for _ in range(2):
+            again = triaged(w, says(NITPICK, _1="duplicate"), title="README typo", ticks_=2, **{TARGET_REPO: TARGET})
+            assert w.status(again) == STATE.PARKED and issue(w, again)["state"] == "open" and comments(w, again)[0] == "Related: #1"
+        assert triage.chores_lines(issue(w, ticket)["body"]) == {number(first): 0.5}
+        assert (w.status(ticket), w.fields(ticket)[VALUE]) == (STATE.PARKED, 0.5) and len(chores(w)) == 1
+
+
 def test_nitpicks_without_a_source_share_the_owners_ticket():
     with World() as w:
         for title in ("Typo", "Blank lines"):
