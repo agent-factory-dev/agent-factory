@@ -71,13 +71,14 @@ class FakeServer:
         self.routes = []  # (method, compiled path regex, handler(server, match, body, query) -> (status, json))
         self.minted = {}  # installation token -> expiry epoch
         self.graphql_handlers = []  # (substring of the query, handler(server, variables) -> data)
-        from tests.v1.fakegh import fields, hierarchy, issues, projects, pulls  # imported here: the area fakes import this module
+        from tests.v1.fakegh import fields, files, hierarchy, issues, projects, pulls  # imported here: the area fakes import this module
 
         issues.install(self)
         pulls.install(self)
         projects.install(self)
         fields.install(self)
         hierarchy.install(self)
+        files.install(self)
 
     def route(self, method, pattern, handler):
         self.routes.append((method, re.compile(pattern + "$"), handler))

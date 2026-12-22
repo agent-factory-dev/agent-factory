@@ -1,0 +1,5 @@
+# Generated from the factory's job types by `factory board build`, which overwrites edits made here.
+name: @NAME@
+description: @MEANING@
+type: @TYPE@
+body:

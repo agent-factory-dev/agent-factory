@@ -1,0 +1,71 @@
+# Generated from the factory's job types by `factory board build`, which overwrites edits made here.
+# Checks that a new or edited issue fills in every section its form asks for, and says in one comment what is missing.
+# GitHub enforces a form's required sections only in public repos, and never for issues opened through the API.
+# It uses only this repo's own GITHUB_TOKEN and never touches the project board. An issue with no issue type is left alone.
+name: issue form check
+on:
+  issues:
+    types: [opened, edited]
+permissions:
+  issues: write
+concurrency:
+  group: issue-form-check-${{ github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  check:
+    if: ${{ github.event.issue.type }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare the issue with its form
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORMS: @FORMS@
+        shell: python
+        run: |
+          import json, os, re, subprocess
+
+          MARK = "<!-- issue-form-check -->"
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              event = json.load(f)
+          issue, repo = event["issue"], event["repository"]["full_name"]
+          form = json.loads(os.environ["FORMS"]).get(issue["type"]["name"])
+
+
+          def gh(*args):
+              return subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+
+
+          def filled(body, wanted):
+              """The wanted sections that have text. A section ends at the next heading of its own level or higher, or the next wanted one."""
+              got, now, level = set(), None, 0
+              for line in body.splitlines():
+                  h = re.match(r"(#{1,6})\s+(.+?)[\s#]*$", line)
+                  if h and h[2].lower() in wanted:
+                      now, level = h[2].lower(), len(h[1])
+                  elif h and len(h[1]) <= level:
+                      now = None
+                  elif now and line.strip() not in ("", "_No response_"):
+                      got.add(now)
+              return got
+
+
+          if form is None:
+              print(f"no form for the issue type {issue['type']['name']}")
+              raise SystemExit
+          got = filled(issue["body"] or "", {s.lower() for s in form["sections"]})
+          missing = [s for s in form["sections"] if s.lower() not in got]
+          print("missing: " + ", ".join(missing) if missing else "every section is filled in")
+
+          path = f"repos/{repo}/issues/{issue['number']}/comments"
+          rows = gh("--paginate", f"{path}?per_page=100", "--jq", ".[] | {id, body, login: .user.login}").split("\n")
+          mine = [c for c in map(json.loads, filter(None, rows)) if c["login"] == "github-actions[bot]" and c["body"].startswith(MARK)]
+          if missing:
+              text = f"The {form['name']} form asks for sections this issue does not fill in: {', '.join(missing)}.\n\n"
+              text += "Edit the issue and give each one a heading with that name and text under it."
+          else:
+              text = f"Every section the {form['name']} form asks for is filled in."
+          if mine:
+              gh("-X", "PATCH", f"repos/{repo}/issues/comments/{mine[0]['id']}", "-f", f"body={MARK}\n{text}")
+          elif missing:
+              gh(path, "-f", f"body={MARK}\n{text}")

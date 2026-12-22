@@ -1,0 +1,55 @@
+# The board's saved views, in tab order. `factory board build` makes them; `factory board check` compares them.
+# `status` lists the Status options a view shows (names from states.yaml); `filter` adds to it, in GitHub's filter syntax.
+# `sort` is `<field> asc|desc`, first key first. `columns` is the field a board's columns come from; `group` is the field a table's rows are grouped by.
+# GitHub sets sort, group and columns only when a view is created: changing one here later is a step by hand, which build and check print.
+views:
+  Funnel:
+    meaning: Ideas on their way to becoming tickets.
+    layout: board
+    status: [Inbox, Backlog, Shaping, Rethink, Ready]
+    columns: Status
+    sort: [Value desc]
+    fields: [Title, Type, Source, Value, Size, Target repo]
+  Refine:
+    meaning: The owner's review of ideas, each Dump's Ideas together.
+    layout: table
+    status: [Backlog, Parked, Rethink]
+    group: Parent issue
+    sort: [Value desc]
+    fields: [Title, Status, Source, Impact, Confidence, Size, Value, Target repo]
+  Factory:
+    meaning: Tickets being worked. No date filter, because one would also hide a ticket that has waited long in Ready or Blocked.
+    layout: board
+    status: [Ready, Taken, Building, Checking, Sent back, CI, Your merge, Merging, Blocked, Done]
+    columns: Status
+    sort: [Priority asc]
+    fields: [Title, Type, Priority, Worker, Assignees, Rounds, Block reason, Linked pull requests]
+  Waiting on you:
+    meaning: Everything only the owner can move.
+    layout: table
+    status: [Blocked, Your merge, Rethink]
+    group: Block reason
+    sort: [Priority asc, Since asc]
+    fields: [Title, Status, Type, Block reason, Since, Linked pull requests]
+  Stuck:
+    meaning: In a working state since before today. Hours are judged in code, from the event log.
+    layout: table
+    status: [Taken, Building, Checking, Sent back, CI, Merging]
+    filter: "since:<@today"
+    group: Status
+    sort: [Since asc]
+    fields: [Title, Status, Since, Rounds, Worker, Assignees]
+  Done this week:
+    meaning: Finished or dropped in the last 7 days.
+    layout: table
+    status: [Done, Dropped]
+    filter: "since:>=@today-7d"
+    group: Type
+    sort: [Since desc]
+    fields: [Title, Status, Type, Rounds, Linked pull requests, Target repo]
+  Queue:
+    meaning: What the factory claims next, top first.
+    layout: table
+    status: [Ready]
+    sort: [Priority asc, Created asc]
+    fields: [Title, Type, Priority, Size]

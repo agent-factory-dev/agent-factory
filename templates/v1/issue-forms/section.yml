@@ -1,0 +1,6 @@
+  - type: textarea
+    id: @ID@
+    attributes:
+      label: @SECTION@
+    validations:
+      required: true
