@@ -56,3 +56,5 @@
 14b | Parked | Shaping | human
 # SPEC "Round: last diagram calls": split children are shaped by the same session and go through the gate (gap 45), added in D51:
 15b | New | Shaping | code
+# SPEC "Board" (Your merge: level 0, or a PR touching protected paths), found right before the merge instead of in CI, added in D21:
+36b | Merging | Your merge | code
