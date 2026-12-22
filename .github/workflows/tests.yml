@@ -9,7 +9,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  # A PR's new push cancels its old run; each commit on main has its own group, so the next merge never cancels or drops its run.
+  group: tests-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,17 +42,72 @@ jobs:
       - name: Bot tests (fake Discord, no network to Discord)
         run: uv run --project bot pytest -q bot
 
+  scope:
+    # `linux` when a PR changes only v1 code that Linux can test, else `full` (always full on main).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the merge base with main
+
+      - id: scope
+        # Always against main, whatever the PR's base: a stacked PR that is later pointed at main keeps its check.
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          scope=full
+          if [ "$EVENT" = pull_request ]; then scope="$(python3 -I tools/ci_scope.py scope origin/main "$HEAD")"; fi
+          echo "scope: $scope"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+
+  linux:
+    # The v1 tests and the source scans need no sandbox-exec, so every PR gets them without a macOS runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.7" # the same uv as the Mac (CLAUDE.md, "Run")
+
+      - name: v1 tests (red when none are found, or one skips that is not macOS-only)
+        run: |
+          export TMPDIR="$RUNNER_TEMP/v1"; mkdir "$TMPDIR"
+          tests/run-all.sh --noclaude v1_
+          python3 -I tools/ci_scope.py skips "$TMPDIR"/factory-runall.*/logs
+
+      - name: Source scans of the whole repo
+        run: |
+          export TMPDIR="$RUNNER_TEMP/scans"; mkdir "$TMPDIR"
+          tests/run-all.sh --noclaude source_scans
+          python3 -I tools/ci_scope.py skips "$TMPDIR"/factory-runall.*/logs
+
   shard:
+    # Skipped only when the scope is `linux`.
     # macOS only: the wall runs sessions under sandbox-exec, which Linux does not have.
     # Five shards of tests/run-all.sh (balanced by its time table); every test file is in exactly one.
+    needs: scope
+    if: ${{ needs.scope.outputs.scope != 'linux' }}
     name: tests (shard ${{ matrix.shard }}/5)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5]
     steps:
+      - name: Create /opt/homebrew (absent on Intel; the sandbox tests expect the folder to exist)
+        run: sudo mkdir -p /opt/homebrew
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
@@ -66,13 +122,20 @@ jobs:
         run: tests/run-all.sh --noclaude -j 3 --shard ${{ matrix.shard }}/5
 
   tests:
-    # The one check main's branch protection asks for: green only if lint and every shard are green.
-    needs: [lint, shard]
+    # The one check main's branch protection asks for: green only if lint, the Linux tests and the scope job are green, and every
+    # shard is green or was skipped because the scope is `linux`.
+    needs: [lint, linux, scope, shard]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Lint and all five shards passed
-        run: |
-          echo "lint: ${{ needs.lint.result }}, shards: ${{ needs.shard.result }}"
-          [ "${{ needs.lint.result }}" = success ] && [ "${{ needs.shard.result }}" = success ]
+      - uses: actions/checkout@v4
+
+      - name: Every job that had to pass passed
+        env:
+          LINT: ${{ needs.lint.result }}
+          LINUX: ${{ needs.linux.result }}
+          SCOPE_JOB: ${{ needs.scope.result }}
+          SHARDS: ${{ needs.shard.result }}
+          SCOPE: ${{ needs.scope.outputs.scope }}
+        run: python3 -I tools/ci_scope.py gate "$LINT" "$LINUX" "$SCOPE_JOB" "$SHARDS" "$SCOPE"
