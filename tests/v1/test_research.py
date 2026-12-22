@@ -31,7 +31,7 @@ class Researcher(StubRunner):
 
     def __init__(self, bare):
         super().__init__()
-        self.bare, self.writes = bare, [FINDINGS]
+        self.bare, self.writes, self.link = bare, [FINDINGS], None  # link: FINDINGS is a link to it
 
     def start(self, ctx, role, prompt, workdir, inputs):
         new = str(workdir) not in self.sessions
@@ -46,8 +46,11 @@ class Researcher(StubRunner):
             for name in self.writes:
                 (clone / name).parent.mkdir(parents=True, exist_ok=True)
                 (clone / name).write_text(f"found by {workdir.name}\n", encoding="utf-8")
+            if self.link:
+                (clone / FINDINGS).parent.mkdir(parents=True)
+                (clone / FINDINGS).symlink_to(self.link)
             git(clone, "add", "-A")
-            git(clone, "commit", "-q", "-m", "findings")
+            git(clone, "commit", "-q", "--allow-empty", "-m", "findings")
             git(clone, "push", "-q", "origin", f"HEAD:{session.RESULT_REF}")
             self.sessions[str(workdir)]["result"].bundle = workdir / "result.bundle"
         return handle
@@ -131,14 +134,15 @@ def test_a_second_session_files_no_follow_up_twice():
         assert len(w.server.pulls) == 1 and w.ideas(item) == [IDEA, ("Check anchors", *IDEA[1:])]
 
 
-def test_a_change_outside_the_findings_folder_blocks():
+def test_a_change_to_another_file_blocks():
+    other = ["src/a.py", "docs/research.md", "docs/research/2-other.md", "docs/research/tool.py", "docs/research/1-x/notes.md"]
     with Site() as w:
         item = w.put(STATE.READY, JOB.RESEARCH)
-        w.runner.writes = [FINDINGS, "src/a.py", "docs/research.md"]
+        w.runner.writes = [FINDINGS, *other]
         w.until(item, STATE.CHECKING, STATE.BLOCKED)
         assert (w.status(item), w.fields(item)[BLOCK_REASON]) == (STATE.BLOCKED, REASON.KEEPS_FAILING)
         why = w.events()[-1]["why"]
-        assert "src/a.py" in why and "docs/research.md" in why and FINDINGS not in why, why
+        assert all(f"{path!a} (" in why for path in other) and FINDINGS not in why, why
         assert not w.server.pulls and git(w.bare, "branch", "--format=%(refname:short)") == "main"
 
 
@@ -152,13 +156,14 @@ def test_a_ticket_whose_follow_ups_are_half_filed_files_them_all():
         assert _research.new_ideas(ctx, item, "r1-researcher-1", ideas) == ideas[1:]
 
 
-def test_a_change_without_its_findings_file_blocks():
-    with Site() as w:
-        item = w.put(STATE.READY, JOB.RESEARCH)
-        w.runner.writes = ["docs/research/run.sh", "docs/research/2-other.md"]
-        w.until(item, STATE.CHECKING, STATE.BLOCKED)
-        assert (w.status(item), w.fields(item)[BLOCK_REASON]) == (STATE.BLOCKED, REASON.KEEPS_FAILING)
-        assert "no findings file docs/research/1-*.md" in w.events()[-1]["why"] and not w.server.pulls
+def test_a_change_without_a_real_findings_file_blocks():
+    for link, why in ((None, "no findings file"), ("../../README.md", "not an ordinary file")):
+        with Site() as w:
+            item = w.put(STATE.READY, JOB.RESEARCH)
+            w.runner.writes, w.runner.link = [], link
+            w.until(item, STATE.CHECKING, STATE.BLOCKED)
+            assert (w.status(item), w.fields(item)[BLOCK_REASON]) == (STATE.BLOCKED, REASON.KEEPS_FAILING)
+            assert why in w.events()[-1]["why"] and not w.server.pulls, w.events()[-1]["why"]
 
 
 def test_a_changed_issue_type_counts_from_the_next_session():

@@ -218,7 +218,7 @@ def _keep(ctx, item, claim, workdir, got):
     """Push what an unfinished session committed, for the next one. Work that may not be pushed is left out."""
     if got.bundle:
         try:
-            _push(ctx, ctx.fields(item)[TARGET_REPO], claim, workdir, _checked(claim, workdir, RESULT_REF))
+            _push(ctx, ctx.fields(item)[TARGET_REPO], claim, workdir, _checked(item, claim, workdir, RESULT_REF))
         except Refused as e:
             log.warning("%s: the unfinished work is not kept: %s", item, e)
 
@@ -235,11 +235,10 @@ def _publish(ctx, item, claim, workdir, got):
     if not got.bundle and not _branch_has_work(origin, default, claim["branch"]):
         return None
     made = RESULT_REF if got.bundle else f"refs/heads/{claim['branch']}"
-    tip = _checked(claim, workdir, made, (("PR title", title), ("PR body", body)))
-    if claim["session"]["role"] == _research.ROLE:
-        wanted = _research.findings_file(ctx, item)
-        if not out(origin, "diff", "--name-only", "--diff-filter=d", f"refs/heads/{default}...{tip}", "--", wanted):
-            raise Refused(f"not pushed, the change has no findings file {wanted}")
+    tip = _checked(item, claim, workdir, made, (("PR title", title), ("PR body", body)))
+    left = out(origin, "diff", "--name-only", "--diff-filter=d", f"refs/heads/{default}...{tip}")
+    if claim["session"]["role"] == _research.ROLE and not left:  # _checked let through nothing but findings
+        raise Refused(f"not pushed, the change has no findings file {_research.findings_file(key(item)[1])}")
     if got.bundle:
         _push(ctx, repo, claim, workdir, tip)
     if claim["pr"] and pulls.get(ctx.core, *parse_ref(claim["pr"]))["state"] == "open":
@@ -269,8 +268,8 @@ def _branch_has_work(origin, default, branch):
     return out(origin, "rev-list", "--count", f"refs/heads/{default}..{ref}") != "0"
 
 
-def _checked(claim, workdir, ref, texts=()):
-    """The commit of `ref`, once nothing in it (or in `texts`) is refused. A researcher may change its findings folder only."""
+def _checked(item, claim, workdir, ref, texts=()):
+    """The commit of `ref`, once nothing in it (or in `texts`) is refused. A researcher may change its own findings only."""
     origin = workdir / "origin.git"
     tip, default = out(origin, "rev-parse", ref), f"refs/heads/{_default(origin)}"
 
@@ -281,7 +280,7 @@ def _checked(claim, workdir, ref, texts=()):
         base = out(origin, "merge-base", default, tip)
         bad = denypaths.problems(read, base, tip, DENIED)
         if claim["session"]["role"] == _research.ROLE:
-            bad += _research.outside(read, base, tip)
+            bad += _research.problems(read, base, tip, key(item)[1])
         public = out(origin, "for-each-ref", "--format=%(objectname)", "refs/heads").split()
         found = scan.findings(read, tip, public, extra=texts)
     except (denypaths.DenyError, scan.ScanError) as e:

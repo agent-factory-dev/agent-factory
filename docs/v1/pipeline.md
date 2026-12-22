@@ -99,7 +99,7 @@ if result is None:
 
 - One workdir is one session. Starting again in the same workdir returns the session already there, so a crash between the start and `update_claim` starts nothing twice. For a retry use another `n`: `f"{rounds}-1"`, and keep the number of retries in the claim's `counts`.
 - A session never holds a token. It gets files and a clone; it gives back a result JSON and, for builder and researcher, a git bundle. `poll_session` has checked the JSON against the role's shape.
-- A Research ticket goes through the same stages. The build stage starts a `researcher` for it instead of a `builder`, refuses a change outside `docs/research/`, and files its follow-ups with Source research-factory (`lib/v1/stages/_research.py`).
+- A Research ticket goes through the same stages. The build stage starts a `researcher` for it instead of a `builder`, refuses a change to anything but the ticket's own `docs/research/<number>-<short-name>.md`, and files its follow-ups with Source research-factory (`lib/v1/stages/_research.py`).
 - After a restart the handle in the claim comment is all the loop needs. There is no local state file.
 - Shaping and triage sessions use a claim comment too, so they are found again the same way.
 
