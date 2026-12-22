@@ -8,7 +8,7 @@ next at the top; it is taken off when the ticket leaves the queue or the lease e
 from lib.v1 import contracts, status
 from lib.v1.boardbuild import fields as board_fields
 from lib.v1.contracts import PRIORITY, STATE, TARGET_REPO, WORKER, key, when
-from lib.v1.gh import hierarchy
+from lib.v1.gh import hierarchy, issues
 from lib.v1.gh.core import GHError
 from lib.v1.runner import beating
 
@@ -45,7 +45,8 @@ def is_first_ready(ctx, item):
 
 def claim_top(ctx):
     """Claim from the top of the queue (p0 first, then the oldest issue) until every worker has a ticket. A ticket that cannot be
-    claimed now is passed over: blocked by an open issue, a split parent, held by another loop, or waiting after a failure."""
+    claimed now is passed over: closed, blocked by an open issue, a split parent, or waiting after a failure. One that another loop is
+    claiming uses up a worker: it is about to be Taken."""
     free = ctx.cfg["workers"] - sum(c.fields.get(status.CODE_STATUS) in BUSY for c in ctx.board())
     if free <= 0 or contracts.limited_until(ctx):
         return
@@ -76,6 +77,8 @@ def claim_top(ctx):
 
 
 def _claimable(ctx, item):
+    if issues.get(ctx.core, *ctx.issue(item))["state"] != "open":
+        return False
     waits = any(b["state"] == "open" for b in hierarchy.blocked_by(ctx.core, *ctx.issue(item)))
     return not waits and not contracts.is_split_parent(ctx, item)
 

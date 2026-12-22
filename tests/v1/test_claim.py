@@ -86,6 +86,14 @@ def test_what_is_passed_over():
         assert taken(w) == [blocked]
 
 
+def test_a_closed_ticket_is_not_claimed():
+    with world() as w:
+        done, item = w.put(STATE.READY, **{PRIORITY: "p0"}), w.put(STATE.READY)
+        issues.close(w.core, *w.ctx().issue(done), "completed")
+        tick(w)
+        assert taken(w) == [item] and claims(w, done) == []
+
+
 def test_the_worker_count():
     with world(workers=2) as w:
         w.put(STATE.CI)
