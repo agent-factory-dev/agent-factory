@@ -19,6 +19,7 @@ from lib import denypaths, scan
 from lib.v1 import status
 from lib.v1.contracts import (
     _CLOSING,
+    CLAUDE_DOWN,
     IDEA_INVALID,
     REASON,
     SOURCE,
@@ -27,6 +28,7 @@ from lib.v1.contracts import (
     USAGE_LIMIT,
     ContractError,
     block,
+    claude_down,
     drop,
     end,
     feedback,
@@ -53,6 +55,7 @@ handles = [STATE.TAKEN, STATE.SENT_BACK, STATE.BUILDING]
 DENIED = (".gitmodules", ".gitattributes", "**/.gitattributes", ".factory")
 FAILED = {  # a session's error -> the reason its ticket is Blocked; bad-result is tried once more first, lost waits for the lease
     USAGE_LIMIT: REASON.OUTSIDE_DOWN,
+    CLAUDE_DOWN: REASON.OUTSIDE_DOWN,
     "api-error": REASON.OUTSIDE_DOWN,
     "needs-login": REASON.NEEDS_ACCESS,
     "timeout": REASON.KEEPS_FAILING,
@@ -109,14 +112,18 @@ def _retry_key(claim, last):
 
 
 def _start(ctx, item, claim, state, last, role, workdir):
-    """Start the session (or find the one this workdir has) and put it in the claim. None: not now, and the item has moved on."""
+    """Start the session (or find the one this workdir has) and put it in the claim. None: not now; the item has moved on, or waits in Sent back while Claude is down."""
     until = limited_until(ctx)
     if until and not workdir.exists():  # one that was started before a kill is only found again
-        why = f"the Claude login is at its usage limit until {iso(until)}"
+        down = claude_down(ctx)
+        error = CLAUDE_DOWN if down else USAGE_LIMIT
+        why = f"no answer from Claude since {iso(down.since)}" if down else f"the Claude login is at its usage limit until {iso(until)}"
+        if down and state == STATE.SENT_BACK:
+            return None  # it waits where it is: its timer stands still, and nothing of it has failed
         if state == STATE.TAKEN:  # Taken cannot be Blocked
-            end(ctx, item, "usage limit", STATE.READY, why, error=USAGE_LIMIT, retry_at=iso(until))
+            end(ctx, item, error, STATE.READY, why, error=error, retry_at=iso(until))
         else:
-            block(ctx, item, REASON.OUTSIDE_DOWN, why, error=USAGE_LIMIT, retry_at=iso(until))
+            block(ctx, item, REASON.OUTSIDE_DOWN, why, error=error, retry_at=iso(until))
         return None
     repo = ctx.fields(item).get(TARGET_REPO)
     if repo not in ctx.cfg["enabled_repos"]:
@@ -132,7 +139,7 @@ def _start(ctx, item, claim, state, last, role, workdir):
     branch = claim["branch"] or f"factory/{key(item)[1]}"
     budget = next(seconds for row, seconds in timers(ctx, STATE.BUILDING) if row["to"] == STATE.BLOCKED)
     if state == STATE.BUILDING:
-        budget -= int((ctx.now() - ctx.entered(item, state)).total_seconds())
+        budget -= int(ctx.awake_since(ctx.entered(item, state)).total_seconds())
     spare = ctx.cfg["poll_seconds"] + ctx.cfg["heartbeat_seconds"]  # it ends a tick before the state's timer: its commits are pushed
     budget -= min(spare, budget // 2)
     files = {"ticket.md": f"# {issue['title']}\n\n{issue['body']}\n"}

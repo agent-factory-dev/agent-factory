@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """TEST ONLY: stands in for `claude` in tests/v1/test_build.py. It writes what it was given to $AGENT_FACTORY_HOME/saw-<n>.json, then
-does what the `stub:` line of its ticket.md says, and answers in the shape of `claude -p --output-format json`."""
+does what the `stub:` line of its ticket.md says, and answers in the shape of `claude -p --output-format json`. While
+$AGENT_FACTORY_HOME/down exists it fails with that text, as a dead Claude does."""
 
 import json
 import os
@@ -37,7 +38,7 @@ def end(text, **over):
 
 
 files = Path(after("--add-dir"))
-ticket = (files / "ticket.md").read_text(encoding="utf-8")
+ticket = (files / "ticket.md").read_text(encoding="utf-8") if (files / "ticket.md").exists() else ""
 mode = next((line.removeprefix("stub: ") for line in ticket.splitlines() if line.startswith("stub: ")), "")
 n = len(list(HOME.glob("saw-*.json")))
 saw = {"env": dict(os.environ), "args": ARGS, "cwd": os.getcwd(), "log": git("log", "--format=%s"), "remotes": git("remote", "-v")}
@@ -45,6 +46,10 @@ saw |= {"venv": Path(".venv", "installed").exists(), "pid": os.getpid()}
 saw["files"] = {p.name: p.read_text(encoding="utf-8") for p in files.iterdir()}
 (HOME / f"saw-{n}.json").write_text(json.dumps(saw), encoding="utf-8")
 
+if (HOME / "down").exists():
+    end((HOME / "down").read_text(encoding="utf-8"), is_error=True)
+if not ticket:
+    end('{"impact": 1, "confidence": "low", "size": "S", "why": "connection test"}')
 answer = {"verdict": "done", "summary": f"Built it in {os.getcwd()}/src and tested it."}
 if mode == "check":
     line = {"line": "The output names the line", "met": True, "why": "seen"}

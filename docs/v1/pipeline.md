@@ -19,6 +19,7 @@ finish cut-short endings -> on_tick hooks, in order -> read the board -> run(ctx
 - **Nothing waits.** A build takes hours; a stage starts the session, returns, and asks again next tick.
 - **Everything can be repeated.** The loop may be killed between any two lines. Write the data first and the Status last, and check whether a step is already done before doing it again.
 - **Paused** (`paused: true` in the site config): only hooks of modules with `when_paused = True` run, so running sessions keep their lease and the bot can hear "start". No `run`. Time spent paused still counts towards the timers.
+- **Time asleep does not count** towards a state's time limit, except Parked's, which is in calendar days. The first tick after a sleep writes an `asleep` event with its length, and `ctx.awake_since(start)` leaves that out. Waits (a lease, a back-off, a usage limit) go by the clock.
 - **Refinement off** (`refinement: off`): triage and shaping do nothing, so Ideas stay where they are and nothing about them fails or alerts. The line from Ready to Done goes on; `factory ticket file` feeds it. A triage or shaping session that was running ends by itself and its answer waits.
 - A card whose Status a human changed is given to no stage until `moves` has accepted or undone the change.
 
@@ -55,8 +56,8 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 |---|---|---|---|
 | readiness | on_tick | measures each target repo on the first tick after a start and once a day | |
 | moves | on_tick (when_paused) | finishes a Status move of the factory that a kill cut short; not while paused: accepts or undoes human moves; mirrors a human close, after stopping the item's session and ending its claim | Inbox -> Dropped, Rethink -> Dropped |
-| timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. Over its limit but with a good result waiting (after a pause): left to its stage for one tick, noted in the claim's `counts`; the next tick it is blocked. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
-| claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused) | Taken -> Ready, Building -> Ready |
+| timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. Over its limit but with a good result waiting (after a pause): left to its stage for one tick, noted in the claim's `counts`; the next tick it is blocked. **The 4 h Building budget is checked here, before lease expiry**. Before the timers: writes down how long the Mac slept, and asks Claude again while it is down (below) | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
+| claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused). A ticket whose build session died without a result is taken again at most `max_retakes` times in a row, then Blocked (keeps-failing) | Taken -> Ready, Building -> Ready, Building -> Blocked |
 | merge | on_tick | closes a split parent when its children are done | Ready -> Done |
 | shaping | on_tick | the Shaping timer; claims waiting Ideas | Shaping -> Rethink |
 | bot | on_tick (when_paused) | keeps the bot's connection up, posts the message with the controls and the replies still owed. Presses are heard in its own thread; retry and drop wait for this hook and do what a person does on GitHub | Blocked -> Ready |
@@ -64,7 +65,7 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | rethink | on_tick | applies `rethink` drop files | Rethink -> Shaping, Rethink -> Dropped |
 | triage | on_tick | keeps the Value of waiting Shaping items right | |
 | weekly | on_tick | the weekly results PR | |
-| alerts | on_event, on_tick (when_paused) | one alert per event into Blocked or Rethink; the daily digest | |
+| alerts | on_event, on_tick (when_paused) | one alert per event into Blocked or Rethink; one when Claude is down and one when it works again, and none for the items that waited for it; the daily digest | |
 
 `on_event(ctx, event)` gets each event about an item once, in order. If it raises, it gets the same event again next tick, so return normally for an event you do not care about, such as one whose `what` is `contracts.REVERT` (an undone drag; the item never left its state). A new module starts at the end of the log.
 
@@ -77,13 +78,13 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | move an item | `ctx.move(item, STATE.X, why, **result.usage)`: the only way; it passes other arguments on to `status.set_status`. After the Ready gate: `via="Gate"`, here and in `end`; Shaping to Ready is refused without it. Human moves: the other calls in `lib/v1/status.py` |
 | write another field | `ctx.write_fields(item, {ROUNDS: 2})`; None clears it |
 | record something that is not a move | `ctx.event(item, what, why)` |
-| know how long it has been in its state | `ctx.now() - ctx.entered(item, state)`; limits: `timers(ctx, state)` |
+| know how long it has been in its state | `ctx.now() - ctx.entered(item, state)`; for a time limit `ctx.awake_since(ctx.entered(item, state))`; limits: `timers(ctx, state)` |
 | read or change the claim | `read_claim`, `update_claim(ctx, item, session=...)` |
 | hold an item | `take_claim(ctx, item, step)`; None: not now. Also for triage and shaping sessions |
 | send it back to the builder | `send_back(ctx, item, "checker", reasons)`: note, Status and Rounds, or Blocked when over `max_rounds` |
 | block it | `block(ctx, item, REASON.X, why)`: claim ended, Block reason, Status |
 | stop holding it (Done, Rethink, Ready, or staying where it is) | `end(ctx, item, how, STATE.X, why)`. The claim records the ending first, so a kill part-way is finished at the next tick |
-| start something new (a claim, a session) | not while `limited_until(ctx)` gives a time: the Claude login is at its limit |
+| start something new (a claim, a session) | not while `limited_until(ctx)` gives a time: the Claude login is at its limit, or Claude is down |
 | file an Idea | code: `file_idea(ctx, idea, source, parent)`; for a session's follow-ups: `drop(ctx.home, <the session's workdir name>, drop_file)` |
 | know if code may merge | `level(ctx, repo) == 1`, and no protected path in the PR (`config.is_protected`) |
 
@@ -112,10 +113,24 @@ if result is None:
 |---|---|---|
 | lost | the process is gone and left no result | Building: nothing; the heartbeat has stopped, the lease runs out and the item is taken again. Other states: start once more with a new `n`, then as for timeout |
 | usage-limit | the Claude login is at its limit; `retry_at` when known | `block(..., REASON.OUTSIDE_DOWN, why, error=..., retry_at=...)`; cleared after the reset, and not counted as an auto-clear. Inbox and Shaping cannot be Blocked: `end(ctx, item, how, error=..., retry_at=...)` and stay (`blocks.yaml`, D51); `take_claim` waits until `retry_at`, or one lease |
-| api-error | Claude is down | `block` with outside-down; Inbox and Shaping: as for usage-limit |
-| needs-login | the Claude login has ended | `block` with needs-access; Inbox and Shaping: as for usage-limit |
+| claude-down | Claude is down for every session: an outage, an API error or a dead login | `block` with outside-down; Inbox and Shaping: as for usage-limit. Cleared once Claude answers (below) |
+| api-error | GitHub did not give the code of the target repo | `block` with outside-down; Inbox and Shaping: as for usage-limit |
+| needs-login | GitHub refused the code of the target repo | `block` with needs-access; Inbox and Shaping: as for usage-limit |
 | timeout | the runner ended it after `seconds` | `block` with keeps-failing; Shaping: Rethink |
 | bad-result | no valid result JSON | one retry, then as for timeout; triage: stays in Inbox, with an event |
+
+### While Claude is down
+
+The first session that reports `claude-down` writes an event about the login, and from then on `limited_until` holds every new claim and session. The queue is not touched: only tickets whose session was running go to Blocked, and one in Sent back or Checking waits there.
+
+One small session then asks Claude, with the model and the login of the session that failed (`ask_claude` in `lib/v1/blocks.py`):
+
+- **It answers at once, and only one ticket has failed:** the failure may be the ticket's own. No alert; the ticket is cleared, which counts towards `max_auto_clears`, and tried again before any other.
+- **It does not answer, or a second ticket fails before a session has worked:** the outage is confirmed and the owner is told once. Claude is asked every `outage_retry_seconds`, and each answer lets the tickets that failed try again, without a count.
+
+The outage ends when a session of the role that failed has worked; the owner is told that once too.
+
+The event log is the only record: on a new machine the first session that fails starts it again.
 
 ## Data the stages leave
 

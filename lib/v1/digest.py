@@ -7,7 +7,7 @@ going on now from the board. It is one message, so a long list is cut short and 
 
 from bot.core import escape
 from lib.v1 import telemetry, triage
-from lib.v1.contracts import BLOCK_REASON, CONFIDENCE, IMPACT, SIZE, SOURCE_FIELD, STATE, VALUE, key, limited_until, parse_ref
+from lib.v1.contracts import BLOCK_REASON, CONFIDENCE, IMPACT, SIZE, SOURCE_FIELD, STATE, VALUE, claude_down, key, limited_until, parse_ref
 from lib.v1.gh import fields as gh_fields
 from lib.v1.gh import hierarchy, issues
 from lib.v1.gh.core import GHError
@@ -42,7 +42,7 @@ def text(ctx, start, end, weekly):
     """The digest of the time from `start` to `end`. `weekly`: with the Ideas to pick, the Parked list and the metrics of the last 7 days."""
     log = telemetry.read()
     day, cards = telemetry.results(log, start, end), ctx.board()
-    stays = {c.name: (ctx.now() - ctx.entered(c.name, c.status)).total_seconds() for c in cards if c.status in telemetry.WORKING}
+    stays = {c.name: ctx.awake_since(ctx.entered(c.name, c.status)).total_seconds() for c in cards if c.status in telemetry.WORKING}
     limit = ctx.cfg["stuck_seconds"]
     lists = [
         (
@@ -123,6 +123,8 @@ def usage(ctx, day):
     """One line for the day."""
     tokens, seconds = (sum(kind[k] for kind in day["job_types"]) for k in ("tokens", "session_seconds"))
     line = f"**Claude usage:** {tokens:,} tokens, {telemetry.span(seconds)} of building and checking, limits reached: {day['usage_limits']}"
+    if down := claude_down(ctx):
+        return f"{line}; Claude is down since {down.since.astimezone():%H:%M on %A}"
     until = limited_until(ctx)
     return f"{line}; at the limit now, until {until.astimezone():%H:%M on %A}" if until else line
 
