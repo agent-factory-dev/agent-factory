@@ -2,11 +2,13 @@
 
 Inbox    a triager session judges the near items and scores the Idea. Duplicate or nitpick -> Merged; else by Value -> Shaping,
          Backlog or Parked. No valid answer twice: it stays in Inbox with an event, until a person moves it.
+         An agent's own Idea stops at Backlog. The owner's is not merged as a duplicate: it gets a link and goes on.
 Backlog  Value is worked out again from the scores; when it changed, the item is routed again.
 Parked   the same, up to Backlog; untouched for the limit: closed as not planned, Dropped.
 A card a person moved stays where they put it until a score changes: only a changed Value moves an item.
 A score that is there before triage was set by the owner. The `scores` note on the issue holds what triage wrote; a field that
 differs from it was changed by the owner since, and is left alone from then on.
+With `refinement: off` in the site config nothing here runs: items stay where they are, and a session's answer waits.
 """
 
 import json
@@ -53,6 +55,8 @@ _read = {}  # the issues as this tick read them: {"ctx": ctx, "items": {number: 
 
 
 def run(ctx, item):
+    if not rules.is_on(ctx.cfg):
+        return
     if not ctx.cfg["triage"]:
         raise ContractError("the site config has no `triage` group; copy it from templates/v1/site-config.yaml")
     card = next(c for c in ctx.board() if key(c.name) == key(item))
@@ -69,7 +73,7 @@ def on_tick(ctx):
     """Keep the Value of the Shaping queue right (the highest goes first): its scores may change there too, and a kill between a
     move and its Value leaves the old one."""
     queue = [c for c in ctx.board() if c.status == STATE.SHAPING and not c.fields.get(WORKER) and not c.human_moved]
-    for card in queue if ctx.cfg["triage"] else ():
+    for card in queue if ctx.cfg["triage"] and rules.is_on(ctx.cfg) else ():
         me = _items(ctx, card.name).get(key(card.name)[1])
         v = me and _value(ctx, me)
         if v is not None and v != me.fields.get(VALUE):
@@ -133,7 +137,7 @@ def _inbox(ctx, item, me):
     if rules.chores_repo(me):
         v = rules.chores_value(me.text)
         ctx.write_fields(item, {VALUE: v})
-        ctx.move(item, rules.route(ctx.cfg, v), f"Chores ticket, {rules.explain(ctx.cfg, v)}")
+        ctx.move(item, rules.route(ctx.cfg, v, me.source), f"Chores ticket, {rules.explain(ctx.cfg, v, me.source)}")
         return
     tries = claim["counts"].get(TRIES, 0) if claim else 0
     if tries > 1:
@@ -268,19 +272,20 @@ def _gain(ctx, survivor, me):
 
 
 def _fold(ctx, item, me, d, usage):
-    """One line in the repo's Chores ticket, which is filed when there is none in the funnel."""
+    """One line in the repo's Chores ticket, which is filed when there is none that takes it."""
     title, line = rules.chores_title(me.repo), rules.chores_line(me, d.value)
-    ticket = next((i for i in _items(ctx, item).values() if rules.chores_repo(i) == me.repo and rules.takes_lines(i)), None)
+    tickets = (i for i in _items(ctx, item).values() if rules.chores_repo(i) == me.repo and rules.takes_lines(i, me))
+    ticket = next(tickets, None)
     if ticket:
         name = ticket.name
         if ticket.status is None:
-            ctx.write_fields(name, {SOURCE_FIELD: me.source or SOURCE.AGENT_IN_WORK, TARGET_REPO: me.repo})
+            ctx.write_fields(name, {SOURCE_FIELD: me.source or SOURCE.YOU, TARGET_REPO: me.repo})
             ctx.move(name, STATE.INBOX, "its filing was cut short")
             ctx.forget_board()
     else:
         why = "Small things, not worth a ticket each. The Value is the sum of the open lines."
         idea = {"title": title, "what": line, "why": why, "target_repo": me.repo}
-        name = file_idea(ctx, idea, me.source or SOURCE.AGENT_IN_WORK)
+        name = file_idea(ctx, idea, me.source or SOURCE.YOU)
         ctx.forget_board()  # the new ticket is on it now
     repo, number = ctx.issue(name)
     body = issues.get(ctx.core, repo, number)["body"] or ""
@@ -317,11 +322,11 @@ def _rescore(ctx, item, me):
     v = _value(ctx, me)
     old = me.fields.get(VALUE)
     if v is not None and v != old:
-        to = rules.route(ctx.cfg, v)
+        to = rules.route(ctx.cfg, v, me.source)
         if old is None or to == me.status:  # no Value yet: a person put it here before triage
             ctx.write_fields(item, {VALUE: v})
             return
-        why = f"{rules.explain(ctx.cfg, v)}, was {old:g}"
+        why = f"{rules.explain(ctx.cfg, v, me.source)}, was {old:g}"
         _read.clear()  # the next item of this tick must not be compared with the old picture
         if me.status == STATE.PARKED and to == STATE.SHAPING:  # by way of Backlog, whose turn sees the old Value and goes on
             ctx.move(item, STATE.BACKLOG, why)

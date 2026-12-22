@@ -25,8 +25,9 @@ HOOKS = ("on_start", "on_tick", "on_event")
 #   moves      a human's move is accepted or undone before anything acts on the Status it left
 #   timeouts   the 4 h Building budget (-> Blocked) is checked before claim, whose expired lease would send the item to Ready
 #   claim      heartbeat, then lease expiry
-#   shaping    closes a split parent whose children are done
-HOOK_ORDER = ("readiness", "moves", "timeouts", "claim", "shaping")  # lint: ok module names
+#   merge      closes a split parent whose children are done
+#   shaping    claims waiting Ideas
+HOOK_ORDER = ("readiness", "moves", "timeouts", "claim", "merge", "shaping")  # lint: ok module names
 BOARD = "the board"
 
 

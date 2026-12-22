@@ -1,7 +1,6 @@
 """Shaping stage: an Idea becomes a Ready ticket.
 
-  on_tick   closes a split parent whose children are done; the Shaping timer; claims waiting items, highest Value first,
-            `workers` at a time
+  on_tick   the Shaping timer; claims waiting items, highest Value first, `workers` at a time
   run       for a claimed item: starts the shaper session, takes its result, writes it to the issue, runs the Ready gate
 
 One claim is one try. A try fails when the gate refuses the ticket, or the session timed out, was lost or gave no valid result.
@@ -12,15 +11,17 @@ is a failed try; one that fails for another reason is made again each tick, for 
 The title and text an issue had before are kept in a comment, not in the body: the body goes into a public PR, the work repo is private.
 
 A split: the same session shapes the children. Code files all of them as sub-issues, then runs the gate on each; one the gate refuses
-stays in Shaping and is shaped again by itself. The parent waits in Ready, blocked by its children (the "split" note).
+stays in Shaping and is shaped again by itself. The parent waits in Ready, blocked by its children (the "split" note), and
+lib/v1/stages/merge.py closes it. A split into more than `max_split_children` is refused like a ticket that fails the gate.
 Killed between two writes, the next tick goes on from the session's result.
+With `refinement: off` in the site config nothing here runs: items stay in Shaping, and a session's result waits.
 """
 
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
 
-from lib.v1 import gate, ontology, status
+from lib.v1 import gate, ontology, status, triage
 from lib.v1.contracts import (
     CLAUDE_DOWN,
     CONFIDENCE,
@@ -68,14 +69,17 @@ TITLE_MAX = 256  # lint: ok GitHub's limit
 
 
 def on_tick(ctx):
+    if not triage.is_on(ctx.cfg):
+        return
     failed = []
-    _close_split_parents(ctx, failed)
     _claim_waiting(ctx, failed)
     if failed:
         raise ExceptionGroup("cards that failed", failed)
 
 
 def run(ctx, item):
+    if not triage.is_on(ctx.cfg):
+        return
     claim = read_claim(ctx, item)[1]
     if claim is None or claim["outcome"] or not _ours(ctx, claim):
         return  # waiting for its turn, or another machine's
@@ -246,6 +250,7 @@ def _shapes(ctx):
         f"Priorities: {', '.join(SHAPER_PRIORITIES)}. Sizes: {', '.join(SIZES)}.",
         f"Ways to verify a Done-when line: {', '.join(gate.VERIFY)}.",
         f"Target repos: {', '.join(ctx.cfg['enabled_repos'])}.",
+        f"Children of a split: at most {_most_children(ctx)}.",
     ]
     for name in ctx.cfg["job_types"]:
         job = ctx.onto.jobtypes[name]
@@ -321,9 +326,15 @@ def _keep_before(ctx, repo, number):
         issues.comment(ctx.core, repo, number, text)
 
 
+def _most_children(ctx):
+    return ctx.cfg["max_split_children"] or 0
+
+
 def _plan_problems(ctx, item, tickets):
     """What would stop the writes half-way, checked for the ticket and its children before the first one."""
     found = [f"the title is longer than {TITLE_MAX} characters: {t['title']}" for t in tickets if len(t["title"]) > TITLE_MAX]
+    if len(tickets) - 1 > _most_children(ctx):
+        found.append(f"a split may have at most {_most_children(ctx)} children, not {len(tickets) - 1}")
     titles = [t["title"] for t in tickets]
     found += [f"two tickets have the title '{t}'" for t in dict.fromkeys(titles) if titles.count(t) > 1]
     repos = {t["target_repo"] for t in tickets} - {None, *ctx.cfg["enabled_repos"]}
@@ -385,33 +396,3 @@ def _enter_children(ctx, parent, numbers):
 def _ticket(parent, number):
     """The full name of a child: it is in its parent's repo."""
     return ontology.full_name(key(parent)[0], "ticket", number)
-
-
-# ---- split parents ----
-
-
-def _close_split_parents(ctx, failed):
-    """A split parent closes as Done when every child is. A child closed any other way, or deleted, leaves it in Ready, for the owner."""
-    for card in list(ctx.board()):
-        if card.status != STATE.READY or card.human_moved:
-            continue
-        try:
-            repo, number = ctx.issue(card.name)
-            split = notes(ctx, card.name, "split")
-            if split and all(_is_done(ctx, card.name, n) for n in split[-1][1]["children"]):
-                issues.close(ctx.core, repo, number, "completed")
-                ctx.move(card.name, STATE.DONE, "all its children are done")
-        except Exception as e:  # noqa: BLE001 one bad card must not stop the others, or the queue
-            failed.append(e)
-
-
-def _is_done(ctx, parent, number):
-    """Status Done, which only a merge gives. The issue being closed is not enough: a person may close it with the work not done."""
-    child = _ticket(parent, number)
-    try:
-        issues.get(ctx.core, *ctx.issue(child))
-        return ctx.fields(child).get(status.STATUS) == STATE.DONE
-    except GHError as e:
-        if e.status in gate.GONE:
-            return False
-        raise

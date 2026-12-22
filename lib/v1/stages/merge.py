@@ -1,5 +1,5 @@
 """Merge stage. Merging: code rebases the PR when it is behind its base, squash-merges it and closes the ticket. Your merge: a human
-merges the PR, code only closes the ticket.
+merges the PR, code only closes the ticket. Each tick: a split parent, which is never built, closes when its children are done.
 
 A rebase makes a new commit, so its checks run again: the item stays in Merging, and the merge happens at the tick that finds the branch
 up to date and its last commit green. What decides who merges is asked again right before the merge, since the PR, the config or the
@@ -7,7 +7,8 @@ required checks may have changed after CI: a PR that is a human's by now goes to
 
 from http import HTTPStatus
 
-from lib.v1.contracts import STATE, end, send_back
+from lib.v1 import gate, ontology
+from lib.v1.contracts import STATE, end, key, notes, send_back
 from lib.v1.gh import changes, issues, pulls
 from lib.v1.gh.core import GHError
 from lib.v1.stages import _pr
@@ -67,3 +68,35 @@ def _close(ctx, item):
 def _done(ctx, item, pr, how):
     _close(ctx, item)
     end(ctx, item, "done", STATE.DONE, f"{how} {pr['html_url']}")
+
+
+# ---- split parents ----
+
+
+def on_tick(ctx):
+    """A split parent closes as Done when every child is. A child closed any other way, or deleted, leaves it in Ready, for the owner."""
+    failed = []
+    for card in list(ctx.board()):
+        if card.status != STATE.READY or card.human_moved:
+            continue
+        try:
+            split = notes(ctx, card.name, "split")
+            if split and all(_is_done(ctx, card.name, n) for n in split[-1][1]["children"]):
+                issues.close(ctx.core, *ctx.issue(card.name), "completed")
+                ctx.move(card.name, STATE.DONE, "all its children are done")
+        except Exception as e:  # noqa: BLE001 one bad card must not stop the others
+            failed.append(e)
+    if failed:
+        raise ExceptionGroup("split parents", failed)
+
+
+def _is_done(ctx, parent, number):
+    """Status Done, which only a merge gives. The issue being closed is not enough: a person may close it with the work not done."""
+    child = ontology.full_name(key(parent)[0], "ticket", number)
+    try:
+        issues.get(ctx.core, *ctx.issue(child))
+        return ctx.fields(child).get(STATUS) == STATE.DONE
+    except GHError as e:
+        if e.status in gate.GONE:
+            return False
+        raise

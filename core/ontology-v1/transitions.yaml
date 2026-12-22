@@ -14,7 +14,7 @@ transitions:
     from: Inbox
     to: Merged
     mover: code
-    trigger: Haiku verdict duplicate
+    trigger: Haiku verdict duplicate, on an agent's own Idea (the owner's is only linked)
     condition: code closes as duplicate; survivor gains Confidence
   - id: 3
     from: Inbox
@@ -27,7 +27,7 @@ transitions:
     to: Shaping
     mover: code
     trigger: scores (Haiku) and Value rule
-    condition: Value at or above the shape bar
+    condition: Value at or above the shape bar, and not an agent's own Idea (that one waits in Backlog for a person)
   - id: 5
     from: Inbox
     to: Backlog
@@ -92,7 +92,7 @@ transitions:
     from: Backlog
     to: Shaping
     mover: code
-    trigger: rescored above the shape bar
+    trigger: rescored above the shape bar, and not an agent's own Idea
     condition: Shaping queue; code claims the highest Value with a lease comment
   - id: 14
     from: Backlog
@@ -118,6 +118,12 @@ transitions:
     mover: code
     trigger: shaping session splits an item larger than L
     condition: code files each child already shaped by the same session; it then goes through the Ready gate
+  - id: 15c
+    from: New
+    to: Gate
+    mover: code
+    trigger: the owner runs `factory ticket file`
+    condition: a hand-written ticket; code runs the Ready gate before it opens the issue, so a refused one is never on the board
   - id: 16
     from: Gate
     to: Ready

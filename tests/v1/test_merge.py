@@ -300,6 +300,22 @@ def test_a_pr_closed_without_a_merge_is_blocked():
             assert tick(w, item) == STATE.BLOCKED and w.fields(item)[BLOCK_REASON] == REASON.NEEDS_DECISION
 
 
+# ---- split parents ----
+
+
+def test_a_split_parent_is_closed_here_with_refinement_on_or_off():
+    for switch in ("on", "off"):
+        with World(refinement=switch) as w:
+            parent, *children = [w.put(STATE.READY, title=t) for t in ("Lines", "One", "Two")]
+            numbers = [contracts.key(c)[1] for c in children]
+            contracts.add_note(w.ctx(), parent, "split", {"children": numbers}, "Split")
+            for child in children:
+                assert tick(w, parent) == STATE.READY
+                w.gh.items[child] |= {"Status": STATE.DONE, "Code status": STATE.DONE}
+            assert tick(w, parent) == STATE.DONE and issue(w, parent)["state_reason"] == "completed", switch
+            assert [(e["what"], e["to"]) for e in w.events()] == [("21", STATE.DONE)]
+
+
 if __name__ == "__main__":
     bad = 0
     for name, fn in sorted(globals().items()):

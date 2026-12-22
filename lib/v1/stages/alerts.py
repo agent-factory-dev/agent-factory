@@ -3,7 +3,8 @@
   an item enters Blocked or Rethink   one alert: why, the link, the owner's one step, and its buttons (lib/v1/buttons.py)
   outside-down is cleared by code     "cleared"
   Claude is down, Claude works again  one alert each for the whole outage; the items it blocks and frees get none of their own
-  once a day at `digest_time`         the digest (lib/v1/digest.py); on `digest_weekday` with the Parked list and the week's metrics
+  once a day at `digest_time`         the digest (lib/v1/digest.py); on `digest_weekday` with the Ideas to pick, the Parked list and
+                                      the week's metrics
 
 It posts as the Discord bot, to the channel named after the org. The bot's home (bot/README.md) holds the token; without one, an
 alert is a line in the loop's log. A post that fails raises, so the event comes again next tick (stages/__init__.py) and none is lost.

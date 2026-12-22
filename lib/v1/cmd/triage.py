@@ -65,7 +65,7 @@ def read(path):
         source = row.get("source") or SOURCE.AGENT_IN_WORK
         rated = idea["scores"] if source == SOURCE.YOU else {}  # as in filing: only the owner's scores count
         own = {triage.SCORES[k]: v for k, v in rated.items() if v is not None}
-        items.append(triage.Item(n, idea["title"], text, repo=idea["target_repo"], source=source, fields=own))
+        items.append(triage.Item(n, idea["title"], text, repo=idea["target_repo"], source=row.get("source"), fields=own))
     return items
 
 
@@ -92,7 +92,7 @@ def dry_run(cfg, new, ask, out):
             chores = _chores(items, me, len(new))
             chores.text += triage.chores_line(me, d.value) + "\n"
             total = triage.chores_value(chores.text)
-            chores.status, me.status, me.into = triage.route(cfg, total), d.to, chores.number
+            chores.status, me.status, me.into = triage.route(cfg, total, chores.source), d.to, chores.number
             route, said = f"{d.to} (nitpick)", f"Value {d.value:g}, into {chores.title}, now Value {total:g} in {chores.status}"
         else:
             me.status = d.to
@@ -108,10 +108,10 @@ def dry_run(cfg, new, ask, out):
 
 def _chores(items, me, last):
     title = triage.chores_title(me.repo)
-    found = next((i for i in items.values() if i.title == title and triage.takes_lines(i)), None)
+    found = next((i for i in items.values() if i.title == title and triage.takes_lines(i, me)), None)
     if found is None:
         number = max(last, *items) + 1
-        found = items[number] = triage.Item(number, title, status=STATE.INBOX, repo=me.repo)
+        found = items[number] = triage.Item(number, title, status=STATE.INBOX, repo=me.repo, source=me.source)
     return found
 
 
@@ -123,7 +123,7 @@ def _gain(cfg, survivor):
     before, survivor.fields[CONFIDENCE] = survivor.status, triage.more(have)
     survivor.fields[VALUE] = triage.value(cfg, survivor.scores)
     if before in triage.WAITING:
-        survivor.status = triage.route(cfg, survivor.fields[VALUE])
+        survivor.status = triage.route(cfg, survivor.fields[VALUE], survivor.source)
     moved = f", {before} -> {survivor.status}" if before != survivor.status else ""
     return f", which now has Confidence {survivor.fields[CONFIDENCE]}{moved}"
 

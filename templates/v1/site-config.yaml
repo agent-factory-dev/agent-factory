@@ -35,8 +35,10 @@ max_auto_clears: 3          # outside-down clears by code before keeps-failing (
 max_retakes: 3              # a ticket whose build session keeps dying is taken again this often in a row, then Blocked (builder's call)
 outage_retry_seconds: 900   # 15 min; while Claude is down nothing new starts, and it is asked again this often (builder's call)
 stuck_seconds: 7200         # 2 h in one working state (not in SPEC; builder's call); null: report none
+refinement: on              # on | off: triage and shaping, the feeder from Idea to Ready. The line from Ready to Done runs either way
 shape_bar: 1.5
 park_bar: 0.75
+max_split_children: 5       # tickets out of one Idea (not in SPEC; builder's call)
 triage:                     # Value = Impact x Confidence / Effort(Size); starting numbers, tune with `factory triage --dry-run`
   at_once: 3
   session_seconds: 300      # 5 min
