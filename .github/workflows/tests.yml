@@ -98,7 +98,7 @@ jobs:
     needs: scope
     if: ${{ needs.scope.outputs.scope != 'linux' }}
     name: tests (shard ${{ matrix.shard }}/5)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 20
     strategy:
       fail-fast: false
