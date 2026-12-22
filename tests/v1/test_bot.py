@@ -13,6 +13,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
@@ -211,6 +212,7 @@ class Buttons(Site):
         super().__enter__()
         self.work = Work(Path(self._tmp.name))
         self._site, site.Site = site.Site, lambda org: self.work.site
+        self._launchctl, control.launchctl = control.launchctl, lambda *a: SimpleNamespace(returncode=1, stdout="", stderr="")
         self.discord = Discord()
         self._api, notify.BOT_API = notify.BOT_API, f"http://127.0.0.1:{self.discord.api.server_port}"
         self.setup({"token": TOKEN, "guild": GUILD, "owner": OWNER})
@@ -222,7 +224,7 @@ class Buttons(Site):
         try:
             self.kill()
         finally:
-            notify.BOT_API, site.Site = self._api, self._site
+            notify.BOT_API, site.Site, control.launchctl = self._api, self._site, self._launchctl
             self.discord.close()
             super().__exit__(*exc)
 
