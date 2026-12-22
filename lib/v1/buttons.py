@@ -26,7 +26,7 @@ COUNTED = (  # the words of the Status button for the cards the factory deals wi
     ("done", (STATE.DONE,)),
     ("being built", (STATE.TAKEN, STATE.BUILDING, STATE.SENT_BACK)),
     ("being tested", (STATE.CHECKING, STATE.CI, STATE.MERGING)),
-    ("ready to build", (STATE.READY,)),
+    ("in the queue", (STATE.READY,)),
     ("new or being made into a ticket", (STATE.INBOX, STATE.SHAPING)),
     ("kept for later", (STATE.BACKLOG, STATE.PARKED)),
 )

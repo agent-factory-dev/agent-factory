@@ -166,7 +166,8 @@ def usage(ctx, day):
 
 def metrics(week):
     """The week's metrics in short; the full tables are on the dashboard and the weekly page."""
-    lines = [f"**Last 7 days:** {len(week['done'])} done, {week['dropped']} given up."]
+    merged = f", so {week['merge_rate']:.0%} were merged" if week["merge_rate"] is not None else ""
+    lines = [f"**Last 7 days:** {len(week['done'])} done, {week['dropped']} given up{merged}."]
     if week["done"]:
         lines.append(f"Last 7 days, fixes needed per ticket, on average: {week['rounds_per_done']:.1f}")
     if states := [s for s in week["states"] if s["state"] != STATE.TAKEN]:  # that one is over in a moment

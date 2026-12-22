@@ -22,6 +22,7 @@ from lib.v1.contracts import (  # fmt: skip
     limited_until,
     parse_note,
     parse_ref,
+    quiet,
     read_claim,
     send_back,
     session_failed,
@@ -187,12 +188,12 @@ def _keep(ctx, item, result, handle):
         note = parse_note(c["body"])
         if note and note[0] == NOTE and c["body"].removesuffix(" -->").endswith(mark):
             return
-    lines = "\n".join(f"- {'met' if x['met'] else '**not met**'}: {x['line']} ({x['why']})" for x in result["lines"])
+    lines = "\n".join(f"- {'met' if x['met'] else '**not met**'}: {quiet(x['line'])} ({quiet(x['why'])})" for x in result["lines"])
     head = "The work passed the check." if result["verdict"] == "PASS" else "The check found something to fix."
     then = (
         f"Next come the automatic tests and the merge. If the merge is yours to do, the card moves to {STATE.YOUR_MERGE}."
         if result["verdict"] == "PASS"
         else "The next comment says what happens now."
     )
-    text = f"**{head}** A second Claude session compared it with this ticket. {then}\n\n{result['summary']}\n\n{lines}"
+    text = f"**{head}** A second Claude session compared it with this ticket. {then}\n\n{quiet(result['summary'])}\n\n{lines}"
     add_note(ctx, item, NOTE, result, f"{text}\n\n<!-- {mark} -->")

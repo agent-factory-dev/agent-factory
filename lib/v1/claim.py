@@ -128,12 +128,8 @@ def _tend(ctx, item, card):
     elif state in CLAIMED and (not held or (expired and not ours)):  # not back to Ready from here: this loop goes on with it
         contracts.take_claim(ctx, item, claim["step"] if claim else "taken over", assignee=_login(ctx))
     elif held and state not in (*CLAIMED, *STAGE_CLAIMS) and (expired or (ours and state != STATE.READY)):
-        again = (
-            " It starts again by itself when its turn comes"
-            if state == STATE.READY
-            else f" The card has been moved to {state} since, so the factory leaves it there"
-        )
-        contracts.end(ctx, item, f"it was interrupted before the work began.{again}")
+        since = "" if state == STATE.READY else f". The card has been moved to {state} since, so the factory leaves it there"
+        contracts.end(ctx, item, f"{contracts.NOT_BEGUN}{since}")
 
 
 def _deaths(ctx, item):

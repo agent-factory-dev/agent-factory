@@ -24,6 +24,7 @@ from lib.v1.contracts import (
     STATE,
     TOLD_DOWN,
     TOLD_WORKS,
+    brief,
     last_outage,
     notes,
     outage_wait,
@@ -79,7 +80,7 @@ def _outage(ctx):
         what, ping = TOLD_DOWN, True
         minutes = outage_wait(ctx) // timedelta(minutes=1)
         text = (
-            f"**No answer from Claude** ({ctx.org})\nWhy: {escape(' '.join(last.why.split()))[: digest.MAX // 2]}\n"
+            f"**No answer from Claude** ({ctx.org})\nWhy: {escape(brief(' '.join(last.why.split())))[: digest.MAX // 2]}\n"
             f"The factory starts nothing new. It asks Claude again every {minutes} min, and goes on by itself when Claude answers.\n"
             "Your step: nothing, if Claude has an outage. If the lines above say that a login has ended, run the command they name in a terminal, on the Mac that runs the factory."
         )

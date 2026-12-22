@@ -106,7 +106,15 @@ def _check(ctx, item, row, limit, reset):
         return
     why = f"it stayed in {state} on the board for longer than {telemetry.span(limit.total_seconds())}"
     if got and (reason := blocks.reason_for(ctx, state, got.error)):
-        block(ctx, item, reason, f"{session_failed(got.error, got.why)}; {why}", error=got.error, retry_at=got.retry_at, **got.usage)
+        block(
+            ctx,
+            item,
+            reason,
+            f"{why}. The reason: {session_failed(got.error, got.why)}",
+            error=got.error,
+            retry_at=got.retry_at,
+            **got.usage,
+        )
         return
     if state == STATE.CHECKING:
         again = counts.get(RECHECK, 0)

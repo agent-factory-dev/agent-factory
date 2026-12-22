@@ -383,12 +383,14 @@ def test_a_usage_limit_waits_and_uses_no_try():
 
 
 def test_a_duplicate_closed_before_a_kill_still_names_the_other_one():
-    with World() as w:
-        item = w.put(STATE.INBOX)
-        issues.comment(w.core, WORK, number(item), "Duplicate of #2, which is covered by #1. This one is closed: follow #1 instead.")
-        issues.close(w.core, WORK, number(item), "duplicate")
-        ticks(w)
-        assert w.status(item) == STATE.MERGED and w.events()[-1]["why"] == "merged into #1"
+    now, old = "Duplicate of #2, which is covered by #1. This one is closed: follow #1 instead.", "Duplicate of #2, which went into #1."
+    for text in (now, old, "Duplicate of #1.", "Folded into #1, the Chores: lab/linkcheck ticket."):
+        with World() as w:
+            item = w.put(STATE.INBOX)
+            issues.comment(w.core, WORK, number(item), text)
+            issues.close(w.core, WORK, number(item), "duplicate")
+            ticks(w)
+            assert w.status(item) == STATE.MERGED and w.events()[-1]["why"] == "merged into #1", text
 
 
 def test_a_config_without_the_triage_group_fails_loudly():

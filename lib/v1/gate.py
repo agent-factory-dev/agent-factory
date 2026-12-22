@@ -100,7 +100,8 @@ def check(ctx, kind, body, fields):
     if fields.get(TARGET_REPO) and fields[TARGET_REPO] not in ctx.cfg["enabled_repos"]:
         found.append(f"the factory does not work on {fields[TARGET_REPO]}, only on {', '.join(ctx.cfg['enabled_repos'])}")
     if job not in ctx.cfg["job_types"]:
-        return [*found, f"issue type {kind} is not a job type the factory works ({', '.join(ctx.cfg['job_types'])})"]
+        what = f"the factory does not build an issue of the type {kind}" if kind else "the issue type is not set"
+        return [*found, f"{what}. Set it to one of: {', '.join(ctx.cfg['job_types'])}"]
     wanted = ctx.onto.jobtypes[job]["required-sections"]
     texts = sections(body, wanted)
     found += [f"section '{n}' is missing or empty" for n in wanted if n != DONE_WHEN and not texts.get(n)]
@@ -117,10 +118,10 @@ def link_problems(ctx, item, numbers):
         except GHError as e:
             if e.status not in GONE:
                 raise
-            found.append(f"blocked_by #{n}: there is no such issue")
+            found.append(f"it waits for #{n}, but there is no such issue")
             continue
         if me in _waits_for(ctx, repo, n):
-            found.append(f"blocked_by #{n}: that one waits for #{key(item)[1]}, so neither could start")
+            found.append(f"it waits for #{n}, and #{n} waits for #{key(item)[1]}, so neither could start")
     return found
 
 

@@ -175,7 +175,7 @@ def verdict_comment(name, data):
         head = f"**Rethought with the owner: it goes on.** The text of this issue is new, and the factory makes a ticket of it next. {contracts.NOTHING}"
     else:
         head = f"**Rethought with the owner: it is given up.** This issue is closed. {contracts.NOTHING}"
-    return f"{_mark(name, 0)}\n{head}\n\nWhy: {data['why'].strip()}"
+    return f"{_mark(name, 0)}\n{head}\n\nWhy: {contracts.quiet(data['why'].strip())}"
 
 
 def check_drop(name, data):

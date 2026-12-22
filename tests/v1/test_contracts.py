@@ -320,6 +320,13 @@ def test_a_claim_comment_says_what_happens_and_what_to_do():
         text("x", STATE.BUILDING, STATE.BLOCKED, f"outside-down: claude-down: {ended}", {BLOCK_REASON: REASON.OUTSIDE_DOWN}),
     ):
         assert "Your step: Run the command" in said and "Nothing for now" not in said and "nothing to do" not in said, said
+    raw = 'the session ended with an API error (exit 1, is_error \'True\', status 529): {"type": "result"}'
+    assert contracts.brief(raw).endswith("status 529)") and contracts.brief(f"log: {Path.home()}/x") == "log: ~/x"
+    assert contracts.brief(f"not logged in (exit 1); {contracts.LOG_IN}factory-login /x").endswith("factory-login /x")
+    assert "starts again by itself" in text(contracts.NOT_BEGUN) and "stopped working" not in text(contracts.NOT_BEGUN)
+    assert "<short" not in text(
+        "x", STATE.BUILDING, STATE.BLOCKED, "keeps-failing: a/<short-name>.md", {BLOCK_REASON: REASON.KEEPS_FAILING}
+    )
     assert "@someone" not in text("x", STATE.BUILDING, STATE.BLOCKED, "needs-decision: ask @someone", {BLOCK_REASON: REASON.NEEDS_DECISION})
     assert f"(its Worker): `{claim['worker']}`" in text()
     assert text("a person closed the issue").startswith("**The factory stopped working on this:** a person closed the issue.")
@@ -331,13 +338,18 @@ NOT_SAID = (  # strings in those files that no person is told: errors for the lo
     "a reply waits for the next tick",
     "the push failed, the next tick",
     "passed the Ready gate",
+    "the lease ran out",
+    ", lease ended ",
+    "another loop had it first",
+    "at the Ready gate",
 )
 
 
 def test_no_template_of_a_message_has_a_word_of_the_codes_own():
     lib = ROOT / "lib" / "v1"
     found = []
-    for path in [lib / "buttons.py", lib / "digest.py", lib / "filing.py", lib / "blocks.py", *(lib / "stages").glob("*.py")]:
+    files = ("contracts", "buttons", "digest", "filing", "blocks", "claim", "gate", "config", "session")
+    for path in [*(lib / f"{name}.py" for name in files), *(lib / "stages").glob("*.py")]:
         nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
         docs = {id(n.value) for n in nodes if isinstance(n, ast.Expr)}
         texts = [

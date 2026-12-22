@@ -348,7 +348,7 @@ def _plan_problems(ctx, item, tickets):
     """What would stop the writes half-way, checked for the ticket and its children before the first one."""
     found = [f"the title is longer than {TITLE_MAX} characters: {t['title']}" for t in tickets if len(t["title"]) > TITLE_MAX]
     if len(tickets) - 1 > _most_children(ctx):
-        found.append(f"a split may have at most {_most_children(ctx)} children, not {len(tickets) - 1}")
+        found.append(f"it is split into {len(tickets) - 1} parts, and the most allowed is {_most_children(ctx)}")
     titles = [t["title"] for t in tickets]
     found += [f"two tickets have the title '{t}'" for t in dict.fromkeys(titles) if titles.count(t) > 1]
     repos = {t["target_repo"] for t in tickets} - {None, *ctx.cfg["enabled_repos"]}

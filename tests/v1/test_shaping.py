@@ -391,7 +391,7 @@ def test_a_split_makes_at_most_the_configured_number_of_children():
             assert f"Children of a split: at most {most or 0}." in w.inputs()["files"]["shapes.md"]
             assert (w.status(item) == STATE.READY) == ready, most
             if not ready:
-                assert len(w.server.issues) == 1 and f"at most {most or 0} children" in w.claim(item)["outcome"], w.claim(item)
+                assert len(w.server.issues) == 1 and f"the most allowed is {most or 0}" in w.claim(item)["outcome"], w.claim(item)
 
 
 def test_a_split_parent_that_comes_back_is_not_shaped_again():
@@ -629,7 +629,7 @@ def test_what_the_gate_refuses():
             "Target repo is not set" in found(**{TARGET_REPO: None})
             and "does not work on lab/other" in found(**{TARGET_REPO: "lab/other"})[0]
         )
-        assert "issue type Idea is not a job type" in found(kind="Idea")[0] and "issue type None" in found(kind=None)[0]
+        assert "does not build an issue of the type Idea" in found(kind="Idea")[0] and "type is not set" in found(kind=None)[0]
 
 
 def test_a_section_may_hold_headings_of_its_own():

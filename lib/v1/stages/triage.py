@@ -36,6 +36,7 @@ from lib.v1.contracts import (  # fmt: skip
     key,
     limited_until,
     notes,
+    quiet,
     read_claim,
     session_failed,
     take_claim,
@@ -52,7 +53,7 @@ handles = list(rules.WAITING)
 
 TRIES = "triage-tries"  # in the claim's counts: sessions that gave no usable answer
 WAIT = (USAGE_LIMIT, CLAUDE_DOWN, "needs-login", "api-error")  # not the item's fault: no try is used up
-FOLLOW = re.compile(r"follow #(\d+) instead\.$")
+INTO = re.compile(r"(?:Duplicate of|Folded into) .*#(\d+)")  # the last number: where it went in the end
 MERGED_INTO = re.compile(r"(?:Duplicate of|Folded into) #(\d+)")
 
 _read = {}  # the issues as this tick read them: {"ctx": ctx, "items": {number: Item}}
@@ -172,7 +173,7 @@ def _inbox(ctx, item, me):
 
 def _followed(ctx, item):
     """The number `_close` named before a kill, or None: a person closed it."""
-    said = [FOLLOW.search(c["body"]) for c in issues.comments(ctx.core, *ctx.issue(item))]
+    said = [INTO.match(c["body"]) for c in issues.comments(ctx.core, *ctx.issue(item))]
     return next((m[1] for m in said if m), None)
 
 
@@ -244,7 +245,7 @@ def _apply(ctx, item, me, result, shown, usage):
             item,
             "scores",
             {**ours, "duplicates": note["duplicates"]},
-            f"**The factory scored this idea:** {text}. To change a score, change its field at the side of this issue: yours counts.\n\nWhy: {result['why']}\n\n{rules.SCALE}",
+            f"**The factory scored this idea:** {text}. To change a score, change its field at the side of this issue: yours counts.\n\nWhy: {quiet(result['why'])}\n\n{rules.SCALE}",
         )
     if ours:
         ctx.write_fields(item, {rules.SCORES[k]: v for k, v in ours.items()})

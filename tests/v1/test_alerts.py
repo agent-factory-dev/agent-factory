@@ -296,7 +296,7 @@ def test_the_digest_has_every_section():
             parts[7].startswith("Claude:** ")
             and " 200 tokens. Times the usage limit was reached: 1. It is reached now: nothing new starts until 14:00" in parts[7]
         ), parts
-        assert parts[8].startswith("Last 7 days:** 1 done, 0 given up."), parts
+        assert parts[8].startswith("Last 7 days:** 1 done, 0 given up, so 100% were merged."), parts
         assert (
             "\nLast 7 days, usual time per ticket: being built " in parts[8]
             and "\nLast 7 days, by type of issue: " in parts[8]
@@ -419,7 +419,7 @@ def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on()
 
 def test_the_usual_time_names_every_state_a_ticket_was_in():
     states = [{"state": s, "median_seconds": 3600} for s in contracts.ontology.default().states]
-    line = digest.metrics({"done": [], "dropped": 0, "states": states, "job_types": []})[-1]
+    line = digest.metrics({"done": [], "dropped": 0, "merge_rate": None, "states": states, "job_types": []})[-1]
     assert "in Ready 1 h 0 min" in line and "being built 1 h 0 min" in line and "about to be built" not in line, line
 
 

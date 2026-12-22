@@ -662,9 +662,9 @@ SESSION_FAILED = {
     CLAUDE_DOWN: "Claude did not answer",
     "needs-login": "the factory has no access to the code on GitHub",
     "api-error": "GitHub did not give the code",
-    "timeout": "the Claude session ran out of time",
-    "bad-result": "the Claude session gave no answer that can be used",
-    "lost": "the Claude session ended without an answer",
+    "timeout": "the try ran out of time",
+    "bad-result": "the try gave no result that can be used",
+    "lost": "the try ended without a result",
 }
 FOUND_BY = {
     "checker": "The check of the work found this:",
@@ -679,7 +679,15 @@ SCORED = {  # where a scored Idea went
 
 
 def session_failed(error, why):
-    return f"{SESSION_FAILED[error]} ({why})"
+    return f"{SESSION_FAILED[error]}. The error: {brief(why)}"
+
+
+def brief(why):
+    """A session error without the raw output that lib/claude_result.py puts last, and with ~ for the home folder, whose name is a person's."""
+    head, ended, _ = why.partition("): ")
+    if ended and "(exit " in head:
+        why = f"{head})"
+    return why.replace(str(Path.home()), "~")
 
 
 def type_missing(ctx, name):
@@ -743,8 +751,8 @@ def claim_text(item, claim):
 
 def _ended(item, claim):
     ending, (repo, number) = claim.get("ending") or {}, key(item)
-    frm, to, why = ending.get("from"), ending.get("to"), _quiet(plain(" ".join((ending.get("why") or "").split())))
-    outcome = _quiet(claim["outcome"])
+    frm, to, why = ending.get("from"), ending.get("to"), quiet(plain(" ".join((ending.get("why") or "").split())))
+    outcome = quiet(claim["outcome"])
     if to == STATE.BLOCKED:
         reason = ending["fields"].get(BLOCK_REASON)
         then = "Then drag this ticket to Ready on the board, or press Retry in Discord. To give it up, close this issue as not planned."
@@ -770,6 +778,8 @@ def _ended(item, claim):
         return f"**The first try to make a ticket of this failed.** The factory tries once more by itself. {NOTHING}\n\nWhy: {why}"
     if to in SCORED:
         return f"**The factory scored this idea.** {SCORED[to]}"
+    if claim["outcome"] == NOT_BEGUN:
+        return f"**The factory was interrupted before the work began.** It starts again by itself when its turn comes. {NOTHING}"
     if claim["outcome"] == LOST_RACE:
         return f"**Another copy of the factory is working on this already.** This one leaves it alone. {NOTHING}"
     tried = f"**The last try ended without a result.** It had come to this point: {STEPS.get(claim['step'], claim['step'])}."
@@ -780,9 +790,9 @@ def _ended(item, claim):
     return f"**The factory stopped working on this:** {outcome}."
 
 
-def _quiet(text):
-    """A session wrote some of it: an @name in it must not call that person."""
-    return text.replace("@", "@\u200b")
+def quiet(text):
+    """Text that a session or a tool wrote, for a comment: an @name in it calls nobody, and GitHub does not take <this> for HTML."""
+    return text.replace("@", "@\u200b").replace("<", "<\u200b")
 
 
 # ---- the claim ----
@@ -807,6 +817,7 @@ def lease_end(ctx):
     return iso(ctx.now() + timedelta(seconds=ctx.cfg["limits_seconds"][LIMIT.LEASE]))
 
 
+NOT_BEGUN = "it was interrupted before the work began"
 LOST_RACE = "another loop had it first"
 CUT_SHORT = "the last try ended without a result"
 COVERED_BY = "merged into "  # and the issue that covers it
@@ -941,7 +952,7 @@ def send_back(ctx, item, by, reasons, **usage):
             then = f"It has now needed {_fixes(n)}, and the most allowed is {most}. The factory stops here. The comment on this ticket that says Blocked tells you what to do."
         else:
             then = f"The factory fixes this by itself. This is fix {n} of at most {most}. {NOTHING}"
-        found = "\n".join(f"- {r}" for r in reasons)
+        found = "\n".join(f"- {quiet(r)}" for r in reasons)
         add_note(ctx, item, "send-back", note, f"**This needs a fix.** {FOUND_BY[by]}\n{found}\n\n{then}")
     if n > ctx.cfg["max_rounds"]:
         why = f"it needed {_fixes(n)}, and the most allowed is {ctx.cfg['max_rounds']}. The last one: {reasons[0]}"

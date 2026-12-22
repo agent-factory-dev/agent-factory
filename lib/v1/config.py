@@ -139,7 +139,7 @@ def validate(data, ont=None, schema=None):
     if cfg["triage"] and cfg["triage"]["nitpick_value"] >= cfg["shape_bar"]:
         raise ConfigError("triage.nitpick_value must be below shape_bar")
     if cfg["heartbeat_seconds"] >= cfg["limits_seconds"]["lease"]:  # lint: ok
-        raise ConfigError("heartbeat_seconds must be shorter than the lease limit")
+        raise ConfigError("heartbeat_seconds is too high: a claim would end before the next heartbeat keeps it")
     return cfg
 
 
