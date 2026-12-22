@@ -432,6 +432,54 @@ def test_a_cut_move_that_cannot_be_finished_yet_waits_and_the_other_cards_go_on(
         assert [(who, a, b) for who, _, a, b in moves(w)] == [("code", STATE.DONE, STATE.BUILDING), ("code", STATE.READY, STATE.TAKEN)]
 
 
+def cut_after_status(w, item, to):
+    """The factory's move of the item to `to`, killed after its first field: the undo does not come either."""
+    write = w.gh.set_fields
+
+    def dies(name, fields):
+        if fields.get("Status") == to:
+            write(name, {"Status": to})
+        raise RuntimeError("killed")
+
+    w.gh.set_fields = dies
+    try:
+        status.set_status(item, to, "test")
+    except RuntimeError:
+        pass
+    w.gh.set_fields = write
+    assert (w.status(item), marker(w, item)) == (to, STATE.READY)
+
+
+def test_a_cut_move_is_finished_at_the_restart_of_a_paused_factory():
+    with World(paused=True) as w:
+        item = w.put(STATE.READY)
+        cut_after_status(w, item, STATE.TAKEN)
+        assert stages.start(w.ctx(), FOUND).failed == []
+        assert w.status(item) == marker(w, item) == STATE.TAKEN and len(moves(w)) == 1
+
+
+def test_the_records_of_another_org_are_left_alone():
+    with World() as w:
+        item = w.put(STATE.READY)
+        cut_after_status(w, item, STATE.TAKEN)
+        w.gh.org = "other"
+        assert status.unfinished() == [] and status.finish(item) is None
+        w.gh.org = ORG
+        tick(w)
+        assert w.status(item) == marker(w, item) == STATE.TAKEN and len(moves(w)) == 1
+
+
+def test_a_damaged_record_does_not_stop_the_other_cards():
+    with World() as w:
+        dragged = w.put(STATE.BUILDING)
+        cut_after_status(w, w.put(STATE.READY), STATE.TAKEN)
+        (record,) = events.path().parent.rglob("card-*.json")
+        record.write_text("")
+        w.drag(dragged, STATE.DONE)
+        tick(w)
+        assert w.status(dragged) == STATE.BUILDING and status.unfinished() == []
+
+
 if __name__ == "__main__":
     bad = 0
     for name, fn in sorted(globals().items()):

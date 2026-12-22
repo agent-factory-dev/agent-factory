@@ -13,6 +13,7 @@ written, a record of it is kept beside the event log; `unfinished` lists the rec
 """
 
 import json
+import os
 from datetime import UTC, datetime
 
 from lib import lock
@@ -95,7 +96,8 @@ def _today():
 
 def unfinished():
     """The items with a move that was started and not finished: cut short by a kill, or being written by another process now."""
-    return [json.loads(f.read_text(encoding="utf-8"))["event"][0] for f in sorted(_records().glob("*.json"))]
+    places = [f.stem.removeprefix("card-").rpartition(".") for f in sorted(_records().glob("*.json"))]
+    return [ontology.full_name(repo, "ticket", number) for repo, _, number in places]
 
 
 def finish(item):
@@ -107,7 +109,11 @@ def finish(item):
     with _alone(item):
         if not record.exists():  # its writer finished it just now
             return None
-        cut = json.loads(record.read_text(encoding="utf-8"))
+        try:
+            cut = json.loads(record.read_text(encoding="utf-8"))
+        except ValueError:  # damaged, and nobody can tell what it said: the card is judged as it is
+            record.unlink()
+            return None
         event = _logged(cut)
         if event is None:
             before, fields, now = cut["before"], cut["fields"], gh.client().get_fields(item)
@@ -123,7 +129,8 @@ def finish(item):
 
 
 def _records():
-    return events.path().with_name(f"{events.path().stem}.moving")
+    """The folder of the records of this org: a Mac may run a loop for each of two, and both have a work repo."""
+    return events.path().with_name(f"{events.path().stem}.moving") / gh.client().org
 
 
 def _place(item):
@@ -161,7 +168,10 @@ def _write(client, item, before, fields, who, what, frm, to, why, tokens=0, cost
     with _alone(item):
         record = _record(item)
         tmp = record.with_suffix(".tmp")
-        tmp.write_text(json.dumps(cut), encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(json.dumps(cut))
+            f.flush()
+            os.fsync(f.fileno())
         tmp.replace(record)  # whole or not at all
         try:
             client.set_fields(item, fields)

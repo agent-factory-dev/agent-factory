@@ -14,7 +14,26 @@ from lib.v1.contracts import BLOCK_REASON, STATE
 from lib.v1.gh import issues
 
 
+def on_start(ctx):
+    """Also while the factory is paused, when no on_tick comes."""
+    _report(_finish_cut_moves()[0])
+
+
 def on_tick(ctx):
+    failed, half_moved = _finish_cut_moves()
+    for card in list(ctx.board()):
+        if contracts.key(card.name) in half_moved:
+            continue
+        try:
+            _settle(ctx, card)
+        except Exception as e:  # noqa: BLE001 one bad card must not leave the others unsettled
+            e.add_note(card.name)
+            failed.append((card.name, e))
+    _report(failed)
+
+
+def _finish_cut_moves():
+    """([(item, exception)], the keys of the cards whose move is still half-written)"""
     failed, half_moved = [], set()
     for name in status.unfinished():
         try:
@@ -24,14 +43,10 @@ def on_tick(ctx):
             if not isinstance(e, lock.Locked):  # locked: another process is writing it now
                 e.add_note(name)
                 failed.append((name, e))
-    for card in list(ctx.board()):
-        if contracts.key(card.name) in half_moved:
-            continue
-        try:
-            _settle(ctx, card)
-        except Exception as e:  # noqa: BLE001 one bad card must not leave the others unsettled
-            e.add_note(card.name)
-            failed.append((card.name, e))
+    return failed, half_moved
+
+
+def _report(failed):
     if failed:
         raise ExceptionGroup("; ".join(f"{name}: {e!r}" for name, e in failed), [e for _, e in failed])
 

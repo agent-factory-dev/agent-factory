@@ -2,6 +2,8 @@
 
 
 class FakeGH:
+    org = "lab"
+
     def __init__(self, items=None):
         self.items = {k: dict(v) for k, v in (items or {}).items()}
         self.writes = []  # (item, fields) in order
