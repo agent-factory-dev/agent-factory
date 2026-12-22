@@ -1,5 +1,7 @@
 """Pull requests and checks. Every function takes a `Core` first and a repo as "owner/name"."""
 
+from urllib.parse import quote
+
 PAGE = 100  # GitHub's largest page for check runs (an API limit, not a setting)  # lint: ok
 
 DIFF = "application/vnd.github.diff"
@@ -14,6 +16,12 @@ PR_ID = """query($owner: String!, $name: String!, $number: Int!) {
 
 def open_pr(core, repo, head, base, title, body):
     return core.rest("POST", f"/repos/{repo}/pulls", {"head": head, "base": base, "title": title, "body": body})
+
+
+def find_open(core, repo, branch):
+    """The open PR from this repo's own `branch`, or None."""
+    found = core.rest("GET", f"/repos/{repo}/pulls?state=open&head={repo.split('/')[0]}:{quote(branch, safe='')}")
+    return found[0] if found else None
 
 
 def get(core, repo, number):
