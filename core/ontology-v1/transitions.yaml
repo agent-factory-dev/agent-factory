@@ -247,6 +247,12 @@ transitions:
     to: Your merge
     mover: code
     trigger: CI green and level 0, or a PR touching .github/, denied paths or the rules file
+  - id: 36b
+    from: Merging
+    to: Your merge
+    mover: code
+    trigger: level 0 or a protected path found right before the merge
+    condition: the PR, the config or the repo's required checks changed after CI; the ticket ends Done when a human merges
   - id: 37
     from: Your merge
     to: Done

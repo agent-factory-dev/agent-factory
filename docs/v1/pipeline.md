@@ -38,7 +38,7 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 | Sent back | build | `feedback(ctx, item)`, claim (branch) | claim.session | Building, Blocked |
 | Checking | check | the PR's diff, ticket, checker-verdict | claim.session, checker-verdict note, send-back note, Rounds | CI, Sent back, Blocked |
 | CI | ci | claim.pr, its checks, changed paths, `level(ctx, repo)` | send-back note, Rounds | Merging, Your merge, Sent back, Blocked |
-| Merging | merge | claim.pr | rebase, squash-merge, issue closed, send-back note, Rounds | Done, Sent back, Blocked |
+| Merging | merge | claim.pr, its checks, changed paths, `level(ctx, repo)` | rebase, squash-merge, issue closed, send-back note, Rounds | Done, Your merge, Sent back, Blocked |
 | Your merge | merge | claim.pr: did a human merge it? | issue closed | Done |
 | Blocked | timeouts | claim (`error`, `retry_at`, `counts`), Block reason | counts, Block reason cleared | Ready |
 
