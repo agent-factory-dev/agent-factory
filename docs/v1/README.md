@@ -11,9 +11,27 @@ Each later deliverable adds its own files and edits no one else's.
 | GitHub areas | `lib/v1/gh/<area>.py`, fake in `tests/v1/fakegh/<area>.py` | One module per area. Code reaches GitHub only through `gh.client()`. |
 | Ontology | `core/ontology-v1/<topic>.yaml`, read by `lib/v1/ontology.py` | Names come from here. |
 | Status | `lib/v1/status.py` | `set_status(item, to, why)` is the only code that writes Status. It checks the move against the ontology, writes Status, Since and `Code status`, and writes one event. An illegal move raises. |
+| Site | `lib/v1/site.py` | `Site(org)`: the config in `<org>/work` at `factory/config.yaml`, and `core(cfg)`, the GitHub client signed in as it says. |
+| Loop | `lib/v1/loop.py`, `lib/v1/control.py` | See below. |
 | Triage | rules in `lib/v1/triage.py`, stage in `lib/v1/stages/triage.py`, prompt in `agents/v1/triager.md` | The model judges and scores; code computes Value and routes. `factory triage --dry-run --from-file ideas.jsonl` shows where the ideas of a file would go and writes nothing; use it to tune the `triage` group of the site config. |
 | Owner's skills | `skills/braindump/`, `skills/rethink/`; `factory idea search`, `factory idea show`, `factory drop` | The session sees what the commands print and hands over one drop file. It never holds a token and never writes to GitHub. |
 | Events | `lib/v1/events.py` | `write(...)` appends one event per call to `$AGENT_FACTORY_HOME/events/v1.jsonl` in the ontology's event schema. |
 | Telemetry | `lib/v1/telemetry.py` | Metrics from the events, for the dashboard, `factory summary --week` and the weekly results page. See [telemetry.md](telemetry.md). |
 
-Tests: `tests/run-all.sh --noclaude v1_skeleton` (also `v1_ontology`, `v1_contracts`).
+## The loop
+
+| Command | What it does |
+|---|---|
+| `factory run [<org>] [--once]` | The loop. Each tick (`poll_seconds`): read the config from the work repo, run one tick of the pipeline ([pipeline.md](pipeline.md)), ping the dead-man URL. One per org; a second one exits 1. |
+| `factory pause` / `factory start` | Commit `paused: true` / `false` to the config. The next tick obeys. A paused loop still pings, and only hooks marked `when_paused` run. |
+| `factory status` | `paused` as it is on GitHub, the loop's last tick on this Mac, the launchd job, the board's counts. |
+| `factory service install [<org>]`, `status`, `stop` | The launchd job `com.agent-factory.loop` that keeps `factory run` alive. After `stop` it stays off, also at the next login, until `install`. Log: `$AGENT_FACTORY_HOME/logs/loop-service.log`. |
+
+`<org>` may be left out once this Mac knows one org.
+
+- **State.** All of it is on GitHub. `$AGENT_FACTORY_HOME/v1/config/<org>.yaml` is a copy of the last good config, needed because the sign-in settings are in the config itself. With no copy, the first read uses the `gh` login. If the copy's sign-in stops working, `factory service install <org>` makes it again.
+- **A kill anywhere is safe if stages are.** The next loop reads the board again and calls the stage again, so a stage must be safe to call twice on one item.
+- **Which cards.** Only issues of the work repo. The board may hold other repos' issues; the loop leaves them alone.
+- **When a tick fails.** A config that does not validate, a new sign-in that does not work, or a board that cannot be read: no item is worked and no ping is sent, so the dead-man check raises the alert. (With an unreadable board the `on_tick` hooks still run.) One failing item is logged and the others go on.
+
+Tests: `tests/run-all.sh --noclaude v1_skeleton` (also `v1_ontology`, `v1_contracts`, `v1_loop`).
