@@ -10,10 +10,11 @@ RESERVED = ("repo", "repository", "title", "assignees", "labels", "milestone", "
 
 def install(server):
     server.issue_fields = {}  # org -> [field dicts {id, name, data_type, options}]
+    server.as_app = False  # True: refuse what the factory's App has no permission for
     server.issue_field_values = {}  # (repo, number) -> {field id: value}
 
     def view(f):
-        out = {"id": f["id"], "name": f["name"], "dataType": f["dataType"], "isIssueField": f.get("issue", False)}
+        out = {"id": f["id"], "name": f["name"], "dataType": f["dataType"], "isIssueField": bool(f.get("issue"))}
         if f["dataType"] == "SINGLE_SELECT":
             out["options"] = [dict(o) for o in f["options"]]
         return out
@@ -85,7 +86,7 @@ def install(server):
             raise LookupError("no such issue field, or it is already on the project")
         shown = [{"id": srv.nid("OPT"), "name": o["name"], "color": "GRAY", "description": ""} for o in f["options"]]
         fid = srv.nid("PVTF")
-        p["fields"][fid] = {"id": fid, "name": f["name"], "dataType": f["data_type"].upper(), "options": shown, "issue": True}
+        p["fields"][fid] = {"id": fid, "name": f["name"], "dataType": f["data_type"].upper(), "options": shown, "issue": f["id"]}
         return {"createProjectV2IssueField": {"clientMutationId": None}}
 
     def clear_value(srv, v):
@@ -110,6 +111,8 @@ def install(server):
     REPO = r"/repos/([\w.-]+/[\w.-]+)"
 
     def list_issue_fields(srv, m, body, query, headers):
+        if srv.as_app:  # seen live (D49)
+            return 403, {"message": "Resource not accessible by integration"}
         return 200, page(srv.issue_fields.get(m[1], []), query)
 
     def create_issue_field(srv, m, body, query, headers):

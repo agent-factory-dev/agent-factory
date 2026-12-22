@@ -564,6 +564,7 @@ def set_up_area(state):
     files = settings["sandbox"]["filesystem"]
     for key in ("allowRead", "allowWrite"):  # each session opens its own clone only (Keeper.command)
         files[key].remove(str(state / "work"))
+    files["allowRead"].append(str(wall.stop_file(state)))  # `uv run` in a clone looks in the folder above it and must read this file
     fixed["config/settings.json"] = json.dumps(settings, indent=1) + "\n"
     for name, text in fixed.items():
         path = state / name

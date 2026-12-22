@@ -177,6 +177,8 @@ class World:
         self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(), {TARGET: 1}, timedelta(0)
         for name, f in board_fields.spec()["issue-fields"].items():
             gh_fields.create_issue_field(self.core, ORG, name, f["type"], f["options"])
+        self.server.as_app = True
+        self.gh.issue_fields = lambda: [{"id": f["id"], "name": f["name"]} for f in self.server.issue_fields.get(ORG, [])]
         self.server.now = lambda: contracts.utcnow() + self.offset
         self.filed = []  # (idea, source, parent) given to file_idea
 

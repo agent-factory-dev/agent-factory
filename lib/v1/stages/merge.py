@@ -5,6 +5,8 @@ A rebase makes a new commit, so its checks run again: the item stays in Merging,
 up to date and its last commit green. What decides who merges is asked again right before the merge, since the PR, the config or the
 required checks may have changed after CI: a PR that is a human's by now goes to Your merge."""
 
+from http import HTTPStatus
+
 from lib.v1.contracts import STATE, end, send_back
 from lib.v1.gh import changes, issues, pulls
 from lib.v1.gh.core import GHError
@@ -53,6 +55,15 @@ def _rebase(ctx, item, repo, pr):
         send_back(ctx, item, "merge", [_pr.conflict(pr)])
 
 
+def _close(ctx, item):
+    """The PR's "Closes" line makes GitHub close the ticket too. When both come at the same moment ours is refused (seen live, D49)."""
+    try:
+        issues.close(ctx.core, *ctx.issue(item), "completed")
+    except GHError as e:
+        if e.status != HTTPStatus.UNPROCESSABLE_ENTITY or issues.get(ctx.core, *ctx.issue(item))["state"] != "closed":
+            raise
+
+
 def _done(ctx, item, pr, how):
-    issues.close(ctx.core, *ctx.issue(item), "completed")
+    _close(ctx, item)
     end(ctx, item, "done", STATE.DONE, f"{how} {pr['html_url']}")

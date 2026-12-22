@@ -281,6 +281,18 @@ def test_a_kill_after_the_merge_is_finished_by_the_next_tick():
         assert len(w.server.merged) == 1
 
 
+def test_github_closing_the_ticket_at_the_same_moment_is_fine():
+    with world(STATE.MERGING) as (w, item):
+
+        def github_was_first(*_):
+            issue(w, item).update(state="closed", state_reason="completed")
+            return 422, {"message": "Validation Failed"}
+
+        w.server.route("PATCH", r"/repos/([\w.-]+/[\w.-]+)/issues/(\d+)", github_was_first)
+        tick(w, item)
+        assert_done(w, item)
+
+
 def test_a_pr_closed_without_a_merge_is_blocked():
     for state in (STATE.CI, STATE.MERGING):
         with world(state) as (w, item):

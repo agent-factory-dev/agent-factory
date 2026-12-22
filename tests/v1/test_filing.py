@@ -7,10 +7,11 @@ import sys
 from contextlib import redirect_stderr
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import cli, contracts, gh, ontology, stages
+from lib.v1 import cli, contracts, gh, ontology, site, stages
 from lib.v1.boardbuild import fields as board_fields
 from lib.v1.cmd import dump as dump_cmd
 from lib.v1.cmd import idea as idea_cmd
@@ -291,6 +292,8 @@ def built(w):
     fields.set_options(w.core, project, status["id"], list(ontology.default().states))
     for name, f in board_fields.spec()["project-fields"].items():
         fields.create_project_field(w.core, project, name, f["type"].upper())
+    for f in w.server.issue_fields[ORG]:
+        fields.show_issue_field(w.core, project, f["node_id"])
 
 
 def run(cmd, w, *args, **kw):
@@ -335,6 +338,22 @@ def test_a_command_that_fails_half_way_names_the_issue():
     with world() as w:  # no board
         code, _, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", "Y")
         assert code == 1 and "no open project" in err and f"https://github.com/{WORK}/issues/1" in err
+
+
+def test_the_commands_sign_in_as_the_factory():
+    """Issues are filed by the App of the site config, not by whoever is logged in to `gh`."""
+    with world() as w:
+        built(w)
+        asked, real = [], site.Site
+        site.Site = lambda org: SimpleNamespace(core=lambda: asked.append(org) or w.core)
+        try:
+            for cmd, args in ((dump_cmd, ()), (idea_cmd, ("--what", "W", "--why", "Y"))):
+                code = cmd.run(
+                    ["file", ORG, "--title", "T", *args], out=io.StringIO(), **({"stdin": io.StringIO("x")} if cmd is dump_cmd else {})
+                )
+                assert code == 0 and asked.pop() == ORG
+        finally:
+            site.Site = real
 
 
 def test_factory_lists_the_commands_and_the_stage_is_found():

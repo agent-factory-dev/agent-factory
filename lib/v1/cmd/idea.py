@@ -1,8 +1,8 @@
 """`factory idea file|search|show <org> ...`: one Idea into Inbox, the items like some new ideas, one item's text.
 
-Run with the caller's own `gh` login, which stays inside `gh`. `search` and `show` only read, so a Claude session of the owner
-(skills/braindump, skills/rethink) may run them: it sees the answer, never a token. A session does not run `file`: it writes a drop
-file (lib/v1/cmd/drop.py)."""
+`file` signs in as the factory, as the site config says. `search` and `show` use the caller's own `gh` login, which stays inside `gh`,
+and only read, so a Claude session of the owner (skills/braindump, skills/rethink) may run them: it sees the answer, never a token.
+A session does not run `file`: it writes a drop file (lib/v1/cmd/drop.py)."""
 
 import argparse
 import json
@@ -10,12 +10,12 @@ import re
 import sys
 from pathlib import Path
 
-from lib.v1 import config, contracts, filing, ontology, status, triage
+from lib.v1 import config, contracts, filing, ontology, site, status, triage
 from lib.v1.boardbuild import fields as board_fields
 from lib.v1.cmd.readiness import site_config
 from lib.v1.contracts import SOURCE, TARGET_REPO
 from lib.v1.gh import issues, projects
-from lib.v1.gh.core import GHError
+from lib.v1.gh.core import ConfigError, GHError
 from lib.v1.gh.owner import OwnerCore
 
 help = "file | search | show <org> ...: file an Idea into Inbox, find items like new ideas, read one item"
@@ -51,8 +51,9 @@ def _parser():
 def run(args, core=None, out=None):
     a = _parser().parse_args(args)
     try:
-        text = a.do(filing.by_hand(a.org, core or OwnerCore()), a)
-    except (GHError, LookupError, OSError, ValueError) as e:
+        core = core or (site.Site(a.org).core() if a.do is _file else OwnerCore())
+        text = a.do(filing.by_hand(a.org, core), a)
+    except (GHError, ConfigError, site.SiteError, LookupError, OSError, ValueError) as e:
         print("\n".join([f"factory idea: {e}", *getattr(e, "__notes__", [])]), file=sys.stderr)
         return 1
     print(text, file=out or sys.stdout)

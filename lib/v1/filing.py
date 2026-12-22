@@ -33,7 +33,7 @@ def work_repo():
 
 
 def by_hand(org, core):
-    """A ctx for a command a person runs: it files, and reads neither the board nor the site config."""
+    """A ctx for a command a person runs: it reads and writes single items, and has no list of cards and no site config."""
     gh.connect(core, org, board_fields.spec()["title"])
     return contracts.Ctx(org=org, cfg={}, core=core, read_board=list)
 
