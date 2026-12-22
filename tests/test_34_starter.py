@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """D08: the session starter against temp git repos with a stand-in `claude`. No Claude, no network, no launchd."""
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import plistlib
@@ -74,6 +76,7 @@ def project(files):
         (folder / name).write_text(text)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "init")
+    git(repo, "remote", "add", "origin", str(repo))  # its own origin: a fetch makes origin/main the same as main
     (home / "projects.json").write_text(json.dumps({"projects": [str(folder)]}))
     (home / "stub-runs.txt").write_text("")
     shutil.rmtree(home / "logs", ignore_errors=True)
@@ -109,6 +112,32 @@ def set_expires(repo, folder, did, value):
     git(repo, "commit", "-q", "-am", "set expires")
 
 
+def claimed(repo, *files):
+    """Wait (up to 10 s) until each file's claim is committed."""
+    for _ in range(50):
+        if all("status: claimed" in git(repo, "show", f"HEAD:proj/{f}") for f in files):
+            return
+        time.sleep(0.2)
+
+
+def ended(item):
+    """Wait (up to 10 s) until no session holds the item's lock."""
+    for _ in range(50):
+        try:
+            starter.lock.acquire(home / "starter", item).close()
+            return
+        except starter.lock.Locked:
+            time.sleep(0.2)
+
+
+def logged(fn):
+    """(what fn returned, what the starter printed meanwhile)"""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        got = fn()
+    return got, buf.getvalue()
+
+
 def pass_(now=None):
     children = []
     n = starter.one_pass(children, now=now, settle=0)
@@ -119,9 +148,11 @@ def pass_(now=None):
 projects = starter.projects
 try:
     # 1. two ready, no overlap -> two sessions in one pass, each claimed by starter:...
-    mode("take")
+    mode("busy")
     repo, folder = project({"D01-a.md": deliverable("D01", touches="[lib/a]"), "D02-b.md": deliverable("D02", touches="[lib/b]")})
-    n = pass_()
+    children = []
+    n = starter.one_pass(children, settle=0)
+    claimed(repo, "D01-a.md", "D02-b.md")
     check("two ready deliverables with no overlap start two sessions in one pass", n == 2 and len(runs(2)) == 2, f"{n} {runs()}")
     check(
         "each session claimed its deliverable as starter:...",
@@ -129,6 +160,8 @@ try:
     )
     check("each session ran in its own worktree", len({r[3] for r in runs()}) == 2 and all("/start-D0" in r[3] for r in runs()))
     check("a live claim starts none", pass_() == 0 and len(runs()) == 2)
+    (home / "release").write_text("x")
+    wait(children)
 
     # 2. needs not done, held, live claim: none
     repo, folder = project(
@@ -153,10 +186,21 @@ try:
     repo, folder = project({"D01-a.md": deliverable("D01", status="claimed", claimed_by="old", expires="2020-01-01T00:00Z")})
     check("a lapsed claim starts one", pass_() == 1 and len(runs()) == 1 and meta(folder, "D01")["claimed-by"].startswith("starter:"))
 
-    # 4. exits without done: claim stands until the lease lapses, then the next pass restarts it
-    check("a session that exits without done leaves the claim: the next pass starts none", pass_() == 0 and len(runs()) == 1)
-    set_expires(repo, folder, "D01", "2020-01-01T00:00Z")
-    check("after the lease lapses the next pass restarts it", pass_() == 1 and len(runs()) == 2)
+    # 4. exits without done: the next pass releases it, with a Log line, and it is ready again
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    pass_()
+    check("(dead) the ended session left its claim, not lapsed", projects.why_not("D01", projects.all_items(folder), projects.now()))
+    who = meta(folder, "D01")["claimed-by"]
+    starter.free_dead(folder, projects.project_name(folder)[0])
+    log_text = projects.meta_log(next(folder.glob("D01-*.md")))
+    check("(dead) the release is in the Log", f"{who}: release: session ended without finishing" in log_text, log_text)
+    check(
+        "(dead) the item is open and ready again",
+        meta(folder, "D01")["status"] == "open" and starter.ready_ids(folder) == ["D01"],
+        str(meta(folder, "D01")),
+    )
+    pass_()
+    check("(dead) one pass releases the next dead session's item and starts a new one", pass_() == 1 and len(runs(3)) == 3, str(runs()))
 
     # 5. usage limit: nothing until the reset time
     repo, folder = project({"D01-a.md": deliverable("D01")})
@@ -205,8 +249,128 @@ try:
             break
         time.sleep(0.2)
     check("the one session claimed it", meta(folder, "D01").get("claimed-by", "").startswith("starter:"))
-    r2 = subprocess.run([sys.executable, "-I", BIN, "start", "--once"], check=False, env=env, capture_output=True, text=True, timeout=60)
-    check("and the claim keeps any further one away", len(runs()) == 1, r2.stdout)
+    ended(f"demo{counter[0]}-D01")
+
+    # 7b. a session outlives its starter: a new starter leaves its claim alone while it runs, then releases it
+    def once():
+        return subprocess.run(
+            [sys.executable, "-I", BIN, "start", "--once"], check=False, env=ENV, capture_output=True, text=True, timeout=60
+        )
+
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    item = f"demo{counter[0]}-D01"
+    mode("busy")
+    once()  # this starter is gone when it returns; its session runs on
+    claimed(repo, "D01-a.md")
+    first = meta(folder, "D01")
+    r = once()
+    check("(dead) a live session of an earlier starter keeps its claim", meta(folder, "D01") == first and len(runs()) == 1, r.stdout)
+    set_expires(repo, folder, "D01", "2020-01-01T00:00Z")
+    r = once()
+    m = meta(folder, "D01")
+    check(
+        "(dead) even with a lapsed lease a live session is not released",
+        m["claimed-by"] == first["claimed-by"] and m["status"] == "claimed" and len(runs()) == 1,
+        r.stdout,
+    )
+    (home / "release").write_text("x")
+    ended(item)
+    mode("take")
+    r = once()
+    check(
+        "(dead) once it has ended, a later starter releases it and starts another", len(runs(2)) == 2 and "released" in r.stdout, r.stdout
+    )
+    ended(item)
+
+    # 7c. claims not made by a starter on this Mac stay
+    h = starter.host()
+    others = ("someone", "claude-D01-k7", f"starter:other-{h}-1-D01", f"starter:{h}-2-1-D01", f"starter:{h}-1-D02", f"starter:{h}-D01")
+    for by in others:
+        repo, folder = project({"D01-a.md": deliverable("D01", status="claimed", claimed_by=by, expires=far)})
+        before = git(repo, "rev-parse", "HEAD")
+        check(
+            f"(dead) a claim by {by.replace(h, '<host>')} is not touched",
+            pass_() == 0 and meta(folder, "D01")["claimed-by"] == by and git(repo, "rev-parse", "HEAD") == before,
+        )
+
+    # 7d. the claim is read again under the item lock, which is held through the release
+    mine = f"starter:{h}-1-D01"
+    repo, folder = project({"D01-a.md": deliverable("D01", status="claimed", claimed_by=mine, expires=far)})
+    real_acquire, real_release = starter.lock.acquire, projects.release_dead
+
+    def finished_first(d, i):
+        p = folder / "D01-a.md"
+        p.write_text(p.read_text().replace("status: claimed", "status: done"))
+        return real_acquire(d, i)
+
+    starter.lock.acquire = finished_first
+    starter.free_dead(folder, f"demo{counter[0]}")
+    starter.lock.acquire = real_acquire
+    check("(dead) a session that finished just before the lock was taken is not released", meta(folder, "D01")["status"] == "done")
+    repo, folder = project({"D01-a.md": deliverable("D01", status="claimed", claimed_by=mine, expires=far)})
+    item, lock_held = f"demo{counter[0]}-D01", []
+
+    def watched(*a):
+        real_release(*a)
+        try:
+            real_acquire(home / "starter", item).close()
+            lock_held.append(False)
+        except starter.lock.Locked:
+            lock_held.append(True)
+
+    projects.release_dead = watched
+    starter.free_dead(folder, f"demo{counter[0]}")
+    projects.release_dead = real_release
+    check("(dead) the item lock is held through the release", lock_held == [True] and meta(folder, "D01")["status"] == "open")
+
+    # 7e. such releases count toward the no-progress limit; one on a usage limit does not, and is freed during the pause
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    mode("take")
+    got = [pass_() for _ in range(5)]
+    m = meta(folder, "D01")
+    check(
+        "(dead) an item whose sessions keep dying is held after 3",
+        got == [1, 1, 1, 0, 0] and m["status"] == "held" and m["held-reason"] == "no progress after 3 releases",
+        f"{got} {m}",
+    )
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    mode("takelimit")
+    pass_()
+    check("(dead) the limited session left a claim", meta(folder, "D01")["status"] == "claimed")
+    n, out = logged(pass_)
+    p = folder / "D01-a.md"
+    check(
+        "(dead) a usage limit: released in the pass that starts nothing, not counted",
+        n == 0
+        and "usage limit: nothing starts" in out
+        and meta(folder, "D01")["status"] == "open"
+        and projects.releases_without_progress(p) == 0,
+        out,
+    )
+    check("(dead) its Log line says why", "release: session ended on a usage limit" in projects.meta_log(p))
+
+    # 7f. the worktree comes from a fresh origin/main; a failed fetch is logged and the last fetched one is used
+    mode("take")
+    repo, folder = project({"D01-a.md": deliverable("D01")})
+    origin = tmp / "origin.git"
+    git(tmp, "clone", "-q", "--bare", str(repo), str(origin))
+    git(repo, "remote", "set-url", "origin", str(origin))
+    git(tmp, "clone", "-q", str(origin), str(tmp / "other"))
+    git(tmp / "other", "commit", "-q", "--allow-empty", "-m", "newer")
+    git(tmp / "other", "push", "-q", "origin", "main")
+    newer = git(tmp / "other", "rev-parse", "HEAD")
+    pass_()
+    check(
+        "(fetch) the worktree is at the newest origin/main, not the stale local main",
+        git(runs(1)[0][3], "rev-parse", "HEAD") == newer != git(repo, "rev-parse", "main"),
+    )
+    git(repo, "remote", "set-url", "origin", str(tmp / "gone.git"))
+    n, out = logged(pass_)
+    check(
+        "(fetch) a failed fetch is logged and the last fetched origin/main is used",
+        n == 1 and "git fetch failed" in out and git(runs(2)[1][3], "rev-parse", "HEAD") == newer,
+        out,
+    )
 
     # 8. room: load and memory
     repo, folder = project({"D01-a.md": deliverable("D01")})
@@ -348,9 +512,6 @@ try:
         check(f"(token) {label}: session env has CLAUDE_CODE_OAUTH_TOKEN = {want}", got == ["D01", f"token-set={want}"], got)
     starter.keychain_token = lambda: FAKE_VALUE
     repo, folder = project({"D01-a.md": deliverable("D01")})
-    import contextlib
-    import io
-
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         pass_()

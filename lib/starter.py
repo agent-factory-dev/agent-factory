@@ -4,6 +4,7 @@ Code, not a Claude session. It keeps no state of its own; everything it needs is
   - what is ready: `lib/projects.py` (the deliverable files; a claim is the only lock between sessions);
   - one start per deliverable at a time: an OS file lock `<home>/starter/locks/<project>-<Dnn>.lock`, inherited by the
     session it starts, so a restarted starter sees a session still running (the OS frees it when the session ends);
+  - a session that ended without finishing: its item is claimed by a starter on this Mac, but that lock is free;
   - the usage limit: the newest session log in `<home>/logs/starter/`, read with lib/claude_result.py;
   - room on the Mac: the 1-minute load average against the core count, and free memory against a floor.
 No count of sessions appears anywhere. Loaded by path; stdlib only. See docs/projects.md.
@@ -23,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MIN_FREE_MB = 2048  # free memory floor: below this no session is started
 INTERVAL = 120  # seconds between passes
+FETCH_TIMEOUT = 60  # seconds for the `git fetch` before a start
 SETTLE = 30  # seconds after a start before the room is measured again (a new session's load shows up slowly)
 LABEL = "com.agent-factory.starter"
 # setting -> (the claude flag, its default); an empty value leaves the flag out. `service install` keeps these in the plist.
@@ -103,6 +105,15 @@ def logs_dir():
     return home() / "logs" / "starter"
 
 
+def usage_limit(path):
+    """The parsed result of a session log that ended on a usage limit, else None."""
+    try:
+        res = claude_result.parse(path.read_text(errors="replace"), "", 0, now=path.stat().st_mtime)
+    except OSError:
+        return None
+    return res if res.kind == "usage-limit" else None
+
+
 def paused_until(now):
     """Epoch seconds until which nothing starts, from the newest session log (a usage limit), else None."""
     try:
@@ -112,14 +123,48 @@ def paused_until(now):
     if not logs:
         return None
     newest = logs[-1]
-    try:
-        res = claude_result.parse(newest.read_text(errors="replace"), "", 0, now=newest.stat().st_mtime)
-    except OSError:
-        return None
-    if res.kind != "usage-limit":
+    res = usage_limit(newest)
+    if res is None:
         return None
     until = res.reset or newest.stat().st_mtime + claude_result.BACKOFF_MINUTES * 60
     return until if until > now else None
+
+
+# ---- sessions that ended without finishing ---------------------------------------------------------------------------
+
+
+def host():
+    return socket.gethostname().split(".")[0]
+
+
+def starter_claim(meta, did):
+    """The starter pid in a claim made by a starter on this Mac for this deliverable, else None."""
+    m = re.fullmatch(rf"starter:{re.escape(host())}-(\d+)-{did}", meta.get("claimed-by", ""))
+    return m.group(1) if m and meta.get("status") == "claimed" else None
+
+
+def free_dead(folder, name):
+    """Release each item claimed by a starter's session on this Mac that has ended (its item lock is free)."""
+    for did, (path, meta) in projects.all_items(folder).items():
+        if not starter_claim(meta, did):
+            continue
+        item = f"{name}-{did}"
+        try:
+            held = lock.acquire(site(), item)
+        except lock.Locked:
+            continue  # the session is alive
+        try:
+            meta = projects.read(path)[0]  # again, under the lock: the session may have finished just before it ended
+            pid = starter_claim(meta, did)
+            if pid:
+                logs = sorted(logs_dir().glob(f"{item}-[0-9]*-{pid}.log"))  # the name holds the start time
+                limited = bool(logs) and usage_limit(logs[-1]) is not None
+                projects.release_dead(folder, did, meta["claimed-by"], limited)
+                log(f"released {item}: its session ended " + ("on a usage limit" if limited else "without finishing"))
+        except (projects.Fail, OSError) as e:
+            log(f"could not release {item}: {str(e)[:300]}")
+        finally:
+            held.close()
 
 
 # ---- starting a session ---------------------------------------------------------------------------------------------
@@ -169,13 +214,27 @@ def brief(folder, did, who, work):
     )
 
 
+def fetch(repo):
+    """Update origin/main; a failure is logged and the last fetched origin/main is used."""
+    try:
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        cmd = ["git", "-C", str(repo), "fetch", "-q", "origin", "main"]
+        r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=FETCH_TIMEOUT, env=env)
+        why = (r.stderr.strip() or f"exit {r.returncode}") if r.returncode else ""
+    except subprocess.TimeoutExpired:
+        why = f"no answer in {FETCH_TIMEOUT} s"
+    if why:
+        log(f"git fetch failed in {repo}, using the last fetched origin/main: {why[:300]}")
+
+
 def start_session(folder, name, did, held_lock, children):
     """Make the worktree, start `claude -p` in it (the lock file is inherited), return the Popen."""
     repo = main_checkout(folder)
     stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 1000000:06d}"
     work = repo / ".claude" / "worktrees" / f"start-{did}-{stamp}-{os.getpid()}"
-    projects.git(repo, "worktree", "add", "--detach", str(work), "main")
-    who = f"starter:{socket.gethostname().split('.')[0]}-{os.getpid()}-{did}"
+    fetch(repo)
+    projects.git(repo, "worktree", "add", "--detach", str(work), "origin/main")
+    who = f"starter:{host()}-{os.getpid()}-{did}"
     binary, env = claude_binary()
     token = keychain_token()
     if token:
@@ -220,16 +279,20 @@ def one_pass(children, now=None, settle=None):
     now = time.time() if now is None else now
     settle = SETTLE if settle is None else settle
     children[:] = [c for c in children if c.poll() is None]  # reap the ones that ended
+    folders = []
+    for folder in projects.registered():
+        if not (Path(folder) / "project.md").is_file():
+            log(f"skip {folder}: no project.md")
+            continue
+        folders.append((folder, projects.project_name(folder)[0]))
+    for folder, name in folders:
+        free_dead(folder, name)
     until = paused_until(now)
     if until:
         log(f"usage limit: nothing starts until {claude_result.stamp(until)}")
         return 0
     started = 0
-    for folder in projects.registered():
-        if not (Path(folder) / "project.md").is_file():
-            log(f"skip {folder}: no project.md")
-            continue
-        name = projects.project_name(folder)[0]
+    for folder, name in folders:
         for did in ready_ids(folder):
             try:
                 if projects.hold_if_stalled(folder, did, max_releases()):
