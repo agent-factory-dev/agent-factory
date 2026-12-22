@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib.v1 import cli, contracts, events, stages, telemetry
 from lib.v1.contracts import STATE
-from tests.v1.stubs import STAGES, TARGET, World, failed_check, failure
+from tests.v1.stubs import STAGES, TARGET, World, answer, failed_check, failure
 
 T0 = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
 WEEKLY = stages.discover()["weekly"]
@@ -181,10 +181,12 @@ def page_repo(w, page=None, checks="success"):
 
     def listed(srv, m, body, query, headers):
         full = "stranger/linkcheck" if state["fork"] else TARGET
+        q = dict(x.split("=") for x in query.split("&"))
+        branch = q.get("head", ":").partition(":")[2]
         rows = [{**p, "head": {**p["head"], "repo": {"full_name": full}}} for (r, _), p in srv.pulls.items() if r == TARGET]
         for p in rows:
             srv.check_runs[(TARGET, p["head"]["sha"])] = [{"name": "ci", "status": "completed", "conclusion": checks}]
-        return 200, rows[::-1]
+        return 200, [p for p in rows if q["state"] in ("all", p["state"]) and branch in ("", p["head"]["ref"])]
 
     s.route("POST", f"/repos/{TARGET}/git/refs", ref)
     s.route("GET", rf"/repos/{TARGET}/git/ref/heads/(.+)", lambda srv, m, *_: (200, {"object": {"sha": state["branches"][m[1]]["sha"]}}))
@@ -194,6 +196,14 @@ def page_repo(w, page=None, checks="success"):
     )
     s.graphql_handlers.insert(0, ("CommitFiles", commit))
     return state
+
+
+def full_pass():
+    return answer("checker", lines=[{"line": f"line {n}", "met": True, "why": "seen"} for n in range(3)])
+
+
+def limit_reached():
+    return failure("usage-limit", contracts.iso(contracts.utcnow() - timedelta(days=1)))  # its reset is over
 
 
 def results_prs(w):
@@ -232,6 +242,7 @@ def test_the_weekly_pr_is_opened_once_and_merged_on_green():
         assert "1 ticket done, 0 dropped. Merge rate: 100%. Rounds of fixes per done ticket: 1.0." in page, page
         assert f"- [linkcheck#1](https://github.com/{TARGET}/pull/1) Report the line number (Fix, 1 round of fixes)" in page
         w.runner.hold = True
+        w.runner.script("checker", full_pass())
         for _ in range(2):
             tick(w)
         assert not pr["merged"]  # the checker still runs, and only one was started
@@ -241,7 +252,7 @@ def test_the_weekly_pr_is_opened_once_and_merged_on_green():
         w.runner.hold = False
         tick(w)
         assert pr["merged"] and len(results_prs(w)) == 1
-        assert [x["why"] for x in w.events() if x["what"] == "results-merged"] == [f"{TARGET}#2"]
+        assert [(x["why"].split(": ")[1], x["tokens"]) for x in w.events() if x["what"] == WEEKLY.CHECKED] == [("PASS", 100)]
         tick(w)
         asked = len(w.server.requests)
         tick(w)
@@ -268,7 +279,15 @@ def test_a_person_merges_when_code_may_not():
 
 
 def test_no_merge_without_a_checkers_pass():
-    for answers, merged in (([failed_check()], False), ([failure("lost")], True), ([failure("lost"), failure("timeout")], False)):
+    partial = answer("checker")  # one line judged, not all three
+    cases = (
+        ([answer("checker", verdict="FAIL", lines=full_pass().result["lines"], reasons=["a secret"])], False, 1),
+        ([failure("lost"), full_pass()], True, 2),
+        ([failure("lost"), failure("timeout")], False, 2),
+        ([partial, partial], False, 2),
+        ([failure("lost"), limit_reached(), full_pass()], True, 3),  # the usage limit is no failed try
+    )
+    for answers, merged, started in cases:
         with World(results_repo=TARGET) as w:
             page_repo(w)
             one_week_later(w)
@@ -276,7 +295,8 @@ def test_no_merge_without_a_checkers_pass():
             for _ in range(4):
                 tick(w)
             assert results_prs(w)[0]["merged"] == merged, answers
-            assert len([1 for _, d in w.runner.started if "results-" in d]) == (1 if answers[0].ok else 2)
+            assert len([1 for _, d in w.runner.started if "results-" in d]) == started
+            assert len([1 for x in w.events() if x["what"] == WEEKLY.CHECKED]) == started  # each told once, with its tokens
     with World(results_repo=TARGET) as w:
         state = page_repo(w)
         one_week_later(w)
@@ -286,10 +306,37 @@ def test_no_merge_without_a_checkers_pass():
         assert not results_prs(w)[0]["merged"]
 
 
+def test_the_usage_limit_starts_no_checker():
+    with World(results_repo=TARGET) as w:
+        page_repo(w)
+        one_week_later(w)
+        w.runner.script("checker", failure("usage-limit", contracts.iso(w.ctx().now() + timedelta(hours=2))), full_pass())
+        for _ in range(3):
+            tick(w)
+        assert not results_prs(w)[0]["merged"] and len([1 for _, d in w.runner.started if "results-" in d]) == 1
+        w.advance(3 * 3600)
+        tick(w)
+        assert results_prs(w)[0]["merged"]
+
+
+def test_a_branch_without_a_date_or_a_refused_merge_stops_nothing():
+    with World(results_repo=TARGET) as w:
+        page_repo(w)
+        one_week_later(w)
+        odd = {"number": 90, "state": "open", "merged": False, "head": {"ref": WEEKLY.BRANCH + "typo", "sha": "s"}}
+        w.server.pulls[(TARGET, 90)] = odd
+        w.server.routes.insert(0, ("PUT", re.compile(rf"/repos/{TARGET}/pulls/\d+/merge$"), lambda *_: (405, {"message": "conflict"})))
+        w.runner.script("checker", full_pass())
+        for _ in range(3):
+            tick(w)
+        assert [p["merged"] for p in results_prs(w)] == [False, False]
+
+
 def test_an_earlier_weeks_pr_is_still_merged():
     with World(results_repo=TARGET) as w:
         page_repo(w)
         one_week_later(w)
+        w.runner.script("checker", full_pass())
         tick(w)
         w.advance(7 * 86400)  # nothing merged it in time, and the new week has no work
         tick(w)
@@ -303,7 +350,7 @@ def test_a_fact_github_never_gives_holds_the_page_for_a_day_only():
         page_repo(w)
         item = one_week_later(w)
         w.server.routes.insert(
-            0, ("GET", re.compile(rf"/repos/lab/work/issues/{contracts.key(item)[1]}$"), lambda *_: (301, {"message": "Moved"}))
+            0, ("GET", re.compile(rf"/repos/lab/work/issues/{contracts.key(item)[1]}$"), lambda *_: (403, {"message": "Forbidden"}))
         )
         now = datetime.now()
         w.advance(-(now - now.replace(hour=0, minute=0, second=0)).total_seconds() + 3600)  # one hour after the cut-off
