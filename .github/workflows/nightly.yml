@@ -49,6 +49,7 @@ jobs:
         with:
           name: shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/shard-${{ matrix.shard }}.txt
+          overwrite: true # a rerun of a failed shard replaces its output
 
   report:
     # Any end but success is reported, a shard that never got a machine too: main was then not fully tested that night.

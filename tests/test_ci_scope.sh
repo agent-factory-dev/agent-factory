@@ -50,6 +50,10 @@ MAC = {"lib/sandbox.py", "lib/wall.py", "lib/egress.py", "lib/keeps.py", "lib/pr
 for p in sorted(MAC): ok(f"full: on the Mac list: {p}", diff_of("lib/v1/a.py", p) == (0, "full"))
 ok("full: a Mac-only test", diff_of("lib/v1/a.py", "tests/test_wall.sh") == (0, "full"))
 ok("full: a part of a Mac-only test", diff_of("lib/v1/a.py", "tests/stub_claude.py") == (0, "full"))
+def reclass(old, new):
+    git("checkout", "-qB", "t", base); write("lib/v1/a.py", "new\n"); write("tests/classes.txt", CLASSES.replace(old, new)); return run("main", commit())
+ok("full: a test's class goes from linux to mac", reclass("linux test_old.sh", "mac test_old.sh") == (0, "full"))
+ok("linux: a test's class goes from mac to linux", reclass("mac   test_wall.sh", "linux test_wall.sh") == (0, "linux"))
 ok("full: a test file with no class", diff_of("lib/v1/a.py", "tests/test_new.sh") == (0, "full"))
 for p in ["new.txt", "libs/a.py", ".github/other.yml", "docsé.md"]:
     ok(f"full: cannot be placed: {p}", diff_of("lib/v1/a.py", p) == (0, "full"))
@@ -69,7 +73,7 @@ known, bad = c.classes(root)
 ok(f"every test file has a class {bad or ''}", not bad)
 lost = [p for p in files if not (p in c.MAC_FILES | c.ROOT_FILES or p.startswith(c.FOLDERS + c.MAC_FOLDERS))]
 ok(f"every tracked file can be placed {lost or ''}", not lost)
-helpers = [Path(p).name for p in c.MAC_FILES if re.fullmatch(r"tests/[^/]*", p) and p != "tests/run-all.sh"]
+helpers = [Path(p).name for p in c.MAC_FILES if re.fullmatch(r"tests/(fixtures/)?[^/]*", p) and p != "tests/run-all.sh"]
 used = [f"{n}: {h}" for n, k in known.items() if k == "linux" and n != "test_ci_scope.sh" and (Path(root) / "tests" / n).exists()
         for h in helpers if re.search(rf"(?<![\w-]){re.escape(h)}", (Path(root) / "tests" / n).read_text())]
 ok(f"no Linux test uses a helper that is on the Mac list {used or ''}", not used)
@@ -98,6 +102,8 @@ def run_all(name, text):
 ok("run-all --class linux runs the Linux tests only", run_all("r1", "linux test_a.sh\nmac test_b.sh\n") == (0, ["test_a.sh"]))
 ok("run-all --class linux: a test with no class stops it", run_all("r2", "linux test_a.sh\n") == (1, []))
 ok("run-all --class linux: no Linux test is red", run_all("r3", "mac test_a.sh\nmac test_b.sh\n") == (1, []))
+
+ok("run-all --class with no class name is refused", subprocess.run(["bash", root + "/tests/run-all.sh", "--class"], check=False, capture_output=True).returncode == 2)
 
 # ---- skips
 def skips(name, **logs):

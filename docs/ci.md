@@ -21,6 +21,7 @@ The one required check is `tests`. It is green when every Linux job passed, and 
 - the launchd templates
 - the workflows, `tools/ci_scope.py` or `tests/run-all.sh`
 - a Mac-only test, or a helper only those tests use
+- the class of a test, from `linux` to `mac`: the Linux job no longer runs it
 - a file it cannot place: an unknown folder, or a test file with no class
 
 ## The class of a test

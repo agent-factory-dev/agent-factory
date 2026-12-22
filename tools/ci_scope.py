@@ -3,7 +3,8 @@
 
 usage:
   tools/ci_scope.py scope BASE HEAD   print `full` (run the Mac shards) when a file changed since the merge base of BASE and HEAD is
-                                      on the Mac list or cannot be placed, else `linux`. An empty diff or a git error is `full`.
+                                      on the Mac list or cannot be placed, or a test's class went from
+                                      `linux` to `mac`, else `linux`. An empty diff or a git error is `full`.
   tools/ci_scope.py tests CLASS       print the test files of a class of tests/classes.txt (`linux` or `mac`). Exit 1 when a test
                                       file has no class, or a line of the list is wrong.
   tools/ci_scope.py skips LOGDIR      exit 1 when a run-all log has a SKIP line and its test is not Mac-only, or there are no logs.
@@ -48,12 +49,16 @@ MAC_FILES = {
     # parts of Mac-only tests: no Linux test uses them
     "tests/deny_build.py",
     "tests/drop_kill.py",
+    "tests/fixtures/item-clear.md",
+    "tests/fixtures/item-vague.md",
     "tests/make-stub-claude.sh",
     "tests/run_kill.py",
     "tests/stage_build.py",
     "tests/stub_claude.py",
+    "tests/sweep-test-areas.sh",
     "tests/v1/stub_session.py",
     "tests/v1/test_build.py",
+    "tests/verify.sh",
     "tests/wall_timeout.py",
 }
 # Everything else that has a known place is tested on Linux before a merge, and on a Mac by the nightly run.
@@ -76,10 +81,10 @@ ROOT_FILES = {".gitignore", "CHANGELOG.md", "CLAUDE.md", "LICENSE", "README.md",
 ISSUE_TITLE = "Nightly Mac tests fail on main"
 
 
-def classes(root="."):
-    """({test file name: `linux` or `mac`}, problems) from tests/classes.txt under root."""
+def parse(text):
+    """({test file name: `linux` or `mac`}, problems) from the text of tests/classes.txt."""
     found, bad = {}, []
-    for n, line in enumerate((Path(root) / CLASSES).read_text().splitlines(), 1):
+    for n, line in enumerate(text.splitlines(), 1):
         words = line.split("#")[0].split()
         if not words:
             continue
@@ -87,6 +92,12 @@ def classes(root="."):
             bad.append(f"{CLASSES}:{n}: not `linux <test file>` or `mac <test file>`, or listed twice: {line}")
         else:
             found[words[1]] = words[0]
+    return found, bad
+
+
+def classes(root="."):
+    """The class list under root, with a problem for each test file it does not list."""
+    found, bad = parse((Path(root) / CLASSES).read_text())
     for f in sorted((Path(root) / "tests").iterdir()):
         if TEST.fullmatch(f"tests/{f.name}") and f.name not in found:
             bad.append(
@@ -106,6 +117,14 @@ def scope(paths, known):
         return p in ROOT_FILES or p.startswith(FOLDERS)
 
     return "linux" if paths and all(map(on_linux, paths)) else "full"
+
+
+def left_linux(base, head, known):
+    """Tests that were `linux` at the merge base and are `mac` now: the Linux job stops running them, so a Mac has to."""
+    git = ["git", "merge-base", base, head]
+    start = subprocess.run(git, check=False, capture_output=True, text=True).stdout.strip()
+    old = subprocess.run(["git", "show", f"{start}:{CLASSES}"], check=False, capture_output=True, text=True).stdout
+    return [n for n, c in parse(old)[0].items() if c == "linux" and known.get(n) == "mac"]
 
 
 def changed(base, head):
@@ -167,7 +186,8 @@ def main(argv):
         case ["scope", base, head]:
             paths = changed(base, head)
             print("\n".join(paths) or "no changed files", file=sys.stderr)
-            print(scope(paths, classes()[0]))
+            known = classes()[0]
+            print("full" if left_linux(base, head, known) else scope(paths, known))
             return 0
         case ["tests", ("linux" | "mac") as wanted]:
             known, bad = classes()

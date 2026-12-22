@@ -78,7 +78,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --noclaude) NOCLAUDE=1;; --live) LIVE=1;;
     --shard) SHARD="${2:-}"; shift;;
-    --class) CLASS="${2:-}"; shift;;
+    --class) CLASS="${2:-}"; shift; case "$CLASS" in linux|mac) ;; *) echo "run-all: --class needs linux or mac" >&2; exit 2;; esac;;
     --list-shards) LISTSH="${2:-}"; shift;;
     -j) JOBS="${2:-}"; shift;;
     -j*) JOBS="${1#-j}";;

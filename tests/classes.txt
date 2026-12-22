@@ -67,3 +67,4 @@ linux test_v1_shaping.sh
 linux test_v1_skeleton.sh
 linux test_v1_status.sh
 linux test_v1_telemetry.sh
+linux test_v1_triage.sh
