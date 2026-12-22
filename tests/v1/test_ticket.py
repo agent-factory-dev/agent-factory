@@ -9,11 +9,11 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import gh, site, stages
-from lib.v1.boardbuild import fields as board_fields
-from lib.v1.cmd import ticket as cmd
-from lib.v1.contracts import PRIORITY, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO
-from lib.v1.gh import projects
+from lib.v1 import github
+from lib.v1.control import board_fields, pipeline, site
+from lib.v1.control.contracts import PRIORITY, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO
+from lib.v1.delivery.cmd import ticket as cmd
+from lib.v1.github import projects
 from tests.v1.stubs import ORG, STAGES, TARGET, TEMPLATE, WORK, World
 from tests.v1.test_filing import built
 
@@ -61,8 +61,8 @@ def test_a_hand_written_ticket_goes_through_the_gate_to_ready_and_on_to_done():
         # and the line takes it from there, with the real triage and shaping switched off
         project = next(p for p in projects.list_projects(w.core, ORG) if p["title"] == board_fields.spec()["title"])
         w.gh.items["work.ticket.1"] = next(c["values"] for c in projects.items(w.core, project["id"]) if c["issue"]["number"] == 1)
-        gh.use(w.gh)
-        found = {**STAGES, **{k: v for k, v in stages.discover().items() if k in ("triage", "shaping")}}
+        github.use(w.gh)
+        found = {**STAGES, **{k: v for k, v in pipeline.discover().items() if k in ("triage", "shaping")}}
         for _ in range(12):
             assert w.tick(found).failed == []
             if w.status("work.ticket.1") == STATE.CI:

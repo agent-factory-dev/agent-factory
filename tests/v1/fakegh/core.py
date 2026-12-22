@@ -13,7 +13,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from lib.v1.gh.core import Core
+from lib.v1.github.core import Core
 
 API = "https://api.fake.test"
 MACHINE_BEARER = "fake-machine-user-token-0001"

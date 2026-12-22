@@ -8,15 +8,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, filing, session, stages
-from lib.v1.contracts import BLOCK_REASON, JOB, REASON, SOURCE, SOURCE_FIELD, STATE
-from lib.v1.gh import hierarchy
-from lib.v1.stages import _research
+from lib.v1.control import contracts, pipeline
+from lib.v1.control.contracts import BLOCK_REASON, JOB, REASON, SOURCE, SOURCE_FIELD, STATE
+from lib.v1.delivery import session
+from lib.v1.delivery.stages import _research
+from lib.v1.github import hierarchy
+from lib.v1.ideas import filing
 from tests.v1.fakegh import changes
 from tests.v1.fakegh.hierarchy import page
 from tests.v1.stubs import GOOD, TARGET, WORK, StubRunner, World, answer, failed_check, failure
 
-FOUND = {name: mod for name, mod in stages.discover().items() if name in ("claim", "build", "check", "ci", "merge", "dropfolder")}
+FOUND = {name: mod for name, mod in pipeline.discover().items() if name in ("claim", "build", "check", "ci", "merge", "dropfolder")}
 FINDINGS = "docs/research/1-line-numbers.md"
 
 
@@ -27,7 +29,7 @@ def git(folder, *args):
 
 
 class Researcher(StubRunner):
-    """The stub runner, whose researcher sessions also commit `writes` and leave origin.git as lib/v1/session.py does."""
+    """The stub runner, whose researcher sessions also commit `writes` and leave origin.git as lib/v1/delivery/session.py does."""
 
     def __init__(self, bare, pulls):
         super().__init__(pulls)

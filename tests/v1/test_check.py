@@ -5,13 +5,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, runner, stages
-from lib.v1.contracts import BLOCK_REASON, JOB, REASON, ROUNDS, STATE, WORKER
-from lib.v1.gh import pulls
-from lib.v1.gh.core import GHError
+from lib.v1.control import contracts, pipeline
+from lib.v1.control.contracts import BLOCK_REASON, JOB, REASON, ROUNDS, STATE, WORKER
+from lib.v1.delivery import runner
+from lib.v1.github import pulls
+from lib.v1.github.core import GHError
 from tests.v1.stubs import STAGES, TARGET, World, answer, failed_check, failure
 
-CHECK = {"check": stages.discover()["check"]}
+CHECK = {"check": pipeline.discover()["check"]}
 WALK = {**STAGES, **CHECK}  # the real check stage between the stub ones
 
 

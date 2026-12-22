@@ -18,11 +18,13 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib import wall
-from lib.v1 import contracts, events, session
-from lib.v1.contracts import BLOCK_REASON, REASON, STATE, send_back
-from lib.v1.gh import issues
-from lib.v1.runner import poll_session, session_dir, start_session, stop_session
-from lib.v1.stages import build, timeouts
+from lib.v1.control import contracts, events
+from lib.v1.control.contracts import BLOCK_REASON, REASON, STATE, send_back
+from lib.v1.control.stages import timeouts
+from lib.v1.delivery import session
+from lib.v1.delivery.runner import poll_session, session_dir, start_session, stop_session
+from lib.v1.delivery.stages import build
+from lib.v1.github import issues
 from tests.v1.fakegh.core import MACHINE_BEARER
 from tests.v1.stubs import STAGES, TARGET, World
 

@@ -3,7 +3,7 @@
     with World() as w:
         item = w.put(STATE.CHECKING)                       # with the data the build stage would have left
         w.runner.script("checker", failed_check())         # what the next checker session returns (else: a good sample)
-        w.tick({"check": check})                           # the real stages.tick, a new ctx each time
+        w.tick({"check": check})                           # the real pipeline.tick, a new ctx each time
         assert w.status(item) == STATE.SENT_BACK
 
 `w.ctx()` is a ctx for calling a stage or a contracts function directly. Issues, comments and PRs are in `w.server`
@@ -18,12 +18,26 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from lib.v1 import config, contracts, events, gh, ontology, runner, stages
-from lib.v1.boardbuild import fields as board_fields
-from lib.v1.contracts import CONFIDENCE, IMPACT, JOB, PRIORITY, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO, VALUE, WORKER
-from lib.v1.gh import fields as gh_fields
-from lib.v1.gh import issues, pulls
-from lib.v1.runner import SessionResult
+from lib.v1 import github
+from lib.v1.control import board_fields, config, contracts, events, ontology, pipeline
+from lib.v1.control.contracts import (
+    CONFIDENCE,
+    IMPACT,
+    JOB,
+    PRIORITY,
+    REASON,
+    SIZE,
+    SOURCE,
+    SOURCE_FIELD,
+    STATE,
+    TARGET_REPO,
+    VALUE,
+    WORKER,
+)
+from lib.v1.delivery import runner
+from lib.v1.delivery.runner import SessionResult
+from lib.v1.github import fields as gh_fields
+from lib.v1.github import issues, pulls
 from tests.v1 import words
 from tests.v1.fakegh import FakeGH
 from tests.v1.fakegh.core import make_core
@@ -208,7 +222,7 @@ class World:
         self._tmp = tempfile.TemporaryDirectory()
         self._home = os.environ.get("AGENT_FACTORY_HOME")
         os.environ["AGENT_FACTORY_HOME"] = self._tmp.name  # the event log and ctx.home go there
-        gh.use(self.gh)
+        github.use(self.gh)
         words.forget()
         return self
 
@@ -238,7 +252,7 @@ class World:
         return [contracts.BoardItem(name, dict(fields)) for name, fields in self.gh.items.items()]
 
     def tick(self, found):
-        return stages.tick(self.ctx(), found)
+        return pipeline.tick(self.ctx(), found)
 
     def status(self, item):
         return self.gh.items[item]["Status"]

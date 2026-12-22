@@ -25,7 +25,7 @@ _spec = importlib.util.spec_from_file_location("projects", Path(__file__).resolv
 projects = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(projects)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from lib.v1 import telemetry
+from lib.v1.reports import telemetry
 
 logging.getLogger("factory").setLevel(logging.ERROR)  # or a bad line in the event log is reported at every refresh
 LANES = ontology.load()["lanes"]

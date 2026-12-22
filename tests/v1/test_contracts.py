@@ -8,9 +8,8 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, events, ontology, runner, stages, status
-from lib.v1.boardbuild import fields as board_fields
-from lib.v1.contracts import (  # fmt: skip
+from lib.v1.control import board_fields, contracts, events, ontology, pipeline, status
+from lib.v1.control.contracts import (  # fmt: skip
     BLOCK_REASON,
     CONFIDENCE,
     IMPACT,
@@ -26,6 +25,8 @@ from lib.v1.contracts import (  # fmt: skip
     WORKER,
     ContractError,
 )
+from lib.v1.delivery import runner
+from lib.v1.ideas import filing
 from tests.v1 import words
 from tests.v1.stubs import BAD, GOOD, STAGES, TARGET, World, failed_check, failure
 
@@ -55,7 +56,7 @@ def test_run_and_hooks_get_a_ctx():
     found = {"x": SimpleNamespace(handles=[STATE.READY], run=note("run"), on_start=note("start"), on_tick=note("tick"))}
     with World() as w:
         item = w.put(STATE.READY)
-        assert stages.start(w.ctx(), found).failed == []
+        assert pipeline.start(w.ctx(), found).failed == []
         ticks(w, 1, found)
         assert seen == [("start", "Ctx"), ("tick", "Ctx"), ("run", "Ctx", item)], seen
         ctx = w.ctx()
@@ -67,10 +68,10 @@ def test_run_and_hooks_get_a_ctx():
 def test_discover_takes_modules_that_own_no_state():
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "hook.py").write_text("def on_tick(ctx):\n    pass\n")
-        assert list(stages.discover(d)) == ["hook"]
+        assert list(pipeline.discover(d)) == ["hook"]
         for bad in ("handles = []\n", "handles = ['Ready']\ndef on_tick(ctx):\n    pass\n"):  # does nothing; no run for its state
             (Path(d) / "bad.py").write_text(bad)
-            raises(ontology.OntologyError, stages.discover, d)
+            raises(ontology.OntologyError, pipeline.discover, d)
 
 
 def test_hook_order_and_a_failure_stops_nobody():
@@ -120,8 +121,8 @@ def test_a_card_a_human_moved_reaches_no_stage():
 
 def test_a_board_that_cannot_be_read_is_reported():
     with World() as w:
-        r = stages.tick(w.ctx(read_board=lambda: 1 / 0), STAGES)
-        assert [what for what, _ in r.failed] == [stages.BOARD]
+        r = pipeline.tick(w.ctx(read_board=lambda: 1 / 0), STAGES)
+        assert [what for what, _ in r.failed] == [pipeline.BOARD]
 
 
 def test_event_hook_gets_each_new_event_once():
@@ -136,7 +137,7 @@ def test_event_hook_gets_each_new_event_once():
     with World() as w:
         old, a, b = (w.put(STATE.BUILDING) for _ in range(3))
         contracts.block(w.ctx(), old, REASON.NEEDS_ACCESS, "before the module existed")
-        stages.start(w.ctx(), found)
+        pipeline.start(w.ctx(), found)
         contracts.block(w.ctx(), a, REASON.NEEDS_ACCESS, "the repo is private")
         down[0] = True
         assert len(w.tick(found).failed) == 1 and got == []
@@ -349,7 +350,9 @@ def test_no_template_of_a_message_has_a_word_of_the_codes_own():
     lib = ROOT / "lib" / "v1"
     found = []
     files = ("contracts", "buttons", "digest", "filing", "blocks", "claim", "gate", "config", "session")
-    for path in [*(lib / f"{name}.py" for name in files), *(lib / "stages").glob("*.py")]:
+    paths = [*(p for name in files for p in lib.glob(f"*/{name}.py")), *lib.glob("*/stages/*.py")]
+    assert {p.stem for p in paths} >= {*files, "alerts", "build"}
+    for path in paths:
         nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
         docs = {id(n.value) for n in nodes if isinstance(n, ast.Expr)}
         texts = [
@@ -395,10 +398,10 @@ def test_level_is_0_or_1():
 def test_file_idea_and_the_drop_folder():
     with World() as w:
         ctx = w.ctx()
-        item = contracts.file_idea(ctx, GOOD["idea"], SOURCE.AGENT_IN_WORK, "work.ticket.7")
+        item = filing.file_idea(ctx, GOOD["idea"], SOURCE.AGENT_IN_WORK, "work.ticket.7")
         assert w.status(item) == STATE.INBOX and w.filed[0][1:] == (SOURCE.AGENT_IN_WORK, "work.ticket.7")
-        raises(ContractError, contracts.file_idea, ctx, {"title": "x"}, SOURCE.YOU)
-        raises(ontology.UnknownName, contracts.file_idea, ctx, GOOD["idea"], "stranger")
+        raises(ContractError, filing.file_idea, ctx, {"title": "x"}, SOURCE.YOU)
+        raises(ontology.UnknownName, filing.file_idea, ctx, GOOD["idea"], "stranger")
         path = contracts.drop(ctx.home, "r7-1", GOOD["drop-file"])
         assert path == contracts.drop(ctx.home, "r7-1", GOOD["drop-file"]) and [p.name for p in path.parent.iterdir()] == ["r7-1.json"]
         (path.parent / "done").mkdir()
@@ -664,7 +667,7 @@ def test_a_usage_limit_holds_every_new_start():
             assert runner.poll_session(w.ctx(), w.claim(busy)["session"]).error == "usage-limit"
         assert contracts.iso(contracts.limited_until(w.ctx())) == reset and len(w.events()) == 1
         news = SimpleNamespace(on_event=lambda ctx, e: contracts.key(e["item"]))
-        stages.start(w.ctx(), {"alerts": news})
+        pipeline.start(w.ctx(), {"alerts": news})
         w.ctx().event("site.login.claude", "usage-limit", reset)
         assert w.tick({"alerts": news}).failed == []  # an event about no item reaches no hook
         ticks(w, 1)
@@ -680,8 +683,8 @@ def test_a_usage_limit_holds_every_new_start():
 def test_only_the_owners_scores_count():
     scored = {**GOOD["idea"], "scores": {"impact": 5}}
     with World() as w:
-        contracts.file_idea(w.ctx(), scored, SOURCE.YOU)
-        contracts.file_idea(w.ctx(), scored, SOURCE.AGENT_IN_WORK)
+        filing.file_idea(w.ctx(), scored, SOURCE.YOU)
+        filing.file_idea(w.ctx(), scored, SOURCE.AGENT_IN_WORK)
         assert [i["scores"]["impact"] for i, *_ in w.filed] == [5, None]
     drop = {**GOOD["drop-file"], "ideas": [scored]}
     assert contracts.validate("drop-file", drop)["ideas"][0]["scores"]["impact"] == 5
@@ -731,14 +734,14 @@ def test_ownership_table_matches_the_ontology():
 
 def test_hook_table_is_in_the_order_hooks_run():
     listed = [row[0] for row in table("Hooks: work that belongs to no state")]
-    assert tuple(listed[: len(stages.HOOK_ORDER)]) == stages.HOOK_ORDER
+    assert tuple(listed[: len(pipeline.HOOK_ORDER)]) == pipeline.HOOK_ORDER
     assert {"timeouts", "claim", "shaping", "alerts", "bot"} <= set(listed)
     assert listed.index("timeouts") < listed.index("claim")
 
 
 def test_real_and_stub_stages_follow_the_table():
     owner = {state: module for state, module, *_ in table("Who owns which state")}
-    for name, mod in {**STAGES, **stages.discover()}.items():
+    for name, mod in {**STAGES, **pipeline.discover()}.items():
         for state in getattr(mod, "handles", []):
             assert owner[state] == name, f"{name} handles {state}, the table says {owner[state]}"
 

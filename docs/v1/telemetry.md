@@ -17,7 +17,7 @@ Every metric comes from the event log on this machine (`$AGENT_FACTORY_HOME/even
 | Usage limit | how often the Claude login reached it |
 | Stuck | stays in a working state (those of the board's Stuck view) longer than `stuck_seconds` |
 
-`lib/v1/telemetry.py` does the counting. A Status change does not say everything, so `lib/v1/stages/weekly.py` adds events of its own: `job-type` when a ticket is shaped or claimed, `merged-pr` when it is done, `stuck` once per stay, and `results-checked` (with its tokens) for each checker session on the weekly page. A stuck item is reported, not moved; moving it is the job of the timers.
+`lib/v1/reports/telemetry.py` does the counting. A Status change does not say everything, so `lib/v1/reports/stages/weekly.py` adds events of its own: `job-type` when a ticket is shaped or claimed, `merged-pr` when it is done, `stuck` once per stay, and `results-checked` (with its tokens) for each checker session on the weekly page. A stuck item is reported, not moved; moving it is the job of the timers.
 
 ## The weekly page
 

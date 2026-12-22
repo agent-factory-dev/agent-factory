@@ -10,12 +10,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import cli, contracts, events, stages, telemetry
-from lib.v1.contracts import STATE
+from lib.v1.control import cli, contracts, events, pipeline
+from lib.v1.control.contracts import STATE
+from lib.v1.reports import telemetry
 from tests.v1.stubs import STAGES, TARGET, World, answer, failed_check, failure
 
 T0 = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
-WEEKLY = stages.discover()["weekly"]
+WEEKLY = pipeline.discover()["weekly"]
 
 
 def e(minutes, item, frm="", to="", what="move", why="", tokens=0, cost=0):

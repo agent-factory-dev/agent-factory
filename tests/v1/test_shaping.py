@@ -8,14 +8,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1 import contracts, gate, ontology, stages
-from lib.v1.contracts import JOB, PRIORITY, SIZE, STATE, TARGET_REPO, VALUE, WORKER
-from lib.v1.gh import hierarchy, issues
-from lib.v1.gh.core import GHError
+from lib.v1.control import contracts, ontology, pipeline
+from lib.v1.control.contracts import JOB, PRIORITY, SIZE, STATE, TARGET_REPO, VALUE, WORKER
+from lib.v1.delivery import gate
+from lib.v1.github import hierarchy, issues
+from lib.v1.github.core import GHError
 from tests.v1.fakegh.hierarchy import page
 from tests.v1.stubs import GOOD, STAGES, TARGET, WORK, World, answer, failure
 
-REAL = stages.discover()
+REAL = pipeline.discover()
 SHAPING = {"shaping": REAL["shaping"]}
 SPLIT = {**SHAPING, "merge": REAL["merge"]}  # merge closes a split parent
 TICKET = GOOD["shaper-result"]["ticket"]
@@ -199,7 +200,7 @@ def test_refused_once_is_shaped_again():
 
 
 def test_a_check_that_needs_the_origin_remote_is_shaped_again():
-    """The builder's clone has no `origin` (lib/v1/session.py, make_clone)."""
+    """The builder's clone has no `origin` (lib/v1/delivery/session.py, make_clone)."""
     line = "Nothing is implemented: `src/` is unchanged"
     asks = [{"line": line, "verify": f"command: `git diff --stat {ref}...HEAD -- src` prints nothing"} for ref in ("origin/main", "main")]
     with Shop() as w:

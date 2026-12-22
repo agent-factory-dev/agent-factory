@@ -9,14 +9,15 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib import claude_result
-from lib.v1 import contracts, events, ontology, runner, stages
-from lib.v1.contracts import BLOCK_REASON, LIMIT, REASON, STATE, WORKER
-from lib.v1.gh import pulls
+from lib.v1.control import contracts, events, ontology, pipeline
+from lib.v1.control.contracts import BLOCK_REASON, LIMIT, REASON, STATE, WORKER
+from lib.v1.delivery import runner
+from lib.v1.github import pulls
 from tests.v1.stubs import TARGET, World, failure
 from tests.v1.test_contracts import killed_at_each_write
 
-TIMEOUTS = {"timeouts": stages.discover()["timeouts"]}
-LINE = {name: stages.discover()[name] for name in ("timeouts", "claim", "build", "check")}
+TIMEOUTS = {"timeouts": pipeline.discover()["timeouts"]}
+LINE = {name: pipeline.discover()[name] for name in ("timeouts", "claim", "build", "check")}
 
 
 class Site(World):
@@ -109,7 +110,7 @@ def test_the_other_timers_belong_to_other_stages():
     with Site() as w:
         items = {w.put(s): s for s in (STATE.SHAPING, STATE.PARKED, STATE.READY, STATE.YOUR_MERGE, STATE.INBOX)}
         building = w.put(STATE.BUILDING)
-        w.go(w.limit(LIMIT.LEASE) + 60)  # an expired lease alone is stages/claim.py's
+        w.go(w.limit(LIMIT.LEASE) + 60)  # an expired lease alone is delivery/stages/claim.py's
         assert w.status(building) == STATE.BUILDING
         w.go(w.limit(LIMIT.PARKED_ARCHIVE) * 2)
         assert {i: w.status(i) for i in items} == items
@@ -229,7 +230,7 @@ def test_time_asleep_does_not_count():
 
 
 def test_a_shaping_session_is_not_stopped_for_time_asleep():
-    found = {**TIMEOUTS, "shaping": stages.discover()["shaping"]}
+    found = {**TIMEOUTS, "shaping": pipeline.discover()["shaping"]}
     with Site() as w:
         item = w.put(STATE.SHAPING)
         w.go(0, found)
@@ -256,9 +257,9 @@ def test_sleep_before_a_state_is_not_taken_off_its_time():
 def test_a_restart_of_the_mac_counts_as_sleep_until_it_was_on_again():
     with Site() as w:
         item = w.put(STATE.CI)
-        stages.tick(w.ctx(uptime=lambda: 3600), TIMEOUTS)  # not the real one: a new CI machine is on for less than the 60 s below
+        pipeline.tick(w.ctx(uptime=lambda: 3600), TIMEOUTS)  # not the real one: a new CI machine is on for less than the 60 s below
         w.advance(9 * 3600)
-        r = stages.tick(w.ctx(uptime=lambda: 60), TIMEOUTS)  # switched on a minute ago
+        r = pipeline.tick(w.ctx(uptime=lambda: 60), TIMEOUTS)  # switched on a minute ago
         assert r.failed == [] and w.status(item) == STATE.CI
         entered = w.ctx().now() - timedelta(minutes=5)  # it cannot have slept longer than it was there
         ctx = w.ctx()
