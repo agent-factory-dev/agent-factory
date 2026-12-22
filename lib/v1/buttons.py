@@ -14,7 +14,7 @@ from bot.gateway import button_row
 from lib.v1 import control, digest
 from lib.v1.contracts import BLOCK_REASON, STATE, key
 from lib.v1.gh import issues
-from lib.v1.status import STATUS
+from lib.v1.status import CODE_STATUS, STATUS
 
 SITE = ("pause", "start", "status")  # on the message with the controls
 COLOURS = {"pause": "grey", "start": "green", "status": "blue", "retry": "blue", "drop": "red"}
@@ -44,8 +44,12 @@ def press(ctx, name, item):
         return f"```\n{lines[: digest.MAX]}\n```"
     if name in SITE:
         return control.set_paused(ctx.org, name == "pause")
-    state = ctx.gh.get_fields(item).get(STATUS)
-    return (_retry if name == "retry" else _drop)(ctx, item, state, f"[{_short(item)}](<{digest.issue_url(ctx, item)}>)")
+    link, card = f"[{_short(item)}](<{digest.issue_url(ctx, item)}>)", ctx.gh.get_fields(item)
+    if issues.get(ctx.core, *ctx.issue(item))["state"] == "closed":  # the card may not say so yet, as while paused
+        return f"{link} is closed already, so nothing was done."
+    if card.get(STATUS) != card.get(CODE_STATUS):
+        return f"{link} was just moved by hand, so nothing was done. Look again after the next tick."
+    return (_retry if name == "retry" else _drop)(ctx, item, card.get(STATUS), link)
 
 
 def _short(item):

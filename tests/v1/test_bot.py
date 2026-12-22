@@ -393,7 +393,7 @@ def test_drop_closes_the_issue_and_the_next_tick_drops_the_card():
             assert (issue["state"], issue["state_reason"]) == ("closed", "not_planned")
             w.go(found=MOVES)
             assert w.status(item) == STATE.DROPPED
-            assert "(it is in Dropped)" in w.press("drop", item)
+            assert "is closed already" in w.press("drop", item)
 
 
 def test_an_old_alert_s_buttons_leave_running_work_alone():
@@ -401,6 +401,19 @@ def test_an_old_alert_s_buttons_leave_running_work_alone():
         item = w.put(STATE.BUILDING)
         assert "nothing to retry" in w.press("retry", item) and "left alone" in w.press("drop", item)
         assert w.status(item) == STATE.BUILDING and issues.get(w.core, *w.ctx().issue(item))["state"] == "open"
+
+
+def test_a_closed_or_dragged_item_is_not_retried():
+    with Buttons() as w:
+        w.cfg["paused"] = True  # so the card of a dropped item stays Blocked for a while
+        item = w.blocked()
+        w.press("drop", item)
+        assert w.status(item) == STATE.BLOCKED
+        assert "is closed already" in w.press("retry", item) and w.status(item) == STATE.BLOCKED
+        item = w.blocked()
+        w.drag(item, STATE.PARKED)
+        assert "moved by hand" in w.press("retry", item) and "moved by hand" in w.press("drop", item)
+        assert w.status(item) == STATE.PARKED and issues.get(w.core, *w.ctx().issue(item))["state"] == "open"
 
 
 def test_a_button_that_fails_says_so():
@@ -500,6 +513,24 @@ def test_a_first_start_says_nothing():
         assert w.said() == []
 
 
+def test_a_result_that_comes_while_replies_are_posted_is_the_one_posted():
+    with Buttons() as w:
+        w.bot.busy.add("1")
+        w.bot.memory.owe("0", "first")
+        w.bot.memory.owe("1", "press it again")
+        channel = w.bot._channel()
+
+        def send(text, *args):
+            if text == "first":  # now the answer to the other press cannot be sent
+                w.bot.memory.owe("1", "it is done")
+                w.bot.busy.discard("1")
+            return real(text, *args)
+
+        real, channel.send, w.bot._channel = channel.send, send, lambda: channel
+        w.bot.post_owed()
+        assert w.said() == [f"<@{OWNER}> first", f"<@{OWNER}> it is done"] and w.bot.memory.get("owed") == {}
+
+
 def test_killed_while_answering_still_gets_a_reply():
     with Buttons() as w:
         real, stuck, go_on = buttons.press, threading.Event(), threading.Event()
@@ -550,6 +581,36 @@ def test_a_lost_connection_is_made_again_in_the_same_session():
             until(lambda n=n: len(w.discord.hellos) > n and w.discord.live, "connected again")
             assert w.discord.hellos[-1] == "resume" and "running" not in w.said()
             assert w.press("status")
+
+
+def test_a_resume_address_that_refuses_is_given_up():
+    with Buttons() as w, socket.create_server(("127.0.0.1", 0)) as door:
+
+        def refuse():
+            with contextlib.suppress(OSError):
+                while True:
+                    conn = door.accept()[0]
+                    conn.recv(4096)
+                    conn.sendall(b"HTTP/1.1 503 Service Unavailable\r\n\r\n")
+                    conn.close()
+
+        threading.Thread(target=refuse, daemon=True).start()
+        w.bot.memory.update(resume_url=f"ws://127.0.0.1:{door.getsockname()[1]}")
+        w.discord.live.shutdown(socket.SHUT_RDWR)
+        until(lambda: w.discord.hellos == ["identify", "resume"], "the session goes on at the usual address")
+
+
+def test_a_new_owner_or_no_bot_counts_from_the_next_tick():
+    with Buttons() as w:
+        w.setup({"token": TOKEN, "guild": GUILD, "owner": 43})
+        w.go(found=BOT)
+        until(lambda: w.discord.hellos == ["identify", "resume"] and w.discord.live, "connected again")
+        press_id = w.discord.press(custom_id("pause"))
+        assert "Only the owner" in until(lambda: w.discord.replies.get(press_id), "a refusal")["data"]["content"]
+        assert "paused; " in w.press("pause", user=43)
+        (notify.bot_home() / "bot.json").rename(notify.bot_home() / "off.json")
+        w.go(found=BOT)
+        until(lambda: w.discord.live is None, "the connection is closed")
 
 
 def test_heartbeats_and_a_dead_line():

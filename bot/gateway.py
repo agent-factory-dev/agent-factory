@@ -244,7 +244,7 @@ class Gateway:
         session, url = self.memory.get("session"), self.memory.get("resume_url")
         try:
             self.ws = WebSocket(url if session and url else self._find())
-        except OSError:
+        except (OSError, Dropped):
             self.memory.update(resume_url=None)  # that server may be gone; the session can also be resumed at the usual address
             raise
         try:

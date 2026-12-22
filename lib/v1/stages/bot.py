@@ -33,8 +33,10 @@ _bots = {}  # org -> Bot
 
 
 def on_tick(ctx):
-    if not notify.bot_ready():
-        return  # stages/alerts.py says so when it has something to post
+    if not notify.bot_ready():  # stages/alerts.py says so when it has something to post
+        if ctx.org in _bots:
+            _bots.pop(ctx.org).stop()
+        return
     if ctx.org not in _bots:
         _bots[ctx.org] = Bot(ctx)
     _bots[ctx.org].tick(ctx)
@@ -53,26 +55,33 @@ class Bot:
         self.ctx = ctx
         while self.waiting:
             self._do(ctx, *self.waiting.popleft())
+        cfg = load_config()
+        if cfg != self.cfg:  # another token or owner counts from now on
+            self.stop()
         if self.thread is None or not self.thread.is_alive():
-            self._connect()
+            self._connect(cfg)
             if self.error:
                 error, self.error = self.error, None
                 raise error  # why the last one ended, once per tick in the loop's log
         self._show_controls()
         self.post_owed()
 
-    def _connect(self):
-        cfg = load_config()
+    def stop(self):
+        if self.gateway:
+            self.gateway.stop()
+        self.cfg = self.gateway = self.thread = None
+
+    def _connect(self, cfg):
         if not (cfg.guild and cfg.owner):
             raise ConfigError(f"{config_path()} names no Discord server or no owner yet: run factory-bot once, it fills them in")
         self.cfg = cfg
         self.gateway = gateway.Gateway(cfg.token, self.memory, self._call, self.connected, self.pressed)
-        self.thread = threading.Thread(target=self._listen, name=f"discord-{self.ctx.org}", daemon=True)
+        self.thread = threading.Thread(target=self._listen, args=(self.gateway,), name=f"discord-{self.ctx.org}", daemon=True)
         self.thread.start()
 
-    def _listen(self):
+    def _listen(self, connection):
         try:
-            self.gateway.run()
+            connection.run()
         except Exception as e:  # noqa: BLE001 the next tick reports it and connects again
             self.error = e
 
@@ -166,8 +175,11 @@ class Bot:
     def post_owed(self):
         """Post the replies nobody has seen yet. A failure raises and leaves the rest for the next time."""
         with self.posting:
-            for what, text in self.memory.get("owed", {}).items():
-                if what in self.busy or what not in self.memory.get("owed"):  # being answered, or answered a moment ago
+            for what in self.memory.get("owed", {}):
+                if what in self.busy:
+                    continue
+                text = self.memory.get("owed").get(what)  # read now: a moment ago it may have been answered, or got its result
+                if text is None:
                     continue
                 self._channel().send(text, f"owed {what}", self.cfg.owner if what.isdigit() else None)  # a digit: a press
                 self.memory.paid(what)
