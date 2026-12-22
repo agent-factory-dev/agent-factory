@@ -80,6 +80,10 @@ class Api(BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         d, body, parts = self.server.discord, self._body(), self.path.split("/")
+        if parts[1] == "guilds":  # the order of the channels
+            for c in d.channels:
+                c |= next((b for b in body if b["id"] == c["id"]), {})
+            return self._answer(204, None)
         if parts[1] == "webhooks":
             if d.down:
                 return self._answer(500, {})
@@ -554,11 +558,26 @@ def test_old_channels_move_into_the_archive_and_none_is_deleted():
         w.go(found=BOT)
         archive = next(c["id"] for c in w.discord.channels if c["name"] == "Archive")
         now = {c["id"]: c.get("parent_id") for c in w.discord.channels}
-        assert [now[str(i)] for i in range(1, 7)] == [None, "1", archive, archive, archive, None]  # not the voice channel
+        assert [now[str(i)] for i in range(1, 7)] == [None, archive, archive, archive, archive, None]  # the voice channel too
         ours = next(c["id"] for c in w.discord.channels if c["name"] == "lab")
         assert [c["name"] for c in w.discord.channels if c.get("parent_id") == ours] == ["needs-you", "daily", "controls"]
         w.go(found=BOT)
         assert len(w.discord.channels) == len(now) == 11
+
+
+def test_the_category_goes_to_the_top_when_it_is_made_and_stays_where_it_is_put():
+    with Buttons() as w:
+        w.discord.channels[:] = [{"id": str(i), "name": f"c{i}", "type": 4, "position": p} for i, p in ((7, 1), (8, 0), (9, 1))]
+
+        def order():
+            found = [c for c in w.discord.channels if c["type"] == 4]
+            return [c["name"] for c in sorted(found, key=lambda c: (c["position"], int(c["id"])))]
+
+        w.go(found=BOT)
+        assert order() == ["lab", "c8", "c7", "c9"], order()
+        w.discord.channels[-4]["position"] = 9
+        w.go(found=BOT)
+        assert order()[-1] == "lab", order()
 
 
 def test_the_controls_move_when_the_settings_name_another_channel():
@@ -636,6 +655,14 @@ def test_a_press_while_the_loop_is_down_is_answered_at_the_next_start_and_not_do
 
 def test_down_so_long_that_discord_forgot_says_from_when_to_when():
     with Buttons() as w:
+        for gap, n in ((590, 0), (610, 1)):  # the settings say 600
+            kept, w.discord.session = w.bot.memory.path, None
+            w.kill()
+            kept.write_text(json.dumps(json.loads(kept.read_text()) | {"alive": int(time.time()) - gap}))
+            w.up()
+            until(lambda n=n: len(w.said()) == n, "a line only about the longer gap")
+    with Buttons() as w:
+        w.cfg["discord"] = w.cfg["discord"] | {"back_after_seconds": None}
         w.kill()
         w.discord.press(custom_id("pause"))
         w.discord.session = None

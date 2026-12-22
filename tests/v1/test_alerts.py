@@ -31,7 +31,7 @@ START = datetime(2026, 1, 8, 12, tzinfo=UTC)  # a Thursday noon: no test is near
 
 
 class Discord(BaseHTTPRequestHandler):
-    """The three calls of Discord's API the factory makes. `down`: every post is refused."""
+    """The four calls of Discord's API the factory makes. `down`: every post is refused."""
 
     def do_GET(self):
         self._answer(200, self.server.channels)
@@ -47,6 +47,11 @@ class Discord(BaseHTTPRequestHandler):
             words.heard("discord", body["content"])
             s.posts.append({"channel": self.path.split("/")[2], **body})
         return self._answer(200, {"id": "1"})
+
+    def do_PATCH(self):
+        """The order of the channels, which no test here looks at."""
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self._answer(200, {})
 
     def _answer(self, code, data):
         good = self.headers["Authorization"] == f"Bot {TOKEN}" and self.headers["User-Agent"].startswith("DiscordBot (")

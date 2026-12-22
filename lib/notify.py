@@ -419,6 +419,12 @@ class SiteChannels:
         if not found:
             found = self._call("POST", f"/guilds/{self.guild}/channels", {"name": name, "type": kind, "parent_id": category})
             have.append(found)
+            if kind == CATEGORY and name == self.category:  # to the top of the list, once: from then on people may arrange it
+                rest = sorted(
+                    (c for c in have if c["type"] == CATEGORY and c is not found), key=lambda c: (c.get("position", 0), int(c["id"]))
+                )
+                order = [{"id": c["id"], "position": i} for i, c in enumerate([found, *rest])]
+                discord_call("PATCH", f"{BOT_API}/guilds/{self.guild}/channels", order, token=self.token)
         return found["id"]
 
     def _refused(self, e, what):
@@ -459,7 +465,7 @@ class SiteChannels:
             have = self._list()
             ours = [self._places(have, kind)[0] for kind in CHANNELS]
             names = [_plain(n) for n in self.settings.get("archive") or []]
-            old = [c for c in have if c["type"] == TEXT_CHANNEL and _plain(c["name"]) in names and c["id"] not in ours]
+            old = [c for c in have if c["type"] != CATEGORY and _plain(c["name"]) in names and c["id"] not in ours]
             for c in old:
                 try:
                     archive = self._found_or_made(have, CATEGORY, self.settings["archive_category"])

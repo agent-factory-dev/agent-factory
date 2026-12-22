@@ -10,7 +10,8 @@ No press is lost without a word. The reply for a press that gets no answer is wr
 result once there is one, and is taken out when the press is answered. What is left is posted in `controls` at the next connection or tick:
   pressed while the loop was down     Discord sends the press again, too late to answer it: "the factory was down", and nothing is done
   the loop died while it was at it    the same reply
-  down so long that Discord forgot    one line saying from when to when, since nobody knows what was pressed
+  down so long that Discord forgot    one line saying from when to when, since nobody knows what was pressed. Not for a gap shorter than the
+                                      settings' `back_after_seconds`: Discord itself tells who presses then that it failed
 """
 
 import contextlib
@@ -148,8 +149,9 @@ class Bot:
     # ---- called by the connection's thread ----
 
     def connected(self, down_since):
-        if down_since:
-            self.memory.owe(f"down-{down_since}", back(down_since, int(time.time())))
+        now = int(time.time())
+        if down_since and now - down_since >= ((self.ctx.cfg["discord"] or {}).get("back_after_seconds") or 0):
+            self.memory.owe(f"down-{down_since}", back(down_since, now))
         self._try_post_owed()
 
     def pressed(self, interaction):
