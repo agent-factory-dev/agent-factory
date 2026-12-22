@@ -103,7 +103,7 @@ def test_a_pass_that_skips_a_line_does_not_count():
         issue["body"] += "\r\n* [ ] It works on Windows\r\n3. And on Linux\r\n\r\n### Notes\r\n\r\n- not a Done-when line"
         ticks(w, 3)
         assert blocked(w, item) == (STATE.BLOCKED, REASON.KEEPS_FAILING, None) and started(w) == ["0", "0-1"]
-        assert "1 of 3" in w.events()[-1]["why"] and verdicts(w, item) == []
+        assert "line 2, 3 of 3" in w.events()[-1]["why"] and verdicts(w, item) == []
 
 
 def test_a_pass_that_judges_one_line_twice_does_not_count():
@@ -111,7 +111,8 @@ def test_a_pass_that_judges_one_line_twice_does_not_count():
         item = w.put(STATE.CHECKING)
         w.server.issues[("lab/work", 1)]["body"] += "\n- [ ] It works on Windows"
         line = {"line": "The output names the line", "met": True, "why": "test_lines.py"}
-        w.runner.script("checker", answer("checker", lines=[line, line]), answer("checker", lines=[line, {**line, "line": "Windows"}]))
+        again = {**line, "line": "1. Said in other words"}
+        w.runner.script("checker", answer("checker", lines=[line, again]), answer("checker", lines=[line, {**line, "line": "2. Windows"}]))
         ticks(w, 3)
         assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"]
 
@@ -122,6 +123,13 @@ def test_done_when_lines_are_found_however_they_are_written():
         ("## Done when:\n+ a\n1. b\n2) c", ["a", "b", "c"]),
         ("**Done when**\n\nIt prints the line.\nAnd the file.\n\n# Notes\nno", ["It prints the line.", "And the file."]),
         ("### Done when\n- a\n```\n# comment\n- not one\n```\n- b\n### Notes\n- no", ["a", "b"]),
+        ("**Done when**\n- a\n\n**Not in scope**\n- no", ["a"]),
+        (
+            "### Done when\n#### Must\n - a\n   - deep\n - b, see\n#12 (verify: x)\n#### Also\n - c\n\nAside.\n## End\n- no",
+            ["a - deep", "b, see #12 (verify: x)", "c"],
+        ),
+        ("### Problem\n```--help``` crashes\n### Done when\n- a\n- a", ["a", "a"]),
+        ("### Done when\n\n_No response_\n\n### Notes\n- no", []),
         ("### Goal\n- a", []),
         (None, []),
     ):
@@ -134,6 +142,11 @@ def test_what_nobody_can_judge_is_blocked_with_the_reason():
         w.server.issues[("lab/work", 1)]["body"] = "### Problem\n\nNo line number."
         ticks(w, 1)
         assert blocked(w, item) == (STATE.BLOCKED, REASON.NEEDS_DECISION, None) and started(w) == []
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        w.server.issues[("lab/work", 1)]["type"] = None
+        ticks(w, 1)
+        assert blocked(w, item) == (STATE.BLOCKED, REASON.NEEDS_DECISION, None) and "issue type" in w.events()[-1]["why"]
     for status, want in ((406, (STATE.BLOCKED, REASON.KEEPS_FAILING, None)), (502, STATE.CHECKING)):
         with World() as w:
             item, real = w.put(STATE.CHECKING), pulls.diff

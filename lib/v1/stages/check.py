@@ -11,7 +11,6 @@ ticket: its Done-when lines and the criteria of its job type (core/ontology-v1/j
 
 import re
 
-from lib.v1 import ontology
 from lib.v1.contracts import (  # fmt: skip
     REASON,
     ROUNDS,
@@ -78,6 +77,11 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
     if not wanted:
         block(ctx, item, REASON.NEEDS_DECISION, "the ticket has no Done-when lines to check against; add them")
         return False
+    kind = (issue["type"] or {}).get("name")
+    job = next((j for j in ctx.onto.jobtypes.values() if j["github-type"] == kind), None)
+    if job is None:
+        block(ctx, item, REASON.NEEDS_DECISION, f"the issue type is {kind or 'not set'}, which is not a job type; set it")
+        return False
     try:
         diff = pulls.diff(ctx.core, *parse_ref(claim["pr"]))
     except GHError as e:
@@ -93,18 +97,14 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
         "repo": parse_ref(claim["pr"])[0],
         "branch": claim["branch"],
     }
-    handle = start_session(ctx, ROLE, _prompt(ctx, issue, wanted), workdir, inputs)
+    handle = start_session(ctx, ROLE, _prompt(kind, job, wanted), workdir, inputs)
     counts = {**claim["counts"], "checker-retries": claim["counts"].get("checker-retries", 0) + retries}
     update_claim(ctx, item, session=handle, step=ROLE, counts=counts)
     return True
 
 
-def _prompt(ctx, issue, wanted):
-    kind = (issue["type"] or {}).get("name")
-    jobs = {job["github-type"]: job for job in ctx.onto.jobtypes.values()}
-    if kind not in jobs:
-        raise ontology.UnknownName("issue type", kind, jobs)
-    criteria = "\n".join(f"- {c}" for c in jobs[kind]["checker-criteria"])
+def _prompt(kind, job, wanted):
+    criteria = "\n".join(f"- {c}" for c in job["checker-criteria"])
     lines = "\n".join(f"{i}. {line}" for i, line in enumerate(wanted, 1))
     return (
         "Judge the change in diff.patch against the ticket in ticket.md.\n\n"
@@ -112,20 +112,59 @@ def _prompt(ctx, issue, wanted):
     )
 
 
+FENCE = re.compile(r" *(```+|~~~+)[^`]*")
+HEADING = re.compile(r"(?P<marks>#+) +(?P<title>.+)|\*\*(?P<bold>.+)\*\*:?")
+ITEM = re.compile(r"( *)(?:[-*+]|\d+[.)]) +(?:\[.\] +)?(.+)")
+
+
 def _done_when(issue):
-    """The ticket's Done-when lines: the list items of that section, or its lines when it has no list. Code blocks are not lines."""
-    body = re.sub(r"^ *(```|~~~).*?(?:^ *\1[^\n]*$|\Z)", "", (issue["body"] or "").replace("\r", ""), flags=re.MULTILINE | re.DOTALL)
-    section = re.search(r"^(?:#+ *|\*\*)done when:?(?:\*\*)?:? *$(.*?)(?=^#|\Z)", body, re.IGNORECASE | re.MULTILINE | re.DOTALL)
-    if not section:
-        return []
-    items = re.findall(r"^(?:[-*+]|\d+[.)]) +(?:\[.\] +)?(.+)$", section[1], re.MULTILINE)
-    return items or [line.strip() for line in section[1].splitlines() if line.strip()]
+    """The ticket's Done-when lines: the list items of that section, each with its wrapped and nested lines, or the section's plain
+    lines when it has no list. Code blocks and headings inside it are left out."""
+    items, plain, own, fence, indent, open_item = [], [], None, None, 0, False
+    for line in (issue["body"] or "").splitlines():
+        text = line.strip()
+        if m := FENCE.fullmatch(line):
+            fence = m[1][0] if fence is None else None if m[1][0] == fence else fence
+            continue
+        if fence:
+            continue
+        if m := HEADING.fullmatch(text):
+            level = len(m["marks"]) if m["marks"] else float("inf")  # a bold line is the lowest heading
+            if own is not None and level <= own:
+                break
+            if own is None and (m["title"] or m["bold"]).strip(" :*#").lower() == "done when":
+                own = level
+            continue
+        if own is None or text == "_No response_":  # what GitHub writes for an empty form field
+            continue
+        m = ITEM.fullmatch(line.rstrip())
+        if m and (not items or len(m[1]) <= indent):
+            items.append(m[2])
+            indent, open_item = len(m[1]), True
+        elif items and text and (open_item or line.startswith(" ")):
+            items[-1] += f" {text}"
+        elif text:
+            plain.append(text)
+        else:
+            open_item = False
+    return items or plain
 
 
 def _missed(issue, result):
-    """Why a PASS does not count: it skipped a line of the ticket. None when it judged them all."""
-    want, have = len(_done_when(issue)), len({x["line"].strip() for x in result["lines"]})
-    return f"PASS, but it judged {have} of {want} Done-when lines" if result["verdict"] == "PASS" and have < want else None
+    """Why a PASS does not count: it left out a line of the ticket. None when it judged them all."""
+    wanted = _done_when(issue)
+    left_out = [str(i) for i, line in enumerate(wanted, 1) if not any(_judges(x["line"].strip(), i, line) for x in result["lines"])]
+    if result["verdict"] == "PASS" and left_out:
+        return f"PASS, but Done-when line {', '.join(left_out)} of {len(wanted)} was not judged"
+    return None
+
+
+def _judges(entry, number, line):
+    """Is this entry of the verdict about that line? By its number, or without one by how it starts."""
+    m = re.match(r"(\d+)[.)] ", entry)
+    if m:
+        return int(m[1]) == number
+    return line.lower().startswith(entry.lower()) or entry.lower().startswith(line.lower())
 
 
 def _keep(ctx, item, result, handle):
