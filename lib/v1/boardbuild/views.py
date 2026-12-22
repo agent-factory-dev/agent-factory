@@ -30,6 +30,9 @@ def spec(onto=None):
     data, board = ontology.parse(FILE.read_text(encoding="utf-8"), str(FILE)), fields.spec(onto)
     if wrong := TOP ^ set(data):
         raise BoardError(f"{FILE.name}: missing or unknown keys: {', '.join(sorted(wrong))}")
+    for key in ("built-in-fields", "workflows-allowed"):
+        if not isinstance(data[key], list):
+            raise BoardError(f"{FILE.name}: {key} must be a list")
     status = board["status"][0]
     known = {status, *data["built-in-fields"], *board["project-fields"], *board["issue-fields"]}
     out = {}
