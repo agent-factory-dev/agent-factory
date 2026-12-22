@@ -12,5 +12,6 @@ Each later deliverable adds its own files and edits no one else's.
 | Ontology | `core/ontology-v1/<topic>.yaml`, read by `lib/v1/ontology.py` | Names come from here. |
 | Status | `lib/v1/status.py` | `set_status(item, to, why)` is the only code that writes Status. It checks the move against the ontology, writes Status, Since and `Code status`, and writes one event. An illegal move raises. |
 | Events | `lib/v1/events.py` | `write(...)` appends one event per call to `$AGENT_FACTORY_HOME/events/v1.jsonl` in the ontology's event schema. |
+| Telemetry | `lib/v1/telemetry.py` | Metrics from the events, for the dashboard, `factory summary --week` and the weekly results page. See [telemetry.md](telemetry.md). |
 
 Tests: `tests/run-all.sh --noclaude v1_skeleton` (also `v1_ontology`, `v1_contracts`).

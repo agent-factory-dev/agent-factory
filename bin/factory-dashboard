@@ -6,6 +6,7 @@ Reads every $AGENT_FACTORY_HOME/events/*.jsonl (default ~/.agent-factory). Never
 
 import importlib.util
 import json
+import logging
 import os
 import re
 import sys
@@ -23,6 +24,10 @@ _spec.loader.exec_module(review_queue)
 _spec = importlib.util.spec_from_file_location("projects", Path(__file__).resolve().parent.parent / "lib" / "projects.py")
 projects = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(projects)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from lib.v1 import telemetry
+
+logging.getLogger("factory").setLevel(logging.ERROR)  # or a bad line in the event log is reported at every refresh
 LANES = ontology.load()["lanes"]
 SIDE = ontology.load()["side"]
 STAGES = LANES + SIDE
@@ -333,6 +338,7 @@ def build_state(site=None, now=None):
         "item_word": item_word,
         "waiting": waiting,
         "projects": plist,
+        "v1": telemetry.last_week(now),
         "areas": areas,
         "scores": queue["scores"],
         "unreadable": queue["unreadable"],
@@ -396,6 +402,7 @@ li{padding:5px 8px;border-bottom:1px solid var(--line);font-size:13px}li:last-ch
 <h2 id="waith">Waiting on you</h2><div class="wrap"><table id="wait"></table></div>
 <div class="wrap"><table id="nprob"></table></div>
 <h2>Projects</h2><div id="projects"></div>
+<div id="v1"></div>
 <h2>Scores, last 7 days</h2><div class="wrap"><table id="scores"></table></div>
 <div class="flow" id="flow"></div>
 <div class="side" id="side"></div>
@@ -415,6 +422,21 @@ return who+esc(e.title)+" ("+esc(e.item)+") is now "+esc(e.stage.replace("-"," "
 function chips(items){return items.map(function(i){
 return '<span class="chip" title="'+esc(i.doing)+'"><b>'+esc(i.item)+'</b> '+esc(i.title)+'</span>';}).join("");}
 function cap(s){s=String(s||"");return s.charAt(0).toUpperCase()+s.slice(1);}
+function table(head,rows,none){return '<div class="wrap"><table>'+(rows.length?'<tr>'+head.map(function(h){return '<th>'+esc(h)+'</th>';}).join("")+'</tr>'+
+  rows.map(function(r){return '<tr>'+r.map(function(c){return '<td'+(typeof c==="number"?' class="n"':'')+'>'+(c&&c.html||esc(c))+'</td>';}).join("")+'</tr>';}).join(""):
+  '<tr><td class="mute">'+esc(none)+'</td></tr>')+'</table></div>';}
+function v1(v){
+  if(!v)return "";
+  var r=v.results;
+  return '<h2>Board factory: working now</h2>'+table(["Item","Job type","State","Time here","Stuck"],v.working.map(function(w){
+      return [w.item,w.job_type,w.state,ago(w.seconds),w.stuck?{html:'<span class="lapsed">stuck</span>'}:"-"];}),"Nothing is being worked.")+
+    '<h2>Board factory: last 7 days</h2><p>'+r.done.length+' done, '+r.dropped+' dropped. Merge rate: '+(r.merge_rate==null?"-":Math.round(r.merge_rate*100)+" %")+
+    '. Rounds of fixes per done ticket: '+(r.rounds_per_done==null?"-":r.rounds_per_done.toFixed(1))+'. Stuck: '+r.stuck+
+    '. Claude usage limit reached: '+r.usage_limits+'.</p>'+
+    table(["Job type","Done","Rounds","Tokens","Cost","Session time"],r.job_types.map(function(j){
+      return [j.job_type,j.done,j.rounds,j.tokens,"$"+j.cost.toFixed(2),ago(j.session_seconds)];}),"No ticket was worked.")+
+    '<br>'+table(["State","Times","Median time","Longest time"],r.states.map(function(s){
+      return [s.state,s.times,ago(s.median_seconds),ago(s.longest_seconds)];}),"No item changed state.");}
 function render(d){
   site=d.site;
   document.getElementById("picker").innerHTML=d.sites.length>1?
@@ -440,6 +462,7 @@ function render(d){
         return '<tr class="drow"><td>'+esc(r.id)+'</td><td>'+esc(r.title)+'</td><td>'+esc(r.status)+'</td><td>'+esc(r.holder)+'</td><td>'+
           (r.lapsed?'<span class="lapsed">'+esc(r.expires)+' (lapsed)</span>':esc(r.expires))+'</td><td>'+esc(r.waits_on.join(", ")||"-")+'</td><td>'+
           (r.ready?'<span class="ready">ready</span>':'no')+'</td></tr>';}).join("")+'</table></div>';}).join("")||'<p class="mute">No project registered.</p>';
+  document.getElementById("v1").innerHTML=v1(d.v1);
   var np=(d.notify_problems||[]).map(function(p){
     return '<tr><td>'+esc(p.site)+'</td><td>'+esc(p.item)+'</td><td>'+esc(p.time)+'</td><td>'+esc(p.problem)+'</td></tr>';}).join("");
   document.getElementById("nprob").innerHTML=np?'<tr><th>Area</th><th>Item</th><th>When</th><th>Alert not sent</th></tr>'+np:'';
