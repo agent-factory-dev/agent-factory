@@ -15,7 +15,9 @@ from lib.v1.gh.core import GHError
 from tests.v1.fakegh.hierarchy import page
 from tests.v1.stubs import GOOD, STAGES, TARGET, WORK, World, answer, failure
 
-SHAPING = {"shaping": stages.discover()["shaping"]}
+REAL = stages.discover()
+SHAPING = {"shaping": REAL["shaping"]}
+SPLIT = {**SHAPING, "merge": REAL["merge"]}  # merge closes a split parent
 TICKET = GOOD["shaper-result"]["ticket"]
 
 
@@ -309,7 +311,7 @@ def test_a_split_files_its_children_and_closes_when_they_are_done():
         for number in (n + 1, n + 2):
             assert w.status(item) == STATE.READY
             w.gh.items[w.child(number)] |= {"Status": STATE.DONE, "Code status": STATE.DONE}
-            w.go(1)
+            w.go(1, SPLIT)
         assert w.status(item) == STATE.DONE and w.issue(item)["state_reason"] == "completed"
         assert w.moves(item)[-1] == ("21", "Ready", "Done")
 
@@ -323,7 +325,7 @@ def test_a_split_parent_waits_for_children_that_are_done_not_just_closed():
         assert w.fields(w.child(n + 1))[PRIORITY] == "p0"  # the owner's, so the work it stands for has it too
         w.gh.items[w.child(n + 1)] |= {"Status": STATE.DONE, "Code status": STATE.DONE}
         issues.close(w.core, WORK, n + 2, "completed")  # by hand, not built
-        w.go(1)
+        w.go(1, SPLIT)
         assert w.status(item) == STATE.READY and w.issue(item)["state"] == "open"
 
 
@@ -351,6 +353,18 @@ def test_a_refused_parent_files_no_children():
             w.runner.script("shaper", bad)
             w.go(2)
             assert w.status(item) == STATE.SHAPING and len(w.server.issues) == 1 and w.moves(item) == [("17", "Shaping", "Shaping")]
+
+
+def test_a_split_makes_at_most_the_configured_number_of_children():
+    for most, title, ready in ((2, "Two", True), (1, "Two", False), (0, "One", False), (None, "One", False)):
+        with Shop(max_split_children=most) as w:
+            item = w.put(STATE.SHAPING)
+            w.runner.script("shaper", split(*(child(t) for t in dict.fromkeys(("One", title)))))
+            w.go(2)
+            assert f"Children of a split: at most {most or 0}." in w.inputs()["files"]["shapes.md"]
+            assert (w.status(item) == STATE.READY) == ready, most
+            if not ready:
+                assert len(w.server.issues) == 1 and f"at most {most or 0} children" in w.claim(item)["outcome"], w.claim(item)
 
 
 def test_a_split_parent_that_comes_back_is_not_shaped_again():
@@ -514,7 +528,7 @@ def test_a_deleted_child_stops_nothing_else():
         del w.server.issues[(WORK, gone)], w.gh.items[w.child(gone)]
         w.server.issues[(WORK, 50)] = {**w.issue(parent), "number": 50, "id": 5050, "title": "Next", "body": "x"}
         w.gh.items["work.idea.50"] = {"Status": STATE.SHAPING, "Code status": STATE.SHAPING}
-        w.go(2)
+        w.go(2, SPLIT)
         assert w.status("work.idea.50") == STATE.READY and w.status(parent) == STATE.READY
 
 
@@ -602,6 +616,28 @@ def test_the_stub_factory_takes_a_shaped_ticket_to_done():
             if w.status(item) == STATE.CI:
                 w.checks(item, "success")
         assert w.status(item) == STATE.DONE
+
+
+# ---- refinement switched off ----
+
+
+def test_with_refinement_off_ideas_stay_put_and_ready_tickets_go_to_done():
+    funnel = {name: REAL[name] for name in ("moves", "timeouts", "claim", "triage", "shaping")}
+    with Shop(refinement="off", triage=None, max_split_children=None) as w:
+        ideas = {w.put(s, **{VALUE: 9}): s for s in (STATE.INBOX, STATE.BACKLOG, STATE.PARKED, STATE.SHAPING)}  # 9: due for a rescore
+        ticket = w.put(STATE.READY)
+        for _ in range(12):
+            w.go(1, {**STAGES, **funnel, "claim": STAGES["claim"]})
+            if w.status(ticket) == STATE.CI:
+                w.checks(ticket, "success")
+        assert w.status(ticket) == STATE.DONE
+        w.advance(max(w.cfg["limits_seconds"].values()) * 2)
+        w.go(2, funnel)
+        assert {i: w.status(i) for i in ideas} == ideas and {role for role, _ in w.runner.started} == {"builder", "checker"}
+        assert {contracts.key(e["item"]) for e in w.events()} == {contracts.key(ticket)}  # no event, so no alert
+        w.cfg |= {"refinement": "on", "triage": World().cfg["triage"]}  # read anew each tick
+        w.go(2, {**SHAPING, "triage": REAL["triage"]})
+        assert {"triager", "shaper"} <= {role for role, _ in w.runner.started}
 
 
 if __name__ == "__main__":

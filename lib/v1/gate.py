@@ -1,7 +1,8 @@
-"""The Ready gate: code decides whether a shaped ticket may enter Ready. No model, and it changes nothing.
+"""The Ready gate: code decides whether a ticket may enter Ready. No model, and it changes nothing.
 
     text = render(onto, ticket)                # the issue body of a ticket from a shaper-result (lib/v1/contracts.py)
     found = problems(ctx, item)                # [] = pass; else one line per thing to fix, for the next shaping try
+    found = check(ctx, kind, body, fields)     # the same for a ticket that has no issue yet (`factory ticket file`)
     found = link_problems(ctx, item, numbers)  # the same for the issues a ticket says it waits for, before they are linked
 
 `render` and `problems` are two sides of one format: `### <section>` headings from the job type (jobtypes.yaml), and one line
@@ -79,8 +80,12 @@ def _done_when(job, text):
 
 def problems(ctx, item):
     """Why the issue, as it is on GitHub now, is not a Ready ticket. [] means it is one."""
-    issue, fields = issues.get(ctx.core, *ctx.issue(item)), ctx.fields(item)
-    kind = (issue["type"] or {}).get("name")
+    issue = issues.get(ctx.core, *ctx.issue(item))
+    return check(ctx, (issue["type"] or {}).get("name"), issue["body"], ctx.fields(item))
+
+
+def check(ctx, kind, body, fields):
+    """`kind`: the issue type's name. `fields`: Priority, Size and Target repo, by name."""
     job = next((n for n, j in ctx.onto.jobtypes.items() if j["github-type"] == kind), None)
     found = [f"{f} is not set" for f in (PRIORITY, SIZE, TARGET_REPO) if not fields.get(f)]
     if fields.get(TARGET_REPO) and fields[TARGET_REPO] not in ctx.cfg["enabled_repos"]:
@@ -88,7 +93,7 @@ def problems(ctx, item):
     if job not in ctx.cfg["job_types"]:
         return [*found, f"issue type {kind} is not a job type the factory works ({', '.join(ctx.cfg['job_types'])})"]
     wanted = ctx.onto.jobtypes[job]["required-sections"]
-    texts = sections(issue["body"], wanted)
+    texts = sections(body, wanted)
     found += [f"section '{n}' is missing or empty" for n in wanted if n != DONE_WHEN and not texts.get(n)]
     return found + _done_when(job, texts.get(DONE_WHEN, ""))
 

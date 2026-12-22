@@ -5,8 +5,11 @@ lib/v1/stages/triage.py applies them to the board, `factory triage --dry-run` (l
   prompt(new, near)                        what the triager session is asked (agents/v1/triager.md and the texts)
   decide(cfg, new, result, items, shown)   the model's scores and judgements -> one Decision
   Value = Impact x Confidence / Effort(Size), with the weights of the site config's `triage` group
+An agent's own Idea never goes past Backlog here, whatever its Value: a person moves it to Shaping. The owner's is never merged as a
+duplicate, only linked.
 The older item survives a merge, so two copies that arrive together cannot be merged into each other.
 A Chores ticket is an Idea titled `Chores: <org/repo>` that has a checklist line per nitpick; its Value is the sum of its open lines.
+The owner's nitpicks and the agents' go into separate ones, so that no agent's line is built along with the owner's.
 """
 
 import json
@@ -20,6 +23,7 @@ ROLE = "triager"
 BRIEF = Path(__file__).resolve().parent.parent.parent / "agents" / "v1" / "triager.md"
 SCORES = {"impact": IMPACT, "confidence": CONFIDENCE, "size": SIZE}  # key in the model's answer -> issue field
 WAITING = (STATE.INBOX, STATE.BACKLOG, STATE.PARKED)  # the states triage owns
+TOP_IMPACT = 5  # lint: ok the end of the Impact scale
 
 _TAGS = re.compile(r"^\s*(\[[^\]]*\]\s*)+")  # [audit] in front of a title says who found it, not what it is
 _HIDDEN = re.compile(r"<!--.*?-->", re.DOTALL)  # marks that code left in the body
@@ -69,6 +73,16 @@ class Decision:
     related: list = field(default_factory=list)  # issue numbers
     scores: dict = None
     value: float = None
+
+
+def is_on(cfg):
+    """Is refinement (triage and shaping) switched on? Also when the config does not say."""
+    return cfg["refinement"] != "off"
+
+
+def is_agents(source):
+    """Did an agent have this idea? One without a Source counts as the owner's."""
+    return source not in (None, SOURCE.YOU)
 
 
 # ---- near items ----
@@ -124,14 +138,23 @@ def value(cfg, scores):
     return round(scores["impact"] * t["confidence_weight"][scores["confidence"]] / t["effort"][scores["size"]], 2)
 
 
-def route(cfg, value):
+def route(cfg, value, source):
     if value >= cfg["shape_bar"]:
-        return STATE.SHAPING
+        return STATE.BACKLOG if is_agents(source) else STATE.SHAPING
     return STATE.PARKED if value < cfg["park_bar"] else STATE.BACKLOG
 
 
-def explain(cfg, value):
-    return f"Value {value:g} (shape bar {cfg['shape_bar']:g}, park bar {cfg['park_bar']:g})"
+def explain(cfg, value, source):
+    why = f"Value {value:g} (shape bar {cfg['shape_bar']:g}, park bar {cfg['park_bar']:g})"
+    if value >= cfg["shape_bar"] and is_agents(source):
+        why += f"; an agent's own Idea, so a person moves it to {STATE.SHAPING}"
+    return why
+
+
+def too_big(cfg, size):
+    """Is an Idea of this Size under the shape bar even with the best scores? Then only a person can move it to Shaping."""
+    best = {"impact": TOP_IMPACT, "confidence": CONFIDENCES[-1], "size": size}
+    return bool(size and cfg["triage"]) and value(cfg, best) < cfg["shape_bar"]
 
 
 def more(confidence, steps=1):
@@ -139,18 +162,15 @@ def more(confidence, steps=1):
 
 
 def _survivor(new, twin, items):
-    """The item that takes `new` in when it is a duplicate of `twin`, or None when none may.
-    A closed one may not: the same thing reported again can mean it came back. Only a Dropped one takes what agents file again, but not
-    what the owner asks for again."""
+    """The item that takes `new` in, when an agent files it, as a duplicate of `twin`, or None when none may.
+    A closed one may not: the same thing reported again can mean it came back. Only a Dropped one takes what agents file again."""
     seen = {new.number}
     while twin.status == STATE.MERGED and twin.number not in seen and twin.into in items:
         seen.add(twin.number)
         twin = items[twin.into]
     if twin.number in seen or twin.status in (STATE.MERGED, STATE.DONE):
         return None
-    if twin.status == STATE.DROPPED:
-        return None if new.source in (None, SOURCE.YOU) else twin
-    return None if twin.closed else twin
+    return twin if twin.status == STATE.DROPPED or not twin.closed else None
 
 
 def decide(cfg, new, result, items, shown, gained=0):
@@ -158,9 +178,11 @@ def decide(cfg, new, result, items, shown, gained=0):
     `shown`: the numbers of the items the model was asked about. A judgement about any other changes nothing.
     `gained`: how many duplicates were merged into it before it had a Confidence to raise."""
     judged = {m["number"]: m["judgement"] for m in result["matches"] if m["number"] in shown and m["number"] in items}
+    repeats = False  # the owner's, of an item that would take in an agent's: linked, and not one more line in a Chores ticket
     for n in sorted(n for n, j in judged.items() if j == "duplicate"):
         into = _survivor(new, items[n], items)
-        if into:
+        repeats = repeats or into is not None
+        if into and is_agents(new.source):
             return Decision(STATE.MERGED, f"duplicate of #{n}", into=into, twin=items[n])
     related = sorted(n for n, j in judged.items() if j != "distinct")
     own = new.scores
@@ -168,9 +190,10 @@ def decide(cfg, new, result, items, shown, gained=0):
     if own["confidence"] is None:
         scores["confidence"] = more(scores["confidence"], gained)
     v, t = value(cfg, scores), cfg["triage"]
-    if re.fullmatch(_REPO, new.repo or "") and v <= t["nitpick_value"] and SIZES.index(scores["size"]) <= SIZES.index(t["nitpick_size"]):
+    small = v <= t["nitpick_value"] and SIZES.index(scores["size"]) <= SIZES.index(t["nitpick_size"])
+    if small and not repeats and re.fullmatch(_REPO, new.repo or ""):
         return Decision(STATE.MERGED, f"nitpick, Value {v:g}", nitpick=True, related=related, scores=scores, value=v)
-    return Decision(route(cfg, v), explain(cfg, v), related=related, scores=scores, value=v)
+    return Decision(route(cfg, v, new.source), explain(cfg, v, new.source), related=related, scores=scores, value=v)
 
 
 # ---- the Chores ticket ----
@@ -186,9 +209,17 @@ def chores_repo(item):
     return m[1] if m and _NUMBERED.search(item.text) else None
 
 
-def takes_lines(item):
-    """May this Chores ticket get another line? Until a shaping session has it."""
-    return not item.closed and (item.status in (None, *WAITING) or (item.status == STATE.SHAPING and not item.worker))
+def takes_lines(item, new):
+    """May this Chores ticket get a line for the nitpick `new`? The owner's, until a shaping session has it; an agent's, until a
+    person moves it to Shaping, who picked only the lines it had. One whose filing was cut short (no Status) is finished by the nitpick
+    it was filed for."""
+    if item.closed:
+        return False
+    if item.status is None:
+        return has_line(item.text, new.number)
+    if is_agents(item.source) != is_agents(new.source):
+        return False
+    return item.status in WAITING or (item.status == STATE.SHAPING and not item.worker and not is_agents(new.source))
 
 
 def chores_line(item, value):

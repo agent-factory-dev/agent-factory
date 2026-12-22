@@ -46,7 +46,7 @@ The input may be a file: `$ARGUMENTS`. When it is, read it and start at step 2.
    | # | Idea | Why | Maybe the same as |
    |---|---|---|---|
 
-   Ask which to keep: "all", numbers, or changes ("2 and 3 are one", "drop 4", "1 is important"). After changes show the table again. Go on only when they have said which to keep. An Idea that repeats an existing item may be kept: the factory merges the two and trusts the older one more. Then change `drop.json`, so that it has only the Ideas they kept. If they kept none, `ideas` is `[]`: the raw text is still saved.
+   Ask which to keep: "all", numbers, or changes ("2 and 3 are one", "drop 4", "1 is important"). After changes show the table again. Go on only when they have said which to keep. An Idea that repeats an existing item may be kept, but the factory only links the two and may build both: say so when they keep one. Then change `drop.json`, so that it has only the Ideas they kept. If they kept none, `ideas` is `[]`: the raw text is still saved.
 7. **Hand it over**, with the raw text beside it:
 
    ```bash
