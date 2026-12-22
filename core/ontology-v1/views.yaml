@@ -1,7 +1,8 @@
 # The board's saved views, in tab order. `factory board build` makes them; `factory board check` compares them.
 # `status` lists the Status options a view shows (names from states.yaml); `filter` adds to it, in GitHub's filter syntax.
 # `sort` is `<field> asc|desc`, first key first. `columns` is the field a board's columns come from; `group` is the field a table's rows are grouped by.
-# GitHub sets sort, group and columns only when a view is created: changing one here later is a step by hand, which build and check print.
+# GitHub's API sets sort, group and columns only when a view is created: changing one here later is a step by hand, which build and check print.
+# It cannot sort by Created, and shows fields in the project's order, whatever the order here.
 views:
   Funnel:
     meaning: Ideas on their way to becoming tickets.
@@ -51,5 +52,5 @@ views:
     meaning: What the factory claims next, top first.
     layout: table
     status: [Ready]
-    sort: [Priority asc, Created asc]
+    sort: [Priority asc, Since asc]
     fields: [Title, Type, Priority, Size]

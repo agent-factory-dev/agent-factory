@@ -46,13 +46,19 @@ def built():
 
 def test_a_build_makes_every_view_as_written():
     c, _, p = built()
-    live = {v["name"]: v for v in projects.views(c, p["id"])}
+    live = {v["name"]: v for v in p["views"]}
     want = views.spec()
     assert list(live) == list(want) == NAMES
     for name, w in want.items():
-        assert {k: live[name][k] for k in w} == w, name
+        assert set(live[name]["fields"]) == set(w["fields"]), name  # Type too, which GitHub takes but does not report
+        assert live[name]["group"] == [w["group"]] * bool(w["group"]), name
+    live = {v["name"]: v for v in projects.views(c, p["id"])}
+    for name, w in want.items():
+        assert {k: live[name][k] for k in ("layout", "filter", "sort", "columns")} == {
+            k: w[k] for k in ("layout", "filter", "sort", "columns")
+        }, name
     assert live["Waiting on you"]["filter"] == 'status:Blocked,"Your merge",Rethink' and live["Waiting on you"]["group"] == "Block reason"
-    assert live["Stuck"]["filter"].endswith(",Merging since:<@today") and live["Queue"]["sort"] == [("Priority", "asc"), ("Created", "asc")]
+    assert live["Stuck"]["filter"].endswith(",Merging since:<@today") and live["Queue"]["sort"] == [("Priority", "asc"), ("Since", "asc")]
     assert live["Factory"]["layout"] == "board" and live["Factory"]["columns"] == "Status"
 
 
@@ -99,6 +105,18 @@ def test_check_lists_each_difference_and_build_repairs_them():
     ]
     assert factory(c, "build")[0] == 0 and factory(c, "check")[0] == 0
     assert "The owner's own" in [v["name"] for v in p["views"]]
+
+
+def test_a_changed_field_list_is_repaired_or_a_step_by_hand():
+    c, _, p = built()
+    by_name = {v["name"]: v for v in p["views"]}
+    by_name["Refine"]["fields"] = ["Title"]  # shows no Type: the API can repair it
+    by_name["Queue"]["fields"] = ["Title", "Type"]  # the API would drop Type
+    code, out, _ = factory(c, "check")
+    assert code == 1 and "update view Refine: fields" in out and "update view Queue" not in out
+    assert "1. In " in out and "(view Queue), set the fields shown to Title, Type, Priority, Size," in out
+    factory(c, "build")
+    assert "Impact" in by_name["Refine"]["fields"] and by_name["Queue"]["fields"] == ["Title", "Type"]
 
 
 def test_what_the_api_cannot_do_is_a_numbered_list():

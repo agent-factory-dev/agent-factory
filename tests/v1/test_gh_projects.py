@@ -110,21 +110,23 @@ def test_set_options_replaces_the_list_and_paging_covers_lists():
 def test_views_are_made_read_back_and_updated():
     c, _, p = setup()
     ids = projects.field_ids(c, "lab", p)
-    assert "Type" in ids and "Created" in ids  # each is missing from one of GitHub's two lists
+    assert ids["Type"][1] is None and ids["Title"][1]  # GraphQL does not list Type
     view = {
         "layout": "board",
         "filter": "status:Ready",
         "fields": ["Title", "Type"],
-        "sort": [("Created", "asc")],
+        "sort": [("Status", "asc")],
         "group": None,
         "columns": "Status",
     }
     projects.create_view(c, "lab", p, "Factory", view, ids)
     got = projects.views(c, p["id"])
-    assert [{k: v[k] for k in view} for v in got] == [view] and got[0]["name"] == "Factory"
-    changed = {**view, "layout": "table", "filter": "status:Done", "fields": ["Title"]}
-    projects.update_view(c, got[0]["id"], changed, ids)
-    assert {k: projects.views(c, p["id"])[0][k] for k in view} == changed
+    assert [{k: v[k] for k in view} for v in got] == [{**view, "fields": ["Title"]}] and got[0]["name"] == "Factory"
+    projects.update_view(c, got[0]["id"], "table", "status:Done", [ids["Status"][1]])
+    now = projects.views(c, p["id"])[0]
+    assert (now["layout"], now["filter"], now["fields"], now["sort"]) == ("table", "status:Done", ["Status"], view["sort"])
+    projects.update_view(c, got[0]["id"], "board", "status:Ready")  # no fields given: they stay
+    assert projects.views(c, p["id"])[0]["fields"] == ["Status"]
     raises(ValueError, projects.create_view, c, "lab", p, "Bad", {**view, "layout": "kanban"}, ids)
 
 

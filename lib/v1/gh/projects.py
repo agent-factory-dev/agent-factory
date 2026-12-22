@@ -105,16 +105,15 @@ _NAMES = "nodes { ... on ProjectV2FieldCommon { name } }"
 
 
 def field_ids(core, org, project):
-    """{field name: (node id, database id)}. REST takes the database id and GraphQL the node id. Both lists are read, because
-    REST leaves out Created, Updated and Closed, and GraphQL leaves out Type."""
+    """{field name: (database id, node id)} of every field a view can use. REST takes the database id, GraphQL the node id.
+    The node id is None for a field GraphQL does not list (Type): it can then only be set when a view is created, and never read back."""
     q = (
         "query FieldIds($id: ID!) { node(id: $id) { ... on ProjectV2 { fields(first: 100) { nodes { "
-        "... on ProjectV2FieldCommon { id databaseId name } } } } } }"
+        "... on ProjectV2FieldCommon { id name } } } } } }"
     )
-    out = {f["name"]: (f["id"], f["databaseId"]) for f in core.graphql(q, {"id": project["id"]})["node"]["fields"]["nodes"] if f}
-    for f in core.rest("GET", f"/orgs/{org}/projectsV2/{project['number']}/fields?per_page=100"):
-        out[f["name"]] = (f["node_id"], f["id"])
-    return out
+    known = {f["name"]: f["id"] for f in core.graphql(q, {"id": project["id"]})["node"]["fields"]["nodes"] if f}
+    rows = core.rest("GET", f"/orgs/{org}/projectsV2/{project['number']}/fields?per_page=100")
+    return {f["name"]: (f["id"], known.get(f["name"])) for f in rows}
 
 
 def _layout(layout):
@@ -125,10 +124,10 @@ def _layout(layout):
 
 def create_view(core, org, project, name, view, ids):
     """A project view (REST). `view`: {layout, filter, fields, sort: [(field, asc|desc)], group, columns}; `ids` is from field_ids.
-    Only this call can set sort, group and columns: GitHub has no way to change them on a view that exists."""
+    Only this call can set sort, group and columns: GitHub has no way to change them on a view that exists. The fields show in the project's order."""
 
     def db(field):
-        return ids[field][1]
+        return ids[field][0]
 
     body = {
         "name": name,
@@ -144,16 +143,17 @@ def create_view(core, org, project, name, view, ids):
     return core.rest("POST", f"/orgs/{org}/projectsV2/{project['number']}/views", body)
 
 
-def update_view(core, view_id, view, ids):
-    """Set an existing view's layout, filter and fields."""
+def update_view(core, view_id, layout, filter, field_ids=None):
+    """Set an existing view's layout and filter, and its fields when `field_ids` (node ids) is given."""
     q = "mutation UpdateView($input: UpdateProjectV2ViewInput!) { updateProjectV2View(input: $input) { projectV2View { id } } }"
-    shown = {"visibleFieldIds": [ids[f][0] for f in view["fields"]]}
-    inp = {"viewId": view_id, "layout": f"{_layout(view['layout']).upper()}_LAYOUT", "filter": view["filter"], "configuration": shown}
+    inp = {"viewId": view_id, "layout": f"{_layout(layout).upper()}_LAYOUT", "filter": filter}
+    if field_ids:
+        inp["configuration"] = {"visibleFieldIds": field_ids}
     return core.graphql(q, {"input": inp})["updateProjectV2View"]["projectV2View"]
 
 
 def views(core, project_id):
-    """Every view, in the shape create_view takes, with id, number and name."""
+    """Every view, in the shape create_view takes, with id, number and name. A field GraphQL does not list (Type) is left out."""
     q = (
         "query ProjectViews($id: ID!) { node(id: $id) { ... on ProjectV2 { views(first: 50) { nodes { id number name layout filter "
         "configuration { visibleFields(first: 50) { @@ } } groupByFields(first: 5) { @@ } verticalGroupByFields(first: 5) { @@ } "
@@ -161,7 +161,7 @@ def views(core, project_id):
     ).replace("@@", _NAMES)
 
     def first(connection):
-        return next((f["name"] for f in connection["nodes"]), None)
+        return next((f["name"] for f in connection["nodes"] if f), None)
 
     return [
         {
@@ -170,8 +170,8 @@ def views(core, project_id):
             "name": v["name"],
             "layout": v["layout"].removesuffix("_LAYOUT").lower(),
             "filter": v["filter"],
-            "fields": [f["name"] for f in v["configuration"]["visibleFields"]["nodes"]],
-            "sort": [(s["field"]["name"], s["direction"].lower()) for s in v["sortByFields"]["nodes"]],
+            "fields": [f["name"] for f in v["configuration"]["visibleFields"]["nodes"] if f],
+            "sort": [(s["field"]["name"], s["direction"].lower()) for s in v["sortByFields"]["nodes"] if s["field"]],
             "group": first(v["groupByFields"]),
             "columns": first(v["verticalGroupByFields"]),
         }

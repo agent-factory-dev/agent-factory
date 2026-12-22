@@ -1,7 +1,8 @@
 """Make the org project's views match core/ontology-v1/views.yaml, and find what only a person can set.
 
 `build(core, org, title, apply)` returns (changes, steps): one line per view made or updated, and one line per thing the API cannot
-do (the sort, group and columns of a view that exists; turning off a built-in workflow). Views it does not know stay.
+do (the sort, group and columns of a view that exists, or its fields when one is Type; turning off a built-in workflow). Views it
+does not know stay. GitHub never reports the field Type in a view, so its presence is not compared, and neither is a group by Type.
 """
 
 from lib.v1 import ontology
@@ -10,7 +11,7 @@ from lib.v1.gh import projects
 
 FILE = ontology.DIR / "views.yaml"
 DIRECTIONS = ("asc", "desc")
-BY_HAND = {"sort": "Sort by", "group": "Group by", "columns": "Column by"}
+BY_HAND = {"fields": "the fields shown", "sort": "Sort by", "group": "Group by", "columns": "Column by"}
 
 
 def _sort(name, key):
@@ -40,7 +41,19 @@ def spec(onto=None):
 
 
 def _shown(value):
-    return ", ".join(f"{field} ({direction})" for field, direction in value) if isinstance(value, list) else value
+    if isinstance(value, list):
+        return ", ".join(v if isinstance(v, str) else f"{v[0]} ({v[1]})" for v in value)
+    return value or "none"
+
+
+def _differs(live, want, readable):
+    """The keys in which a live view is not as written, judged on what GitHub reports: field order and unreadable fields do not count."""
+    out = [k for k in ("layout", "filter", "sort", "columns") if live[k] != want[k]]
+    if set(live["fields"]) != {f for f in want["fields"] if f in readable}:
+        out.append("fields")
+    if live["group"] != want["group"] and (want["group"] is None or want["group"] in readable):
+        out.append("group")
+    return out
 
 
 def build(core, org, title, apply, want=None, say=lambda line: None):
@@ -64,16 +77,20 @@ def build(core, org, title, apply, want=None, say=lambda line: None):
                 projects.create_view(core, org, project, name, w, ids)
             note(f"create view {name}")
             continue
-        wrong = [k for k in ("layout", "filter", "fields") if v[k] != w[k]]
-        if wrong:
+        nodes = {f: node for f, (_, node) in ids.items() if node}
+        wrong = _differs(v, w, nodes)
+        whole = all(f in nodes for f in w["fields"])  # else sending the list would drop the field GitHub does not take
+        by_api = [k for k in wrong if k in ("layout", "filter") or (k == "fields" and whole)]
+        if by_api:
             if apply:
-                projects.update_view(core, v["id"], w, ids)
-            note(f"update view {name}: {', '.join(wrong)}")
-        for key, label in BY_HAND.items():
-            if v[key] != w[key]:
-                steps.append(
-                    f"In {project['url']}/views/{v['number']} (view {name}), set {label} to {_shown(w[key]) or 'none'}, then save the view."
+                projects.update_view(
+                    core, v["id"], w["layout"], w["filter"], [nodes[f] for f in w["fields"]] if "fields" in by_api else None
                 )
+            note(f"update view {name}: {', '.join(by_api)}")
+        for key in wrong:
+            if key not in by_api:
+                where = f"{project['url']}/views/{v['number']}"
+                steps.append(f"In {where} (view {name}), set {BY_HAND[key]} to {_shown(w[key])}, then save the view.")
 
     for w in projects.workflows(core, project["id"]) if project else []:
         if w["enabled"]:

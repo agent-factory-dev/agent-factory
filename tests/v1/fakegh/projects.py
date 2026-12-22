@@ -103,10 +103,10 @@ def install(server):
         more = start + srv.page_size < len(rows)
         return {"node": {"items": {"nodes": nodes, "pageInfo": {"hasNextPage": more, "endCursor": str(start + srv.page_size)}}}}
 
-    BUILT_IN = ("Title", "Type", "Assignees", "Linked pull requests", "Parent issue", "Created")
+    BUILT_IN = ("Title", "Type", "Assignees", "Linked pull requests", "Parent issue")
 
     def field_rows(p):
-        """Every field with a made-up database id: the built-in ones, then the project's own."""
+        """Every field with a made-up database id: the built-in ones, then the project's own. GraphQL never reports Type (seen live, D13)."""
         rows = [(f"PVTF_{n}", n) for n in BUILT_IN] + [(f["id"], f["name"]) for f in p["fields"].values()]
         return [{"id": fid, "databaseId": 9000 + i, "name": n} for i, (fid, n) in enumerate(rows)]
 
@@ -120,7 +120,7 @@ def install(server):
         p = by_number(srv, m[1], m[2])
         if not p:
             return 404, {"message": "Not Found"}
-        return 200, [{"id": f["databaseId"], "node_id": f["id"], "name": f["name"]} for f in field_rows(p) if f["name"] != "Created"]
+        return 200, [{"id": f["databaseId"], "node_id": f["id"], "name": f["name"]} for f in field_rows(p)]
 
     def create_view(srv, m, body, query, headers):
         p = by_number(srv, m[1], m[2])
@@ -129,10 +129,10 @@ def install(server):
         ids = {f["databaseId"]: f["name"] for f in field_rows(p)}
         used = [*body["visible_fields"], *(f for f, _ in body["sort_by"]), *body.get("group_by", []), *body.get("vertical_group_by", [])]
         if body["layout"] not in ("board", "table", "roadmap") or any(f not in ids for f in used):
-            return 422, {"message": "Validation Failed"}
+            return 400, {"message": "Field validation errors"}
         view = {
             "id": nid("PVTV"), "number": 1 + len(p["views"]), "name": body["name"], "layout": f"{body['layout'].upper()}_LAYOUT",
-            "filter": body.get("filter"), "fields": [ids[f] for f in body["visible_fields"]],
+            "filter": body.get("filter"), "fields": [n for f, n in ids.items() if f in body["visible_fields"]],  # in the project's order
             "sort": [(ids[f], d.upper()) for f, d in body["sort_by"]],
             "group": [ids[f] for f in body.get("group_by", [])], "columns": [ids[f] for f in body.get("vertical_group_by", [])],
         }  # fmt: skip
@@ -145,13 +145,17 @@ def install(server):
         if not view:
             raise LookupError(f"Could not resolve to a node with the global id of '{inp['viewId']}'.")
         names = {f["id"]: f["name"] for f in field_rows(p)}
-        shown = [names[f] for f in inp["configuration"]["visibleFieldIds"]]
-        view.update(layout=inp["layout"], filter=inp["filter"], fields=shown)
+        view.update(layout=inp["layout"], filter=inp["filter"])
+        if "configuration" in inp:
+            shown = [names[f] for f in inp["configuration"]["visibleFieldIds"]]
+            if "Type" in shown:
+                raise LookupError("Visible fields must be available in the view.")
+            view["fields"] = shown
         return {"updateProjectV2View": {"projectV2View": {"id": view["id"]}}}
 
     def views(srv, v):
         def named(names):
-            return {"nodes": [{"name": n} for n in names]}
+            return {"nodes": [{"name": n} for n in names if n != "Type"]}
 
         nodes = [
             {
