@@ -21,6 +21,48 @@ keys:
     type: int
     optional: true
     meaning: GitHub App installation ID (not a secret).
+  github:
+    type: group
+    meaning: How code reaches GitHub (lib/v1/gh/core.py). Keychain keys hold item names, never a secret.
+    keys:
+      api_url:
+        type: str
+        pattern: '^https://[^ ]+[^/ ]$'
+      api_version:
+        type: str
+      user_agent:
+        type: str
+      keychain_app_key:
+        type: str
+        meaning: Keychain item with the App's private key (identity app).
+      keychain_token:
+        type: str
+        meaning: Keychain item with the machine user's token (identity machine-user).
+      jwt_ttl_s:
+        type: int
+        min: 1
+        max: 540
+        meaning: Life of the App's sign-in JWT, in seconds.
+      token_refresh_margin_s:
+        type: int
+        min: 0
+        meaning: Seconds before an installation token ends that a new one is made.
+      retries:
+        type: int
+        min: 0
+        meaning: Retries on 5xx and secondary limits.
+      retry_base_s:
+        type: number
+        min: 0
+        meaning: First retry wait in seconds; it doubles each time.
+      min_mutation_spacing_s:
+        type: number
+        min: 0
+        meaning: Least seconds between two writes.
+  dead_man_keychain_item:
+    type: str
+    optional: true
+    meaning: Keychain item holding the dead-man ping URL; null means no ping.
   workers:
     type: int
     min: 1
