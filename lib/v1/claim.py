@@ -61,7 +61,7 @@ def claim_top(ctx):
             queue.append((place, key(name)[1], name, priority or "no priority"))
 
     def take(name, why):
-        if len(taken) == free or not _claimable(ctx, name):
+        if len(taken) == free or not claimable(ctx, name):
             return
         claim = contracts.take_claim(ctx, name, "claimed", assignee=_login(ctx))
         if claim or not contracts.read_claim(ctx, name)[1]["outcome"]:
@@ -77,7 +77,8 @@ def claim_top(ctx):
     _report(failed)
 
 
-def _claimable(ctx, item):
+def claimable(ctx, item):
+    """Can this Ready ticket be taken, as far as GitHub knows? The queue also asks that its repo is enabled."""
     if issues.get(ctx.core, *ctx.issue(item))["state"] != "open":
         return False
     waits = any(b["state"] == "open" for b in hierarchy.blocked_by(ctx.core, *ctx.issue(item)))
