@@ -1,13 +1,18 @@
+# `in-words` and `owner-step` are read by people, on Discord and on the ticket: plain words, no code names. Code adds how to go on (Retry).
 # Block reasons: fixed; agents cannot invent others. idea-invalid is not a Block reason: it goes straight to Rethink.
 reasons:
   needs-access:
-    owner-step: Give the factory the access it asked for (named in the alert), then drag the ticket to Ready.
+    in-words: the factory needs access to something
+    owner-step: Give the factory the access named above.
   needs-decision:
-    owner-step: Answer the question in the alert in a comment, then drag the ticket to Ready.
+    in-words: it needs a decision from you
+    owner-step: Answer the question above in a comment on the ticket.
   keeps-failing:
-    owner-step: Read the last failure linked in the alert, fix the cause or close the ticket, then drag it to Ready.
+    in-words: it keeps failing
+    owner-step: Read why it failed, and fix the cause or make the ticket clearer.
   outside-down:
-    owner-step: Nothing, unless it stays; code retries and clears it itself at most N times, then it becomes keeps-failing.
+    in-words: something outside the factory is not working
+    owner-step: Nothing for now. The factory tries again by itself, and tells you if that does not help.
     code-may-clear: true
 rethink-reason: idea-invalid
 # What a Claude usage limit does to an item, by the state whose session hit it. No other state runs a session.

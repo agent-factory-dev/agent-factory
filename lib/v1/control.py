@@ -13,6 +13,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from lib.v1 import config, loop, site
+from lib.v1.contracts import soon
 from lib.v1.gh import core
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -41,9 +42,13 @@ def command(name, fn, args, *flags, values=()):
 
 def set_paused(org, value, site_=None):
     """Pause or start the factory: a commit to the site config. Returns the line to show."""
-    changed = (site_ or site.Site(org)).set_paused(value)
-    word = "paused" if value else "started"
-    return f"{org}: {word}; the loop obeys at its next tick" if changed else f"{org}: already {word}"
+    site_ = site_ or site.Site(org)
+    if not site_.set_paused(value):
+        return "It was paused already." if value else "It was started already."
+    at = soon(site_.last_good()["poll_seconds"])
+    if value:
+        return f"Paused. It stops {at}. A Claude session that is running finishes, and its result waits until the next start."
+    return f"Started. It picks up work {at}."
 
 
 def status(org, site_=None):

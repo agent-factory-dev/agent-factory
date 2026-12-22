@@ -120,13 +120,15 @@ def _tend(ctx, item, card):
         why = f"no heartbeat from {claim['worker']}, lease ended {claim['lease_until']}; branch {claim['branch'] or 'none yet'} kept"
         died = _deaths(ctx, item) + 1 if state == STATE.BUILDING else 0
         if died > _max_retakes(ctx):
-            contracts.block(ctx, item, REASON.KEEPS_FAILING, f"its session died without a result {died} times in a row; {why}")
+            contracts.block(
+                ctx, item, REASON.KEEPS_FAILING, f"the Claude session that builds it ended without a result {died} times in a row"
+            )
         else:
             contracts.end(ctx, item, LEASE_OVER, STATE.READY, why)
     elif state in CLAIMED and (not held or (expired and not ours)):  # not back to Ready from here: this loop goes on with it
         contracts.take_claim(ctx, item, claim["step"] if claim else "taken over", assignee=_login(ctx))
     elif held and state not in (*CLAIMED, *STAGE_CLAIMS) and (expired or (ours and state != STATE.READY)):
-        contracts.end(ctx, item, "stopped before the work began")
+        contracts.end(ctx, item, "it was stopped before the work began")
 
 
 def _deaths(ctx, item):

@@ -106,13 +106,13 @@ def _let_go(ctx, item, state, outcome):
 def _why(ctx, frm, to):
     """One line: what was undone, and what a person may do from here."""
     if frm == status.NEW:
-        return f"The Status {to} was cleared: the factory puts new items on the board itself."
-    undone = f"Moved back to {frm}: a person cannot move a card from {frm} to {to if to != status.NEW else 'no Status'}."
+        return f"The factory took the Status {to} off this card again: it works only on what was filed with it, not on cards added by hand. {contracts.NOTHING}"
+    undone = f"The factory moved this card back to {frm}, because a card cannot go from {frm} to {to if to != status.NEW else 'no Status'} by hand."
     if _is_end(ctx, frm):
-        return f"{undone} {frm} is an end state."
+        return f"{undone} {frm} is final: nothing more happens to this ticket. {contracts.NOTHING}"
     ways = [f"move it to {row['to']}" if _by_drag(row) else _first_words(mv) for mv, row in _rows(ctx, frm)]
     ways += [_first_words(mv) for mv in ctx.onto.human_moves.values() if "mirrored-as" in mv]
-    return f"{undone} Allowed here: {', or '.join(ways)}."
+    return f"{undone} What you can do from here: {', or '.join(ways)}."
 
 
 def _first_words(move):

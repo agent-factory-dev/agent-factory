@@ -28,7 +28,7 @@ def _apply(ctx, path, data):
         raise RuntimeError(f"a person moved {card.name}, and that is not settled yet")
     item, (repo, number) = card.name, ctx.issue(card.name)
     text, why = filing.verdict_comment(path.stem, data), f"rethought: {data['why']}"
-    begun = text in [c["body"] for c in issues.comments(ctx.core, repo, number)]
+    begun = text.partition("\n")[0] in [c["body"].partition("\n")[0] for c in issues.comments(ctx.core, repo, number)]
     if card.status != STATE.RETHINK and not begun:
         raise _drop.Refused(f"{item} is in {card.status}, not in {STATE.RETHINK}")
     if not begun:

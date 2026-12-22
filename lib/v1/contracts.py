@@ -5,6 +5,7 @@ docs/v1/pipeline.md is the map (who owns which state, who writes what). In this 
   Ctx         one per tick: config, GitHub, board, clock, events, and the only ways to change an item
   validate    one checked shape per kind of data; returns a clean copy, raises ContractError
   notes       data kept on GitHub as a comment on the issue: the claim, the checker's verdict, a send-back
+  words       what a person reads: the visible part of a comment, and an event's `why` without the code words
   moves       send_back, block, release: the steps several stages share, in the order that survives a crash
 Everything here is safe to repeat: the loop may be killed between any two lines and starts again from GitHub.
 """
@@ -628,6 +629,117 @@ def add_note(ctx, item, kind, data, text):
     return issues.comment(ctx.core, *ctx.issue(item), render_note(kind, data, text))["id"]
 
 
+# ---- words for people ----
+# Names of the code (a claim's step or outcome, a session error) stay in the data. What a person reads is made from them here.
+
+NOTHING = "You have nothing to do."
+STEPS = {  # a claim's `step`; another one is shown as it is
+    "claimed": "the work starts soon",
+    "the builder is working": "a Claude session is building it",
+    "the researcher is working": "a Claude session is doing the research",
+    "built, waits for the checker": "it is built, and a second Claude session checks it next",
+    "checker": "it is built, and is now being checked, tested and merged",
+    "triage": "the idea is being scored",
+    "being shaped": "the idea is being made into a ticket",
+    "at the Ready gate": "the factory looks whether the ticket is complete",
+    "taken over": "the work goes on after an interruption",
+}
+SESSION_FAILED = {
+    USAGE_LIMIT: "the Claude usage limit is reached",
+    CLAUDE_DOWN: "Claude did not answer",
+    "needs-login": "the factory has no access to the code on GitHub",
+    "api-error": "GitHub did not give the code",
+    "timeout": "the Claude session ran out of time",
+    "bad-result": "the Claude session gave no answer that can be used",
+    "lost": "the Claude session ended without an answer",
+}
+FOUND_BY = {
+    "checker": "The check of the work found this:",
+    "ci": "The automatic tests found this:",  # lint: ok who sent it back, not the timer
+    "merge": "The work could not be merged:",
+}
+SCORED = {  # where a scored Idea went
+    STATE.SHAPING: f"It scored high enough, so the factory makes a ticket of it next. {NOTHING}",
+    STATE.BACKLOG: "It waits in Backlog. To have the factory build it, drag it to Shaping on the board.",
+    STATE.PARKED: "It scored low, so it is set aside in Parked. To have the factory build it anyway, drag it to Shaping on the board.",
+}
+
+
+def session_failed(error, why):
+    return f"{SESSION_FAILED[error]} ({why})"
+
+
+def type_missing(ctx, name):
+    kinds = ", ".join(ctx.onto.jobtypes[j]["github-type"] for j in ctx.cfg["job_types"])
+    return f"the type of this issue is {name or 'not set'}, which the factory cannot build. Set it to one of: {kinds}"
+
+
+def soon(seconds):
+    """When something happens that waits for the loop, which looks every `seconds`."""
+    minutes = max(1, round(timedelta(seconds=seconds) / timedelta(minutes=1)))
+    return "within about a minute" if minutes == 1 else f"within about {minutes} minutes"
+
+
+def reason_words(reason):
+    return _ont.block_reasons.get(reason, {}).get("in-words", "no reason is set")
+
+
+def owner_step(reason, then):
+    """What the owner does about a Blocked ticket. `then`: how to send it on from where they read this."""
+    known = _ont.block_reasons.get(reason, {})
+    step = known.get("owner-step", "Read the ticket.")
+    return step if known.get("code-may-clear") else f"{step} {then}"
+
+
+def plain(why):
+    """An event's `why` without the code words that `block` and the stages put in front."""
+    first, _, rest = why.partition(": ")
+    if first == IDEA_INVALID:
+        return f"the idea does not work as it is written. {rest}"
+    return rest.removeprefix(f"{CLAUDE_DOWN}: ") if first in _ont.block_reasons else why
+
+
+def claim_text(item, claim):
+    """The part of a claim comment that a person reads."""
+    if claim.get("outcome"):
+        text = _ended(item, claim)
+    else:
+        text = f"**The factory is working on this.** Now: {STEPS.get(claim['step'], claim['step'])}. {NOTHING}"
+    return text + (f"\n\nBranch with its code: `{claim['branch']}`" if claim.get("branch") else "")
+
+
+def _ended(item, claim):
+    ending, (repo, number) = claim.get("ending") or {}, key(item)
+    frm, to, why = ending.get("from"), ending.get("to"), plain(" ".join((ending.get("why") or "").split()))
+    if to == STATE.BLOCKED:
+        reason = ending["fields"].get(BLOCK_REASON)
+        then = "Then drag this ticket to Ready on the board, or press Retry in Discord. To give it up, close this issue as not planned."
+        return f"**Blocked: {reason_words(reason)}.**\n\nWhy: {why}\n\nYour step: {owner_step(reason, then)}"
+    if to == STATE.RETHINK:
+        step = f"in Claude Code, run `/rethink {repo}#{number}` and decide what to do. To give it up, close this issue as not planned."
+        return f"**The factory needs you to rethink this.**\n\nWhy: {why}\n\nYour step: {step}"
+    if to == STATE.DONE:
+        return "**Done.** " + (f"Its pull request {claim['pr']} is merged. " if claim.get("pr") else "") + NOTHING
+    if to == STATE.MERGED:
+        return f"**Closed, because another issue covers this.** {NOTHING}"
+    if to == STATE.READY and frm == STATE.SHAPING:
+        if claim["outcome"].startswith("split"):
+            return f"**This work is {claim['outcome']}.** This ticket closes by itself when they are done. {NOTHING}"
+        return f"**This ticket is ready to build.** The factory builds it when its turn comes. {NOTHING}"
+    if to == STATE.READY:
+        cause = f" Why it stopped: {why}." if claim.get("error") and frm != STATE.BLOCKED else ""
+        return f"**The factory stopped before this was finished, and tries again when its turn comes.**{cause} {NOTHING}"
+    if to == STATE.SHAPING and frm == STATE.SHAPING:
+        return f"**The first try to make a ticket of this failed.** The factory tries once more by itself. {NOTHING}\n\nWhy: {why}"
+    if to in SCORED:
+        return f"**The factory scored this idea.** {SCORED[to]}"
+    if claim["outcome"] == LOST_RACE:
+        return f"**The factory is working on this already, on another machine.** {NOTHING}"
+    if claim.get("error"):
+        return f"**The factory waits, and tries this again by itself.** {NOTHING}\n\nWhy: {claim['outcome']}"
+    return f"**The factory stopped working on this:** {claim['outcome']}."
+
+
 # ---- the claim ----
 
 
@@ -677,7 +789,7 @@ def take_claim(ctx, item, step, assignee=None):
             return update_claim(ctx, item, step=step, lease_until=lease_end(ctx))
         if when(last["lease_until"]) > ctx.now():
             return None
-        last["outcome"] = "lease ran out"
+        last["outcome"] = "the last try ended without a result"
         save_claim(ctx, item, last, comment_id)
     if last and last["retry_at"] and when(last["retry_at"]) > ctx.now():
         return None
@@ -706,12 +818,7 @@ def _assign(ctx, item, login):
 
 def save_claim(ctx, item, claim, comment_id=None):
     """Write the claim: into its comment, or as a new comment. Returns the comment id."""
-    if claim.get("outcome"):
-        text = f"The factory let go of this: {claim['outcome']}."
-    else:
-        text = f"**The factory has this** ({claim['worker']}, run {claim['run_id']}). Step: {claim['step']}. Lease until {claim['lease_until']}."
-    if claim.get("branch"):
-        text += f" Branch: `{claim['branch']}`."
+    text = claim_text(item, claim)
     if comment_id is None:
         return add_note(ctx, item, "claim", claim, text)
     issues.edit_comment(ctx.core, ctx.issue(item)[0], comment_id, render_note("claim", claim, text))
@@ -782,9 +889,15 @@ def send_back(ctx, item, by, reasons, **usage):
     else:
         n = rounds + 1
         note = {"round": n, "by": by, "reasons": list(reasons)}
-        add_note(ctx, item, "send-back", note, f"Sent back by {by}, round {n}:\n" + "\n".join(f"- {r}" for r in reasons))
+        most = ctx.cfg["max_rounds"]
+        if n > most:
+            then = f"That makes {n} times, and {most} is the most allowed. The factory stops here and asks the owner."
+        else:
+            then = f"The factory fixes this by itself. This was time {n} of at most {most}. {NOTHING}"
+        found = "\n".join(f"- {r}" for r in reasons)
+        add_note(ctx, item, "send-back", note, f"**This needs a fix.** {FOUND_BY[by]}\n{found}\n\n{then}")
     if n > ctx.cfg["max_rounds"]:
-        why = f"round {n} of at most {ctx.cfg['max_rounds']}: {reasons[0]}"
+        why = f"it needed a fix {n} times, and {ctx.cfg['max_rounds']} is the most allowed. The last one: {reasons[0]}"
         block(ctx, item, REASON.KEEPS_FAILING, why, fields={ROUNDS: n}, **usage)
         return
     ctx.move(item, STATE.SENT_BACK, f"{by}: {reasons[0]}", **usage)

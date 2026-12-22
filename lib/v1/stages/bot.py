@@ -21,11 +21,16 @@ from bot import gateway
 from bot.core import ConfigError, config_path, escape, load_config
 from lib import notify
 from lib.v1 import buttons, digest
+from lib.v1.contracts import soon
 
 log = logging.getLogger("factory.bot")
 
 when_paused = True  # or nobody could press Start
-CONTROLS = "**Factory controls** for {org}. An alert has its own buttons."
+CONTROLS = (
+    "**Factory controls** for {org}\n"
+    "Pause: it starts no new work. Start: it works again. Status: what it is doing now.\n"
+    "A message about one ticket has its own buttons."
+)
 DISCORD_EPOCH_MS = 1420070400000  # lint: ok an id holds the time it was made
 LATER = {"type": 5}  # lint: ok "the answer follows"
 NOT_YOURS = {"type": 4, "data": {"content": "Only the owner can use these buttons.", "flags": 64}}  # lint: ok 64: only they see it
@@ -114,8 +119,8 @@ class Bot:
     def connected(self, down_since):
         if down_since:
             text = (
-                f"The factory was down or not connected from <t:{down_since}> to <t:{int(time.time())}>. "
-                "A button pressed in that time did nothing: press it again."
+                f"The factory was not running, or had no connection to Discord, from <t:{down_since}> to <t:{int(time.time())}>. "
+                "If you pressed a button in that time, it did nothing: press it again."
             )
             self.memory.owe(f"down-{down_since}", text)
         self._try_post_owed()
@@ -136,10 +141,11 @@ class Bot:
         self.busy.add(press_id)  # before it is owed, or a tick could post the reply now
         self.memory.owe(
             press_id,
-            f"The factory was down or not connected and did not answer {name}, pressed <t:{at}:R>. If you still want it, press it again.",
+            f"The factory did not answer {name}, which you pressed <t:{at}:R>. It was not running, or had no connection to Discord. If you still want it, press it again.",
         )
         now = found[0] in buttons.SITE
-        first = LATER if now else {"type": 4, "data": {"content": f"{name}: at the loop's next tick."}}  # lint: ok "this is the answer"
+        wait = f"{name}: noted. It is done {soon(self.ctx.cfg['poll_seconds'])}, and the result then shows here."
+        first = LATER if now else {"type": 4, "data": {"content": wait}}  # lint: ok "this is the answer"
         try:
             self._call("POST", answer, first)  # Discord takes it for 3 seconds only, so nothing is ever done for an old press
         except OSError as e:
@@ -160,7 +166,7 @@ class Bot:
                 text = buttons.press(ctx, name, item)
             except Exception as e:  # noqa: BLE001 the owner gets to read it
                 log.warning("%s %s failed: %s: %s", name, item, type(e).__name__, e)
-                text = f"{buttons.label(name, item)} failed. {escape(f'{type(e).__name__}: {e}')[: digest.MAX]}"
+                text = f"{buttons.label(name, item)} did not work. Press it again in a minute.\nThe error: {escape(f'{type(e).__name__}: {e}')[: digest.MAX]}"
             self.memory.owe(interaction["id"], text)  # it is done: if the answer cannot be sent, this is what the channel gets
             path = f"/webhooks/{interaction['application_id']}/{interaction['token']}/messages/@original"
             self._call("PATCH", path, {"content": text, "allowed_mentions": {"parse": []}})

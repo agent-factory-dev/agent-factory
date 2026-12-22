@@ -19,6 +19,7 @@ from lib.v1 import triage as rules
 from lib.v1.contracts import (  # fmt: skip
     CLAUDE_DOWN,
     CONFIDENCE,
+    NOTHING,
     SOURCE,
     SOURCE_FIELD,
     STATE,
@@ -35,6 +36,7 @@ from lib.v1.contracts import (  # fmt: skip
     limited_until,
     notes,
     read_claim,
+    session_failed,
     take_claim,
     timers,
     update_claim,
@@ -128,7 +130,7 @@ def _inbox(ctx, item, me):
     claim = read_claim(ctx, item)[1]
     held = claim is not None and not claim["outcome"]
     if me.closed:  # by a person, or by `_close` before a kill. As not planned: stages/moves.py has dropped it already
-        why, to = f"closed as {me.closed_as}", STATE.MERGED if me.closed_as == "duplicate" else None
+        why, to = f"a person closed it as {me.closed_as}", STATE.MERGED if me.closed_as == "duplicate" else None
         if held:
             _let_go(ctx, item, why, to)
         elif to:
@@ -154,7 +156,7 @@ def _inbox(ctx, item, me):
     if got.ok:
         _apply(ctx, item, me, got.result, json.loads(_shown_file(Path(handle["workdir"])).read_text(encoding="utf-8")), got.usage)
     elif got.error in WAIT:
-        end(ctx, item, f"triage waits: {got.why}", error=got.error, retry_at=got.retry_at)
+        end(ctx, item, session_failed(got.error, got.why), error=got.error, retry_at=got.retry_at)
     else:
         claim = read_claim(ctx, item)[1]
         update_claim(ctx, item, session=None, error=got.error, counts={**claim["counts"], TRIES: tries + 1})
@@ -201,7 +203,7 @@ def _keep_shown(workdir, numbers):
 
 def _give_up(ctx, item, why, **usage):
     ctx.event(item, "triage-failed", f"stays in {STATE.INBOX}, twice no usable answer: {why}", **usage)
-    end(ctx, item, "triage failed twice")
+    end(ctx, item, f"it could not score this idea, in two tries. To go on with it, drag it to {STATE.BACKLOG} on the board")
 
 
 def _apply(ctx, item, me, result, shown, usage):
@@ -219,11 +221,17 @@ def _apply(ctx, item, me, result, shown, usage):
         _merge(ctx, item, me, d, usage)
         return
     if d.related:
-        _say(ctx, item, "Related: " + ", ".join(f"#{n}" for n in d.related))
+        _say(ctx, item, f"Related: {', '.join(f'#{n}' for n in d.related)}. They look like this one. {NOTHING}")
     ours = {k: v for k, v in d.scores.items() if me.scores[k] is None}
     if ours and not scored:
         text = ", ".join(f"{rules.SCORES[k]} {v}" for k, v in d.scores.items())
-        add_note(ctx, item, "scores", {**ours, "duplicates": note["duplicates"]}, f"Triage: {text}. {result['why']}")
+        add_note(
+            ctx,
+            item,
+            "scores",
+            {**ours, "duplicates": note["duplicates"]},
+            f"**The factory scored this idea:** {text}. To change a score, set it on this issue: yours counts.\n\nWhy: {result['why']}",
+        )
     if ours:
         ctx.write_fields(item, {rules.SCORES[k]: v for k, v in ours.items()})
     if d.nitpick:
@@ -254,7 +262,7 @@ def _merge(ctx, item, me, d, usage):
         text += f", which went into #{d.into.number}"
     if d.into.status != STATE.DROPPED and not rules.chores_repo(d.into):
         _gain(ctx, d.into, me)
-    _close(ctx, item, f"{text}.", d.why, usage)
+    _close(ctx, item, f"{text}. This one is closed: follow #{d.into.number} instead.", d.why, usage)
 
 
 def _gain(ctx, survivor, me):
@@ -265,7 +273,9 @@ def _gain(ctx, survivor, me):
     if me.number not in note["duplicates"]:
         ours = note["confidence"] is not None and have.get(CONFIDENCE) == note["confidence"]
         note = {**note, "confidence": rules.more(note["confidence"]) if ours else None, "duplicates": [*note["duplicates"], me.number]}
-        add_note(ctx, survivor.name, "scores", note, f"#{me.number} asks for the same: {me.title}")
+        add_note(
+            ctx, survivor.name, "scores", note, f"#{me.number} asks for the same, so it was closed as a duplicate of this one. {NOTHING}"
+        )
     if note["confidence"] in (None, have.get(CONFIDENCE)) or have.get(CONFIDENCE) not in [n["confidence"] for n in found]:
         return
     ctx.write_fields(survivor.name, {CONFIDENCE: note["confidence"]})
@@ -291,7 +301,9 @@ def _fold(ctx, item, me, d, usage):
     body = issues.get(ctx.core, repo, number)["body"] or ""
     if not rules.has_line(body, me.number):
         issues.edit_body(ctx.core, repo, number, rules.add_line(body, line))
-    _close(ctx, item, f"Folded into #{number}, the {title} ticket.", d.why, usage)
+    _close(
+        ctx, item, f"Folded into #{number}, a list of small jobs for {me.repo}. This one is closed: follow #{number} instead.", d.why, usage
+    )
 
 
 def _close(ctx, item, text, why, usage):
