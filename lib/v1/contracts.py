@@ -499,6 +499,12 @@ SHAPES = {
         size=_one_of(*SIZES),
         why=_text,
     ),
+    "scores": _shape(  # on an Idea: the scores triage wrote, so that one the owner set is never overwritten
+        impact=(_impact, _none),  # null: triage did not write it (the owner had)
+        confidence=(_one_of(*CONFIDENCES), _none),
+        size=(_one_of(*SIZES), _none),
+        duplicates=(_many(_number), list),  # issues merged into this one; each raises Confidence one step
+    ),
     "session-inputs": _shape(
         files=(_map(_text), dict),  # name -> text, put beside the session for it to read (ticket.md, diff.patch, ...)
         repo=(_repo, _none),  # clone this repo for the session

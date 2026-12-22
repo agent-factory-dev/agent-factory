@@ -56,6 +56,65 @@ keys:
     type: number
     min: 0
     meaning: Value below this is Parked; must be below the shape bar.
+  triage:
+    type: group
+    meaning: How triage finds near items, turns scores into a Value and picks out nitpicks (lib/v1/triage.py).
+    keys:
+      at_once:
+        type: int
+        min: 1
+        meaning: Triage sessions running at the same time.
+      session_seconds:
+        type: int
+        min: 1
+        meaning: A triage session is ended after this long.
+      near_similarity:
+        type: number
+        min: 0
+        max: 1
+        meaning: An existing item at least this alike (0 to 1) is shown to the model.
+      near_count:
+        type: int
+        min: 1
+        meaning: At most this many near items are shown.
+      near_closed_seconds:
+        type: int
+        min: 0
+        meaning: A closed item still counts as an existing one for this long.
+      nitpick_value:
+        type: number
+        min: 0
+        meaning: A Value at or below this is a nitpick, when the Size is small enough too.
+      nitpick_size:
+        type: enum
+        values: [S, M, L]
+        meaning: The biggest Size a nitpick may have.
+      confidence_weight:
+        type: group
+        meaning: What each Confidence counts for in Value = Impact x Confidence / Effort(Size).
+        keys:
+          low:
+            type: number
+            min: 0
+          medium:
+            type: number
+            min: 0
+          high:
+            type: number
+            min: 0
+      effort:
+        type: group
+        meaning: The effort each Size stands for in the same formula.
+        keys:
+          S:
+            type: number
+            min: 1
+          M:
+            type: number
+            min: 1
+          L:
+            type: number
+            min: 1
   models:
     type: group
     meaning: The model, effort and fallback model of each role's sessions; lib/v1/models.py turns them into claude flags.

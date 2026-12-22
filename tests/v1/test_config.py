@@ -56,6 +56,13 @@ def test_rejects_unknown_key_wrong_type_unknown_name():
     assert config.parse(edited("readiness_overrides:\n", "readiness_overrides:\n  a/b: 0\n"))["readiness_overrides"] == {"a/b": 0}
 
 
+def test_triage_group_names_every_confidence_and_size():
+    t, fields = config.load(TEMPLATE)["triage"], ontology.parse((ontology.DIR / "fields.yaml").read_text())["issue-fields"]
+    assert list(t["confidence_weight"]) == fields["Confidence"]["options"] and list(t["effort"]) == fields["Size"]["options"]
+    assert t["nitpick_size"] in t["effort"] and t["near_similarity"] == 0.35
+    assert "triage.effort.L: required" in raises(config.parse, edited("    L: 4\n", ""))
+
+
 def test_load_same_object_until_content_changes_and_one_event():
     with tempfile.TemporaryDirectory() as d:
         f, ev = Path(d) / "site.yaml", Path(d) / "events.jsonl"

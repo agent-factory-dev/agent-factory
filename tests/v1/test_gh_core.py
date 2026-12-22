@@ -220,6 +220,18 @@ def test_issues():
     assert raises(ghcore.GHError, issues.edit_comment, c, REPO, 1, "x").status == 404
 
 
+def test_list_all_has_open_and_closed_with_their_issue_fields():
+    c, server, _, _ = fake.make_core()
+    for i in range(101):  # two pages
+        issues.create(c, REPO, f"t{i}", "b")
+    issues.close(c, REPO, 1, "completed")
+    server.issue_field_values[(REPO, 2)] = {"IF_1": "medium"}
+    rows = issues.list_all(c, REPO)
+    assert [r["number"] for r in rows] == list(range(1, 102))
+    assert rows[0]["state"] == "closed" and rows[0]["closed_at"] and rows[1]["closed_at"] is None and rows[1]["updated_at"]
+    assert rows[1]["issue_field_values"] == [{"issue_field_id": "IF_1", "value": "medium"}] and rows[2]["issue_field_values"] == []
+
+
 def test_pulls():
     c, server, _, _ = fake.make_core()
     pr = pulls.open_pr(c, REPO, "v1r/x", "main", "Add x", f"Closes {REPO}#1")

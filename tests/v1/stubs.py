@@ -60,6 +60,7 @@ GOOD = {
         "matches": [{"number": 3, "judgement": "distinct", "why": "Another command."}],
         "impact": 3, "confidence": "medium", "size": "S", "why": "Saves time on every run.",
     },
+    "scores": {"impact": 3, "confidence": "medium", "size": None, "duplicates": [8]},
     "idea": _IDEA,
     "drop-file": {"kind": "ideas", "source": "you", "dump": {"title": "Braindump", "text": "line numbers would help"}, "ideas": [_IDEA]},
 }  # fmt: skip
@@ -95,6 +96,7 @@ BAD = {
         _but("shaper-result", verdict="split", children=[{**_TICKET, "after": [0]}]),  # waits on itself
     ],
     "triage-result": [_but("triage-result", impact=6), _but("triage-result", matches=[{"number": 3, "judgement": "same", "why": "x"}])],
+    "scores": [_but("scores", confidence="sure"), _but("scores", duplicates=["#8"])],
     "idea": [_but("idea", why=" ")],
     "drop-file": [
         _but("drop-file", dump=None),
