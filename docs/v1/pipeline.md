@@ -19,6 +19,7 @@ finish cut-short endings -> on_tick hooks, in order -> read the board -> run(ctx
 - **Nothing waits.** A build takes hours; a stage starts the session, returns, and asks again next tick.
 - **Everything can be repeated.** The loop may be killed between any two lines. Write the data first and the Status last, and check whether a step is already done before doing it again.
 - **Paused** (`paused: true` in the site config): only hooks of modules with `when_paused = True` run, so running sessions keep their lease and the bot can hear "start". No `run`. Time spent paused still counts towards the timers.
+- **Refinement off** (`refinement: off`): triage and shaping do nothing, so Ideas stay where they are and nothing about them fails or alerts. The line from Ready to Done goes on; `factory ticket file` feeds it. A triage or shaping session that was running ends by itself and its answer waits.
 - A card whose Status a human changed is given to no stage until `moves` has accepted or undone the change.
 
 ## Who owns which state
@@ -44,6 +45,8 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 
 Done, Merged and Dropped are ends: no module owns them.
 
+Triage never sends an agent's own Idea (Source agent-in-work or research-factory) past Backlog: a person moves it to Shaping. An Idea of the owner's (Source you) is never merged as a duplicate, only linked. Besides shaping, `factory ticket file` puts a hand-written ticket into Ready; both go through the Ready gate (`lib/v1/gate.py`).
+
 ## Hooks: work that belongs to no state
 
 They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_event` hooks run last, after the stages, so an alert goes out in the tick of the move.
@@ -54,7 +57,8 @@ They run in this order: `stages.HOOK_ORDER` first, then the rest by name. `on_ev
 | moves | on_tick (when_paused) | finishes a Status move of the factory that a kill cut short; not while paused: accepts or undoes human moves; mirrors a human close, after stopping the item's session and ending its claim | Inbox -> Dropped, Rethink -> Dropped |
 | timeouts | on_tick | the timers of `timeouts.yaml`, but not the lease, Shaping or Parked; stops the session first. Over its limit but with a good result waiting (after a pause): left to its stage for one tick, noted in the claim's `counts`; the next tick it is blocked. **The 4 h Building budget is checked here, before lease expiry** | Taken -> Ready, Building -> Blocked, Checking -> Blocked, Sent back -> Blocked, CI -> Blocked, Merging -> Blocked |
 | claim | on_tick (when_paused) | heartbeat for each claim where `runner.beating` says so, then lease expiry (not while paused) | Taken -> Ready, Building -> Ready |
-| shaping | on_tick | the Shaping timer; closes a split parent when its children are done | Shaping -> Rethink, Ready -> Done |
+| merge | on_tick | closes a split parent when its children are done | Ready -> Done |
+| shaping | on_tick | the Shaping timer; claims waiting Ideas | Shaping -> Rethink |
 | bot | on_tick (when_paused) | keeps the bot's connection up, posts the message with the controls and the replies still owed. Presses are heard in its own thread; retry and drop wait for this hook and do what a person does on GitHub | Blocked -> Ready |
 | dropfolder | on_tick | files `ideas` drop files as Dumps and Ideas | New -> Inbox |
 | rethink | on_tick | applies `rethink` drop files | Rethink -> Shaping, Rethink -> Dropped |
@@ -123,7 +127,7 @@ if result is None:
 | builder-result | session -> build (also Research) | the session's result JSON |
 | checker-verdict | session -> check | result JSON, then a comment on the issue |
 | send-back | check, ci, merge -> build | a comment on the issue |
-| split | shaping -> claim | a comment on the parent: never claim it |
+| split | shaping -> claim, merge | a comment on the parent: never claim it, close it when the children are done |
 | shaper-result | session -> shaping | result JSON |
 | triage-result | session -> triage | result JSON |
 | scores | triage -> triage | a comment on an Idea: the scores code wrote and the duplicates merged into it |

@@ -37,6 +37,7 @@ SHAPE = {"impact": 3, "confidence": "medium", "size": "S"}  # Value 2.4
 BACKLOG = {"impact": 2, "confidence": "high", "size": "M"}  # 1
 PARK = {"impact": 1, "confidence": "high", "size": "L"}  # 0.25
 NITPICK = {"impact": 1, "confidence": "low", "size": "S"}  # 0.5
+AGENT = {SOURCE_FIELD: SOURCE.AGENT_IN_WORK}  # without it: the owner's
 
 
 def says(scores, **judged):
@@ -102,32 +103,32 @@ def test_duplicate_is_merged_and_the_survivor_gains_confidence():
     with World() as w:
         old = triaged(w, says(BACKLOG | {"confidence": "low", "impact": 3}), title="No timeout")  # 0.75: Backlog
         assert w.status(old) == STATE.BACKLOG
-        new = triaged(w, says(SHAPE, _1="duplicate"), title="Requests have no timeout")
+        new = triaged(w, says(SHAPE, _1="duplicate"), title="Requests have no timeout", **AGENT)
         assert w.status(new) == STATE.MERGED and issue(w, new)["state_reason"] == "duplicate"
         assert comments(w, new) == ["Duplicate of #1."] and VALUE not in w.fields(new)
         assert w.fields(old)[CONFIDENCE] == "medium" and notes(w, old)[-1]["duplicates"] == [2]
         ticks(w)
         assert w.fields(old)[VALUE] == 1.2 and w.status(old) == STATE.BACKLOG
-        third = triaged(w, says(SHAPE, _1="duplicate"), title="A timeout is missing", ticks_=2)
+        third = triaged(w, says(SHAPE, _1="duplicate"), title="A timeout is missing", ticks_=2, **AGENT)
         assert w.status(third) == STATE.MERGED
         assert (w.fields(old)[CONFIDENCE], w.fields(old)[VALUE], w.status(old)) == ("high", 1.5, STATE.SHAPING)
 
 
 def test_copies_that_arrive_together_keep_the_older_one():
     with World() as w:
-        old, new = w.put(STATE.INBOX), w.put(STATE.INBOX)
+        old, new = w.put(STATE.INBOX, **AGENT), w.put(STATE.INBOX, **AGENT)
         w.runner.script("triager", says(SHAPE, _1="duplicate"), says(SHAPE, _2="duplicate"))
         STAGE["triage"].run(w.ctx(), new)  # the newer one is done first
         assert w.status(new) == STATE.MERGED and w.status(old) == STATE.INBOX
         ticks(w)  # and the older one cannot go into the newer one
-        assert w.status(old) == STATE.SHAPING and w.fields(old)[CONFIDENCE] == "high"  # medium, and one step for the duplicate
+        assert w.status(old) == STATE.BACKLOG and w.fields(old)[CONFIDENCE] == "high"  # medium, and one step for the duplicate
 
 
 def test_a_duplicate_of_a_merged_item_goes_to_its_survivor():
     with World() as w:
         first = triaged(w, says(BACKLOG | {"confidence": "low"}))
         w.runner.hold = True
-        second, third = w.put(STATE.INBOX), w.put(STATE.INBOX)
+        second, third = w.put(STATE.INBOX, **AGENT), w.put(STATE.INBOX, **AGENT)
         w.runner.script("triager", says(SHAPE, _1="duplicate"), says(SHAPE, _2="duplicate"))
         ticks(w)  # both sessions start, so the third is shown the second before that one is merged
         w.runner.hold = False
@@ -139,7 +140,7 @@ def test_a_duplicate_of_a_merged_item_goes_to_its_survivor():
 def test_the_first_list_of_shown_items_is_kept():
     with World() as w:
         w.runner.hold = True
-        old, item = w.put(STATE.READY), w.put(STATE.INBOX)
+        old, item = w.put(STATE.READY), w.put(STATE.INBOX, **AGENT)
         w.runner.script("triager", says(SHAPE, _1="duplicate"))
         ticks(w)
         contracts.update_claim(w.ctx(), item, session=None)  # killed before the claim named the session
@@ -160,14 +161,45 @@ def test_related_gets_a_link_and_goes_on():
 def test_a_dropped_item_takes_in_agents_but_not_the_owner():
     with World() as w:
         dropped = w.put(STATE.DROPPED)
-        agent = triaged(w, says(SHAPE, _1="duplicate"), **{SOURCE_FIELD: SOURCE.AGENT_IN_WORK})
+        agent = triaged(w, says(SHAPE, _1="duplicate"), **AGENT)
         owner = triaged(w, says(SHAPE, _1="duplicate"))
         assert (w.status(agent), w.status(owner)) == (STATE.MERGED, STATE.SHAPING) and w.fields(dropped)[CONFIDENCE] == "medium"
 
 
+def test_an_owners_idea_is_never_merged_as_a_duplicate():
+    with World() as w:
+        old = triaged(w, says(BACKLOG))
+        for scores, state in ((SHAPE, STATE.SHAPING), (PARK, STATE.PARKED)):
+            item = triaged(w, says(scores, _1="duplicate"))
+            assert w.status(item) == state and issue(w, item)["state"] == "open" and comments(w, item)[0] == "Related: #1"
+        ticks(w)
+        assert w.fields(old)[CONFIDENCE] == "high" and notes(w, old)[-1]["duplicates"] == [] and w.status(old) == STATE.BACKLOG
+
+
+def test_an_agents_idea_waits_in_backlog_until_a_person_moves_it():
+    for source in (SOURCE.AGENT_IN_WORK, SOURCE.RESEARCH_FACTORY):
+        with World() as w:
+            item = triaged(w, says(SHAPE), **{SOURCE_FIELD: source})
+            assert (w.status(item), w.fields(item)[VALUE]) == (STATE.BACKLOG, 2.4)
+            assert "a person moves it to Shaping" in w.events()[-1]["why"]
+            w.ctx().write_fields(item, {IMPACT: 5})  # rescored: 4
+            ticks(w, 3)
+            assert (w.status(item), w.fields(item)[VALUE]) == (STATE.BACKLOG, 4)
+            w.drag(item, STATE.PARKED)
+            w.ctx().write_fields(item, {IMPACT: 4})  # 3.2, from Parked
+            ticks(w, 3)
+            assert (w.status(item), w.fields(item)[VALUE]) == (STATE.BACKLOG, 3.2)
+            triaged(w, says(SHAPE, _1="duplicate"), ticks_=3, **{SOURCE_FIELD: source})  # one more agent wants it
+            assert (w.status(item), w.fields(item)[VALUE]) == (STATE.BACKLOG, 4)
+            w.drag(item, STATE.SHAPING)
+            w.ctx().write_fields(item, {IMPACT: 3})
+            ticks(w, 2)
+            assert (w.status(item), w.fields(item)[VALUE]) == (STATE.SHAPING, 3)
+
+
 def test_nitpicks_fold_into_one_chores_ticket():
     with World() as w:
-        near = {TARGET_REPO: TARGET, SOURCE_FIELD: SOURCE.AGENT_IN_WORK}
+        near = {TARGET_REPO: TARGET, **AGENT}
         first = triaged(w, says(NITPICK), title="Typo in README", ticks_=2, **near)
         [ticket] = chores(w)
         assert w.status(first) == STATE.MERGED and issue(w, first)["state_reason"] == "duplicate"
@@ -182,12 +214,25 @@ def test_nitpicks_fold_into_one_chores_ticket():
         assert w.status(again) == STATE.MERGED and len(triage.chores_lines(issue(w, ticket)["body"])) == 2  # no line twice
         assert comments(w, again) == [f"Duplicate of #{number(first)}, which went into #{number(ticket)}."]
         triaged(w, says(NITPICK), title="Blank lines", ticks_=3, **near)
-        assert (w.status(ticket), w.fields(ticket)[VALUE]) == (STATE.SHAPING, 1.5)
-        triaged(w, says(NITPICK), title="Full stop", ticks_=2, **near)  # waiting to be shaped: still the same ticket
-        assert len(chores(w)) == 1 and w.fields(ticket)[VALUE] == 2 and w.status(ticket) == STATE.SHAPING
-        contracts.take_claim(w.ctx(), ticket, "shaping")
-        triaged(w, says(NITPICK), title="Two dates", ticks_=2, **near)  # being shaped: a new one
-        assert len(chores(w)) == 2 and w.fields(ticket)[VALUE] == 2
+        assert (w.status(ticket), w.fields(ticket)[VALUE]) == (STATE.BACKLOG, 1.5)  # agents' own, so it waits for a person
+        w.drag(ticket, STATE.SHAPING)
+        triaged(w, says(NITPICK), title="Full stop", ticks_=2, **near)  # the person did not pick this one: a new ticket
+        assert len(chores(w)) == 2 and w.fields(ticket)[VALUE] == 1.5 and w.status(ticket) == STATE.SHAPING
+
+
+def test_the_owners_nitpicks_go_into_a_ticket_of_their_own():
+    with World() as w:
+        triaged(w, says(NITPICK), title="Typo", ticks_=2, **{TARGET_REPO: TARGET, **AGENT})
+        for title in ("Trailing spaces", "Blank lines", "Full stop"):
+            triaged(w, says(NITPICK), title=title, ticks_=3, **{TARGET_REPO: TARGET})
+        agents, owners = chores(w)
+        assert (w.status(agents), w.fields(agents)[VALUE]) == (STATE.PARKED, 0.5)
+        assert (w.status(owners), w.fields(owners)[VALUE]) == (STATE.SHAPING, 1.5)
+        triaged(w, says(NITPICK), title="Two dates", ticks_=2, **{TARGET_REPO: TARGET})  # waiting to be shaped: still the same ticket
+        assert w.fields(owners)[VALUE] == 2 and w.status(owners) == STATE.SHAPING
+        contracts.take_claim(w.ctx(), owners, "shaping")
+        triaged(w, says(NITPICK), title="Old link", ticks_=2, **{TARGET_REPO: TARGET})  # being shaped: a new one
+        assert len(chores(w)) == 3 and w.fields(owners)[VALUE] == 2
 
 
 def test_a_nitpick_of_no_known_repo_is_routed_by_value():
@@ -216,21 +261,21 @@ def test_an_issue_closed_by_hand_takes_nothing_in():
     with World() as w:
         old = w.put(STATE.READY)
         issues.close(w.core, WORK, number(old), "completed")  # its Status is still Ready
-        item = w.put(STATE.INBOX)
+        item = w.put(STATE.INBOX, **AGENT)
         w.runner.script("triager", says(SHAPE, _1="duplicate"))
         STAGE["triage"].run(w.ctx(), item)
-        assert w.status(item) == STATE.SHAPING and comments(w, item)[0] == "Related: #1"
+        assert w.status(item) == STATE.BACKLOG and comments(w, item)[0] == "Related: #1"
 
 
 def test_a_match_the_model_was_not_shown_is_ignored():
     with World() as w:
         olds = [w.put(STATE.DONE) for _ in range(w.cfg["triage"]["near_count"])]
         unshown = w.put(STATE.BACKLOG, **{VALUE: 2.4})  # just as like it, but one too many
-        new = w.put(STATE.INBOX)
+        new = w.put(STATE.INBOX, **AGENT)
         w.runner.script("triager", says(SHAPE, _1="related", **{f"_{number(unshown)}": "duplicate", "_99": "related"}))
         STAGE["triage"].run(w.ctx(), new)
         assert number(unshown) == len(olds) + 1 and len(w.runner.started) == 1
-        assert w.status(new) == STATE.SHAPING and comments(w, new)[0] == "Related: #1"
+        assert w.status(new) == STATE.BACKLOG and comments(w, new)[0] == "Related: #1"
 
 
 def test_owner_scores_are_never_overwritten():
@@ -239,12 +284,12 @@ def test_owner_scores_are_never_overwritten():
         assert notes(w, item) == [{"impact": None, "confidence": None, "size": "S", "duplicates": []}]
         got = w.fields(item)
         assert (got[IMPACT], got[CONFIDENCE], got[SIZE], got[VALUE]) == (1, "low", "S", 0.5)
-        triaged(w)
+        assert w.status(triaged(w, **AGENT)) == STATE.MERGED
         assert w.fields(item)[CONFIDENCE] == "low"
     with World() as w:  # set by the owner after triage
         item = triaged(w, says(BACKLOG | {"confidence": "low"}))
         w.ctx().write_fields(item, {CONFIDENCE: "medium"})
-        triaged(w, says(SHAPE, _1="duplicate"))
+        assert w.status(triaged(w, says(SHAPE, _1="duplicate"), **AGENT)) == STATE.MERGED
         assert w.fields(item)[CONFIDENCE] == "medium"
 
 
@@ -296,6 +341,18 @@ def test_a_config_without_the_triage_group_fails_loudly():
         item = w.put(STATE.INBOX)
         [(what, e)] = w.tick(STAGE).failed
         assert item in what and "triage" in str(e) and w.status(item) == STATE.INBOX
+
+
+def test_an_answer_that_comes_while_refinement_is_off_waits():
+    with World() as w:
+        w.runner.hold = True
+        item = triaged(w, says(SHAPE))
+        w.runner.hold, w.cfg["refinement"] = False, "off"
+        ticks(w, 2)
+        assert w.status(item) == STATE.INBOX and IMPACT not in w.fields(item)
+        w.cfg["refinement"] = None  # not in the config: on
+        ticks(w)
+        assert w.status(item) == STATE.SHAPING and len(w.runner.started) == 1
 
 
 def test_only_so_many_sessions_at_once():
@@ -358,11 +415,12 @@ def test_an_item_that_moved_in_this_tick_is_seen_where_it_is_now():
     with World() as w:
         parked = w.put(STATE.PARKED, **{IMPACT: 1, VALUE: 0.8})
         w.advance(w.cfg["limits_seconds"][LIMIT.PARKED_ARCHIVE] + 1)
-        new, ctx = w.put(STATE.INBOX), w.ctx()  # the owner's, so a dropped one does not take it in
+        new, ctx = w.put(STATE.INBOX, **AGENT), w.ctx()
         w.runner.script("triager", says(SHAPE, _1="duplicate"))
         STAGE["triage"].run(ctx, parked)
         STAGE["triage"].run(ctx, new)
-        assert (w.status(parked), w.status(new)) == (STATE.DROPPED, STATE.SHAPING)
+        assert (w.status(parked), w.status(new)) == (STATE.DROPPED, STATE.MERGED)
+        assert w.fields(parked)[CONFIDENCE] == "medium"  # a dropped one gains nothing
 
 
 def test_a_card_a_person_parked_before_triage_stays_there():
@@ -442,7 +500,7 @@ def test_a_kill_at_any_write_is_put_right():
     def duplicate(w):
         triaged(w, says(BACKLOG | {"confidence": "low"}))
         w.runner.script("triager", says(SHAPE, _1="duplicate"))
-        return w.put(STATE.INBOX)
+        return w.put(STATE.INBOX, **AGENT)
 
     def is_merged(w, item, n):
         old = "work.idea.1"

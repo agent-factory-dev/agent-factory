@@ -17,8 +17,9 @@ os.environ["TZ"] = "Europe/Dublin"
 time.tzset()
 from lib import notify
 from lib.v1 import contracts, digest, runner, stages, telemetry
-from lib.v1.contracts import REASON, STATE
-from tests.v1.stubs import STAGES, TARGET, answer, failure
+from lib.v1.contracts import CONFIDENCE, IMPACT, REASON, SIZE, SOURCE, SOURCE_FIELD, STATE, VALUE
+from lib.v1.gh import hierarchy
+from tests.v1.stubs import STAGES, TARGET, WORK, answer, failure
 from tests.v1.test_blocks import Site
 
 ALERTS = {"alerts": stages.discover()["alerts"]}
@@ -276,10 +277,12 @@ def test_the_digest_has_every_section():
         assert parts[1].startswith("In flight: 3**") and "[Edit the workflow]" in parts[1] and ": Your merge" in parts[1], parts
         assert parts[2].startswith("Blocked: 1**\n- [Which one]") and parts[2].endswith(": needs-decision"), parts
         assert parts[3].startswith("Stuck: ") and "[Slow one]" in parts[3] and ": 3 h 1 min in Building" in parts[3], parts
-        assert parts[4].startswith("Parked: 1**\n- [Some day]"), parts
-        assert parts[5].startswith("Claude usage:** 200 tokens, ") and "limits reached: 1; at the limit now, until 14:00" in parts[5], parts
-        assert parts[6].startswith("Last 7 days:** 1 ticket done, 0 dropped. Merge rate: 100%."), parts
-        assert "\nMedian time: " in parts[6] and "\nPer job type: " in parts[6] and "1 done, 200 tokens, $0.00 at API prices" in parts[6], (
+        assert parts[4] == "Ready, but waits on something nobody works on:** none", parts
+        assert parts[5] == "Only you can move these to Shaping:** none", parts
+        assert parts[6].startswith("Parked: 1**\n- [Some day]"), parts
+        assert parts[7].startswith("Claude usage:** 200 tokens, ") and "limits reached: 1; at the limit now, until 14:00" in parts[7], parts
+        assert parts[8].startswith("Last 7 days:** 1 ticket done, 0 dropped. Merge rate: 100%."), parts
+        assert "\nMedian time: " in parts[8] and "\nPer job type: " in parts[8] and "1 done, 200 tokens, $0.00 at API prices" in parts[8], (
             parts
         )
         assert w.said() == []
@@ -288,6 +291,47 @@ def test_the_digest_has_every_section():
         assert "Parked" not in text and "Last 7 days" not in text and "08:00:** none" in text and "limits reached: 0" in text, text
         w.until("tuesday", 23)
         assert w.said() == []
+
+
+def lines_under(text, heading):
+    """The lines of one list of a digest."""
+    return text.split(f"**{heading}", 1)[1].split("\n**")[0].split("\n")[1:]
+
+
+def test_the_weekly_digest_lists_the_ideas_only_a_person_can_move_on():
+    agents, research = {SOURCE_FIELD: SOURCE.AGENT_IN_WORK}, {SOURCE_FIELD: SOURCE.RESEARCH_FACTORY}
+    heading = "Only you can move these to Shaping"
+    with Bot() as w:
+        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        w.put(STATE.BACKLOG, title="Low one", **agents, **{VALUE: 1})
+        w.put(STATE.BACKLOG, title="High one", **research, **{VALUE: 2.4})
+        w.put(STATE.BACKLOG, title="Too big", **{VALUE: 1.25, IMPACT: 5, CONFIDENCE: "high", SIZE: "L"})
+        w.put(STATE.BACKLOG, title="Mine, in between")
+        w.put(STATE.SHAPING, title="Picked", **agents)
+        w.until("monday", 9)
+        (text,) = w.said()
+        rows = lines_under(text, heading)
+        assert [r.split("]")[0] for r in rows] == ["- [High one", "- [Too big", "- [Low one"], text
+        assert rows[0].endswith(": Value 2.4, Impact 3, Confidence medium, Size S"), rows
+        w.until("tuesday", 9)
+        assert heading not in w.said()[0]
+        w.cfg["refinement"] = "off"
+        w.until("monday", 9)
+        assert heading not in w.said()[0]
+
+
+def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on():
+    with Bot() as w:
+        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        for state in (STATE.PARKED, STATE.BACKLOG, STATE.DROPPED, STATE.BUILDING, STATE.DONE):
+            ticket, on = w.put(STATE.READY, title=f"Waits on {state}"), w.put(state)
+            hierarchy.add_blocked_by(w.core, WORK, contracts.key(ticket)[1], w.server.issues[(WORK, contracts.key(on)[1])]["id"])
+        w.put(STATE.READY, title="Waits on nothing")
+        w.until("wednesday", 9)
+        (text,) = w.said()
+        rows = lines_under(text, "Ready, but waits on something nobody works on: 3")
+        assert [r.split("[")[1].split("]")[0] for r in rows] == ["Waits on Parked", "Waits on Backlog", "Waits on Dropped"], text
+        assert rows[0].endswith(": waits on #2 (Parked)") and rows[2].endswith(": waits on #6 (Dropped)"), rows
 
 
 def test_a_failed_digest_comes_again():
