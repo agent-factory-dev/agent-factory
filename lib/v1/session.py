@@ -95,6 +95,7 @@ def start(ctx, role, prompt, workdir, inputs):
         return found
     if bad := [n for n in inputs["files"] if n != Path(n).name or n.startswith(".")]:
         raise ContractError(f"session file name {bad[0]!r}: a plain file name only")
+    token = ctx.core.token() if inputs["repo"] else ""  # first: when it cannot be read there is no session at all
     workdir.mkdir(parents=True, exist_ok=True, mode=0o700)  # lint: ok
     job = {
         "role": role, "host": ctx.host, "started_at": iso(ctx.now()), "prompt": str(prompt), "inputs": inputs,
@@ -108,7 +109,7 @@ def start(ctx, role, prompt, workdir, inputs):
             stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, env=env, cwd="/", start_new_session=True,
         )  # fmt: skip
     with contextlib.suppress(BrokenPipeError), keeper.stdin as pipe:
-        pipe.write((ctx.core.token() if inputs["repo"] else "").encode())
+        pipe.write(token.encode())
     end = time.monotonic() + START_WAIT
     while time.monotonic() < end:
         if found := _read(workdir / "handle.json"):

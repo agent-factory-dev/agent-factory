@@ -4,6 +4,7 @@ local folder that plays GitHub are real. macOS only. Run: `tests/run-all.sh --no
 import json
 import os
 import pty
+import re
 import signal
 import subprocess
 import sys
@@ -126,7 +127,7 @@ def test_ready_ticket_becomes_a_pr():
         assert git(w.bare, "log", "--format=%s", "factory/1").split("\n") == ["stub: work-0.txt", "source: README.md"]
         job = json.loads(next((w.home / "v1" / "sessions").glob("*/job.json")).read_text())
         cfg, spare = w.ctx().cfg, timedelta(seconds=job["inputs"]["seconds"])  # it ends before the state's timer would stop it
-        assert spare == timedelta(seconds=cfg["limits_seconds"]["building-budget"] - cfg["heartbeat_seconds"])
+        assert spare == timedelta(seconds=cfg["limits_seconds"]["building-budget"] - cfg["poll_seconds"] - cfg["heartbeat_seconds"])
         dropped = [json.loads(p.read_text()) for p in (w.home / "drop").glob("*.json")]
         assert [(d["source"], d["parent"], d["ideas"][0]["title"]) for d in dropped] == [("agent-in-work", item, "Colour the output")]
 
@@ -190,6 +191,32 @@ def test_work_that_may_not_be_pushed_blocks():
         w.commit("half.txt", "an earlier session's work", "factory/1")
         said = blocked(w, w.ticket(STATE.TAKEN, "leak"), REASON.KEEPS_FAILING)
         assert "github token" in said and "ghp_" not in said, said
+
+
+def test_a_ticket_without_a_job_type_blocks():
+    for state in (STATE.TAKEN, STATE.SENT_BACK):  # not back to Ready, where it would be taken again for ever
+        with Site() as w:
+            item = w.ticket(state)
+            w.server.issues[("lab/work", contracts.key(item)[1])]["type"] = None
+            w.once()
+            assert (w.status(item), w.fields(item)[BLOCK_REASON]) == (STATE.BLOCKED, REASON.NEEDS_DECISION)
+            assert "issue type is not set" in w.events()[-1]["why"] and not (w.home / "v1" / "sessions").exists()
+
+
+def test_a_pr_that_github_refuses_blocks():
+    for status, reason in ((403, REASON.NEEDS_ACCESS), (422, REASON.KEEPS_FAILING)):
+        with Site() as w:
+            w.server.routes.insert(0, ("POST", re.compile(rf"/repos/{TARGET}/pulls"), lambda *_, s=status: (s, {"message": "no"})))
+            assert "refused the PR" in blocked(w, w.ticket(STATE.TAKEN, "ideas"), reason) and "factory/1" in w.branches()
+            assert list((w.home / "drop").glob("*.json"))  # its follow-ups are kept
+
+
+def test_no_token_no_session():
+    with Site() as w:
+        item = w.ticket(STATE.TAKEN)
+        w.core.token = lambda: 1 / 0
+        w.tick(FOUND)
+        assert w.status(item) == STATE.TAKEN and not (w.home / "v1" / "sessions").exists()
 
 
 def test_the_builder_reads_what_people_said_on_the_ticket():

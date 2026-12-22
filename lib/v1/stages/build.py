@@ -1,6 +1,6 @@
 """Build: a Taken or Sent back ticket gets a builder session, and what it built becomes a pull request.
 
-  Taken, Sent back   start the session on the claim's branch (a branch GitHub has is continued) -> Building
+  Taken, Sent back   (no job type: Blocked, needs-decision) start the session on the claim's branch (a branch GitHub has is continued) -> Building
   Building           done: check the commits, push, open the PR -> Checking
                      blocked -> Blocked with its reason; idea-invalid -> Rethink; a failed session: FAILED below
 
@@ -13,10 +13,12 @@ Every step may be done twice: a kill anywhere is safe.
 
 import logging
 import re
+from http import HTTPStatus
 
 from lib import denypaths, scan
 from lib.v1 import status
 from lib.v1.contracts import (
+    _CLOSING,
     IDEA_INVALID,
     REASON,
     SOURCE,
@@ -38,6 +40,7 @@ from lib.v1.contracts import (
     update_claim,
 )
 from lib.v1.gh import issues, pulls
+from lib.v1.gh.core import GHError
 from lib.v1.runner import poll_session, session_dir, session_of, start_session
 from lib.v1.session import NO_ACCESS, RESULT_REF, git, out, remote
 
@@ -109,11 +112,19 @@ def _start(ctx, item, claim, state, last, workdir):
     if repo not in ctx.cfg["enabled_repos"]:
         raise ContractError(f"{item}: target repo {repo!r} is not in the config's enabled_repos")
     issue = issues.get(ctx.core, *ctx.issue(item))
+    try:
+        text = prompt(ctx, item, issue, last)
+    except Refused as e:
+        if state == STATE.TAKEN:  # Taken cannot be Blocked, and back in Ready it would be taken again at once
+            ctx.move(item, STATE.BUILDING, "to say why it cannot be built")
+        block(ctx, item, e.reason, str(e))
+        return None
     branch = claim["branch"] or f"factory/{key(item)[1]}"
     budget = next(seconds for row, seconds in timers(ctx, STATE.BUILDING) if row["to"] == STATE.BLOCKED)
     if state == STATE.BUILDING:
         budget -= int((ctx.now() - ctx.entered(item, state)).total_seconds())
-    budget -= min(ctx.cfg["heartbeat_seconds"], budget // 2)  # it ends before the state's timer stops it, so its commits are pushed
+    spare = ctx.cfg["poll_seconds"] + ctx.cfg["heartbeat_seconds"]  # it ends a tick before the state's timer: its commits are pushed
+    budget -= min(spare, budget // 2)
     files = {"ticket.md": f"# {issue['title']}\n\n{issue['body']}\n"}
     said = [c["body"] for c in issues.comments(ctx.core, *ctx.issue(item)) if not c["body"].startswith("<!--")]  # not the factory's own
     if said:
@@ -124,7 +135,7 @@ def _start(ctx, item, claim, state, last, workdir):
         "branch": branch,
         "seconds": max(1, budget),
     }
-    handle = start_session(ctx, "builder", prompt(ctx, item, issue, last), workdir, inputs)
+    handle = start_session(ctx, "builder", text, workdir, inputs)
     update_claim(ctx, item, session=handle, branch=branch, step="the builder is working")
     return handle
 
@@ -134,7 +145,7 @@ def prompt(ctx, item, issue, last):
     name = (issue["type"] or {}).get("name")
     kind, job = next(((k, j) for k, j in ctx.onto.jobtypes.items() if j["github-type"] == name), (None, None))
     if job is None:
-        raise ContractError(f"{item}: issue type {name!r} is no job type")
+        raise Refused(f"the issue type is {name or 'not set'}, which is not a job type; set it", REASON.NEEDS_DECISION)
     text = [
         f"Build ticket {item}. It is in ticket.md.",
         "",
@@ -154,6 +165,7 @@ def prompt(ctx, item, issue, last):
 
 def _finish(ctx, item, claim, retry, workdir, got):
     said = got.result
+    _follow_ups(ctx, item, workdir, said)
     if said["verdict"] == "done":
         try:
             pr = _publish(ctx, item, claim, workdir, got)
@@ -164,11 +176,9 @@ def _finish(ctx, item, claim, retry, workdir, got):
             _failed(ctx, item, claim, retry, "bad-result", "the builder said done but committed nothing", got.usage)
             return
         update_claim(ctx, item, pr=pr, step="built, waits for the checker")
-        _follow_ups(ctx, item, workdir, said)
         ctx.move(item, STATE.CHECKING, f"built: {pr}", **got.usage)
         return
     _keep(ctx, item, claim, workdir, got)
-    _follow_ups(ctx, item, workdir, said)
     if said["verdict"] == IDEA_INVALID:
         end(ctx, item, IDEA_INVALID, STATE.RETHINK, f"{IDEA_INVALID}: {said['summary']}", **got.usage)
     else:
@@ -205,17 +215,25 @@ def _publish(ctx, item, claim, workdir, got):
         workdir / "origin.git",
         re.sub(r"/\S*/" + re.escape(workdir.name) + "/?", "", got.result["summary"]).strip() or "Done.",
     )
-    body = pr_body(ctx, item, issue["title"], issue["body"], summary)
+    title, body = _CLOSING.sub(r"\1 issue\2", issue["title"]), pr_body(ctx, item, issue["title"], issue["body"], summary)
     default = _default(origin)
     if not got.bundle and not _branch_has_work(origin, default, claim["branch"]):
         return None
     made = RESULT_REF if got.bundle else f"refs/heads/{claim['branch']}"
-    tip = _checked(workdir, made, (("PR title", issue["title"]), ("PR body", body)))
+    tip = _checked(workdir, made, (("PR title", title), ("PR body", body)))
     if got.bundle:
         _push(ctx, repo, claim, workdir, tip)
     if claim["pr"] and pulls.get(ctx.core, *parse_ref(claim["pr"]))["state"] == "open":
         return claim["pr"]
-    pr = pulls.find_open(ctx.core, repo, claim["branch"]) or pulls.open_pr(ctx.core, repo, claim["branch"], default, issue["title"], body)
+    pr = pulls.find_open(ctx.core, repo, claim["branch"])
+    if not pr:
+        try:
+            pr = pulls.open_pr(ctx.core, repo, claim["branch"], default, title, body)
+        except GHError as e:
+            if e.status not in (HTTPStatus.FORBIDDEN, HTTPStatus.UNPROCESSABLE_ENTITY) or "rate limit" in e.message.lower():
+                raise  # the next tick tries again
+            reason = REASON.NEEDS_ACCESS if e.status == HTTPStatus.FORBIDDEN else REASON.KEEPS_FAILING
+            raise Refused(f"the branch {claim['branch']} is pushed, but GitHub refused the PR: {e.message}", reason) from None
     return f"{repo}#{pr['number']}"
 
 
