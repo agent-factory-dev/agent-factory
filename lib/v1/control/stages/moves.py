@@ -77,9 +77,14 @@ def _closed_by_a_person(ctx, item, state):
     issue = issues.get(ctx.core, *ctx.issue(item))
     if issue["state"] != "closed":
         return False
-    if state == STATE.INBOX and issue["state_reason"] != "not_planned":
-        return False  # ideas/stages/triage.py closes duplicates there, and settles the closes of a person
+    if issue["state_reason"] != "not_planned" and not _on_the_line(ctx, state):
+        return False  # triage closes duplicates itself, and /rethink may open a closed item again (ideas/stages/)
     return not _merged(ctx, item) and not contracts.split_is_done(ctx, item)
+
+
+def _on_the_line(ctx, state):
+    """From Ready on it is a ticket that gets built; before that it is an Idea."""
+    return state == STATE.READY or ctx.onto.states.get(state, {}).get("side") == "factory"
 
 
 def _merged(ctx, item):

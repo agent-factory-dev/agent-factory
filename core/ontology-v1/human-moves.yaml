@@ -25,7 +25,7 @@ moves:
   close:
     transitions: []
     mirrored-as: Dropped
-    meaning: Close the issue, for any reason; code mirrors it as Dropped, from any state, unless its change is merged (status.py mirror_close).
+    meaning: Close the issue as not planned; code mirrors it as Dropped, from any state. From Ready on, any other close reason does the same, unless the change is merged (status.py mirror_close).
   reprioritise:
     transitions: []
     meaning: Change Priority, Size, Impact or Confidence. Owner-set scores are never overwritten by code.

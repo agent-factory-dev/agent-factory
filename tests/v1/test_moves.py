@@ -24,6 +24,7 @@ FOUND = {"moves": pipeline.discover()["moves"]}
 ENDS = [s for s, d in ONTO.states.items() if d.get("terminal")]
 LIVE = [s for s in ONTO.states if s not in ENDS]
 ROWS = {t["id"]: t for t in ONTO.transitions}
+LINE = [STATE.READY, *CLAIMED, STATE.BLOCKED]  # where a ticket gets built
 LISTED = [ROWS[str(i)] for mv in ONTO.human_moves.values() for i in mv["transitions"]]
 DRAGS = [(t["from"], t["to"]) for t in LISTED if t["mover"] == "human"]  # the others (merge) are done on the PR, not on the card
 
@@ -95,7 +96,7 @@ def test_building_to_done_says_what_is_allowed():
     )
     assert building == (
         "The factory moved this card back to Building, because a card cannot go from Building to Done by hand. "
-        "What you can do from here: close the issue, for any reason."
+        "What you can do from here: close the issue as not planned."
     )
     assert "move it to Backlog, or move it to Parked, or close" in ready
     assert "merge the PR" in merge and "is final" in done
@@ -125,8 +126,8 @@ def test_a_status_set_or_cleared_by_hand():
 
 def test_a_close_for_any_reason_is_dropped_from_any_live_state():
     for state, reason in [(s, r) for s in LIVE for r in issues.CLOSE_REASONS]:
-        if state == STATE.INBOX and reason != "not_planned":
-            continue  # triage's: the test after the next
+        if state not in LINE and reason != "not_planned":
+            continue  # an Idea: the test after the next
         with World() as w:
             w.runner.hold = True
             item = w.put(state)
@@ -163,13 +164,13 @@ def test_nothing_is_built_or_merged_after_a_close():
             assert [workdir for _, workdir in w.runner.started] == started == w.runner.stopped, (state, reason)
 
 
-def test_an_idea_in_inbox_closed_as_a_duplicate_is_left_to_triage():
+def test_an_idea_closed_for_another_reason_than_not_planned_is_left_to_its_stage():
     with World() as w:
-        items = [(w.put(STATE.INBOX), reason) for reason in ("completed", "duplicate")]
-        for item, reason in items:
+        items = [(w.put(state), state, reason) for state in LIVE if state not in LINE for reason in ("completed", "duplicate")]
+        for item, _, reason in items:
             close(w, item, reason)
         tick(w)
-        assert [w.status(item) for item, _ in items] == [STATE.INBOX] * 2 and moves(w) == []
+        assert [w.status(item) for item, *_ in items] == [state for _, state, _ in items] and moves(w) == []
 
 
 def test_a_close_wins_over_a_drag():
