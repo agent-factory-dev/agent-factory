@@ -7,8 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from lib.v1 import contracts, ontology, runner, stages
-from lib.v1.contracts import BLOCK_REASON, ROUNDS, STATE, WORKER
-from lib.v1.gh import issues
+from lib.v1.contracts import BLOCK_REASON, PRIORITY, ROUNDS, STATE, WORKER
+from lib.v1.gh import issues, pulls
 from tests.v1.stubs import CLAIMED, STAGES, WORK, World
 
 ONTO = ontology.default()
@@ -127,7 +127,7 @@ def test_closed_as_not_planned_is_dropped_from_any_live_state():
             assert w.status(item) == marker(w, item) == STATE.DROPPED and said(w, item) == [], state
             assert moves(w)[len(log) :] == [("human", "close", state, STATE.DROPPED)]
             assert w.runner.stopped == ([session["workdir"]] if session else [])
-            assert not w.gh.items[item].get(WORKER)
+            assert not w.gh.items[item].get(WORKER) and not w.fields(item).get(BLOCK_REASON)
             if state in CLAIMED:
                 claim = w.claim(item)
                 assert claim["outcome"] and claim["session"] is None and claim["branch"]
@@ -144,8 +144,33 @@ def test_a_close_wins_over_a_drag_and_other_closes_are_not_mirrored():
         w.drag(dropped, STATE.INBOX)  # an old close is no reason to skip the comment
         tick(w)
         assert w.status(dragged) == marker(w, dragged) == STATE.DROPPED and said(w, dragged) == []
+        assert moves(w)[:2] == [("code", "revert", STATE.DONE, STATE.BUILDING), ("human", "close", STATE.BUILDING, STATE.DROPPED)]
         assert w.status(done) == w.status(dup) == STATE.BUILDING
         assert w.status(dropped) == STATE.DROPPED and len(said(w, dropped)) == 1
+
+
+def test_merging_the_pr_and_changing_the_priority_are_left_alone():
+    with World() as w:
+        item = w.put(STATE.YOUR_MERGE)
+        pulls.squash_merge(w.core, *contracts.parse_ref(w.claim(item)["pr"]))
+        close(w, item, "completed")  # GitHub closes the ticket the PR names
+        w.ctx().write_fields(item, {PRIORITY: "p0"})
+        before = w.fields(item)
+        tick(w)
+        assert w.fields(item) == before and before[PRIORITY] == "p0" and said(w, item) == []
+        tick(w, STAGES | FOUND)
+        assert w.status(item) == STATE.DONE
+
+
+def test_a_card_moved_again_since_the_board_was_read_is_judged_as_it_is_now():
+    with World() as w:
+        item = w.put(STATE.BACKLOG)
+        w.drag(item, STATE.BUILDING)
+        ctx = w.ctx()
+        ctx.board()
+        w.drag(item, STATE.PARKED)
+        FOUND["moves"].on_tick(ctx)
+        assert w.status(item) == marker(w, item) == STATE.PARKED and said(w, item) == []
 
 
 def test_a_kept_move_lets_go_of_the_session_that_was_running():
@@ -173,11 +198,11 @@ def test_no_stage_acts_on_an_invalid_drag():
 def test_dragging_again_is_put_back_again():
     with World() as w:
         item = w.put(STATE.BUILDING, **{ROUNDS: 1})
-        for to in (STATE.DONE, STATE.READY, STATE.DONE):
+        for to in (STATE.DONE, STATE.DONE, STATE.READY):
             w.drag(item, to)
             tick(w)
             assert w.status(item) == STATE.BUILDING
-        assert len(said(w, item)) == 3 and [m[2] for m in moves(w)] == [STATE.DONE, STATE.READY, STATE.DONE]
+        assert len(said(w, item)) == 3 and [m[2] for m in moves(w)] == [STATE.DONE, STATE.DONE, STATE.READY]
 
 
 def test_one_bad_card_does_not_stop_the_others():

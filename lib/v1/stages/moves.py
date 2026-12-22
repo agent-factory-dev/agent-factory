@@ -7,7 +7,7 @@
 What a person may do is read from core/ontology-v1/human-moves.yaml. The Status writes and their events are in lib/v1/status.py.
 """
 
-from lib.v1 import contracts, runner, status
+from lib.v1 import contracts, events, runner, status
 from lib.v1.contracts import BLOCK_REASON, STATE
 from lib.v1.gh import issues
 
@@ -25,22 +25,24 @@ def on_tick(ctx):
 
 
 def _settle(ctx, card):
+    if card.human_moved:  # the board may have been read minutes ago: judge what is there now
+        card = contracts.BoardItem(card.name, ctx.gh.get_fields(card.name))
     marker, now = card.fields.get(status.CODE_STATUS) or status.NEW, card.status or status.NEW
     if marker == now == status.NEW:
         return  # code never gave this card a Status, and neither did a person
     if not _is_end(ctx, marker) and _closed_as_not_planned(ctx, card.name):
-        _let_go(ctx, card.name, "a person closed the issue")
+        _let_go(ctx, card.name, marker, "a person closed the issue")
+        if card.human_moved:
+            status.revert(card.name)  # so the log says which state the item really left
         status.mirror_close(card.name)
     elif not card.human_moved:
         return
     elif _allowed(ctx, marker, now):
-        _let_go(ctx, card.name, f"a person moved it to {now}")  # triage may be scoring an Inbox item
-        if marker == STATE.BLOCKED:
-            ctx.write_fields(card.name, {BLOCK_REASON: None})
+        _let_go(ctx, card.name, marker, f"a person moved it to {now}")  # triage may be scoring an Inbox item
         status.accept_human_move(card.name)
     else:
-        _say(ctx, card.name, _why(ctx, marker, now))  # first: killed after the undo, nobody would know why it went back
-        status.revert(card.name)
+        said = _say(ctx, card.name, _why(ctx, marker, now))  # first: killed after the undo, nobody would know why it went back
+        status.revert(card.name, _undo_reason(said))
 
 
 def _is_end(ctx, state):
@@ -68,8 +70,11 @@ def _allowed(ctx, frm, to):
     return any(row["to"] == to and _by_drag(row) for _, row in _rows(ctx, frm))
 
 
-def _let_go(ctx, item, outcome):
-    """Stop the item's session and end its claim, when it is held. Refused while another worker's lease lasts: tried again next tick."""
+def _let_go(ctx, item, state, outcome):
+    """The item leaves `state` for good: clear its Block reason, stop its session and end its claim, when it has them. Refused
+    while another worker's lease lasts: tried again next tick."""
+    if state == STATE.BLOCKED:
+        ctx.write_fields(item, {BLOCK_REASON: None})
     claim = contracts.read_claim(ctx, item)[1]
     if claim is None or claim["outcome"]:
         return
@@ -96,7 +101,21 @@ def _first_words(move):
 
 
 def _say(ctx, item, text):
-    """Comment, unless it is the last comment already: a kill or a failed write before the undo must not repeat it every tick."""
-    said = issues.comments(ctx.core, *ctx.issue(item))
-    if not said or said[-1]["body"] != text:
-        issues.comment(ctx.core, *ctx.issue(item), text)
+    """Comment, and return the comment's id. One that a kill or a failed write left without its undo is used, not repeated."""
+    repo, number = ctx.issue(item)
+    said = issues.comments(ctx.core, repo, number)
+    if said and said[-1]["body"] == text and not _was_undone(item, said[-1]["id"]):
+        return said[-1]["id"]
+    return issues.comment(ctx.core, repo, number, text)["id"]
+
+
+def _undo_reason(comment_id):
+    return f"not a move a human may make; comment {comment_id}"
+
+
+def _was_undone(item, comment_id):
+    return any(
+        e.get("what") == contracts.REVERT and e.get("why") == _undo_reason(comment_id) and contracts.key(e["item"]) == contracts.key(item)
+        for e in contracts.read_events(events.path())[0]
+        if contracts.about_item(e)
+    )
