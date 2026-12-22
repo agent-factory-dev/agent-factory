@@ -16,16 +16,15 @@ help = "<draft.json> [--text FILE]: check a /braindump or /rethink result and pu
 
 
 def _name(folder, data):
-    """A braindump: the same draft gets the same name, so handing it in twice files it once. A verdict: one name per item, so a new
-    one replaces one that is still waiting. A name that can no longer be used gets a number."""
+    """A braindump: the same draft gets the same name, so handing it in twice files it once; one that was refused before gets a
+    number. A verdict: item and time, so none ever takes the place of another, and the names of an item sort by age."""
     if data["kind"] == filing.RETHINK:
         repo, number = contracts.key(data["item"])
-        first, used = f"{data['kind']}-{repo}-{number}", ("done", "bad")
-    else:
-        digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]
-        first, used = f"{data['kind']}-{digest}", ("bad",)
-    name, n = first, 0
-    while any((folder / at / f"{name}.json").exists() for at in used):
+        return f"{data['kind']}-{repo}-{number}-{contracts.utcnow():%Y%m%dT%H%M%S%f}"
+    digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    first = name = f"{data['kind']}-{digest}"
+    n = 0
+    while (folder / "bad" / f"{name}.json").exists():
         n += 1
         name = f"{first}-{n}"
     return name

@@ -12,7 +12,7 @@ The owner talks, in any order. You listen, split what they said into single Idea
 The input may be a file: `$ARGUMENTS`. When it is, read it and start at step 2.
 
 1. **Listen.** Say in one line that they can talk freely and say "done" at the end. Until then answer in a sentence or two. Ask only when you cannot tell what they mean. Do not design solutions, and do not start on any of the work.
-2. **Save the raw text.** Make a new folder with `mktemp -d` and write everything the owner said to `text.txt` in it: their words, in order, unchanged. Leave out your own words, and the commands and answers of the steps below. When the input was a file, that file is the raw text: do not copy it.
+2. **Save the raw text.** Make a new folder with `mktemp -d` and write everything the owner said to `text.txt` in it: their words, in order, unchanged. Leave out your own words, and the commands and answers of the steps below. When the input was a file, that file is the raw text: do not copy it, and give its path to `--text` in step 7.
 3. **Split it into Ideas.** One outcome each; two outcomes are two Ideas. Lose nothing and invent nothing: each Idea must be something they said. For each one: `title` (short, says what changes), `what` (one to three sentences), `why` (their reason; when they gave none, the plain reason it matters).
 4. **Write `drop.json`** in the same folder, with all the Ideas:
 

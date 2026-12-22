@@ -12,10 +12,10 @@ class Refused(Exception):
     """This file can never be used. Raise it before anything of the file is written."""
 
 
-def take(ctx, kind, use):
-    """Call `use(ctx, path, data)` for each waiting file of this kind, with its checked contents."""
+def take(ctx, kind, use, last_first=False):
+    """Call `use(ctx, path, data)` for each waiting file of this kind, with its checked contents, in the order of their names."""
     folder, failed = ctx.home / "drop", []
-    for path in sorted(folder.glob("*.json")):
+    for path in sorted(folder.glob("*.json"), reverse=last_first):
         if path.name.startswith("."):
             continue
         try:

@@ -280,18 +280,37 @@ def test_a_verdict_for_an_item_that_is_not_in_rethink_is_refused():
         assert w.status(ready) == STATE.READY and issue(w, ready)["body"] == body and comments(w, ready) == []
 
 
-def test_a_new_verdict_replaces_the_one_that_waits():
+def test_the_newest_of_two_waiting_verdicts_counts():
     with World() as w:
         item = w.put(STATE.RETHINK)
         rethink(w, "drop", item)
         said = rethink(w, "shape", item)
-        assert len(names(w)) == 1 and not tick(w).failed
+        assert len(names(w)) == 2 and not tick(w).failed
         assert w.status(item) == STATE.SHAPING and issue(w, item)["body"] == said["body"] and len(comments(w, item)) == 1
-        rethink(w, "drop", item)  # too late: it is in Shaping
-        assert not tick(w).failed and w.status(item) == STATE.SHAPING and len(names(w, "bad")) == 1
-        w.gh.items[item].update({"Status": STATE.RETHINK, "Code status": STATE.RETHINK})  # stuck again
+        assert len(names(w, "done")) == len(names(w, "bad")) == 1 and [e["what"] for e in w.events()] == ["23", "drop-file-refused"]
+
+
+def test_a_verdict_that_comes_while_another_is_applied_is_not_lost():
+    with World() as w:
+        item = w.put(STATE.RETHINK)
         rethink(w, "drop", item)
-        assert not tick(w).failed and w.status(item) == STATE.DROPPED and len(names(w, "done")) == 2
+        real = issues.close
+
+        def meanwhile(*args):
+            issues.close = real
+            rethink(w, "shape", item)
+            raise GHError(502, "down")
+
+        issues.close = meanwhile
+        try:
+            assert tick(w).failed
+        finally:
+            issues.close = real
+        assert w.status(item) == STATE.DROPPED and issue(w, item)["state"] == "open" and len(names(w)) == 2
+        assert not tick(w).failed and issue(w, item)["state"] == "closed", "the first one is finished"
+        assert len(names(w, "done")) == len(names(w, "bad")) == 1 and w.events()[-1]["what"] == "drop-file-refused", (
+            "the late one is logged"
+        )
 
 
 def test_a_github_failure_leaves_the_verdict_for_the_next_tick():

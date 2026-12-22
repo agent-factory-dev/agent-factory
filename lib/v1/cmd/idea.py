@@ -13,7 +13,7 @@ from pathlib import Path
 from lib.v1 import config, contracts, filing, ontology, status, triage
 from lib.v1.boardbuild import fields as board_fields
 from lib.v1.cmd.readiness import site_config
-from lib.v1.contracts import JOB, SOURCE, TARGET_REPO
+from lib.v1.contracts import SOURCE, TARGET_REPO
 from lib.v1.gh import issues, projects
 from lib.v1.gh.core import GHError
 from lib.v1.gh.owner import OwnerCore
@@ -80,13 +80,13 @@ def _search(ctx, a):
         new = triage.Item(max(items, default=0) + 1, idea["title"], f"{idea['what']}\n\n{idea['why']}")
         out.append(idea["title"])
         found = triage.near(cfg, new, items, now)
-        out += [f"  #{i.number} ({i.status or 'not on the board'}, {triage.similarity(new, i):.0%} alike) {i.title}" for i in found]
+        out += [f"  #{i.number} ({i.status}, {triage.similarity(new, i):.0%} alike) {i.title}" for i in found]
         out += [] if found else ["  nothing like it"]
     return "\n".join(out)
 
 
 def _items(ctx):
-    """{number: Item} of every Idea and ticket in the work repo, with its Status."""
+    """{number: Item} of the work repo's issues that have a Status: the ones triage compares with."""
     repo, title = f"{ctx.org}/{filing.work_repo()}", board_fields.spec()["title"]
     board = next((p for p in projects.list_projects(ctx.core, ctx.org) if p["title"] == title and not p["closed"]), None)
     if board is None:
@@ -94,11 +94,10 @@ def _items(ctx):
     states = {
         c["issue"]["number"]: c["values"].get(status.STATUS) for c in projects.items(ctx.core, board["id"]) if c["issue"]["repo"] == repo
     }
-    dump = ctx.onto.jobtypes[JOB.DUMP]["github-type"]
     return {
-        i["number"]: triage.Item(i["number"], i["title"], i["body"] or "", status=states.get(i["number"]), closed=i["closed_at"])
+        i["number"]: triage.Item(i["number"], i["title"], i["body"] or "", status=states[i["number"]], closed=i["closed_at"])
         for i in issues.list_all(ctx.core, repo)
-        if (i["type"] or {}).get("name") != dump
+        if states.get(i["number"])
     }
 
 

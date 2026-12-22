@@ -6,6 +6,7 @@
 Either way a comment says why; the shaper reads it. The text the issue had stays in GitHub's edit history.
 The comment is written first, so a tick after a kill goes on, and knows an item that this file has moved already. An item is moved to
 Dropped before its issue is closed: a closed issue in Rethink would be logged as closed by a person.
+When two verdicts wait for one item, the newest counts (`factory drop` puts the time in the name).
 A file about an item that is not in Rethink goes to `drop/bad/` with an event, and changes nothing.
 """
 
@@ -16,7 +17,7 @@ from lib.v1.stages import _drop
 
 
 def on_tick(ctx):
-    _drop.take(ctx, filing.RETHINK, _apply)
+    _drop.take(ctx, filing.RETHINK, _apply, last_first=True)
 
 
 def _apply(ctx, path, data):

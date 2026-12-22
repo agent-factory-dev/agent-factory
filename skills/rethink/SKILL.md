@@ -46,6 +46,6 @@ The item: `$ARGUMENTS` (`work#7` is issue 7 of the org's work repo). If it is em
    factory drop /tmp/example/drop.json
    ```
 
-   If it is refused, fix what it names and run it again. Then tell the owner that the factory applies it at its next round. If they change their mind before that, hand in a new verdict: it replaces the one that waits.
+   If it is refused, fix what it names and run it again. Then tell the owner that the factory applies it at its next round. If they change their mind before that, hand in a new verdict: the newest one that waits counts.
 
 `factory` is in this plugin's `bin/`. In a sandboxed session these commands need to run outside the sandbox: one reads GitHub through the owner's `gh`, the other writes to the factory's home folder.
