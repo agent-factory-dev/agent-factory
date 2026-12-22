@@ -81,7 +81,7 @@ class FakeServer:
         files.install(self)
 
     def route(self, method, pattern, handler):
-        self.routes.append((method, re.compile(pattern + "$"), handler))
+        self.routes.insert(0, (method, re.compile(pattern + "$"), handler))  # a test's own route comes before the area's
 
     def fail_next(self, n, status, headers=None, message="boom"):
         self.scripted += [(status, headers or {}, message)] * n

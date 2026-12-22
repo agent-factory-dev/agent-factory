@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 from lib.v1 import events, ontology
+from lib.v1.boardbuild import fields as board_fields
 
 SCHEMA = ontology.DIR / "config-schema.yaml"
 ALWAYS_PROTECTED = (".github/**",)  # never auto-merged, whatever the config says
@@ -29,12 +30,15 @@ class ConfigError(ValueError):
 
 
 def _names(kind, ont):
+    issue_fields = board_fields.spec(ont)["issue-fields"]
     kinds = {
         "state": ont.states,
         "jobtype": ont.jobtypes,
         "block-reason": ont.block_reasons,
         "source": ont.sources,
         "limit": {t["limit"] for t in ont.timeouts},
+        "size": issue_fields["Size"]["options"],
+        "confidence": issue_fields["Confidence"]["options"],
     }
     if kind not in kinds:
         raise ConfigError(f"schema: unknown name kind {kind!r}; known: {', '.join(sorted(kinds))}")
@@ -132,6 +136,8 @@ def validate(data, ont=None, schema=None):
     cfg = _group(schema["keys"], data, "", ont)
     if cfg["park_bar"] >= cfg["shape_bar"]:
         raise ConfigError("park_bar must be below shape_bar")
+    if cfg["triage"] and cfg["triage"]["nitpick_value"] >= cfg["shape_bar"]:
+        raise ConfigError("triage.nitpick_value must be below shape_bar")
     if cfg["heartbeat_seconds"] >= cfg["limits_seconds"]["lease"]:  # lint: ok
         raise ConfigError("heartbeat_seconds must be shorter than the lease limit")
     return cfg
