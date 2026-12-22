@@ -3,7 +3,7 @@
 lib/v1/stages/triage.py applies them to the board, `factory triage --dry-run` (lib/v1/cmd/triage.py) to a file.
   near(cfg, new, items, now)               the existing items a model should compare the new one with
   prompt(new, near)                        what the triager session is asked (agents/v1/triager.md and the texts)
-  decide(cfg, new, result, items, gained)  the model's scores and judgements -> one Decision
+  decide(cfg, new, result, items, shown)   the model's scores and judgements -> one Decision
   Value = Impact x Confidence / Effort(Size), with the weights of the site config's `triage` group
 The older item survives a merge, so two copies that arrive together cannot be merged into each other.
 A Chores ticket is an Idea titled `Chores: <org/repo>` that has a checklist line per nitpick; its Value is the sum of its open lines.
@@ -138,12 +138,6 @@ def more(confidence, steps=1):
     return CONFIDENCES[min(CONFIDENCES.index(confidence) + steps, len(CONFIDENCES) - 1)]
 
 
-def _may_match(cfg, new, i):
-    """Could the model have been shown this item? A number it made up, or was talked into by a text, changes nothing.
-    `near` itself cannot tell: a shown item may have been merged while the session ran."""
-    return i is not None and i.number < new.number and not chores_repo(i) and similarity(new, i) >= cfg["triage"]["near_similarity"]
-
-
 def _survivor(new, twin, items):
     """The item that takes `new` in when it is a duplicate of `twin`, or None when none may.
     A closed one may not: the same thing reported again can mean it came back. Only a Dropped one takes what agents file again, but not
@@ -159,10 +153,11 @@ def _survivor(new, twin, items):
     return None if twin.closed else twin
 
 
-def decide(cfg, new, result, items, gained=0):
+def decide(cfg, new, result, items, shown, gained=0):
     """Where `new` goes. `result` is a valid triage-result; a score `new` already has wins over the model's.
+    `shown`: the numbers of the items the model was asked about. A judgement about any other changes nothing.
     `gained`: how many duplicates were merged into it before it had a Confidence to raise."""
-    judged = {m["number"]: m["judgement"] for m in result["matches"] if _may_match(cfg, new, items.get(m["number"]))}
+    judged = {m["number"]: m["judgement"] for m in result["matches"] if m["number"] in shown and m["number"] in items}
     for n in sorted(n for n, j in judged.items() if j == "duplicate"):
         into = _survivor(new, items[n], items)
         if into:

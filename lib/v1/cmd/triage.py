@@ -61,9 +61,10 @@ def read(path):
             idea = validate("idea", row)
         except ValueError as e:
             raise ContractError(f"{path} line {n}: {e}") from None
-        own = {triage.SCORES[k]: v for k, v in idea["scores"].items() if v is not None}
         text = f"### What\n\n{idea['what']}\n\n### Why\n\n{idea['why']}"
         source = row.get("source") or SOURCE.AGENT_IN_WORK
+        rated = idea["scores"] if source == SOURCE.YOU else {}  # as in filing: only the owner's scores count
+        own = {triage.SCORES[k]: v for k, v in rated.items() if v is not None}
         items.append(triage.Item(n, idea["title"], text, repo=idea["target_repo"], source=source, fields=own))
     return items
 
@@ -74,10 +75,11 @@ def dry_run(cfg, new, ask, out):
     owned = {me.number for me in new if CONFIDENCE in me.fields}
     for me in new:
         me.status, items[me.number] = STATE.INBOX, me
-        question = triage.prompt(me, triage.near(cfg, me, items, utcnow()))
+        near = triage.near(cfg, me, items, utcnow())
+        question, shown = triage.prompt(me, near), [i.number for i in near]
         for _ in range(2):  # one retry, as in the stage
             try:
-                d = triage.decide(cfg, me, validate("triage-result", ask(cfg, question)), items)
+                d = triage.decide(cfg, me, validate("triage-result", ask(cfg, question)), items, shown)
                 break
             except ContractError as e:
                 d, why = None, e

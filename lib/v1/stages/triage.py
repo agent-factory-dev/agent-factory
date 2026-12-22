@@ -9,7 +9,9 @@ A score that is there before triage was set by the owner. The `scores` note on t
 differs from it was changed by the owner since, and is left alone from then on.
 """
 
+import json
 import re
+from pathlib import Path
 
 from lib.v1 import triage as rules
 from lib.v1.contracts import (  # fmt: skip
@@ -145,7 +147,7 @@ def _inbox(ctx, item, me):
     if got is None:
         return
     if got.ok:
-        _apply(ctx, item, me, got.result, got.usage)
+        _apply(ctx, item, me, got.result, json.loads(_shown_file(Path(handle["workdir"])).read_text(encoding="utf-8")), got.usage)
     elif got.error in WAIT:
         end(ctx, item, f"triage waits: {got.why}", error=got.error, retry_at=got.retry_at)
     else:
@@ -170,10 +172,26 @@ def _start(ctx, item, me, claim, tries):
             return None
     near = rules.near(ctx.cfg, me, _items(ctx, item), ctx.now())
     workdir = session_dir(ctx, claim["run_id"], rules.ROLE, tries)
+    _keep_shown(workdir, [i.number for i in near])
     inputs = {"seconds": ctx.cfg["triage"]["session_seconds"]}
     handle = start_session(ctx, rules.ROLE, rules.prompt(me, near), workdir, inputs)
     update_claim(ctx, item, session=handle)
     return handle
+
+
+def _shown_file(workdir):
+    return workdir.with_name(f"{workdir.name}.shown.json")
+
+
+def _keep_shown(workdir, numbers):
+    """Which items the session is asked about: its judgement counts for these only. The first list stays: after a kill, `start_session`
+    finds the session that got it."""
+    path = _shown_file(workdir)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(numbers), encoding="utf-8")
+        tmp.replace(path)
 
 
 def _give_up(ctx, item, why, **usage):
@@ -181,7 +199,7 @@ def _give_up(ctx, item, why, **usage):
     end(ctx, item, "triage failed twice")
 
 
-def _apply(ctx, item, me, result, usage):
+def _apply(ctx, item, me, result, shown, usage):
     me.fields = ctx.fields(item)  # the owner may have set a score while the session ran
     found = notes(ctx, item, "scores")
     note = found[-1][1] if found else validate("scores", {})
@@ -190,8 +208,8 @@ def _apply(ctx, item, me, result, usage):
     if scored:  # by an earlier try that was killed: the note holds what was decided
         result, gained = {**result, **scored}, 0
     items = _items(ctx, item)
-    _follow(ctx, items, [m["number"] for m in result["matches"] if m["judgement"] == "duplicate"])
-    d = rules.decide(ctx.cfg, me, result, items, gained)
+    _follow(ctx, items, [m["number"] for m in result["matches"] if m["judgement"] == "duplicate" and m["number"] in shown])
+    d = rules.decide(ctx.cfg, me, result, items, shown, gained)
     if d.into:
         _merge(ctx, item, me, d, usage)
         return

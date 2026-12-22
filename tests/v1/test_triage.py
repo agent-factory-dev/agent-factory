@@ -126,12 +126,27 @@ def test_copies_that_arrive_together_keep_the_older_one():
 def test_a_duplicate_of_a_merged_item_goes_to_its_survivor():
     with World() as w:
         first = triaged(w, says(BACKLOG | {"confidence": "low"}))
-        second = triaged(w, says(SHAPE, _1="duplicate"))
-        third = w.put(STATE.INBOX)
-        w.runner.script("triager", says(SHAPE, _2="duplicate"))  # its session started before the second was merged
+        w.runner.hold = True
+        second, third = w.put(STATE.INBOX), w.put(STATE.INBOX)
+        w.runner.script("triager", says(SHAPE, _1="duplicate"), says(SHAPE, _2="duplicate"))
+        ticks(w)  # both sessions start, so the third is shown the second before that one is merged
+        w.runner.hold = False
         ticks(w)
         assert [w.status(i) for i in (second, third)] == [STATE.MERGED] * 2
         assert comments(w, third) == ["Duplicate of #2, which went into #1."] and notes(w, first)[-1]["duplicates"] == [2, 3]
+
+
+def test_the_first_list_of_shown_items_is_kept():
+    with World() as w:
+        w.runner.hold = True
+        old, item = w.put(STATE.READY), w.put(STATE.INBOX)
+        w.runner.script("triager", says(SHAPE, _1="duplicate"))
+        ticks(w)
+        contracts.update_claim(w.ctx(), item, session=None)  # killed before the claim named the session
+        issue(w, old)["title"], issue(w, old)["body"] = "x", "x"  # not like it any more
+        w.runner.hold = False
+        ticks(w)
+        assert w.status(item) == STATE.MERGED and len(w.runner.started) == 1
 
 
 def test_related_gets_a_link_and_goes_on():
@@ -209,14 +224,13 @@ def test_an_issue_closed_by_hand_takes_nothing_in():
 
 def test_a_match_the_model_was_not_shown_is_ignored():
     with World() as w:
-        other = item(1, "Dark mode for the site")
-        new = item(3, "HTTP requests have no timeout")
-        found = {i.number: i for i in (other, item(4, new.title))}
-        d = triage.decide(w.cfg, new, says(SHAPE, _1="duplicate", _4="duplicate", _9="related").result, found)
-        assert (d.to, d.into, d.related) == (STATE.SHAPING, None, []), d
-
-
-# ---- whose score is it ----
+        olds = [w.put(STATE.DONE) for _ in range(w.cfg["triage"]["near_count"])]
+        unshown = w.put(STATE.BACKLOG, **{VALUE: 2.4})  # just as like it, but one too many
+        new = w.put(STATE.INBOX)
+        w.runner.script("triager", says(SHAPE, _1="related", **{f"_{number(unshown)}": "duplicate", "_99": "related"}))
+        STAGE["triage"].run(w.ctx(), new)
+        assert number(unshown) == len(olds) + 1 and len(w.runner.started) == 1
+        assert w.status(new) == STATE.SHAPING and comments(w, new)[0] == "Related: #1"
 
 
 def test_owner_scores_are_never_overwritten():
@@ -526,6 +540,14 @@ def test_dry_run_routes_the_sample_and_writes_nothing():
         for route in ("Merged (duplicate)", "Merged (nitpick)", STATE.BACKLOG, STATE.PARKED):
             assert routes.get(route), (route, counts)
         assert not events.path().exists() and w.server.requests[len(w.server.issue_fields["lab"]) :] == [] and w.gh.writes == []
+
+
+def test_only_the_owners_scores_in_a_file_count():
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "ideas.jsonl"
+        idea = {"title": "x", "what": "y", "why": "z", "scores": {"impact": 5, "confidence": None, "size": "S"}}
+        path.write_text("".join(json.dumps(idea | s) + "\n" for s in ({"source": SOURCE.YOU}, {"source": SOURCE.AGENT_IN_WORK}, {})))
+        assert [i.fields for i in CMD.read(path)] == [{IMPACT: 5, SIZE: "S"}, {}, {}]
 
 
 def test_dry_run_counts_an_invalid_answer_after_one_retry():
