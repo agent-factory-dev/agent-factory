@@ -38,10 +38,11 @@ jobs:
 
           def filled(body, wanted):
               """The wanted sections that have text. Only the next wanted heading ends a section: pasted text may hold headings of its own.
-              A hidden comment, an empty bullet and an empty checkbox are not text. A comment is hidden when it starts its line: a `<!--`
-              further on may be part of a sentence about comments, and the next `-->` far below it."""
+              A hidden comment, an empty bullet and an empty checkbox are not text. A comment over several lines is hidden only when it
+              starts its line: a `<!--` further on may be part of a sentence about comments, and the next `-->` far below it."""
               got, now = set(), None
-              for line in re.sub(r"^ {0,3}<!--.*?-->", "", body, flags=re.S | re.M).splitlines():
+              body = re.sub(r"<!--.*?-->", "", body)
+              for line in re.sub(r"^[ \t]*<!--.*?-->", "", body, flags=re.S | re.M).splitlines():
                   h = re.match(r"#{1,6}\s+(.+?)[\s#]*$", line)
                   if h and h[1].lower() in wanted:
                       now = h[1].lower()

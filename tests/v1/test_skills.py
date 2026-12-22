@@ -204,13 +204,14 @@ def test_show_gives_the_text_and_why_it_is_in_rethink():
         ctx = w.ctx()
         contracts.take_claim(ctx, item, "being shaped")
         contracts.end(ctx, item, "idea-invalid", STATE.RETHINK, "idea-invalid: the tool does this already")
-        issues.comment(w.core, WORK, 1, "<!-- mark -->\nA title may hold <!-- too.\nIt also hits images. -->")
+        issues.comment(w.core, WORK, 1, f"{contracts.BEFORE_SHAPING}\nA title may hold <!-- too.\n<!-- todo -->\nIt also hits images. -->")
+        issues.comment(w.core, WORK, 1, f"{contracts.FORM_CHECK}\nThe form asks for more.")
         read_only(w)
         code, out, _ = show(w, 1)
         head = ["work.idea.1  Rethink", "Target repo: not set", "Last step: idea-invalid: the tool does this already"]
         assert code == 0 and out.startswith("\n\n".join([*head, "# Report the line number"])), out
-        assert "What text." in out and out.endswith("--- comment ---\nA title may hold <!-- too.\nIt also hits images. -->")
-        assert "mark" not in out and "run_id" not in out
+        assert "What text." in out and out.endswith("--- comment ---\nA title may hold <!-- too.\n<!-- todo -->\nIt also hits images. -->")
+        assert "before shaping" not in out and "run_id" not in out
 
 
 # ---- /rethink ----

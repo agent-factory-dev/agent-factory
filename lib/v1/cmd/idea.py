@@ -110,7 +110,7 @@ def _show(ctx, a):
         out.append(f"Last step: {ending['why']}")
     out += [f"# {issue['title']}", _plain(issue["body"])]
     for c in issues.comments(ctx.core, *ctx.issue(item)):
-        if not contracts.parse_note(c["body"]):  # the factory's own records
+        if not contracts.parse_note(c["body"]) and not c["body"].startswith(contracts.FORM_CHECK):  # the factory's own records
             out.append(f"--- comment ---\n{_plain(c['body'])}")
     return "\n\n".join(out)
 

@@ -21,8 +21,10 @@ from http import HTTPStatus
 from pathlib import Path
 
 from lib.v1 import gate, ontology, status, triage
+from lib.v1.contracts import BEFORE_SHAPING as BEFORE
 from lib.v1.contracts import (
     CONFIDENCE,
+    FORM_CHECK,
     IDEA_INVALID,
     IMPACT,
     JOB,
@@ -43,12 +45,12 @@ from lib.v1.contracts import (
     key,
     limited_until,
     notes,
+    parse_note,
     read_claim,
     take_claim,
     timers,
     update_claim,
     when,
-    without_marks,
 )
 from lib.v1.gh import hierarchy, issues
 from lib.v1.gh.core import GHError
@@ -61,7 +63,6 @@ PROMPT = Path(__file__).resolve().parents[3] / "agents" / "v1" / "shaper.md"  # 
 AT_WORK, GATE_ONLY = "being shaped", "at the Ready gate"  # claim steps
 NOT_A_TRY = (USAGE_LIMIT, "needs-login", "api-error")  # nothing is wrong with the item
 PASSED = "passed the Ready gate"
-BEFORE = "<!-- the issue before shaping -->"
 ERROR_AT = "shaping-error-at"  # in the claim's counts: when a step first failed (epoch seconds)
 TITLE_MAX = 256  # lint: ok GitHub's limit
 
@@ -226,7 +227,7 @@ def _inputs(ctx, item):
         idea = [f"# {issue['title']}", now or "No text."]
     if have:
         idea.append(f"Target repo, set already: {have}")
-    said = [c for c in comments if without_marks(c) == c.strip()]  # one with a mark is from the factory's own code
+    said = [c for c in comments if not c.startswith((BEFORE, FORM_CHECK)) and not parse_note(c)]
     if said:
         idea += ["# Comments", "\n\n---\n\n".join(said)]
     files = {"idea.md": "\n\n".join(idea) + "\n", "shapes.md": _shapes(ctx), "related.md": _related(ctx, issue, repo)}
