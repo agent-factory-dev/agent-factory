@@ -2,31 +2,38 @@
 
 What the factory has done so far, what it does not do, and how to check the main claims.
 
-## Results so far
+Facts marked *(private record)* come from the factory's private `work` repository or its event log. They are stated here and cannot be opened.
 
-On 22 December 2026 the factory merged 11 pull requests in [linkcheck](https://github.com/eoin-james-factory-lab/linkcheck), its test project: a small public command-line tool that lists the links in a text file. They are the pull requests [3](https://github.com/eoin-james-factory-lab/linkcheck/pull/3) to [13](https://github.com/eoin-james-factory-lab/linkcheck/pull/13): ten code changes and [one research report](https://github.com/eoin-james-factory-lab/linkcheck/pull/12). Seven began as finished tickets and four as ideas. All of this was test material written by Claude sessions, not requests from users. One ticket (pull request 3) stopped in Blocked because of a fault in the factory; the fault was repaired and the ticket was moved back to Ready by hand, also by a Claude session.
+## The trial
 
-The checker of those runs could only read, and it passed all 11, including [two in which a later review found bugs](https://github.com/eoin-james-factory-lab/agent-factory/pull/111). The present checker runs the code and tries cases of its own. In a local test with real Claude sessions it was given three changes made for the purpose: it rejected the two that were faulty and passed the correct one. [Pull request 111 of this repository](https://github.com/eoin-james-factory-lab/agent-factory/pull/111) describes that test; the sessions themselves are not published. It has not judged a live ticket yet.
-
-A trial comes next, in which at least 15 ideas should become merged code:
+On 22 and 23 December 2026 the factory ran by itself on [linkcheck](https://github.com/eoin-james-factory-lab/linkcheck), its test project: a small public command-line tool that lists the links in a text file. It was given 20 ideas, drafted by a Claude session and approved by a person *(private record)*, and worked on one ticket at a time.
 
 | Trial | Result |
 | --- | --- |
-| Ideas that became merged code | TBD after the trial |
-| Tickets sent back to the builder at least once | TBD after the trial |
-| Tickets that needed a person | TBD after the trial |
-| Median time from idea to merged code | TBD after the trial |
-| Claude tokens for each merged ticket | TBD after the trial |
+| Ideas that became merged code | 17 of 20: pull requests [15](https://github.com/eoin-james-factory-lab/linkcheck/pull/15) to [31](https://github.com/eoin-james-factory-lab/linkcheck/pull/31). The target was 15. The other 3 scored too low to be taken up and still wait *(private record)* |
+| Tickets the checker sent back to the builder | 5 of the 17, once each; all passed the second time *(private record)* |
+| Tickets that needed a person | 1 of the 17: its text no longer fitted code that was merged after it was written, and it waited for a decision *(private record)* |
+| Median time from idea to merged code | 3 hours 34 minutes. All ideas were filed together and built one at a time, so this is mostly waiting in line *(private record)* |
+| Median time from taking a ticket to its merge | 19 minutes *(private record)* |
+| Claude tokens for each merged ticket | median 1.1 million or more, counting cached input. The record leaves out part of some sessions' tokens *(private record)* |
+
+One weakness is known from the trial: the checker passed a change that reports a web address with a user name and password as broken, and only noted the limit *(private record)*.
+
+## Before the trial
+
+- 11 earlier pull requests, [3](https://github.com/eoin-james-factory-lab/linkcheck/pull/3) to [13](https://github.com/eoin-james-factory-lab/linkcheck/pull/13), were merged with a checker that could only read. It passed all of them, including two in which a later review [found bugs](https://github.com/eoin-james-factory-lab/agent-factory/pull/111). The checker was then replaced by the present one, which runs the code and tries cases of its own.
+- A change with a fault planted on purpose, which passed the project's own tests, was rejected by the present checker, repaired by the builder and merged as [pull request 14](https://github.com/eoin-james-factory-lab/linkcheck/pull/14). The planting is a *(private record)*.
+- On the same setup, these were tried and behaved as intended *(private record)*: a build whose process was killed was taken up again; a card moved by hand to a place that is not allowed was put back; while Claude could not be reached no work started, and work went on afterwards; a stopped factory raised an alarm; and a second run of the installer changed nothing.
 
 ## What it does not do
 
 - It does not release, deploy or watch running software.
 - It works for one organization, on one Mac. It is set to one ticket at a time; more at once has not been tested. It does not run on Linux or Windows.
-- One ticket is meant to be one change that a single Claude session can build. A bigger idea is split into several tickets when Claude shapes it. The Claude session that builds a change cannot use the network, so it cannot add a new package. Only sessions that work on a Research ticket can open web pages, and they can open almost any.
+- One ticket is meant to be one change that a single Claude session can build. A bigger idea is split into several tickets when Claude shapes it. The session that builds a change cannot use the network, so it cannot add a new package. Only sessions that work on a Research ticket can open web pages, and they can open almost any.
 - Its checker can miss faults, as the results above show. A commit added after the check, or an update of the change to the newest main branch of its repository, is covered by the repository's tests alone and not checked again. Those tests matter as much as the checker.
 - The commands that the factory's Claude sessions run are held in the sandbox built into macOS, which limits the files and network they can reach. It is not a separate computer or user, and is meant to contain mistakes, not a determined attacker.
 
-Not shown yet on live tickets: a change sent back and repaired, the installer on a new organization, the factory merging its own weekly page of results, and a real session trying to get out of its sandbox. The first three are covered by tests against stand-ins; the last rests on the sandbox's settings.
+Not shown yet: the installer on a new organization, the factory merging its own weekly page of results, and a button pressed in Discord while the factory is stopped.
 
 ## Claims and how to check them
 
@@ -34,12 +41,11 @@ The commands run tests from the cloned folder on a Mac, against stand-ins for Gi
 
 | Claim | Evidence |
 | --- | --- |
-| It opens and merges pull requests by itself | [11 merged pull requests](https://github.com/eoin-james-factory-lab/linkcheck/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Feoin-james-agent-factory) |
-| The program merges only with green required tests; protected files wait for a person | `tests/run-all.sh --noclaude v1_merge` |
-| Only a change with a PASS goes on from the check | `tests/run-all.sh --noclaude v1_check` |
-| A PASS of the present checker counts only with a command and its result for each "Done when" line | `tests/run-all.sh --noclaude v1_check` |
-| A research ticket goes through the real steps, from Ready to Done | `tests/run-all.sh --noclaude v1_research` |
-| The factory does not hand its GitHub login to its Claude sessions, and test files that the checker writes never reach the pull request | `tests/run-all.sh --noclaude v1_build` |
+| It opens and merges pull requests by itself | [Merged pull requests of the test project](https://github.com/eoin-james-factory-lab/linkcheck/pulls?q=is%3Apr+is%3Amerged) |
+| The conditions for a merge without a person are those in [Who merges](../README.md#who-merges) | `tests/run-all.sh --noclaude v1_merge` |
+| Only a change with a PASS goes on from the check, and a PASS counts only with a command and its result for each "Done when" line | `tests/run-all.sh --noclaude v1_check` |
+| A research ticket goes through every step, from Ready to Done | `tests/run-all.sh --noclaude v1_research` |
+| The factory does not hand its GitHub login to its Claude sessions, and files that the checker writes never reach the pull request | `tests/run-all.sh --noclaude v1_build` |
 | After a crash of the background service the next one goes on where it stopped. The commands `pause` and `start` work | `tests/run-all.sh --noclaude v1_loop` |
 | With refinement switched off, ideas stay where they are and Ready tickets still go on (with stand-ins for the steps after Ready) | `tests/run-all.sh --noclaude v1_shaping` |
 | An outage of Claude stops new work, and the work goes on afterwards | `tests/run-all.sh --noclaude v1_blocks` |

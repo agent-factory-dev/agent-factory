@@ -40,6 +40,7 @@ A new program with new commands. It replaces the prototype below: work now lives
 ### Setup
 
 - `factory install` sets up an organization: the `work` repository, the settings, the project board and the background service. It lists the steps that only a person can do, and can be run again safely.
+- [docs/uninstall.md](docs/uninstall.md) says how to take the factory out of an organization again.
 
 ### Known limits
 
@@ -47,7 +48,8 @@ A new program with new commands. It replaces the prototype below: work now lives
 - Packages are installed only for Python projects with a `uv.lock` file. Each must be available as a wheel, and a project that is itself a package must list its build backend there.
 - The Mac must stay on power with its lid open.
 - The builder has no network access, so it cannot add a new package to a project.
-- The installer has been tested only against a stand-in for GitHub.
+- A private repository on GitHub's free plan cannot require tests, so a person merges its pull requests.
+- The installer has not yet been run on a new, empty organization.
 
 ## v1.0.0 (prototype)
 

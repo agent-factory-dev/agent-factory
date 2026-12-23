@@ -2,9 +2,14 @@
 
 The [README](../README.md#try-it) has a first try that needs no login. This page is the real set-up.
 
+## Two things to know first
+
+- **A private repository on GitHub's free plan never merges by itself.** GitHub cannot require a check there, so the factory opens the pull request and a person merges it. A public repository, or a paid plan, can require the tests.
+- **A Python project must list its build tool in its lock file.** A project that is itself a package names a build backend (for example `hatchling`) under `[build-system]` in `pyproject.toml`. That backend, and `editables` for hatchling, must also be in `uv.lock`, for example as a development dependency. Without it every build stops and the ticket ends in Blocked.
+
 ## Which projects it fits
 
-A ticket is a fix, a feature or a question to research, in a repository of a GitHub organization. It has to say how its result is checked. For code, the project has to be in Python and use the package manager [uv](https://docs.astral.sh/uv/), or need no packages. Before a build starts, the program installs what the project's `uv.lock` file lists, and nothing else. Each package must be available ready-built (as a wheel), and a project that is itself a package must list its build backend in that file.
+A ticket is a fix, a feature or a question to research, in a repository of a GitHub organization. It has to say how its result is checked. The factory can install packages only for Python projects that use the package manager [uv](https://docs.astral.sh/uv/); other projects work only if their tests need nothing installed. Before a build starts, the program installs what the project's `uv.lock` file lists, and nothing else. Each package must be available ready-built (as a wheel).
 
 ## Set it up
 
@@ -21,7 +26,7 @@ All commands run in the folder cloned in the README's first try. Needed:
    security add-generic-password -U -s agent-factory-claude-token -a claude -w
    ```
 
-2. Make a GitHub App, as [the install guide](v1/install.md) describes. It is a robot identity that the factory uses on GitHub instead of a person's GitHub account, and it has two numbers that the installer needs.
+2. Make a GitHub App, as [the install guide](install.md#github-identity-an-app-first-choice) describes. It is a robot identity that the factory uses on GitHub instead of a person's GitHub account, and it has two numbers that the installer needs.
 
 3. Sign in to GitHub and run the installer. It creates a private repository called `work` for ideas and tickets, a project board, and a background service on the Mac:
 

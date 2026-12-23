@@ -9,9 +9,16 @@ bin/factory install <org> --app-id <App ID> --installation-id <installation ID> 
 
 Run it, do the steps it lists, run it again with the same options, until it prints `no changes` and no steps. Then start the work: `bin/factory start <org>`.
 
+## Two things to know first
+
+- **A private repository on GitHub's free plan never merges by itself.** GitHub cannot require a check there, so the factory opens the pull request and a person merges it. A public repository, or a paid plan, can require the tests.
+- **A Python project must list its build tool in its lock file.** A project that is itself a package names a build backend (for example `hatchling`) under `[build-system]` in `pyproject.toml`. That backend, and `editables` for hatchling, must also be in `uv.lock`, for example as a development dependency. Without it every build stops and the ticket ends in Blocked.
+
 ## Before the first run
 
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) with a Claude login, git, Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/) for Python projects that use it.
 - macOS, the `gh` command signed in as an owner of the org, and a login that may do this: `gh auth refresh -s admin:org,project,workflow`.
+- A Claude login token of the factory's own in the keychain, as [step 1 of the set-up page](try-it.md#set-it-up) says. The factory's sessions do not use the normal login.
 - A git checkout of this repo. The service runs from its own copy of the commit checked out there, in `$AGENT_FACTORY_HOME/v1/service/`, so the checkout may change or go afterwards.
 - A Mac that stays on power with its lid open: the service holds off idle sleep, not the sleep of a closed lid.
 - A `work` repo that exists already must be private and have at least one commit.
@@ -64,27 +71,27 @@ The options fill in a new config. Afterwards the config is the place to change t
 ## The owner's steps
 
 The installer prints only the ones that are missing, with the names filled in. Secrets go into the macOS keychain; only factory code reads them.
-`<item>` is the keychain item named in the site config. The config is at `https://github.com/<org>/work/blob/HEAD/factory/config.yaml`.
+`<item>` is a keychain item name. The installer prints each command with the name filled in, and the site config, which the installer writes once the identity works, holds the same names. The config is at `https://github.com/<org>/work/blob/HEAD/factory/config.yaml`.
 
 ### GitHub identity: an App (first choice)
 
-1. Make it at https://github.com/organizations/<org>/settings/apps/new with:
+1. Make it at `https://github.com/organizations/<org>/settings/apps/new`. The form needs a name (any free one) and a homepage address (the organization's page will do). Set:
    - webhook off;
    - repository permissions Contents, Issues and Pull requests: read and write, Checks and Commit statuses: read;
    - organization permission Projects: read and write;
    - installable only in this org.
-2. Install App, All repositories. Later changes, such as accepting new permissions: https://github.com/organizations/<org>/settings/installations
+2. Install App, All repositories. Later changes, such as accepting new permissions: `https://github.com/organizations/<org>/settings/installations`
 3. Generate a private key on the App's settings page, store it and delete the file: `security add-generic-password -U -s <item> -a <org> -w "$(cat <file>.pem)"`
 4. Run the installer with both numbers: `--app-id <App ID> --installation-id <installation ID>`.
    The App ID is on the App's settings page; the installation ID is the number that ends the installation page's address (in the list linked in step 2, Configure beside the App opens that page). When the config exists already, write them there as `app_id` and `installation_id`.
 
 ### GitHub identity: a machine user (fallback)
 
-1. Make a GitHub account for the factory, invite it at https://github.com/orgs/<org>/people and accept the invitation.
+1. Make a GitHub account for the factory, invite it at `https://github.com/orgs/<org>/people` and accept the invitation.
 2. Signed in as it, make a fine-grained token at https://github.com/settings/personal-access-tokens/new with the org as resource owner, all repositories,
    repository permissions Contents, Issues and Pull requests: read and write, and organization permission Projects: read and write.
 3. Store it; the command asks for it: `security add-generic-password -U -s <item> -a <org> -w`
-4. Give it the Write role in the work repo and in each enabled repo: https://github.com/<repo>/settings/access . 
+4. Give it the Write role in the work repo and in each enabled repo: `https://github.com/<repo>/settings/access`.
 5. Give it the Write role on the board: the project's Settings, Manage access (`<url>/settings/access`).
 
 The installer checks this account's role in the repos and on the board. It cannot check the token's own permissions.

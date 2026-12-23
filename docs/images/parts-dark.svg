@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 424" width="640" height="424" role="img" aria-labelledby="t d">
 <title id="t">The six parts of the factory</title>
-<desc id="d">The factory itself: delivery (ticket to merged code), control (the loop, time limits, pause, blocked tickets) and github (everything that talks to GitHub). Around it: ideas (raw idea to clear ticket), reports (Discord messages, daily and weekly results) and setup (the installer and the project board).</desc>
+<desc id="d">The factory itself: delivery (the Ready gate, then claim, build, check and merge), control (the loop, time limits, pause, blocked tickets) and github (everything that talks to GitHub). Around it: ideas (raw idea to clear ticket), reports (Discord messages, daily and weekly results) and setup (the installer and the project board).</desc>
 <style>
 text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#f0f3f6}
 .h{font-size:24px;font-weight:700}.b{font-size:24px;font-weight:700;text-anchor:middle}.s{font-size:21px;fill:#b6bfc9}
@@ -16,8 +16,8 @@ text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;f
 <text class="h" x="343" y="36">Around it</text>
 <rect class="code" x="16" y="54" width="284" height="108" rx="10"/>
 <text class="h o" x="32" y="88">delivery</text>
-<text class="s o" x="32" y="118">ticket to merged code:</text>
-<text class="s o" x="32" y="145">build, check, merge</text>
+<text class="s o" x="32" y="118">Ready gate to merged code:</text>
+<text class="s o" x="32" y="145">claim, build, check, merge</text>
 <rect class="code" x="16" y="176" width="284" height="108" rx="10"/>
 <text class="h o" x="32" y="210">control</text>
 <text class="s o" x="32" y="240">the loop, time limits,</text>
@@ -28,8 +28,8 @@ text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;f
 <text class="s o" x="32" y="389">to GitHub</text>
 <rect class="extra" x="341" y="54" width="284" height="108" rx="10"/>
 <text class="h o" x="357" y="88">ideas</text>
-<text class="s o" x="357" y="118">raw idea to</text>
-<text class="s o" x="357" y="145">clear ticket</text>
+<text class="s o" x="357" y="118">raw idea to a ticket</text>
+<text class="s o" x="357" y="145">for the Ready gate</text>
 <rect class="extra" x="341" y="176" width="284" height="108" rx="10"/>
 <text class="h o" x="357" y="210">reports</text>
 <text class="s o" x="357" y="240">Discord messages,</text>
