@@ -1,11 +1,14 @@
 """What a PR's branch holds against its base: the paths it changes, how far it is behind, and what a commit of it adds.
 A `Core` first, a repo as "owner/name"."""
 
-import re
+import base64
+import hashlib
+import subprocess
+import tempfile
+from pathlib import Path
 from urllib.parse import quote
 
 from github.hierarchy import paged
-from github.pulls import DIFF
 
 MAX_FILES = 3000  # GitHub lists no more files of a PR than this  # lint: ok
 
@@ -23,36 +26,57 @@ def behind(core, repo, base, head):
     return core.rest("GET", f"/repos/{repo}/compare/{quote(base, safe='')}...{head}?per_page=1")["behind_by"]
 
 
-INDEX = re.compile(r"(?m)^index (\w+)\.\.\w+")  # the line of a file's diff with its blob ids: on the base, and after the change
-HUNK = re.compile(r"(?m)^@@ -[\d,]+ \+[\d,]+ @@")
-
-
 def same_change(core, repo, base, old, new):
-    """Does the commit `new` add to the branch `base` what `old` added, as after a rebase of `old`? The same commits as their
-    authors wrote them (but for `old`'s merge commits, which a rebase drops) and, file by file, the same diff."""
-    (commits, files), (new_commits, new_files) = (_added(core, repo, base, sha) for sha in (old, new))
-    written = [(message, author) for message, author, parents in commits if parents < 2]
-    return (
-        written == [(message, author) for message, author, _ in new_commits]
-        and len(files) == len(new_files)
-        and all(map(_same_file, files, new_files))
-    )
+    """Is the commit `new` nothing but `old` on a newer `base` (a branch), as after a rebase? The same commits as their authors
+    wrote them (but for `old`'s merge commits, which a rebase drops), and every file exactly as git's three-way merge of `old`'s
+    change onto the newer base makes it."""
+    (fork, commits), (new_fork, new_commits) = (_added(core, repo, base, sha) for sha in (old, new))
+    if [(message, author) for message, author, parents in commits if parents < 2] != [c[:2] for c in new_commits]:
+        return False
+    trees = [_tree(core, repo, sha) for sha in (fork, old, new_fork, new)]
+    if None in trees:
+        return False
+    return all(_follows(core, repo, *(t.get(path) for t in trees)) for path in set().union(*trees))
 
 
 def _added(core, repo, base, head):
-    """([(message, author, number of parents)] of the commits `head` has and `base` does not, the diff of each file)."""
-    url = f"/repos/{repo}/compare/{quote(base, safe='')}...{head}"
-    got = core.rest("GET", url)
+    """(where `head` left `base`, [(message, author, number of parents)] of the commits it has and `base` does not)."""
+    got = core.rest("GET", f"/repos/{repo}/compare/{quote(base, safe='')}...{head}")
     commits = [(x["commit"]["message"], x["commit"]["author"], len(x["parents"])) for x in got["commits"]]
     if got["total_commits"] != len(commits):  # GitHub cut the list short: equal to no other
         commits.append((head, None, 1))
-    return commits, re.split(r"(?m)^(?=diff --git )", core.rest("GET", url, accept=DIFF))
+    return got["merge_base_commit"]["sha"], commits
 
 
-def _same_file(old, new):
-    """A file the base did not change comes out of a rebase byte for byte, blob ids and line numbers too. One the base did change
-    may differ in those, and in nothing else. A binary file, or text that is not UTF-8, has only its blob ids to tell it apart."""
-    was, now = INDEX.search(old), INDEX.search(new)
-    if not (was and now) or was[1] == now[1] or "\nBinary files " in old or "\ufffd" in old + new:
-        return old == new
-    return HUNK.sub("@@", INDEX.sub("index", old)) == HUNK.sub("@@", INDEX.sub("index", new))
+def _tree(core, repo, commit):
+    """{path: (mode, blob id)} of every file in `commit`. None when GitHub does not list them all."""
+    got = core.rest("GET", f"/repos/{repo}/git/trees/{commit}?recursive=1")
+    return None if got["truncated"] else {e["path"]: (e["mode"], e["sha"]) for e in got["tree"] if e["type"] != "tree"}
+
+
+def _follows(core, repo, was, judged, base, head):
+    """Is `head` what one file becomes when the change from `was` to `judged` is put on `base`? Each is (mode, blob id), or None
+    for no file."""
+    if base in (was, judged):  # the base left it alone, or made the very same change
+        return head == judged
+    if judged == was:  # the change left it alone
+        return head == base
+    if not (was and judged and base and head):  # one side added or removed what the other changed
+        return False
+    merged = _merge(*(_blob(core, repo, sha) for _, sha in (base, was, judged)))
+    mode = base[0] if judged[0] == was[0] else judged[0]
+    return merged is not None and head == (mode, hashlib.sha1(b"blob %d\0%s" % (len(merged), merged)).hexdigest())
+
+
+def _blob(core, repo, sha):
+    return base64.b64decode(core.rest("GET", f"/repos/{repo}/git/blobs/{sha}")["content"])
+
+
+def _merge(base, was, judged):
+    """git's three-way merge of one file's bytes. None when the two changes collide, or the file is not text."""
+    with tempfile.TemporaryDirectory() as folder:
+        paths = [Path(folder, name) for name in ("base", "was", "judged")]
+        for path, data in zip(paths, (base, was, judged), strict=True):
+            path.write_bytes(data)
+        got = subprocess.run(["git", "merge-file", "-p", *paths], capture_output=True, check=False)
+    return got.stdout if got.returncode == 0 else None

@@ -216,7 +216,7 @@ transitions:
     from: CI
     to: Checking
     mover: code
-    trigger: CI green, but the PR holds a commit that no checker has passed
+    trigger: the PR holds a commit that no checker has passed, whatever its checks say
     condition: the last PASS names another commit, and not the same change on an older base, or it names none; Rounds stay
   - id: 29c
     from: Merging

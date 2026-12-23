@@ -355,13 +355,28 @@ COMMIT = "no record of which commit passed"
 OTHER = "what passed the check is commit"
 
 
-def push(w, item, message="one more", diff="+one more\n"):
+def edit(files, path="src/a.py", old=b"", new=b"", mode=None):
+    """`files` with one of them changed."""
+    was_mode, data = files.get(path, ("100644", b""))
+    assert old in data, old
+    return files | {path: (mode or was_mode, data.replace(old, new, 1) if old else data + new)}
+
+
+def push(w, item, message="one more"):
     """A commit that somebody else adds to the PR's branch."""
     head = pull(w, item)["head"]
-    messages, held = w.server.pr.holds_of(head["sha"])
+    messages, fork, files = w.server.pr.holds_of(head["sha"])
     new = f"{head['sha']}-pushed"
-    w.server.pr.holds[new] = ([*messages, message], held + diff)
+    w.server.pr.holds[new] = ([*messages, message], fork, edit(files, new=b"one more\n"))
     pull(w, item)["head"] = {**head, "sha": new}
+
+
+def main_moves(w, files):
+    """main gets a new commit with these files, and the PR's branch is behind it."""
+    pr = w.server.pr
+    name = f"m{len(pr.trees)}"
+    pr.trees[name] = files
+    pr.main, pr.behind = name, 1
 
 
 def said(w, item):
@@ -435,10 +450,14 @@ def test_a_commit_pushed_after_the_rebase_is_caught():
 def test_the_factorys_rebase_is_merged_without_a_second_check():
     with world(STATE.MERGING) as (w, item):
         judged = pull(w, item)["head"]["sha"]
-        for _ in range(2):  # main may move again while the checks of the first rebase run
-            w.server.pr.behind = 1
+        passed = w.server.pr.holds_of(judged)[2]
+        main = w.server.pr.trees["m0"]
+        for new in (b"first\n", b"second\n"):  # main may move again, in the same file, while the first rebase's checks run
+            main = edit(main, old=b"line 1\n", new=new + b"line 1\n")
+            main_moves(w, main)
             assert tick(w, item, WITH_CHECK) == STATE.MERGING
-        assert pull(w, item)["head"]["sha"] == f"{judged}-rebased-rebased"
+        head = pull(w, item)["head"]["sha"]
+        assert head == f"{judged}-rebased-rebased" and w.server.pr.holds[head][2] != passed
         w.checks(item, "success")
         tick(w, item, WITH_CHECK)
         assert_done(w, item)
@@ -446,46 +465,88 @@ def test_the_factorys_rebase_is_merged_without_a_second_check():
         assert len(contracts.notes(w.ctx(), item, "checker-verdict")) == 1
 
 
-FILES = "diff --git a/a.py b/a.py\nindex 1111..2222 100644\n@@ -1 +1 @@ def f():\n-a\n+b\n"
-BINARY = "diff --git a/i.png b/i.png\nindex 3333..4444 100644\nBinary files a/i.png and b/i.png differ\n"
-REBASED = FILES.replace("1111..2222", "7777..8888").replace("-1 +1", "-9 +9")  # main changed a.py too
+BLOCK = b"def f():\n    pass\n\n\n\n\n\n\n"
+MAIN = {
+    "a.py": ("100644", b"# top\n\n\n\n\n\n\n\n" + BLOCK + BLOCK),  # two blocks that look alike
+    "b.py": ("100644", b"b\n"),
+    "i.png": ("100644", b"\x00png"),
+}
+PASSED = edit(MAIN, "a.py", b"    pass\n", b"    return 1\n")  # in the first block
+NEWER = edit(MAIN, "a.py", b"# top\n", b"# top\n# more\n")  # main changed a.py too
+REBASED = edit(NEWER, "a.py", b"    pass\n", b"    return 1\n")
 
 
-def passed_and_head(w, item, passed, head):
-    """What the judged commit holds, and what the commit that is on the PR now holds: (commit messages, diff) each."""
+def rebased_to(w, item, passed, head, main=NEWER, messages=("work",)):
+    """One tick after somebody put `head` on the PR in place of the judged commit, `passed`, which left from `MAIN`."""
     sha = pull(w, item)["head"]["sha"]
-    w.server.pr.holds |= {sha: passed, "other": head}
+    w.server.pr.trees |= {"f0": MAIN, "f1": main}
+    w.server.pr.holds |= {sha: (["work"], "f0", passed), "other": (list(messages), "f1", head)}
     pull(w, item)["head"] = {**pull(w, item)["head"], "sha": "other"}
     w.checks(item, "success")
     tick(w, item)
 
 
-def test_any_difference_but_the_base_is_checked_again():
-    for messages, diff in (
-        (["work", "an empty commit"], FILES + BINARY),
-        (["work", "Merge branch 'main'"], FILES + BINARY),  # a merge commit that arrives is a commit too
-        (["work"], FILES.replace("+b", "+c") + BINARY),
-        (["work"], FILES.replace("100644", "100755") + BINARY),
-        (["work"], FILES.replace("2222", "9999") + BINARY),  # main left a.py alone, so its blob id has to stay
-        (["work"], FILES.replace("-1 +1", "-9 +9") + BINARY),  # and the place of the change
-        (["work"], REBASED.replace("def f():", "def g():") + BINARY),  # moved to another function
-        (["work"], FILES + BINARY.replace("4444", "5555")),
-        (["work"], FILES + BINARY.replace("3333..4444", "5555..6666")),
-        (["work"], FILES),
+def test_a_commit_that_differs_only_in_its_base_is_merged():
+    for passed, main, head in (
+        (PASSED, MAIN, PASSED),
+        (PASSED, NEWER, REBASED),
+        (PASSED, edit(MAIN, "b.py", new=b"2\n"), edit(PASSED, "b.py", new=b"2\n")),
+        (edit(MAIN, "b.py", new=b"2\n"), edit(MAIN, "b.py", new=b"2\n"), edit(MAIN, "b.py", new=b"2\n")),  # main got it too
     ):
         with world(STATE.MERGING) as (w, item):
-            passed_and_head(w, item, (["work"], FILES + BINARY), (messages, diff))
+            rebased_to(w, item, passed, head, main)
+            assert_done(w, item)
+            assert not said(w, item)
+
+
+def test_any_difference_but_the_base_is_checked_again():
+    second = edit(NEWER, "a.py", BLOCK + BLOCK, BLOCK + BLOCK.replace(b"    pass\n", b"    return 1\n"))
+    for head, passed in (
+        (edit(REBASED, "a.py", new=b"evil\n"), PASSED),
+        (second, PASSED),  # the same edit in the other block, with the same lines around it
+        (edit(REBASED, "a.py", mode="100755"), PASSED),
+        (edit(REBASED, "b.py", new=b"evil\n"), PASSED),  # a file the change never touched
+        (edit(REBASED, "c.py", new=b"evil\n"), PASSED),
+        ({k: v for k, v in REBASED.items() if k != "b.py"}, PASSED),
+        (NEWER, PASSED),  # the change is gone
+        (edit(REBASED, "i.png", new=b"\x01"), edit(PASSED, "i.png", new=b"\x02")),
+        (edit(REBASED, "b.py", new=b"\xe8\n"), edit(PASSED, "b.py", new=b"\xe9\n")),  # two bytes that are not UTF-8
+    ):
+        with world(STATE.MERGING) as (w, item):
+            rebased_to(w, item, passed, head)
             assert_checked_again(w, item, OTHER)
-    with world(STATE.MERGING) as (w, item):  # bytes that are not UTF-8 all read alike
-        passed_and_head(w, item, (["work"], FILES.replace("+b", "+\ufffd")), (["work"], REBASED.replace("+b", "+\ufffd")))
+    for messages in (("work", "an empty commit"), ("work", "Merge branch 'main'"), ("other words",)):
+        with world(STATE.MERGING) as (w, item):
+            rebased_to(w, item, PASSED, REBASED, messages=messages)
+            assert_checked_again(w, item, OTHER)
+
+
+def test_a_file_that_both_changed_and_git_cannot_merge_is_checked_again():
+    both = edit(MAIN, "i.png", new=b"\x01")
+    with world(STATE.MERGING) as (w, item):
+        rebased_to(w, item, edit(MAIN, "i.png", new=b"\x02"), edit(MAIN, "i.png", new=b"\x02"), both)
         assert_checked_again(w, item, OTHER)
 
 
 def test_a_rebase_that_drops_a_merge_commit_is_merged():
     with world(STATE.MERGING) as (w, item):
-        passed_and_head(w, item, (["work", "Merge branch 'main'"], FILES + BINARY), (["work"], REBASED + BINARY))
+        sha = pull(w, item)["head"]["sha"]
+        w.server.pr.trees |= {"f0": MAIN, "f1": NEWER}
+        w.server.pr.holds |= {sha: (["work", "Merge branch 'main'"], "f0", PASSED), "other": (["work"], "f1", REBASED)}
+        pull(w, item)["head"] = {**pull(w, item)["head"], "sha": "other"}
+        w.checks(item, "success")
+        tick(w, item)
         assert_done(w, item)
         assert not said(w, item)
+
+
+def test_an_unchecked_commit_goes_to_checking_whatever_its_checks_say():
+    for found in ([], [("ci", None)], [("ci", "failure")]):
+        with world(STATE.CI) as (w, item):
+            push(w, item)
+            runs(w, item, *found)
+            tick(w, item)
+            assert_checked_again(w, item, OTHER)
 
 
 def test_every_return_to_checking_says_why():
