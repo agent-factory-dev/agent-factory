@@ -17,7 +17,7 @@ Never a bare "account". Say the full name: GitHub account, AWS account, Discord 
 - The loop and the starter each run from an installed copy, never from a checkout: a change here reaches them only through `factory service install` and `factory-install`.
 
 ## Rules
-- The repo is public: no secret, personal name, home path or account data goes into a file, commit or PR. A branch is pushed only after the maintainers' scan reports 0 findings (instructions: `.claude/worktrees/workshop/CLAUDE.md`).
+- The repo is public: no secret, personal name, home path or account data goes into a file, commit or PR. A branch is pushed only after the maintainers' scan reports 0 findings (instructions, where present: `.claude/worktrees/workshop/CLAUDE.md` under the main checkout, not under a session's worktree).
 - Agents may file Ideas, never Ready tickets: only shaping makes one, from a triaged Idea.
 - No item caps. Claude Code only.
 - Ask before spending money or using anything paid.
