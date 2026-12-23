@@ -311,7 +311,8 @@ class World:
             claim["pr"] = f"{TARGET}#{pr['number']}"
         contracts.save_claim(ctx, item, claim)
         if state in (STATE.CI, STATE.MERGING, STATE.YOUR_MERGE, STATE.DONE):
-            contracts.add_note(ctx, item, "checker-verdict", GOOD["checker-verdict"], "PASS")
+            head = self.server.pulls[contracts.parse_ref(claim["pr"])]["head"]["sha"]
+            contracts.add_note(ctx, item, "checker-verdict", GOOD["checker-verdict"] | {"commit": head}, "PASS")
         if state in (STATE.MERGING, STATE.YOUR_MERGE, STATE.DONE):
             self.checks(item, "success")
         if state == STATE.SENT_BACK:
@@ -383,7 +384,7 @@ def _check(ctx, item):
     _, got = _session(ctx, item, "checker", int(ctx.fields(item).get(contracts.ROUNDS) or 0))
     if got is None or not got.ok:
         return
-    contracts.add_note(ctx, item, "checker-verdict", got.result, got.verdict)
+    contracts.add_note(ctx, item, "checker-verdict", got.result | {"commit": got.commit}, got.verdict)
     if got.verdict == "PASS":
         ctx.move(item, STATE.CI, "checker PASS", **got.usage)
     else:
