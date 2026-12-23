@@ -73,6 +73,12 @@ class Hook(BuildHookInterface):
 HOOK
     (cd "$P5" && UV_CACHE_DIR="$H/lockcache" tmo 240 "$UVR" lock -q && git init -q) 2>/dev/null || WS=0
   fi
+  # p6: what `uv init` makes: the uv_build backend, whose hook runs the `uv-build` program it finds on PATH
+  if [ "$WS" = 1 ]; then
+    P6="$H/lockgen/p6"; mkdir -p "$P6/src/fresh"; echo "NAME = 'fresh'" > "$P6/src/fresh/__init__.py"
+    printf '[project]\nname = "fresh"\nversion = "0.1.0"\nrequires-python = ">=3.9"\n[dependency-groups]\nbuild = ["uv_build==0.10.7"]\n[tool.uv]\ndefault-groups = ["build"]\n[build-system]\nrequires = ["uv_build==0.10.7"]\nbuild-backend = "uv_build"\n' > "$P6/pyproject.toml"
+    (cd "$P6" && UV_CACHE_DIR="$H/lockcache" tmo 240 "$UVR" lock -q && git init -q) 2>/dev/null || WS=0
+  fi
   [ "$WS" = 1 ] || echo "note: cannot lock the hatchling workspace (no network?): the option C checks are not run"
   [ "$WS" = 1 ] || [ "${CI:-}" != true ] || ok "CI: PyPI is reachable (the hatchling workspace locks)" 1
   say "real uv: the area's own pyproject, builds, hooks"
@@ -132,8 +138,12 @@ if ws:
     assert out.strip() == str(clone / "src/solo/__init__.py"), (out, log)
     assert (clone / ".venv/hook-result").read_text() == "home:1 factory:1 cache:1", (clone / ".venv/hook-result").read_text()
     assert not (site / "cache/uv/POISON").exists() and not list((site / "cache/uv").rglob("POISON"))
+    say("p6: a uv_build project"); why, clone, log = go("p6")
+    assert why == "", (why, tail(h / "p6.log"))
+    out = subprocess.run([str(clone / ".venv/bin/python"), "-c", "import fresh; print(fresh.__file__)"], capture_output=True, text=True).stdout
+    assert out.strip() == str(clone / "src/fresh/__init__.py"), (out, log)
 PY
-  ok "real uv: the area's own pyproject.toml neither breaks nor claims the clone; a third-party build fails (wheels only); a two-member hatchling workspace and a single hatchling project under the area's pyproject.toml are built editable from the clone with the hash-locked backend (no network); the build hook cannot read HOME or the area's .factory/ nor write the area's uv cache (EPERM), and the build still succeeds; a backend not in uv.lock is refused" $?
+  ok "real uv: the area's own pyproject.toml neither breaks nor claims the clone; a third-party build fails (wheels only); a two-member hatchling workspace and a single hatchling project under the area's pyproject.toml are built editable from the clone with the hash-locked backend (no network); the build hook cannot read HOME or the area's .factory/ nor write the area's uv cache (EPERM), and the build still succeeds; a backend not in uv.lock is refused; a uv_build project is built" $?
 
   # ---- a repo that pins a Python the system python3 lacks, but the owner has as a uv-managed install: prepare finds it
   # (the folder is looked up once by the area's setup and saved: wall.python_dir), reads it read-only in steps 1 and 2, never

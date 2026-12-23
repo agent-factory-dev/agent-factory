@@ -323,11 +323,13 @@ def build_own(own, clone, venv, build, uv, sandbox, go, pydir=""):
     }  # fmt: skip
     pyread = [pydir] if pydir else []  # the venv's python links into it: read-only
     py = str(Path(venv, "bin", "python"))  # the venv's python: every call below passes -I (or is uv's --python)
+    # a backend may run a program its own package installed (uv_build runs `uv-build`), as in an activated environment
+    hook = {**e, "PATH": f"{Path(venv, 'bin')}:{e['PATH']}"}
     built = []  # (dist-info folder name, the package's folder in the clone)
     for i, rel in enumerate(own):
         where, out = Path(clone) / rel, wheels / str(i)
         out.mkdir()
-        if why := go([py, "-I", "-c", PEP660, str(out)], [venv, build], [clone, *pyread], where, e, False,
+        if why := go([py, "-I", "-c", PEP660, str(out)], [venv, build], [clone, *pyread], where, hook, False,
                      f"build_editable of {rel} (its backend from the venv, cwd {where})"):  # fmt: skip
             return why
         whl = sorted(out.glob("*.whl"))
