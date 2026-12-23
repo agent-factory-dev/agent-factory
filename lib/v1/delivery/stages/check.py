@@ -118,12 +118,11 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
             "ticket.md": f"# {issue['title']}\n\n{issue['body']}",
             "diff.patch": diff.strip() or "(this PR changes no file)",
             "pull-request.md": pr["body"] or "(this PR has no text)",
+            "comments.md": _comments(ctx, item) or "(nobody has commented on this ticket)",  # always there: the change may hold a false one
         },
         "repo": parse_ref(claim["pr"])[0],
         "branch": claim["branch"],
     }
-    if said := _comments(ctx, item):
-        inputs["files"]["comments.md"] = said
     handle = start_session(ctx, ROLE, _prompt(kind, job, wanted), workdir, inputs)
     counts = {**claim["counts"], "checker-retries": claim["counts"].get("checker-retries", 0) + retries}
     update_claim(ctx, item, session=handle, step=ROLE, counts=counts)

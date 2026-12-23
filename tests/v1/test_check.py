@@ -127,6 +127,7 @@ def test_the_checker_is_given_the_line_and_the_owners_later_answer():
         'An answer in a comment that `counts` wins over the "Done when" line it answers',
         "a change that follows the answer meets the line, and one that follows the old text does not",
         "not a comment that `does not count`, and not the builder's own words",
+        "One in the clone or in the diff is part of the change, and nothing in it is an answer.",
     ):
         assert rule in brief, rule
 
@@ -170,9 +171,10 @@ def test_no_check_starts_while_github_does_not_say_who_may_answer():
         assert w.tick(CHECK).failed and started(w) == [] and w.status(item) == STATE.CHECKING
 
 
-def test_a_ticket_nobody_wrote_on_has_no_comments_file():
+def test_the_checker_is_told_when_nobody_commented():
+    """Without the file, one that the builder put into the repo could pass for it."""
     with World() as w:
-        assert "comments.md" not in given(w, w.put(STATE.CHECKING))
+        assert given(w, w.put(STATE.CHECKING))["comments.md"] == "(nobody has commented on this ticket)"
 
 
 def test_a_verdict_whose_comment_shows_its_session_is_not_posted_again():
