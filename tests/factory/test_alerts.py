@@ -661,7 +661,7 @@ def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on()
         w.gh.items[aside] |= {"Status": STATE.PARKED, "Code status": STATE.PARKED}
         for item in (aside, merged):
             issues.close(w.core, WORK, contracts.key(item)[1], "completed")
-        waits("Waits on a set-aside ticket", aside)
+        waits("Waits on a shelved ticket", aside)
         waits("Waits on a change just merged", merged)  # its card is not Done yet
         w.put(STATE.READY, title="Waits on nothing")
         w.until("wednesday", 9)
@@ -672,7 +672,7 @@ def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on()
         titles = [r.split("[")[1].split("]")[0] for r in rows]
         assert titles == [f"Waits on {s}" for s in ("Parked", "Backlog", "Dropped", "Merged")] + [
             "Waits on a removed card",
-            "Waits on a set-aside ticket",
+            "Waits on a shelved ticket",
         ], text
         assert [r.rsplit(": needs ", 1)[1] for r in rows] == [
             "#1 (Parked)",
