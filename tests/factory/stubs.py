@@ -179,6 +179,8 @@ class StubRunner:
             for (repo, _), pr in self.pulls.items():
                 if result.ok and (repo, pr["head"]["ref"]) == (inputs["repo"], inputs["branch"]):
                     result.commit = pr["head"]["sha"]
+                    if inputs.get("commit") not in (None, result.commit):  # as delivery/session.py: it does not run on another commit
+                        result = failure("bad-result")
             s = self.sessions[str(workdir)] = {"handle": handle, "result": result, "prompt": prompt, "inputs": inputs}
         return s["handle"]
 

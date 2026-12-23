@@ -277,6 +277,29 @@ def test_a_verdict_on_a_branch_that_moved_does_not_count():
         assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"]
 
 
+def test_a_push_between_the_diff_and_the_clone_is_not_passed():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        ref, pr = next(iter(w.server.pulls.items()))
+        real = pulls.diff
+
+        def push_after_the_read(*a):
+            got = real(*a)
+            pr["head"]["sha"], w.server.diffs[ref], pulls.diff = "another-commit", "+what was pushed", real
+            return got
+
+        pulls.diff = push_after_the_read
+        try:
+            ticks(w, 2)
+        finally:
+            pulls.diff = real
+        assert w.status(item) == STATE.CHECKING and verdicts(w, item) == [], (w.status(item), verdicts(w, item))
+        ticks(w, 1)  # the second session is given the new commit and its diff
+        assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"]
+        assert [v["commit"] for v in verdicts(w, item)] == ["another-commit"]
+        assert w.runner.sessions[w.runner.started[-1][1]]["inputs"]["files"]["diff.patch"] == "+what was pushed"
+
+
 def test_a_verdict_fits_a_comment_and_names_no_folder_of_the_session():
     good, name = answer("checker", verdict="FAIL").result, "r7-1-checker-0"
     case = {

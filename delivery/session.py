@@ -371,11 +371,19 @@ class Keeper:
             raise Fault("bad-result", f"{self.repo} has no commits yet")
         self.default = head[1]
         kept = self.branch and f"\trefs/heads/{self.branch}\n" in listed
-        refs = [f"+refs/heads/{b}:refs/heads/{b}" for b in ([self.default, self.branch] if kept else [self.default])]
+        into = self.inputs["base"] or self.default  # the branch the change is to be merged into
+        refs = [f"+refs/heads/{b}:refs/heads/{b}" for b in sorted({self.default, into, self.branch if kept else into})]
         self.github("fetch", "-q", "--no-tags", self.job["url"], *refs)
         git(self.origin, "symbolic-ref", "HEAD", f"refs/heads/{self.default}")
         self.base = out(self.origin, "rev-parse", f"refs/heads/{self.default}")
         self.start_at = out(self.origin, "rev-parse", f"refs/heads/{self.branch}") if kept else self.base
+        if given := self.inputs["commit"]:
+            if self.start_at != given:
+                raise Fault("bad-result", f"{self.branch} is no longer at {given[:10]}, the commit it was to be checked at")
+            # made here from the commit itself: a diff read from the PR may be of another one that was pushed for a moment.
+            # In this bare repo no .gitattributes of the change can hide a file's lines.
+            diff = _text(git(self.origin, "diff", f"refs/heads/{into}...{given}").stdout).strip()
+            self.inputs["files"]["diff.patch"] = diff or "(this PR changes no file)"
 
     def github(self, *args):
         self.left()
