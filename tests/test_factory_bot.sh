@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `factory-bot setup` and `invite`, and the bot's settings file: the token is typed hidden, saved with mode 600 and never shown. The bot
-# itself runs in the loop (tests/v1/test_bot.py). No network: the one call to Discord is replaced.
+# itself runs in the loop (tests/factory/test_bot.py). No network: the one call to Discord is replaced.
 set -u
 cd "$(dirname "$0")/.."
 exec python3 -I - "$(pwd -P)" <<'PY'

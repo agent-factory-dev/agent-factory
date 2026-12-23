@@ -1,6 +1,6 @@
 # agents/
 
-The instructions of each kind of Claude session the program starts, one file per role, in `v1/`. The program picks the role; the model comes from the site config (`models`), not from these files.
+The instructions of each kind of Claude session the program starts, one file per role, in `roles/`. The program picks the role; the model comes from the site config (`models`), not from these files.
 
 | File | The session |
 |---|---|

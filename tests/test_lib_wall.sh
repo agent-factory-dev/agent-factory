@@ -11,7 +11,7 @@ trap 'rm -rf "${H:?}"' EXIT
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
-# a session's area as the setup makes it (lib/v1/delivery/session.py), and a sibling area beside it
+# a session's area as the setup makes it (delivery/session.py), and a sibling area beside it
 A2="$H/areas/a2"; B="$H/areas/b"; S="$A2/.factory"; mkdir -p "$S/config" "$S/work" "$S/shell/tmp" "$S/repo" "$S/plugin" "$B/.factory/config"
 python3 -I - "$ROOT" "$S" <<'PY'; ok "the settings of an area are made" $?
 import importlib.util, json, sys

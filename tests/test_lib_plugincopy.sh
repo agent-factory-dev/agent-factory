@@ -14,7 +14,7 @@ import importlib.util, os, shutil, sys
 from pathlib import Path
 s = importlib.util.spec_from_file_location("pc", sys.argv[1] + "/lib/plugincopy.py"); pc = importlib.util.module_from_spec(s); s.loader.exec_module(pc)
 site = Path(sys.argv[2]) / "area/.factory"; copy, lock = pc.copy_dir(site), pc.lock_path(site)
-shutil.copytree(Path(sys.argv[1]) / "agents/v1", copy / "agents")
+shutil.copytree(Path(sys.argv[1]) / "agents/roles", copy / "agents")
 pc.write_lock(lock, "1.0.0", "a" * 40, pc.tree_hash(copy))
 def refused(want):
     try:

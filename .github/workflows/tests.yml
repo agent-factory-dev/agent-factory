@@ -37,7 +37,7 @@ jobs:
           uvx ruff@0.17.8 check . "${PYS[@]}"
           uvx ruff@0.17.8 format --check . "${PYS[@]}"
 
-      - name: No hardcoded values in the v1 code (lib/v1/ and bin/factory; values belong in the site config)
+      - name: No hardcoded values in the factory's code (the six folders and bin/factory; values belong in the site config)
         run: python3 tools/lint_hardcoded.py
 
   scope:

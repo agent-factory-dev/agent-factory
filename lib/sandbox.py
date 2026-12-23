@@ -1,5 +1,5 @@
 """Run a command under macOS sandbox-exec: the only way the factory touches code a builder could
-have written (a work clone, a checkout of its commits). Used by lib/v1/delivery/session.py and lib/prepare.py
+have written (a work clone, a checkout of its commits). Used by delivery/session.py and lib/prepare.py
 (standard library only). site-run, named in this file, is the prototype's, in archive/bin/. Never falls back to running unsandboxed: no sandbox = RuntimeError.
 
 The profile starts from allow-default (a full deny-default profile breaks git's xcrun shim) and
