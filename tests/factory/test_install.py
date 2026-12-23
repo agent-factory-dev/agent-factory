@@ -256,11 +256,11 @@ def test_with_only_optional_steps_left_it_says_how_to_start_and_exits_0():
         w.discord(token="t")
         code, out, _ = w.install(*APP)  # GitHub's own workflows are still on: required steps
         assert code == 1 and f"bin/factory start {ORG}" not in out, out
-        assert out.index("turn it off") < out.index("optional:") < out.index("healthchecks.io"), out
+        assert out.index("turn it off") < out.index("optional,") < out.index("healthchecks.io"), out
         w.workflows_off()
         code, out, err = w.install()
         assert code == 0 and not err and "left to do by hand" not in out, out + err
-        assert out.index("optional:") < out.index("1. Make a check at https://healthchecks.io") < out.index("factory-bot setup"), out
+        assert out.index("optional,") < out.index("1. Make a check at https://healthchecks.io") < out.index("factory-bot setup"), out
         assert f"To start the work: bin/factory start {ORG}" in out
 
 
