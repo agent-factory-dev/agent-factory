@@ -22,6 +22,7 @@ from control.contracts import (
     reason_words,
     span,
 )
+from delivery import claim
 from github import fields as gh_fields
 from github import hierarchy, issues
 from github.core import GHError
@@ -46,11 +47,11 @@ STUCK, HELD_UP = "Taking unusually long", f"{STATE.READY}, but needs another tic
 NOTES = {  # under a list that shows something
     TO_PICK: f"{triage.SCALE} Value: all three in one number, the highest first.",
     STUCK: "You have nothing to do for these: if one hangs, the factory stops it by itself, then tries again or tells you.",
-    HELD_UP: f'To free one: drag what it needs to {STATE.SHAPING}. If that is {STATE.DROPPED}, remove the link "blocked by" on GitHub instead.',
+    HELD_UP: f'To free one: drag what it needs to {STATE.SHAPING}. If that one is closed, {STATE.DROPPED} or {STATE.MERGED}, remove the link "blocked by" on GitHub instead.',
 }
 LATER = f"Set aside ({STATE.PARKED})"
 WHEN = "%A %d %B %H:%M"
-NOBODY_WORKS_ON = (STATE.PARKED, STATE.BACKLOG, STATE.DROPPED)
+NOBODY_WORKS_ON = (STATE.PARKED, STATE.BACKLOG, STATE.DROPPED, STATE.MERGED)
 
 
 def issue_url(ctx, item):
@@ -117,13 +118,18 @@ def text(ctx, start, end, weekly):
 
 
 def _held_up(ctx, cards):
-    """[(item, "#12 (Parked), ...")] of the Ready tickets with a blocked-by link to an item in one of those states. A
-    Dropped one is closed, so the ticket may be claimed all the same, without what it needs."""
+    """[(item, "#12 (Parked), ...")] of the Ready tickets held by a blocked-by link to something nobody works on: an open item in
+    one of those states, or one closed without its work being done. The ticket is not claimed while the link holds (claim.holds).
+    A closed one whose card is still on its way to Done is not named."""
     states, found = {issue_url(ctx, c.name): c.status for c in cards}, []
     for c in cards:
         if c.status == STATE.READY:
-            on = [(b["number"], states.get(b["html_url"])) for b in hierarchy.blocked_by(ctx.core, *ctx.issue(c.name))]
-            named = [f"#{n} ({state})" for n, state in on if state in NOBODY_WORKS_ON]
+            named = []
+            for b in hierarchy.blocked_by(ctx.core, *ctx.issue(c.name)):
+                state, closed = states.get(b["html_url"]), b["state"] != "open"
+                if state not in IN_FLIGHT and claim.holds(ctx, c.name, b) if closed else state in NOBODY_WORKS_ON:
+                    said = "closed, not done" if closed and state not in (STATE.DROPPED, STATE.MERGED) else state
+                    named.append(f"#{b['number']} ({said})")
             if named:
                 found.append((c.name, ", ".join(named)))
     return found
