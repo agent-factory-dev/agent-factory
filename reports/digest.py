@@ -47,11 +47,11 @@ STUCK, HELD_UP = "Taking unusually long", f"{STATE.READY}, but needs another tic
 NOTES = {  # under a list that shows something
     TO_PICK: f"{triage.SCALE} Value: all three in one number, the highest first.",
     STUCK: "You have nothing to do for these: if one hangs, the factory stops it by itself, then tries again or tells you.",
-    HELD_UP: f'To free one: drag what it needs to {STATE.SHAPING}. If that one is closed ({STATE.DROPPED}, say), remove the link "blocked by" on GitHub instead.',
+    HELD_UP: f'To free one: drag what it needs to {STATE.SHAPING}. If that one is closed, {STATE.DROPPED} or {STATE.MERGED}, remove the link "blocked by" on GitHub instead.',
 }
 LATER = f"Set aside ({STATE.PARKED})"
 WHEN = "%A %d %B %H:%M"
-NOBODY_WORKS_ON = (STATE.PARKED, STATE.BACKLOG, *claim.NOT_BUILT)
+NOBODY_WORKS_ON = (STATE.PARKED, STATE.BACKLOG, STATE.DROPPED, STATE.MERGED)
 
 
 def issue_url(ctx, item):

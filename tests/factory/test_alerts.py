@@ -662,7 +662,7 @@ def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on()
         (text,) = w.said()
         *rows, step = lines_under(text, "Ready, but needs another ticket that nobody works on: 5")
         assert step.startswith("To free one: drag what it needs to Shaping"), step
-        assert "If that one is closed" in step and 'remove the link "blocked by" on GitHub' in step, step
+        assert "If that one is closed, Dropped or Merged" in step and 'remove the link "blocked by" on GitHub' in step, step
         titles = [r.split("[")[1].split("]")[0] for r in rows]
         assert titles == [f"Waits on {s}" for s in ("Parked", "Backlog", "Dropped", "Merged")] + ["Waits on a removed card"], text
         assert [r.rsplit(": needs ", 1)[1] for r in rows] == [

@@ -105,8 +105,11 @@ def test_a_ticket_that_needs_one_closed_without_its_work_is_not_claimed():
         left = w.put(STATE.DROPPED)
         held = [blocked_on(w, b) for b in (dropped, merged, by_button, unsettled, left)]
         del w.gh.items[left]  # the card was taken off the board
-        dragged = w.put(STATE.DROPPED)
-        held.append(blocked_on(w, dragged))
+        dragged, rethink, unqueued = w.put(STATE.DROPPED), w.put(STATE.RETHINK), w.put(STATE.READY)
+        w.gh.items[unqueued] |= {"Status": STATE.PARKED, "Code status": STATE.PARKED}  # a ticket a person took out of the queue
+        for blocker in (rethink, unqueued):
+            issues.close(w.core, *w.ctx().issue(blocker), "completed")
+        held += [blocked_on(w, b) for b in (dragged, rethink, unqueued)]
         w.drag(dragged, STATE.DONE)  # by a person: not what code wrote
         w.cfg["workers"] = len(held) + 1  # one of them is the Building blocker's
         tick(w)
@@ -133,6 +136,9 @@ def test_a_ticket_dropped_with_the_default_close_button_holds_in_the_same_tick()
         issues.close(w.core, *w.ctx().issue(blocker), "completed")
         tick(w, {name: found[name] for name in ("moves", "claim")})
         assert w.status(blocker) == STATE.DROPPED and w.status(item) == STATE.READY and claims(w, item) == []
+        del w.gh.items[blocker]  # then taken off the board: the history still says Dropped
+        tick(w)
+        assert w.status(item) == STATE.READY and claims(w, item) == []
 
 
 def test_removing_the_link_lets_the_ticket_be_taken():
