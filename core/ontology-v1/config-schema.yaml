@@ -186,18 +186,6 @@ keys:
           fallback:
             type: str
             optional: true
-      reviewer:
-        type: group
-        meaning: Reviews a PR before merge.
-        keys:
-          model:
-            type: str
-          effort:
-            type: enum
-            values: [low, medium, high, xhigh, max]
-          fallback:
-            type: str
-            optional: true
       checker:
         type: group
         meaning: Judges a PR against its ticket.
@@ -313,7 +301,3 @@ keys:
     type: list
     of: str
     meaning: Path globs never auto-merged, besides .github/**.
-  release_paths:
-    type: list
-    of: str
-    meaning: Path globs a release PR may change.

@@ -21,7 +21,6 @@ def test_session_args_for_each_role():
     sonnet = ["--model", SONNET, "--effort", "high"]  # its fallback is itself, which does nothing: no flag
     want = {
         "builder": opus,
-        "reviewer": sonnet,
         "checker": sonnet,
         "shaper": opus,
         "triager": ["--model", "haiku", "--effort", "low"],
