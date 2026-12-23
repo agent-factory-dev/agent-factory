@@ -1,5 +1,6 @@
 """Merge stage. Merging: code rebases the PR when it is behind its base, squash-merges it and closes the ticket. Your merge: a human
-merges the PR, code closes the ticket, and until then says on it, once per commit, that the PR holds one no checker passed. Each tick: a split parent, which is never built, closes when its children are done.
+merges the PR and code closes the ticket; until then code says on the ticket, once per commit, that the PR holds one no checker passed.
+Each tick: a split parent, which is never built, closes when its children are done.
 
 A rebase makes a new commit, so its checks run again: the item stays in Merging, and the merge happens at the tick that finds the branch
 up to date and its last commit green. What decides who merges is asked again right before the merge, since the PR, the config or the
