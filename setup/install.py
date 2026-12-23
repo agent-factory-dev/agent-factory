@@ -37,7 +37,7 @@ WRITE = ("contents", "issues", "pull_requests", "organization_projects")  # GitH
 READ = ("checks", "statuses")
 STEPS = {
     "app": (
-        "Make the factory's GitHub App at https://github.com/organizations/{org}/settings/apps/new : webhook off; repository permissions "
+        "Make the factory's GitHub App at https://github.com/organizations/{org}/settings/apps/new : any free name and Homepage URL; webhook off; repository permissions "
         + PERMISSIONS
         + ", Checks and Commit statuses: read; organization permission Projects: read and write; installable only in this org. Then Install App, "
         "All repositories. Its App ID is on its settings page, the installation ID is the number that ends the installation page's "
@@ -46,7 +46,7 @@ STEPS = {
     "app-ids-new": "Give both when you run this again: `--app-id <App ID> --installation-id <installation ID>`.",
     "app-ids-old": "Write both as `app_id` and `installation_id` in {config}",
     "app-key": (
-        "On the App's settings page, generate a private key and store it: "
+        "On the App's settings page (Credentials, Key pairs, New key), generate a private key and store it: "
         '`security add-generic-password -U -s {item} -a {org} -w "$(cat <file>.pem)"`. Then delete the file.'
     ),
     "app-refused": "GitHub refuses the App's sign-in ({why}). Check `app_id`, `installation_id` and the key in the keychain item {item}.",
