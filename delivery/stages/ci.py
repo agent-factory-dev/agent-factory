@@ -1,5 +1,6 @@
 """CI stage: waits for the checks of the PR, then says who merges it.
 
+  a commit no checker has passed                        Checking, whatever its checks say (`_pr.unchecked`)
   red                                                   Sent back (Rounds + 1)
   green, readiness level 1 and no protected path        Merging
   green otherwise                                       Your merge
@@ -21,6 +22,9 @@ def run(ctx, item):
         return
     if pr["state"] != "open":
         _pr.block_closed(ctx, item, pr)
+        return
+    if why := _pr.unchecked(ctx, item, repo, pr):  # before the checks are read: nobody answers for those of an unchecked commit
+        _pr.check_again(ctx, item, pr, why)
         return
     names = _pr.required(ctx, repo, pr)
     state, reasons = _pr.ci(ctx, repo, pr, names)

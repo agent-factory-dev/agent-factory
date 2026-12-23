@@ -4,7 +4,10 @@ merges the PR, code only closes the ticket. Each tick: a split parent, which is 
 A rebase makes a new commit, so its checks run again: the item stays in Merging, and the merge happens at the tick that finds the branch
 up to date and its last commit green. What decides who merges is asked again right before the merge, since the PR, the config or the
 required checks may have changed after CI: a PR that is a human's by now goes to Your merge. The ticket is read again too: a person who
-closes it stops the work, so its PR is not merged, and control/stages/moves.py makes the card Dropped at the next tick."""
+closes it stops the work, so its PR is not merged, and control/stages/moves.py makes the card Dropped at the next tick.
+
+Only what a checker passed is merged: a branch that holds anything else goes back to Checking (`_pr.unchecked`), and the squash-merge
+names the commit that was looked at, so GitHub refuses it when another one arrived since."""
 
 from http import HTTPStatus
 
@@ -31,6 +34,9 @@ def run(ctx, item):
 
 
 def _merge(ctx, item, repo, pr):
+    if why := _pr.unchecked(ctx, item, repo, pr):  # before a rebase too, which would carry a new commit along
+        _pr.check_again(ctx, item, pr, why)
+        return
     if changes.behind(ctx.core, repo, pr["base"]["ref"], pr["head"]["sha"]):
         _rebase(ctx, item, repo, pr)
         return
