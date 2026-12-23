@@ -376,6 +376,8 @@ class Keeper:
         git(self.origin, "symbolic-ref", "HEAD", f"refs/heads/{self.default}")
         self.base = out(self.origin, "rev-parse", f"refs/heads/{self.default}")
         self.start_at = out(self.origin, "rev-parse", f"refs/heads/{self.branch}") if kept else self.base
+        if (given := self.inputs["commit"]) and self.start_at != given:  # its files were made for that commit
+            raise Fault("bad-result", f"{self.branch} went from {given[:10]} to {self.start_at[:10]} before it was checked")
 
     def github(self, *args):
         self.left()

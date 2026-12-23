@@ -423,6 +423,20 @@ def test_the_same_runner_serves_other_roles_with_and_without_a_repo():
                 assert args[args.index("--tools") + 1] == "Read,Grep,Glob" and "Bash" not in args[args.index("--allowedTools") + 1]
 
 
+def test_a_session_does_not_run_when_its_branch_left_the_commit_it_was_given():
+    with Site() as w:
+        w.commit("work.txt", "built", "factory/1")
+        given = git(w.bare, "rev-parse", "factory/1")
+        ctx, files = w.ctx(), {"ticket.md": "stub: check", "diff.patch": "+x"}
+        inputs = {"files": files, "repo": TARGET, "branch": "factory/1", "commit": given}
+        got = wait(ctx, start_session(ctx, "checker", "check it", session_dir(ctx, "r1", "checker", 0), inputs))
+        assert got.ok and got.commit == given, got
+        w.commit("more.txt", "pushed after the diff was read", "factory/1")
+        got = wait(ctx, start_session(ctx, "checker", "check it", session_dir(ctx, "r1", "checker", 1), inputs))
+        assert got.error == "bad-result" and f"from {given[:10]} to " in got.why, got
+        assert len(list(w.home.glob("saw-*"))) == 1  # Claude was not asked
+
+
 def check(w, mode):
     """One checker session on the branch factory/1; (its result, its folder, the settings it was given)."""
     ctx, workdir = w.ctx(), session_dir(w.ctx(), "r1", "checker", 0)
