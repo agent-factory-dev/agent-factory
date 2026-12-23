@@ -32,6 +32,8 @@ STEPS = {
     "app-ids-old": [],
     "app-key": ["agent-factory-app-key-<org>"],
     "app-refused": [],
+    "claude-program": ["Claude Code"],
+    "uv": ["uv"],
     "claude": ["agent-factory-claude-token"],
     "token": ["machine user", "machine user token", "agent-factory-machine-user-<org>"],
     "token-refused": [],

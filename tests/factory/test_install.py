@@ -25,6 +25,8 @@ DOC = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
 PROJECTS = (ROOT / "docs" / "projects.md").read_text(encoding="utf-8")  # says how to make the Claude token
 APP = ("--app-id", fake.APP_ID, "--installation-id", fake.INSTALLATION_ID, "--repo", DEMO)
 MACHINE = ("--identity", "machine-user", "--repo", DEMO)
+GET_UV = "`brew install uv`"
+GET_CLAUDE = "`curl -fsSL https://claude.ai/install.sh | bash`"
 
 
 class World:
@@ -44,10 +46,20 @@ class World:
         self.private, self.member, self.push, self.hidden = {DEMO: False}, True, True, set()
         self.permissions = {**dict.fromkeys(install.WRITE, "write"), **dict.fromkeys(install.READ, "read")}
         self.board_write = True
+        self.locked = True  # the demo repo has a uv.lock
+        self.bin = home / "programs"  # where the loop service of this Mac looks for a build's programs
+        self.bin.mkdir()
+        for name in ("uv", "claude"):
+            self.program(name)
         self.launchd = []  # the verbs that change something
         self.loaded = False
         del self.server.repos[WORK]
         self.routes()
+
+    def program(self, name, content=b"\0"):
+        """A program that is installed; a `content` that starts `#!` makes it a script."""
+        (self.bin / name).write_bytes(content)
+        (self.bin / name).chmod(0o755)
 
     def discord(self, **data):
         (self.home / "bot").mkdir(exist_ok=True)
@@ -81,7 +93,12 @@ class World:
             return missing if text is None else (200, {"content": base64.b64encode(text.encode()).decode(), "sha": "x"})
 
         checks = {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci"}]}}
+
+        def top(*_):
+            return 200, [{"type": "file", "name": n} for n in ["pyproject.toml", *(["uv.lock"] if self.locked else [])]]
+
         s.route("GET", r"/repos/([\w.-]+/[\w.-]+)", repo)
+        s.route("GET", f"/repos/{DEMO}/contents", top)
         s.route("GET", "/installation/repositories", installed)
         app = {"id": int(fake.INSTALLATION_ID), "permissions": self.permissions}
         s.route("GET", f"/orgs/{ORG}/installations", lambda *_: (200, {"installations": [{"id": 5, "permissions": {}}, app]}))
@@ -136,15 +153,16 @@ class World:
 def world():
     names = ("AGENT_FACTORY_HOME", "FACTORY_LAUNCHAGENTS_DIR")
     env, launchctl, defaults = {k: os.environ.get(k) for k in names}, service.launchctl, site.Site.__init__.__defaults__
+    paths = service.PATHS
     with tempfile.TemporaryDirectory() as d:
         os.environ.update({names[0]: d, names[1]: f"{d}/agents"})
         w = World(Path(d))
-        service.launchctl = w.launchctl
+        service.launchctl, service.PATHS = w.launchctl, (str(w.bin),)
         site.Site.__init__.__defaults__ = (w.sign_in, lambda org: w.server.repos[WORK][PATH], None)
         try:
             yield w
         finally:
-            service.launchctl, site.Site.__init__.__defaults__ = launchctl, defaults
+            service.launchctl, service.PATHS, site.Site.__init__.__defaults__ = launchctl, paths, defaults
             for k, v in env.items():
                 os.environ.pop(k) if v is None else os.environ.update({k: v})
 
@@ -239,6 +257,44 @@ def test_a_missing_claude_token_is_a_step_and_the_token_is_never_shown():
         w.server._mint = lambda *_: (502, {}, {"message": "bad gateway"})  # the sign-in check fails with an error
         code, out, err = w.install()
         assert code == 1 and "502" in err and "claude setup-token" in out, out + err
+
+
+def test_a_mac_without_uv_is_a_step_for_a_repo_with_a_lock():
+    with world() as w:
+        (w.bin / "uv").unlink()
+        code, out, err = w.install(*APP)
+        assert code == 1 and not err and GET_UV in out and f"packages of {DEMO} with it" in out, out + err
+        w.workflows_off()
+        code, out, _ = w.install()
+        assert code == 1 and GET_UV in out and "\n2. " not in out and f"bin/factory start {ORG}" not in out, out
+        w.locked = False
+        code, out, err = w.install()
+        assert code == 0 and not err and "left to do by hand" not in out, out + err
+
+
+def test_a_mac_without_claude_code_is_a_step_with_or_without_the_token():
+    with world() as w:
+        w.install(*APP)
+        w.workflows_off()
+        (w.bin / "claude").unlink()
+        code, out, err = w.install()
+        assert code == 1 and not err and GET_CLAUDE in out and f"bin/factory start {ORG}" not in out, out + err
+        assert "\n2. " not in out and "claude setup-token" not in out, out
+        del w.keychain[session.CLAUDE_ITEM]
+        out = w.install()[1]
+        assert out.index(GET_CLAUDE) < out.index("`claude setup-token`"), out  # the program first: the token is made with it
+
+
+def test_only_a_claude_the_service_can_run_counts():
+    old = os.environ.get("FACTORY_CLAUDE")
+    with world() as w:
+        os.environ["FACTORY_CLAUDE"] = str(w.bin / "claude")  # this shell's: launchd does not pass it to the loop
+        try:
+            w.program("claude", b"#!/bin/sh\n")  # a wrapper, which the session runner refuses
+            code, out, _ = w.install(*APP)
+            assert code == 1 and GET_CLAUDE in out, out
+        finally:
+            os.environ.pop("FACTORY_CLAUDE") if old is None else os.environ.update(FACTORY_CLAUDE=old)
 
 
 def test_the_alarm_step_names_the_config_only_once_it_exists():
