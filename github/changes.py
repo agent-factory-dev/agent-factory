@@ -26,12 +26,13 @@ def behind(core, repo, base, head):
     return core.rest("GET", f"/repos/{repo}/compare/{quote(base, safe='')}...{head}?per_page=1")["behind_by"]
 
 
-def same_change(core, repo, base, old, new):
+def same_change(core, repo, base, old, new, merges=False):
     """Is the commit `new` nothing but `old` on a newer `base` (a branch), as after a rebase? The same commits as their authors
     wrote them (but for `old`'s merge commits, which a rebase drops), and every file exactly as git's three-way merge of `old`'s
-    change onto the newer base makes it."""
+    change onto the newer base makes it. `merges`: `new`'s merge commits are left out too, as when the base was merged into the
+    branch; every file still has to match."""
     (fork, commits), (new_fork, new_commits) = (_added(core, repo, base, sha) for sha in (old, new))
-    if [(message, author) for message, author, parents in commits if parents < 2] != [c[:2] for c in new_commits]:
+    if [c[:2] for c in commits if c[2] < 2] != [c[:2] for c in new_commits if not (merges and c[2] > 1)]:
         return False
     trees = [_tree(core, repo, sha) for sha in (fork, old, new_fork, new)]
     if None in trees:
