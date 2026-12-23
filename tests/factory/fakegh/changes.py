@@ -24,7 +24,8 @@ def install(server, repo, required=("ci",)):
         if "diff" in headers["Accept"]:
             return 200, diff.encode()
         author = {"name": "Agent Factory", "email": "factory@localhost", "date": "2026-12-21T12:00:00Z"}
-        commits = [{"commit": {"message": x, "author": author}} for x in messages]
+        parents = [2 if x.startswith("Merge ") else 1 for x in messages]
+        commits = [{"commit": {"message": x, "author": author}, "parents": [{}] * n} for x, n in zip(messages, parents, strict=True)]
         return 200, {"behind_by": pr.behind, "total_commits": len(commits), "commits": commits}
 
     def files(srv, m, body, query, headers):
@@ -42,8 +43,9 @@ def install(server, repo, required=("ci",)):
         srv.rebased.append(v["id"])
         found = next(p for p in srv.pulls.values() if p["node_id"] == v["id"])
         old, new = found["head"]["sha"], f"{found['head']['sha']}-rebased"
-        messages, diff = holds_of(old)  # the same change on a newer base: other line numbers and blob ids
-        pr.holds[new] = (messages, diff.replace("1111111..2222222", "3333333..4444444").replace("@@ -1 +1,2 @@", "@@ -9 +9,2 @@ def f():"))
+        messages, diff = holds_of(old)  # the same change on a base that changed the same file: other line numbers and blob ids
+        diff = diff.replace("1111111..2222222", "3333333..4444444").replace("@@ -1 +1,2 @@", "@@ -9 +9,2 @@")
+        pr.holds[new] = ([x for x in messages if not x.startswith("Merge ")], diff)
         found["head"] = {**found["head"], "sha": new}  # a new commit: no checks yet
         pr.behind = 0
         return {"updatePullRequestBranch": {"pullRequest": {"id": v["id"]}}}

@@ -23,13 +23,36 @@ def behind(core, repo, base, head):
     return core.rest("GET", f"/repos/{repo}/compare/{quote(base, safe='')}...{head}?per_page=1")["behind_by"]
 
 
-def change(core, repo, base, head):
-    """What the commit `head` adds to the branch `base`, in a form that a rebase leaves as it is: each of its commits as its
-    author wrote it, and its diff without line numbers and, except for a binary file, without blob ids."""
+INDEX = re.compile(r"(?m)^index (\w+)\.\.\w+")  # the line of a file's diff with its blob ids: on the base, and after the change
+HUNK = re.compile(r"(?m)^@@ -[\d,]+ \+[\d,]+ @@")
+
+
+def same_change(core, repo, base, old, new):
+    """Does the commit `new` add to the branch `base` what `old` added, as after a rebase of `old`? The same commits as their
+    authors wrote them (but for `old`'s merge commits, which a rebase drops) and, file by file, the same diff."""
+    (commits, files), (new_commits, new_files) = (_added(core, repo, base, sha) for sha in (old, new))
+    written = [(message, author) for message, author, parents in commits if parents < 2]
+    return (
+        written == [(message, author) for message, author, _ in new_commits]
+        and len(files) == len(new_files)
+        and all(map(_same_file, files, new_files))
+    )
+
+
+def _added(core, repo, base, head):
+    """([(message, author, number of parents)] of the commits `head` has and `base` does not, the diff of each file)."""
     url = f"/repos/{repo}/compare/{quote(base, safe='')}...{head}"
     got = core.rest("GET", url)
-    commits = [(x["commit"]["message"], x["commit"]["author"]) for x in got["commits"]]
-    diff = re.sub(r"(?m)^@@ .*$", "@@", core.rest("GET", url, accept=DIFF))
-    files = re.split(r"(?m)^(?=diff --git )", diff)
-    files = [f if "\nBinary files " in f else re.sub(r"(?m)^index \w+\.\.\w+", "index", f) for f in files]
-    return got["total_commits"], commits, files
+    commits = [(x["commit"]["message"], x["commit"]["author"], len(x["parents"])) for x in got["commits"]]
+    if got["total_commits"] != len(commits):  # GitHub cut the list short: equal to no other
+        commits.append((head, None, 1))
+    return commits, re.split(r"(?m)^(?=diff --git )", core.rest("GET", url, accept=DIFF))
+
+
+def _same_file(old, new):
+    """A file the base did not change comes out of a rebase byte for byte, blob ids and line numbers too. One the base did change
+    may differ in those, and in nothing else. A binary file, or text that is not UTF-8, has only its blob ids to tell it apart."""
+    was, now = INDEX.search(old), INDEX.search(new)
+    if not (was and now) or was[1] == now[1] or "\nBinary files " in old or "\ufffd" in old + new:
+        return old == new
+    return HUNK.sub("@@", INDEX.sub("index", old)) == HUNK.sub("@@", INDEX.sub("index", new))

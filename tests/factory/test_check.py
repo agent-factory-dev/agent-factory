@@ -52,7 +52,7 @@ def test_the_verdict_names_the_commit_that_code_gave_the_session():
     with World() as w:
         item = w.put(STATE.CHECKING)
         head = w.server.pulls[contracts.parse_ref(w.claim(item)["pr"])]["head"]["sha"]
-        w.runner.script("checker", answer("checker", commit="the-one-the-session-names"))
+        w.runner.script("checker", answer("checker", commit=""))  # it is not asked for one, and whatever it says is not read
         ticks(w, 2)
         assert [v["commit"] for v in verdicts(w, item)] == [head]
 

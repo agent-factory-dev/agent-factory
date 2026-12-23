@@ -12,7 +12,7 @@ from control.contracts import BLOCK_REASON, REASON, ROUNDS, STATE, WORKER
 from delivery.stages import _pr
 from github import issues
 from tests.factory.fakegh import changes
-from tests.factory.stubs import TARGET, World
+from tests.factory.stubs import GOOD, TARGET, World
 
 ALL = pipeline.discover()
 FOUND = {name: ALL[name] for name in ("ci", "merge")}
@@ -446,23 +446,58 @@ def test_the_factorys_rebase_is_merged_without_a_second_check():
         assert len(contracts.notes(w.ctx(), item, "checker-verdict")) == 1
 
 
+FILES = "diff --git a/a.py b/a.py\nindex 1111..2222 100644\n@@ -1 +1 @@ def f():\n-a\n+b\n"
+BINARY = "diff --git a/i.png b/i.png\nindex 3333..4444 100644\nBinary files a/i.png and b/i.png differ\n"
+REBASED = FILES.replace("1111..2222", "7777..8888").replace("-1 +1", "-9 +9")  # main changed a.py too
+
+
+def passed_and_head(w, item, passed, head):
+    """What the judged commit holds, and what the commit that is on the PR now holds: (commit messages, diff) each."""
+    sha = pull(w, item)["head"]["sha"]
+    w.server.pr.holds |= {sha: passed, "other": head}
+    pull(w, item)["head"] = {**pull(w, item)["head"], "sha": "other"}
+    w.checks(item, "success")
+    tick(w, item)
+
+
 def test_any_difference_but_the_base_is_checked_again():
-    files = "diff --git a/a.py b/a.py\nindex 1111..2222 100644\n@@ -1 +1 @@\n-a\n+b\n"
-    binary = "diff --git a/i.png b/i.png\nindex 3333..4444 100644\nBinary files a/i.png and b/i.png differ\n"
     for messages, diff in (
-        (["work", "an empty commit"], files + binary),
-        (["work"], files.replace("+b", "+c") + binary),
-        (["work"], files.replace("100644", "100755") + binary),
-        (["work"], files + binary.replace("4444", "5555")),  # a binary file has only its blob id to show
+        (["work", "an empty commit"], FILES + BINARY),
+        (["work", "Merge branch 'main'"], FILES + BINARY),  # a merge commit that arrives is a commit too
+        (["work"], FILES.replace("+b", "+c") + BINARY),
+        (["work"], FILES.replace("100644", "100755") + BINARY),
+        (["work"], FILES.replace("2222", "9999") + BINARY),  # main left a.py alone, so its blob id has to stay
+        (["work"], FILES.replace("-1 +1", "-9 +9") + BINARY),  # and the place of the change
+        (["work"], REBASED.replace("def f():", "def g():") + BINARY),  # moved to another function
+        (["work"], FILES + BINARY.replace("4444", "5555")),
+        (["work"], FILES + BINARY.replace("3333..4444", "5555..6666")),
+        (["work"], FILES),
     ):
         with world(STATE.MERGING) as (w, item):
-            head = pull(w, item)["head"]
-            w.server.pr.holds[head["sha"]] = (["work"], files + binary)
-            w.server.pr.holds["other"] = (messages, diff)
+            passed_and_head(w, item, (["work"], FILES + BINARY), (messages, diff))
+            assert_checked_again(w, item, OTHER)
+    with world(STATE.MERGING) as (w, item):  # bytes that are not UTF-8 all read alike
+        passed_and_head(w, item, (["work"], FILES.replace("+b", "+\ufffd")), (["work"], REBASED.replace("+b", "+\ufffd")))
+        assert_checked_again(w, item, OTHER)
+
+
+def test_a_rebase_that_drops_a_merge_commit_is_merged():
+    with world(STATE.MERGING) as (w, item):
+        passed_and_head(w, item, (["work", "Merge branch 'main'"], FILES + BINARY), (["work"], REBASED + BINARY))
+        assert_done(w, item)
+        assert not said(w, item)
+
+
+def test_every_return_to_checking_says_why():
+    with world(STATE.CI) as (w, item):
+        head = dict(pull(w, item)["head"])
+        for n in (1, 2):  # the same commit is pushed, taken off again after its check, and pushed again
             pull(w, item)["head"] = {**head, "sha": "other"}
             w.checks(item, "success")
-            tick(w, item)
-            assert_checked_again(w, item, OTHER)
+            assert tick(w, item) == STATE.CHECKING and len(said(w, item)) == n
+            contracts.add_note(w.ctx(), item, "checker-verdict", GOOD["checker-verdict"] | {"commit": head["sha"]}, "PASS")
+            w.ctx().move(item, STATE.CI, "checker PASS")
+            pull(w, item)["head"] = head
 
 
 def test_a_passed_commit_that_github_cannot_compare_is_checked_again():

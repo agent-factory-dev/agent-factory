@@ -1,6 +1,7 @@
 """What the ci and merge stages both ask about an item's PR. Not a stage itself (the name starts with `_`)."""
 
 from http import HTTPStatus
+from itertools import takewhile
 
 from control import config, contracts
 from delivery import readiness
@@ -51,7 +52,7 @@ def unchecked(ctx, item, repo, pr):
         return "There is no record of which commit passed the check"
     base = pr["base"]["ref"]
     try:
-        if passed == head or changes.change(ctx.core, repo, base, passed) == changes.change(ctx.core, repo, base, head):
+        if passed == head or changes.same_change(ctx.core, repo, base, passed, head):
             return None
     except GHError as e:
         if e.status not in NO_COMPARE:
@@ -63,7 +64,9 @@ def check_again(ctx, item, pr, why):
     """Back to Checking, with the reason on the ticket. The old session is let go, and the count gives the next one a folder of its
     own. Rounds stay: nothing was found to fix."""
     mark = f'<!-- factory:check-again {{"commit": "{pr["head"]["sha"]}"}} -->'
-    if not any(c["body"].startswith(mark) for c in issues.comments(ctx.core, *ctx.issue(item))):
+    said = reversed(issues.comments(ctx.core, *ctx.issue(item)))
+    since = takewhile(lambda c: not c["body"].startswith("<!-- factory:checker-verdict "), said)
+    if not any(c["body"].startswith(mark) for c in since):  # once until the next verdict, also when a kill brings us here again
         text = f"**The work is checked again before it can be merged.** {why}. {contracts.NOTHING}"
         issues.comment(ctx.core, *ctx.issue(item), f"{mark}\n{text}")
     counts = contracts.read_claim(ctx, item)[1]["counts"]

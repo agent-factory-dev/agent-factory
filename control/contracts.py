@@ -508,7 +508,7 @@ SHAPES = {
         cases=(_many(_shape(case=_text, command=_text, expected=_text, actual=_text, passed=_bool)), list),
         claims=(_many(_shape(claim=_text, holds=_bool, why=_text)), list),  # what the builder or the repo's texts say the change does
         reasons=(_many(_text), list),  # what else the builder must fix
-        commit=(_text, _none),  # the commit that was judged, written by code; null on an older comment
+        commit=(_any, _none),  # the commit that was judged; code writes it over a session's. Null on an older comment
     ),
     "shaper-result": _shape(
         _shaper_rule,
