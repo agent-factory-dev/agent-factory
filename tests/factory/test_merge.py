@@ -657,6 +657,7 @@ def test_a_pass_without_a_commit_is_said_in_your_merge():
         issues.edit_comment(w.core, w.ctx().issue(item)[0], comment, old)
         tick(w, item)
         assert len(told(w, item)) == 1 and COMMIT in told(w, item)[0], told(w, item)
+        assert "No record says that commit" in told(w, item)[0] and "was not checked" not in told(w, item)[0]
 
 
 def test_a_different_change_in_your_merge_is_said_whatever_its_commits_are_called():
@@ -673,6 +674,35 @@ def test_the_checked_change_draws_no_comment_in_your_merge():
             with world(STATE.YOUR_MERGE) as (w, item):
                 rebased_to(w, item, PASSED, head, main, messages)
                 assert w.status(item) == STATE.YOUR_MERGE and not told(w, item), told(w, item)
+
+
+def merged_by_a_person(w, item):
+    """The PR is merged with a merge commit, so main holds its head: only the commit main was at before can be compared with."""
+    in_main = {"total_commits": 0, "commits": [], "merge_base_commit": {"sha": pull(w, item)["head"]["sha"]}}
+    w.server.routes.insert(0, ("GET", re.compile(r".*/compare/main\.\.\..*"), lambda *_: (200, in_main)))
+    pull(w, item).update(state="closed", merged=True, merge_commit_sha="merge-1")
+
+
+def test_a_commit_pushed_and_merged_between_two_looks_is_still_said():
+    with world(STATE.YOUR_MERGE) as (w, item):
+        push(w, item, sha="aaaaaaaaaa-first")
+        merged_by_a_person(w, item)
+        tick(w, item)
+        assert_done(w, item)
+        assert len(told(w, item)) == 1 and "Commit aaaaaaaaaa was not checked" in told(w, item)[0], told(w, item)
+        assert "before you merge" not in told(w, item)[0]
+
+
+def test_a_merge_of_the_checked_change_draws_no_comment():
+    with world(STATE.YOUR_MERGE) as (w, item):
+        sha = pull(w, item)["head"]["sha"]
+        w.server.pr.trees |= {"f0": MAIN, "m0": NEWER}
+        w.server.pr.holds |= {sha: (["work"], "f0", PASSED), "other": (["work"], "m0", REBASED)}
+        pull(w, item)["head"] = {**pull(w, item)["head"], "sha": "other"}
+        merged_by_a_person(w, item)
+        tick(w, item)
+        assert_done(w, item)
+        assert not told(w, item), told(w, item)
 
 
 # ---- split parents ----

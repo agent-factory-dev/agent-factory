@@ -26,8 +26,13 @@ def behind(core, repo, base, head):
     return core.rest("GET", f"/repos/{repo}/compare/{quote(base, safe='')}...{head}?per_page=1")["behind_by"]
 
 
+def parent(core, repo, commit):
+    """The first parent of `commit`: for the commit a pull request's merge made, the base as it was just before."""
+    return core.rest("GET", f"/repos/{repo}/git/commits/{commit}")["parents"][0]["sha"]
+
+
 def same_change(core, repo, base, old, new, merges=False):
-    """Is the commit `new` nothing but `old` on a newer `base` (a branch), as after a rebase? The same commits as their authors
+    """Is the commit `new` nothing but `old` on a newer `base` (a branch or a commit), as after a rebase? The same commits as their authors
     wrote them (but for `old`'s merge commits, which a rebase drops), and every file exactly as git's three-way merge of `old`'s
     change onto the newer base makes it. `merges`: `new`'s merge commits are left out too, as when the base was merged into the
     branch; every file still has to match."""

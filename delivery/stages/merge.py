@@ -25,6 +25,8 @@ def run(ctx, item):
     repo, pr = _pr.of(ctx, item)
     yours = ctx.gh.get_fields(item)[STATUS] == STATE.YOUR_MERGE
     if pr["merged"]:  # by the human, or by code that was killed before it could close the ticket
+        if yours:  # a commit may have been pushed and merged since the last tick
+            _say_unchecked(ctx, item, repo, pr)
         _done(ctx, item, pr, "a human merged" if yours else "merged")
     elif yours:
         if pr["state"] == "open":
@@ -36,12 +38,15 @@ def run(ctx, item):
 
 
 def _say_unchecked(ctx, item, repo, pr):
-    """The card stays in Your merge: the commit may have been pushed on purpose, and the merge is the person's."""
+    """The card is not moved: the commit may have been pushed on purpose, and the merge is the person's."""
     if why := _pr.unchecked(ctx, item, repo, pr, merges=True):
         head = pr["head"]["sha"]
         mark = f'<!-- factory:unchecked-merge {{"commit": "{head}"}} -->'
         if not any(c["body"].startswith(mark) for c in own_comments(ctx, item)):
-            text = f"**Commit {head[:10]} was not checked.** {why}. Look at what changed before you merge {pr['html_url']}."
+            unknown = why == _pr.NO_RECORD
+            what = f"No record says that commit {head[:10]} was checked" if unknown else f"Commit {head[:10]} was not checked"
+            then = "It is merged now: look at what changed" if pr["merged"] else "Look at what changed before you merge"
+            text = f"**{what}.** {why}. {then}: {pr['html_url']}"
             issues.comment(ctx.core, *ctx.issue(item), f"{mark}\n{text}")
 
 
