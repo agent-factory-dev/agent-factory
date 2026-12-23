@@ -89,6 +89,63 @@ def test_what_is_passed_over():
         assert taken(w) == [blocked]
 
 
+def blocked_on(w, blocker):
+    """A new Ready ticket that is blocked by `blocker`."""
+    item = w.put(STATE.READY)
+    hierarchy.add_blocked_by(w.core, *w.ctx().issue(item), w.server.issues[w.ctx().issue(blocker)]["id"])
+    return item
+
+
+def test_a_ticket_that_needs_one_closed_without_its_work_is_not_claimed():
+    with world() as w:
+        dropped, merged, by_button = w.put(STATE.DROPPED), w.put(STATE.MERGED), w.put(STATE.DROPPED)
+        w.server.issues[w.ctx().issue(by_button)]["state_reason"] = "completed"  # GitHub's default close button
+        unsettled = w.put(STATE.BUILDING)
+        issues.close(w.core, *w.ctx().issue(unsettled), "completed")  # the card is not Dropped or Done yet
+        left = w.put(STATE.DROPPED)
+        held = [blocked_on(w, b) for b in (dropped, merged, by_button, unsettled, left)]
+        del w.gh.items[left]  # the card was taken off the board
+        dragged = w.put(STATE.DROPPED)
+        held.append(blocked_on(w, dragged))
+        w.drag(dragged, STATE.DONE)  # by a person: not what code wrote
+        w.cfg["workers"] = len(held) + 1  # one of them is the Building blocker's
+        tick(w)
+        assert taken(w) == [] and all(claims(w, item) == [] for item in held), taken(w)
+
+
+def test_a_ticket_that_needs_one_closed_as_done_is_claimed():
+    with world() as w:
+        done, by_hand, idea, left = w.put(STATE.DONE), w.put(STATE.DONE), w.put(STATE.PARKED), w.put(STATE.DONE)
+        w.server.issues[w.ctx().issue(by_hand)]["state_reason"] = "not_planned"  # merged, then closed by a person
+        issues.close(w.core, *w.ctx().issue(idea), "completed")  # never a ticket: the close reason says it
+        items = [blocked_on(w, b) for b in (done, by_hand, idea, left)]
+        del w.gh.items[left]
+        w.cfg["workers"] = len(items)
+        tick(w)
+        assert taken(w) == items
+
+
+def test_a_ticket_dropped_with_the_default_close_button_holds_in_the_same_tick():
+    found = pipeline.discover()
+    with world() as w:
+        blocker = w.put(STATE.READY, **{PRIORITY: "p0"})
+        item = blocked_on(w, blocker)
+        issues.close(w.core, *w.ctx().issue(blocker), "completed")
+        tick(w, {name: found[name] for name in ("moves", "claim")})
+        assert w.status(blocker) == STATE.DROPPED and w.status(item) == STATE.READY and claims(w, item) == []
+
+
+def test_removing_the_link_lets_the_ticket_be_taken():
+    with world() as w:
+        blocker = w.put(STATE.DROPPED)
+        item = blocked_on(w, blocker)
+        tick(w)
+        assert taken(w) == []
+        hierarchy.remove_blocked_by(w.core, *w.ctx().issue(item), w.server.issues[w.ctx().issue(blocker)]["id"])
+        tick(w)
+        assert taken(w) == [item]
+
+
 def test_a_closed_ticket_is_not_claimed():
     with world() as w:
         done, item = w.put(STATE.READY, **{PRIORITY: "p0"}), w.put(STATE.READY)

@@ -34,7 +34,7 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 | Parked | triage | the scores, time in state | Value | Backlog, Dropped |
 | Shaping | shaping | the Idea, related items, shaper-result | body, issue type, Priority, Size, Target repo, blocked-by, children, split note, claim (its session) | Ready, Rethink |
 | Rethink | rethink | a rethink drop-file from the owner's `/rethink` session (an `on_tick` hook; nothing happens until the owner acts) | body or issue closed, a comment with the why | Shaping, Dropped |
-| Ready | claim | Priority, age, open blocked-by, `workers`, `is_split_parent`, `limited_until` | Worker, assignee, claim | Taken |
+| Ready | claim | Priority, age, blocked-by (`holds` in `delivery/claim.py`), `workers`, `is_split_parent`, `limited_until` | Worker, assignee, claim | Taken |
 | Taken | build | ticket, claim (branch) | claim.session | Building, Ready |
 | Building | build | claim.session, builder-result, bundle | branch, PR, claim.pr, drop-file (follow-ups) | Checking, Blocked, Rethink |
 | Sent back | build | `feedback(ctx, item)`, claim (branch) | claim.session | Building, Blocked |

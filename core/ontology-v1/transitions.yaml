@@ -189,7 +189,7 @@ transitions:
     to: Taken
     mover: code
     trigger: top Ready item and a free worker
-    condition: claim is assignee, then claim comment, then Status (p0 first, oldest, no open blocked-by)
+    condition: claim is assignee, then claim comment, then Status (p0 first, oldest, no blocked-by that is open or closed without its work)
   - id: 26
     from: Taken
     to: Ready

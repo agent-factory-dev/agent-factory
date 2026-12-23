@@ -43,7 +43,7 @@ objects:
       assignee: the owner while claimed, when the identity can be assigned
       lease: one claim comment edited in place
     links:
-      blocked-by: ticket (native blocked-by; an item with an open blocker is never claimed)
+      blocked-by: ticket (native blocked-by; an item with a blocker that is open, or closed without its work, is never claimed)
       split-children: tickets a split parent waits on (via blocked-by); the parent closes Done when they are
       runs: has many run
   job-type:
