@@ -1,7 +1,7 @@
 {
   "name": "agent-factory",
   "version": "1.0.0",
-  "description": "A factory that takes items from a requester, builds them, checks them and finishes them.",
-  "agents": ["./agents/builder.md", "./agents/checker.md"],
-  "skills": ["./skills/work-item", "./skills/braindump", "./skills/rethink"]
+  "description": "A fixed process that moves clear tickets to merged code and uses Claude to build and check them. The plugin holds the owner's two skills and the instructions of the factory's own sessions.",
+  "agents": ["./agents/v1/builder.md", "./agents/v1/checker.md", "./agents/v1/researcher.md"],
+  "skills": ["./skills/braindump", "./skills/rethink"]
 }

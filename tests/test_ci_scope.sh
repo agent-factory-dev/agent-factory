@@ -38,19 +38,19 @@ def diff_of(*paths):
     return run("main", commit())
 
 LINUX = ["lib/v1/a.py", "tests/v1/fakegh/x.py", "tests/test_v1_x.sh", "core/ontology-v1/x.yaml", "templates/v1/x.yaml", "docs/v1/x.md",
-         "agents/v1/checker.md", "lib/projects.py", "bin/factory", "bot/bot.py", "tests/test_old.sh", "tests/site-file.sh", "tests/classes.txt",
+         "agents/v1/checker.md", "lib/projects.py", "bin/factory", "bot/bot.py", "tests/test_old.sh", "tests/tmpdir.sh", "archive/lib/x.py", "tests/classes.txt",
          "tools/lint_hardcoded.py", "CLAUDE.md", "README.md", "docs/ci.md"]
 for p in LINUX: ok(f"linux: {p}", diff_of(p) == (0, "linux"))
 ok("linux: all of them at once", diff_of(*[p for p in LINUX if p != "tests/classes.txt"]) == (0, "linux"))
 # the Mac list the deliverable names: a change to one of these waits for a Mac
-MAC = {"lib/sandbox.py", "lib/wall.py", "lib/egress.py", "lib/keeps.py", "lib/prepare.py", "lib/starter.py", "bin/site-run", "bin/site-check-wall",
-       "bin/factory-prepare", "lib/v1/delivery/session.py", "tests/v1/test_build.py", "lib/v1/delivery/runner.py", "lib/v1/control/contracts.py", "lib/v1/delivery/models.py",
+MAC = {"lib/sandbox.py", "lib/wall.py", "lib/egress.py", "lib/prepare.py", "lib/starter.py",
+       "lib/v1/delivery/session.py", "tests/v1/test_build.py", "lib/v1/delivery/runner.py", "lib/v1/control/contracts.py", "lib/v1/delivery/models.py",
        "lib/v1/control/service.py",
        "lib/v1/delivery/stages/build.py", "agents/v1/builder.md", "templates/launchd/starter.plist", ".github/workflows/tests.yml",
        ".github/workflows/nightly.yml", "tools/ci_scope.py", "tests/run-all.sh"}
 for p in sorted(MAC): ok(f"full: on the Mac list: {p}", diff_of("lib/v1/a.py", p) == (0, "full"))
 ok("full: a Mac-only test", diff_of("lib/v1/a.py", "tests/test_wall.sh") == (0, "full"))
-ok("full: a part of a Mac-only test", diff_of("lib/v1/a.py", "tests/stub_claude.py") == (0, "full"))
+ok("full: a part of a Mac-only test", diff_of("lib/v1/a.py", "tests/make-stub-claude.sh") == (0, "full"))
 def reclass(old, new):
     git("checkout", "-qB", "t", base); write("lib/v1/a.py", "new\n"); write("tests/classes.txt", CLASSES.replace(old, new)); return run("main", commit())
 ok("full: a test's class goes from linux to mac", reclass("linux test_old.sh", "mac test_old.sh") == (0, "full"))

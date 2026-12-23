@@ -883,7 +883,7 @@ def test_without_a_bot_or_an_owner():
         w.kill()
         w.setup({"token": TOKEN, "guild": GUILD})
         ((_, e),) = w.tick(BOT).failed
-        assert "no owner yet" in str(e)
+        assert "no owner: run factory-bot setup --replace" in str(e)
         BOT["bot"]._bots.clear()
         (notify.bot_home() / "bot.json").rename(notify.bot_home() / "off.json")
         w.go(found=BOT)
