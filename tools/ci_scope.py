@@ -28,11 +28,7 @@ TEST = re.compile(r"tests/(test_[^/]*\.(?:sh|py))")
 # Every Mac-only test of tests/classes.txt counts too.
 MAC_FOLDERS = (".github/workflows/", "templates/launchd/")
 MAC_FILES = {
-    "bin/factory-prepare",
-    "bin/site-check-wall",
-    "bin/site-run",
     "lib/egress.py",
-    "lib/keeps.py",
     "lib/prepare.py",
     "lib/sandbox.py",
     "lib/starter.py",
@@ -48,30 +44,21 @@ MAC_FILES = {
     "lib/v1/delivery/session.py",
     "lib/v1/delivery/stages/build.py",
     # parts of Mac-only tests: no Linux test uses them
-    "tests/deny_build.py",
-    "tests/drop_kill.py",
-    "tests/fixtures/item-clear.md",
-    "tests/fixtures/item-vague.md",
     "tests/make-stub-claude.sh",
-    "tests/run_kill.py",
-    "tests/stage_build.py",
-    "tests/stub_claude.py",
     "tests/sweep-test-areas.sh",
     "tests/v1/stub_session.py",
     "tests/v1/test_build.py",
     "tests/verify.sh",
-    "tests/wall_timeout.py",
 }
 # Everything else that has a known place is tested on Linux before a merge, and on a Mac by the nightly run.
 FOLDERS = (
     ".claude-plugin/",
     "agents/",
+    "archive/",
     "bin/",
     "bot/",
-    "config/",
     "core/",
     "docs/",
-    "finish/",
     "lib/",
     "skills/",
     "templates/",

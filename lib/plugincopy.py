@@ -156,8 +156,8 @@ def verify(site_dir):
     """(the copy's folder, its lock) if the area's copy is there and is exactly what plugin.lock pins; else
     PluginCopyError naming the next command (fail closed)."""
     site_dir = Path(site_dir)
-    cp, lk, area = copy_dir(site_dir), lock_path(site_dir), _area(site_dir)
-    fix = f"run  factory-install --area {area}  (the owner; sessions load only the area's own copy)"
+    cp, lk = copy_dir(site_dir), lock_path(site_dir)
+    fix = "the next session makes it again"
     if not os.path.lexists(cp):
         raise PluginCopyError(f"the area has no plugin copy ({cp} is missing): {fix}")
     lock = read_lock(lk)

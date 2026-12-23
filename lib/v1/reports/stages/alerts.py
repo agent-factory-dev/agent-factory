@@ -129,7 +129,7 @@ def _alert(ctx, item, state, why, step, what):
 def _post(ctx, kind, text, key, ping=False, components=None):
     cfg = load_config()
     if not cfg.guild:
-        raise ConfigError(f"{config_path()} names no Discord server yet: run factory-bot once, it fills that in")
+        raise ConfigError(f"{config_path()} names no Discord server: run factory-bot setup --replace --guild <id> --owner <id>")
     channels = notify.SiteChannels(cfg.token, cfg.guild, ctx.org, ctx.cfg["discord"])
     channels.send(kind, text, key, cfg.owner if ping else None, components)
 

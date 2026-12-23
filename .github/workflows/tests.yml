@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   lint:
-    # Ruff and the bot's pytest need no sandbox-exec, so they run on Linux beside the shards: GitHub's free plan runs
+    # Ruff needs no sandbox-exec, so it runs on Linux beside the shards: GitHub's free plan runs
     # 5 macOS jobs at once, and a sixth would make a shard wait for a runner.
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -39,9 +39,6 @@ jobs:
 
       - name: No hardcoded values in the v1 code (lib/v1/ and bin/factory; values belong in the site config)
         run: python3 tools/lint_hardcoded.py
-
-      - name: Bot tests (fake Discord, no network to Discord)
-        run: uv run --project bot pytest -q bot
 
   scope:
     # `full` when a PR changes something only a Mac can test (tools/ci_scope.py has the list), else `linux`. Always `linux` on

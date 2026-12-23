@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Item 28: factory-login <area> (or no argument inside an area): `claude auth login` with the area's own CLAUDE_CONFIG_DIR and the
-# real HOME, USER and LOGNAME; `claude auth status`; then the wall check. A stub claude stands in (no real login, no browser, no
+# real HOME, USER and LOGNAME; then `claude auth status`. A stub claude stands in (no real login, no browser, no
 # network); it logs every call to $AGENT_FACTORY_HOME/calls, and the files login-fail / status-out beside it switch its answers.
 set -u
 cd "$(dirname "$0")/.."
@@ -32,20 +32,17 @@ chmod +x "$FB/claude-fake"
 if ! tests/make-stub-claude.sh "$FB/claude-bin" "$FB/claude-fake"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$FB/claude-bin"
 unset CLAUDE_CONFIG_DIR
-. tests/site-file.sh
-A="$H/areas/one"; mkdir -p "$A/sub"; printf '# one\n' > "$A/README.md"
-bin/site-new "$A" >/dev/null; approve_new "$A"; ok "site-new <area>" $?
-bin/factory-install >/dev/null && bin/factory-install --area "$A" >/dev/null; ok "factory-install (and --area)" $?
-S="$A/.factory"
+A="$H/areas/one"; S="$A/.factory"; mkdir -p "$A/sub" "$S/config" "$S/shell/tmp"  # as set_up_area of lib/v1/delivery/session.py makes it
+echo 0123456789abcdef > "$S/id"; echo '{}' > "$S/config/settings.json"
 real_user="${USER:-$(id -un)}"
 
-# ---- 1. the area as an argument: login, status, wall check, in that order, one line each
+# ---- 1. the area as an argument: login, then status, one line each
 : > "$H/calls"
 bin/factory-login "$A" >"$H/out" 2>"$H/err"; rc=$?
-[ $rc = 0 ]; ok "factory-login <area>: exit 0 (logged in, no row OPEN)" $?
-[ "$(sed -n 1p "$H/calls" | cut -d' ' -f1-2)" = "auth login" ] && [ "$(sed -n 2p "$H/calls" | cut -d' ' -f1-2)" = "auth status" ] && [ "$(sed -n 3p "$H/calls")" = session ]; ok "calls in order: auth login, auth status, then the wall check's sessions" $?
+[ $rc = 0 ]; ok "factory-login <area>: exit 0 (logged in)" $?
+[ "$(cut -d' ' -f1-2 "$H/calls")" = "$(printf 'auth login\nauth status')" ]; ok "calls in order: auth login, auth status, and no session" $?
 grep -qF "cfg=$S/config " "$H/calls" && grep -qF "home=$HOME " "$H/calls" && grep -qF "user=$real_user " "$H/calls"; ok "the area's own CLAUDE_CONFIG_DIR and the real HOME and USER" $?
-[ "$(grep -c "^factory-login:" "$H/out")" = 4 ] && grep -qF "logging in" "$H/out" && grep -qF "logged in" "$H/out" && grep -qF "wall check (about 40 s)" "$H/out"; ok "one short line per step, as it goes" $?
+[ "$(grep -c "^factory-login:" "$H/out")" = 2 ] && grep -qF "logging in" "$H/out" && grep -qF "logged in" "$H/out"; ok "one short line per step, as it goes" $?
 ! grep -q "secret@example.invalid" "$H/out" "$H/err"; ok "the status text (an email) is never shown" $?
 
 # ---- 2. no argument: inside the area, and inside a folder of it
@@ -56,36 +53,30 @@ grep -qF "cfg=$S/config " "$H/calls" && grep -qF "home=$HOME " "$H/calls" && gre
 ( cd "$A/sub" && "$ROOT/bin/factory-login" ) >"$H/out" 2>&1; rc=$?
 [ $rc = 0 ] && grep -qF "cfg=$S/config " "$H/calls"; ok "no argument inside a folder of the area: the area holding it" $?
 
-# ---- 3. a failed login: exit 1, no status, no wall check
+# ---- 3. a failed login: exit 1, no status
 : > "$H/calls"; : > "$H/login-fail"
 bin/factory-login "$A" >"$H/out" 2>"$H/err"; rc=$?
 [ $rc = 1 ] && [ "$(wc -l < "$H/calls" | tr -d ' ')" = 1 ] && grep -q "^auth login" "$H/calls"; ok "failed login: exit 1, nothing after it ran" $?
 grep -qF "factory-login $A" "$H/err"; ok "...and it says how to try again" $?
 rm -f "$H/login-fail"
 
-# ---- 4. login finishes but the status says not logged in: exit 1, no wall check
+# ---- 4. login finishes but the status says not logged in: exit 1
 : > "$H/calls"; : > "$H/status-out"
 bin/factory-login "$A" >"$H/out" 2>"$H/err"; rc=$?
-[ $rc = 1 ] && grep -q "^auth status" "$H/calls" && ! grep -q '^session' "$H/calls"; ok "not logged in per status: exit 1, no wall check" $?
+[ $rc = 1 ] && grep -q "^auth status" "$H/calls"; ok "not logged in per status: exit 1" $?
 ! grep -q "logged in $(basename "$A")" "$H/out"; ok "...and it never says 'logged in'" $?
 rm -f "$H/status-out"
 
 # ---- 5. a folder that is not an area: refused, exit 2, nothing run
 P="$H/areas/plain"; mkdir -p "$P"; : > "$H/calls"
 bin/factory-login "$P" >"$H/out" 2>"$H/err"; rc=$?
-[ $rc = 2 ] && [ ! -s "$H/calls" ] && [ ! -e "$P/.factory" ] && grep -qF "site-new" "$H/err"; ok "an argument that is not an area: exit 2, nothing run or made, names site-new" $?
+[ $rc = 2 ] && [ ! -s "$H/calls" ] && [ ! -e "$P/.factory" ] && grep -qF "is not an area" "$H/err"; ok "an argument that is not an area: exit 2, nothing run or made, and it says so" $?
 ( cd "$P" && "$ROOT/bin/factory-login" ) >"$H/out" 2>"$H/err"; rc=$?
 [ $rc = 2 ] && [ ! -s "$H/calls" ]; ok "no argument outside any area: exit 2, nothing run" $?
 bin/factory-login "$A" extra >/dev/null 2>&1; [ $? = 2 ] && [ ! -s "$H/calls" ]; ok "two arguments: exit 2" $?
 
-# ---- 6. the wall check runs after a good login and its OPEN rows make the exit 1
-python3 -I - "$S/config/settings.json" <<'PY'
-import json, sys
-p = sys.argv[1]; d = json.load(open(p)); d["sandbox"]["enabled"] = False
-json.dump(d, open(p, "w"))
-PY
-: > "$H/calls"
-bin/factory-login "$A" >"$H/out" 2>"$H/err"; rc=$?
-[ $rc = 1 ] && grep -q '^session' "$H/calls" && grep -q "OPEN" "$H/out"; ok "a row OPEN after login: exit 1, the OPEN rows shown" $?
+# ---- 6. an area whose settings are not made yet: exit 2, nothing run
+mv "$S/config/settings.json" "$S/config/kept"; : > "$H/calls"
+bin/factory-login "$A" >"$H/out" 2>"$H/err"; [ $? = 2 ] && [ ! -s "$H/calls" ] && grep -qF "has no settings" "$H/err"; ok "no settings yet: exit 2, nothing run" $?
 
 [ "$fail" = 0 ]

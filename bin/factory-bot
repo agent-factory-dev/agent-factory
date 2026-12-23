@@ -1,21 +1,15 @@
 #!/usr/bin/env python3
-"""The Discord bot: one process for every area (item 29). A small stdlib wrapper; the bot is its own uv project in bot/.
+"""Set up the Discord bot that the v1 loop posts with. The code is bot/cli.py.
 
-usage: factory-bot setup --guild <id> --owner <id>   token typed hidden; writes <bot home>/bot.json (mode 600)
-       factory-bot import <old discord-bot.json>     copy its token, guild and owner into bot.json (the old file stays)
-       factory-bot add <area>                        register an area (the bot makes its channel and board)
-       factory-bot invite                            print the link that adds the bot to your server
-       factory-bot run                               run the bot (every registered area)
-Bot home: ~/.agent-factory/bot/ (FACTORY_BOT_HOME overrides). Details: bot/README.md.
+usage: factory-bot setup --guild <server id> --owner <user id> [--replace]   token typed hidden; writes <bot home>/bot.json (mode 600)
+       factory-bot invite                                                    print the link that adds the bot to your server
+Bot home: FACTORY_BOT_HOME, else ~/.agent-factory/bot/. Details: bot/README.md.
 """
 
-import os
-import shutil
 import sys
 from pathlib import Path
 
-BOT = Path(__file__).resolve().parent.parent / "bot"
-uv = shutil.which("uv")
-if not uv:
-    sys.exit("factory-bot: uv is not installed (https://docs.astral.sh/uv/)")
-os.execv(uv, [uv, "run", "--quiet", "--frozen", "--project", str(BOT), "python", str(BOT / "cli.py"), *sys.argv[1:]])
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from bot import cli
+
+sys.exit(cli.main())

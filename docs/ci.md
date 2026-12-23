@@ -2,12 +2,12 @@
 
 This page is about testing this repository itself, not about the plugin's use.
 
-Most tests that start a session need `sandbox-exec`, which only macOS has. GitHub's free plan runs five macOS jobs at a time and a
+Tests that start a session need `sandbox-exec`, which only macOS has. GitHub's free plan runs five macOS jobs at a time and a
 full Mac run needs all five, so a change waits for a Mac only when it can affect something only a Mac can test.
 
 | When | Linux | Mac |
 | --- | --- | --- |
-| A pull request | Lint, the bot's tests, every Linux test | The full suite, only if the change touches the Mac list |
+| A pull request | Lint, every Linux test | The full suite, only if the change touches the Mac list |
 | A push to `main` | The same | Nothing |
 | Every night at 04:23 UTC, or by hand | Nothing | The full suite, on the commit `main` has when the run starts |
 
@@ -17,7 +17,7 @@ The one required check is `tests`. It is green when every Linux job passed, and 
 
 `tools/ci_scope.py` compares the changed files with its list (`MAC_FOLDERS`, `MAC_FILES`). The Mac shards run when a change touches:
 
-- the sandbox and wall code, `bin/site-run`, the starter, or the v1 session runner (other code that calls Claude is tested on a Mac at night)
+- the sandbox and wall code, the starter, or the v1 session runner (other code that calls Claude is tested on a Mac at night)
 - the launchd templates
 - the workflows, `tools/ci_scope.py` or `tests/run-all.sh`
 - a Mac-only test, or a helper only those tests use

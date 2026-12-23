@@ -21,7 +21,6 @@ sends again what was left "sending" (site-run --all, each pass).
 import contextlib
 import fcntl
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -647,26 +646,6 @@ def area_words(site_dir):
 def word(words, term):
     """The area's word for a core term, else the core term."""
     return words.get(term) or term
-
-
-_board_fails = 0  # consecutive failed board refreshes in this process: after 2, none for the rest of the run
-
-
-def refresh_board(site_dir, final=False):
-    """Refresh the area's Discord board (lib/board.py), if its hook is a Discord one. Never raises or fails a run.
-    final: the end of a run (waits out the rate window, at most 15 s, so the board shows the final state)."""
-    global _board_fails
-    if _board_fails >= 2:
-        return
-    try:
-        spec = importlib.util.spec_from_file_location("_board", Path(__file__).resolve().parent / "board.py")
-        board = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(board)
-        result = board.refresh(site_dir, final=final)
-        _board_fails = _board_fails + 1 if result == "failed" else 0
-    except Exception as e:  # noqa: BLE001
-        _board_fails += 1
-        print(f"site-run: board: {type(e).__name__}", file=sys.stderr)
 
 
 def setup(path):

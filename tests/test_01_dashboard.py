@@ -268,9 +268,9 @@ try:
             str(sorted(wait)),
         )
         check(
-            "waiting rows carry reason and next command",
+            "waiting rows carry the reason and what the event says, no archived command",
             wait.get(("alpha", "a2"), {}).get("reason") == "needs-approval"
-            and wait.get(("alpha", "a2"), {}).get("command") == "site-approve alpha a2"
+            and wait.get(("alpha", "a2"), {}).get("command", "").startswith("see")
             and "which branch?" in wait.get(("beta", "b1"), {}).get("command", ""),
             str(wait),
         )

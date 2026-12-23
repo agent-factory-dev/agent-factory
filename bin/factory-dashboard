@@ -18,9 +18,6 @@ from urllib.parse import parse_qs, urlparse
 _spec = importlib.util.spec_from_file_location("ontology", Path(__file__).resolve().parent.parent / "core" / "ontology.py")
 ontology = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ontology)
-_spec = importlib.util.spec_from_file_location("review_queue", Path(__file__).resolve().parent.parent / "lib" / "review_queue.py")
-review_queue = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(review_queue)
 _spec = importlib.util.spec_from_file_location("projects", Path(__file__).resolve().parent.parent / "lib" / "projects.py")
 projects = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(projects)
@@ -88,11 +85,8 @@ def base_name(site):
     return site.split(" (")[0]
 
 
-def command_for(site, item, reason, doing):
-    """The next command for a held event: ontology next_commands when the reason has one, else what the event says."""
-    template = ontology.load().get("next_commands", {}).get(reason)
-    if template:
-        return template.replace("{area}", base_name(site)).replace("{item}", item)
+def next_step(doing):
+    """What the event of a held item says. Not the ontology's next_commands: those commands are in archive/."""
     return f"see: {doing}"[:160] if doing else "see the item"
 
 
@@ -121,7 +115,7 @@ def areas_and_held(events, now):
             "site": site,
             "item": item,
             "reason": reason,
-            "command": command_for(site, item, it["reason"], it["doing"]),
+            "command": next_step(it["doing"]),
             "seconds_here": max(0, int((now - it["since"]).total_seconds())),
             "title": it["title"] or item,
         }
@@ -311,9 +305,7 @@ def build_state(site=None, now=None):
         "tokens": sum(i["tokens"] for i in out_items),
         "send_backs": sum(i["send_backs"] for i in out_items),
     }
-    queue = review_queue.read_all(now)
-    folder = {(base_name(w["site"]), w["item"]) for w in queue["waiting"]}  # the area folder's own rows carry more detail
-    waiting = queue["waiting"] + [w for w in held_rows if (base_name(w["site"]), w["item"]) not in folder]
+    waiting = held_rows
     plist = project_rows(now)
     have = {(base_name(w["site"]), w["item"]) for w in waiting}
     for p in plist:  # a held deliverable shows its question, unless its own held event already does
@@ -330,23 +322,15 @@ def build_state(site=None, now=None):
                         "title": d["title"] or d["id"],
                     }
                 )
-    shown = next((e["area"] for e in events if isinstance(e.get("area"), str)), None)  # the shown area's id (its events')
-    item_word = queue["words"].get(shown, {}).get("item") or "item"  # that area's own word, never another's (display only, 24a)
-    label = lambda s: LABELS[s].replace("item", item_word)
-    added = queue.get("stages", {}).get(shown, {})  # that area's own stages, under the core stage they refine (24b)
     return {
-        "item_word": item_word,
         "waiting": waiting,
         "projects": plist,
         "v1": telemetry.last_week(now),
         "areas": areas,
-        "scores": queue["scores"],
-        "unreadable": queue["unreadable"],
-        "notify_problems": queue["notify_problems"],
         "site": site,
         "sites": sites,
-        "lanes": [{"stage": s, "label": label(s), "area_stages": added.get(s, [])} for s in LANES],
-        "side": [{"stage": s, "label": label(s)} for s in SIDE],
+        "lanes": [{"stage": s, "label": LABELS[s]} for s in LANES],
+        "side": [{"stage": s, "label": LABELS[s]} for s in SIDE],
         "counts": counts,
         "items": out_items,
         "doing_now": doing_now,
@@ -400,10 +384,8 @@ li{padding:5px 8px;border-bottom:1px solid var(--line);font-size:13px}li:last-ch
 <span class="mute" id="stamp">loading...</span></header>
 <h2>All areas</h2><div class="wrap"><table id="areas"></table></div>
 <h2 id="waith">Waiting on you</h2><div class="wrap"><table id="wait"></table></div>
-<div class="wrap"><table id="nprob"></table></div>
 <h2>Projects</h2><div id="projects"></div>
 <div id="v1"></div>
-<h2>Scores, last 7 days</h2><div class="wrap"><table id="scores"></table></div>
 <div class="flow" id="flow"></div>
 <div class="side" id="side"></div>
 <h2>Doing now</h2><div class="wrap"><table id="now"></table></div>
@@ -421,7 +403,6 @@ return who+esc(e.title)+" ("+esc(e.item)+") is now "+esc(e.stage.replace("-"," "
 (e.reason?" (why: "+esc(e.reason)+")":"");}
 function chips(items){return items.map(function(i){
 return '<span class="chip" title="'+esc(i.doing)+'"><b>'+esc(i.item)+'</b> '+esc(i.title)+'</span>';}).join("");}
-function cap(s){s=String(s||"");return s.charAt(0).toUpperCase()+s.slice(1);}
 function table(head,rows,none){return '<div class="wrap"><table>'+(rows.length?'<tr>'+head.map(function(h){return '<th>'+esc(h)+'</th>';}).join("")+'</tr>'+
   rows.map(function(r){return '<tr>'+r.map(function(c){return '<td'+(typeof c==="number"?' class="n"':'')+'>'+(c&&c.html||esc(c))+'</td>';}).join("")+'</tr>';}).join(""):
   '<tr><td class="mute">'+esc(none)+'</td></tr>')+'</table></div>';}
@@ -452,7 +433,7 @@ function render(d){
   var wr=(d.waiting||[]).map(function(w){
     return '<tr><td>'+esc(w.site)+'</td><td>'+esc(w.item)+'</td><td>'+esc(w.reason)+'</td><td><code>'+esc(w.command)+'</code></td></tr>';}).join("");
   document.getElementById("wait").innerHTML=wr?
-    '<tr><th>Area</th><th>'+esc(cap(d.item_word))+'</th><th>Why</th><th>Next command</th></tr>'+wr:
+    '<tr><th>Area</th><th>Item</th><th>Why</th><th>Next step</th></tr>'+wr:
     '<tr><td class="mute">Nothing is waiting on you.</td></tr>';
   document.getElementById("projects").innerHTML=(d.projects||[]).map(function(p){
     if(p.unreadable)return '<p><b>'+esc(p.project)+'</b> <span class="mute">'+esc(p.unreadable)+'</span></p>';
@@ -463,22 +444,10 @@ function render(d){
           (r.lapsed?'<span class="lapsed">'+esc(r.expires)+' (lapsed)</span>':esc(r.expires))+'</td><td>'+esc(r.waits_on.join(", ")||"-")+'</td><td>'+
           (r.ready?'<span class="ready">ready</span>':'no')+'</td></tr>';}).join("")+'</table></div>';}).join("")||'<p class="mute">No project registered.</p>';
   document.getElementById("v1").innerHTML=v1(d.v1);
-  var np=(d.notify_problems||[]).map(function(p){
-    return '<tr><td>'+esc(p.site)+'</td><td>'+esc(p.item)+'</td><td>'+esc(p.time)+'</td><td>'+esc(p.problem)+'</td></tr>';}).join("");
-  document.getElementById("nprob").innerHTML=np?'<tr><th>Area</th><th>Item</th><th>When</th><th>Alert not sent</th></tr>'+np:'';
-  var sc=d.scores||{},num=function(v,u){return v==null?'-':esc(v)+(u||'');};
-  var sr=Object.keys(sc).sort().map(function(k){var c=sc[k];
-    return '<tr><td>'+esc(k)+'</td><td class="n">'+num(c.done)+'</td><td class="n">'+num(c.done_without_help_pct,' %')+
-      '</td><td class="n">'+num(c.send_backs_per_done)+'</td><td class="n">'+num(c.inbox_wait_min,' min')+
-      '</td><td class="n">'+num(c.held_wait_min,' min')+'</td><td class="n">'+num(c.tokens_per_done)+'</td></tr>';}).join("");
-  document.getElementById("scores").innerHTML=sr?
-    '<tr><th>Area</th><th>Done</th><th>Done without help</th><th>Send-backs per done</th><th>Inbox wait</th>'+
-    '<th>Held wait</th><th>Tokens per done</th></tr>'+sr:'<tr><td class="mute">No areas yet.</td></tr>';
   var by=function(s){return d.items.filter(function(i){return i.stage===s;});};
   document.getElementById("flow").innerHTML=d.lanes.map(function(l){
     return '<div class="lane '+esc(l.stage)+'" data-stage="'+esc(l.stage)+'"><h3>'+esc(l.label)+
-      '<span class="count">'+d.counts[l.stage]+'</span></h3>'+((l.area_stages||[]).length?
-      '<div class="mute">then: '+(l.area_stages||[]).map(esc).join(", ")+'</div>':'')+chips(by(l.stage))+'</div>';}).join("");
+      '<span class="count">'+d.counts[l.stage]+'</span></h3>'+chips(by(l.stage))+'</div>';}).join("");
   document.getElementById("side").innerHTML=d.side.map(function(l){
     return '<div class="branch '+esc(l.stage)+'" data-stage="'+esc(l.stage)+'"><h3>'+esc(l.label)+
       '<span class="count">'+d.counts[l.stage]+'</span></h3>'+chips(by(l.stage))+'</div>';}).join("");
@@ -487,7 +456,7 @@ function render(d){
     return '<tr><td>'+esc(l.label)+'</td><td>'+esc(n.item)+' '+esc(n.title)+'</td><td>'+esc(n.doing)+
       '</td><td class="n">'+ago(n.seconds_here)+'</td></tr>';}).join("");
   document.getElementById("now").innerHTML=rows?
-    '<tr><th>Stage</th><th>'+esc(cap(d.item_word))+'</th><th>Doing</th><th>Time here</th></tr>'+rows:
+    '<tr><th>Stage</th><th>Item</th><th>Doing</th><th>Time here</th></tr>'+rows:
     '<tr><td class="mute">Nothing is in the factory yet.</td></tr>';
   var st=d.lanes.map(function(l){return l.stage;}).filter(function(s){return s!=="done";});
   var fin=d.items.filter(function(i){return i.stage==="done"||i.stage==="held";});
@@ -496,7 +465,7 @@ function render(d){
       return '<td class="n">'+(p?p.minutes+' min / '+p.tokens+' tok':'-')+'</td>';}).join("")+
       '<td class="n">'+i.send_backs+'</td><td>'+esc(i.outcome)+'</td></tr>';}).join("");
   document.getElementById("nums").innerHTML=
-    '<tr><th>Finished '+esc(d.item_word)+'</th><th>Queued</th><th>Checking '+esc(d.item_word)+'</th><th>Building</th><th>Checking work</th>'+
+    '<tr><th>Finished item</th><th>Queued</th><th>Checking item</th><th>Building</th><th>Checking work</th>'+
     '<th>Send-backs</th><th>Outcome</th></tr>'+
     (nr||'<tr><td colspan="7" class="mute">No finished items yet.</td></tr>')+
     '<tr><th>Totals</th><td colspan="3">'+d.totals.items+' items, '+d.totals.finished+' finished</td>'+
@@ -544,8 +513,8 @@ class Handler(BaseHTTPRequestHandler):
 USAGE = """usage: factory-dashboard [--port N]
 
 Serves the read-only dashboard on http://127.0.0.1:N (default 7419; FACTORY_PORT also sets it,
---port wins). Shows every area at once. Reads $AGENT_FACTORY_HOME/events (default ~/.agent-factory/events) and, run from inside an
-area, that area's waiting items and scores (<area>/.factory). Never writes.
+--port wins). Shows the v1 loop's work and numbers, the registered projects (docs/projects.md) and what
+factory-project wrote. Reads $AGENT_FACTORY_HOME (default ~/.agent-factory). Never writes.
 """
 
 
