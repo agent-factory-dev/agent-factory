@@ -8,7 +8,7 @@ trap 'rm -rf "${H:?}"' EXIT
 fail=0
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 T="$H/repo"; mkdir "$T"
-cp -R .claude-plugin agents skills bin core lib bot templates "$T"/
+cp -R .claude-plugin agents skills bin core lib bot templates control delivery github ideas reports setup "$T"/
 export AGENT_FACTORY_HOME="$H/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t PYTHONDONTWRITEBYTECODE=1
 find "$T" -name __pycache__ -prune -exec rm -rf {} +
@@ -19,7 +19,7 @@ CUR="$H/home/plugin/current"
 ( cd / && "$CUR/bin/factory-project" list ) >/dev/null 2>&1; ok "the installed factory-project runs" $?
 ( cd / && "$CUR/bin/factory-project" --help 2>&1 | grep -q "factory-project start" ); ok "...and offers the session starter" $?
 for c in factory factory-bot factory-dashboard factory-login; do ( cd / && "$CUR/bin/$c" --help ) >"$H/help" 2>&1 && grep -q "usage" "$H/help"; ok "the installed $c runs" $?; done
-[ -f "$CUR/skills/braindump/SKILL.md" ] && [ -f "$CUR/skills/rethink/SKILL.md" ] && [ -f "$CUR/agents/v1/builder.md" ]; ok "the skills and agents are in it" $?
+[ -f "$CUR/skills/braindump/SKILL.md" ] && [ -f "$CUR/skills/rethink/SKILL.md" ] && [ -f "$CUR/agents/roles/builder.md" ]; ok "the skills and agents are in it" $?
 python3 -I - "$CUR" <<'PY'
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1]); m = json.loads((root / ".claude-plugin/plugin.json").read_text())

@@ -12,7 +12,7 @@ pages = [p for p in pages if p.name != "CHANGELOG.md" and p != root / "docs/cuts
 pages += sorted((root / "agents").glob("*.md"))
 text = {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in pages}
 bins = {p.name for p in (root / "bin").iterdir()}
-commands = {p.stem.replace("_", "-") for p in root.glob("lib/v1/*/cmd/*.py")}
+commands = {p.stem.replace("_", "-") for p in root.glob("*/cmd/*.py")}
 tests = [p.name for p in (root / "tests").glob("test_*")]
 fail = 0
 
@@ -60,7 +60,7 @@ for name, t in text.items():
     for c in code(t):
         for x in re.findall(r"(?:^|[\s;&|(/])factory ([a-z][a-z-]*)", c, re.M):
             n += 1
-            if x not in commands and x != "my-cmd":  # docs/v1/README.md: the example of a name
+            if x not in commands and x != "my-cmd":  # docs/README.md: the example of a name
                 bad.append(f"{name}: factory {x}")
 ok(f"every `factory` command that a page shows is there ({n} times)", bad)
 

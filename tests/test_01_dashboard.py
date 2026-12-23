@@ -282,7 +282,7 @@ try:
     finally:
         server2.terminate()
         server2.wait(timeout=5)
-    # v1: the board factory's metrics come from events/v1.jsonl (tests/v1/test_telemetry.py checks the numbers)
+    # v1: the board factory's metrics come from events/v1.jsonl (tests/factory/test_telemetry.py checks the numbers)
     check("no v1 events: no v1 section", st2.get("v1", "missing") is None, str(st2.get("v1", "missing")))
     h4 = tmp / "h4"
     (h4 / "events").mkdir(parents=True)

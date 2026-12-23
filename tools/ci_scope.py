@@ -36,18 +36,18 @@ MAC_FILES = {
     "tests/run-all.sh",
     "tools/ci_scope.py",
     # the v1 session runner
-    "agents/v1/builder.md",
-    "lib/v1/control/contracts.py",
-    "lib/v1/control/service.py",  # installs the launchd job
-    "lib/v1/delivery/models.py",
-    "lib/v1/delivery/runner.py",
-    "lib/v1/delivery/session.py",
-    "lib/v1/delivery/stages/build.py",
+    "agents/roles/builder.md",
+    "control/contracts.py",
+    "control/service.py",  # installs the launchd job
+    "delivery/models.py",
+    "delivery/runner.py",
+    "delivery/session.py",
+    "delivery/stages/build.py",
     # parts of Mac-only tests: no Linux test uses them
     "tests/make-stub-claude.sh",
     "tests/sweep-test-areas.sh",
-    "tests/v1/stub_session.py",
-    "tests/v1/test_build.py",
+    "tests/factory/stub_session.py",
+    "tests/factory/test_build.py",
     "tests/verify.sh",
 }
 # Everything else that has a known place is tested on Linux before a merge, and on a Mac by the nightly run.
@@ -57,9 +57,15 @@ FOLDERS = (
     "archive/",
     "bin/",
     "bot/",
+    "control/",
     "core/",
+    "delivery/",
     "docs/",
+    "github/",
+    "ideas/",
     "lib/",
+    "reports/",
+    "setup/",
     "skills/",
     "templates/",
     "tests/",

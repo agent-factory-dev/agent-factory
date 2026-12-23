@@ -32,7 +32,7 @@ chmod +x "$FB/claude-fake"
 if ! tests/make-stub-claude.sh "$FB/claude-bin" "$FB/claude-fake"; then echo "SKIP: no C compiler (cc); the stub-claude tests cannot run"; exit 0; fi
 export FACTORY_CLAUDE="$FB/claude-bin"
 unset CLAUDE_CONFIG_DIR
-A="$H/areas/one"; S="$A/.factory"; mkdir -p "$A/sub" "$S/config" "$S/shell/tmp"  # as set_up_area of lib/v1/delivery/session.py makes it
+A="$H/areas/one"; S="$A/.factory"; mkdir -p "$A/sub" "$S/config" "$S/shell/tmp"  # as set_up_area of delivery/session.py makes it
 echo 0123456789abcdef > "$S/id"; echo '{}' > "$S/config/settings.json"
 real_user="${USER:-$(id -un)}"
 

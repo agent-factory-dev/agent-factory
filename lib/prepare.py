@@ -1,7 +1,7 @@
 """The prepare step (decision 2026-12-18-prepare-step, amended 2026-12-19): the site file's `prepare:` command (a frozen
 lock-file install, `uv sync --frozen`), run by site-run OUTSIDE the wall for each fresh item clone of the trusted main, so
 the repo's checks work inside the wall, which has no network. Standard library only.
-Version 1 (lib/v1/delivery/session.py) calls install() and passes the command itself; step(), keeps_step() and what is said here of
+Version 1 (delivery/session.py) calls install() and passes the command itself; step(), keeps_step() and what is said here of
 site-run, items and the site file are the prototype's, in archive/.
 
 Guard rails (install()'s are tested in tests/test_lib_prepare.sh and tests/test_lib_prepare_uv.sh):

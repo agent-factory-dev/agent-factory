@@ -1,6 +1,6 @@
 # bot/
 
-The Discord bot of the v1 loop: it posts the alerts and the daily digest, and hears the buttons. It runs inside `factory run`, not as a program of its own, and needs only the standard library. What it posts and what the buttons do: [docs/v1/README.md](../docs/v1/README.md).
+The Discord bot of the v1 loop: it posts the alerts and the daily digest, and hears the buttons. It runs inside `factory run`, not as a program of its own, and needs only the standard library. What it posts and what the buttons do: [docs/README.md](../docs/README.md).
 
 | File | What it does |
 |---|---|

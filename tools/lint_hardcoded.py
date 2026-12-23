@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Fail when a v1 module holds a value that belongs in the site config.
 
-Scans lib/v1/ and bin/factory only. Three things are flagged:
+Scans the six folders of the factory's code (control.FOLDERS) and bin/factory only. Three things are flagged:
   - a number other than 0, 1, 2 (a limit, bar, count or interval), except inside a subscript or slice;
   - a quoted ontology name (a state, job type, block reason, source or timer limit), which must come from the ontology;
   - a model name, an effort level on a line that says effort, or a `--model`/`--effort`/`--fallback-model` flag,
-    except in lib/v1/delivery/models.py (the config's `models` group holds them).
+    except in delivery/models.py (the config's `models` group holds them).
 A line that must keep one ends with `# lint: ok <why>`.
 usage: tools/lint_hardcoded.py [path ...]    exit 1 and one `file:line: why` per finding, else 0.
 """
@@ -17,11 +17,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from lib.v1.control import ontology
+from control import FOLDERS, ontology
 
 SMALL = (0, 1, 2)
 MARK = "# lint: ok"
-MODELS = ROOT / "lib" / "v1" / "delivery" / "models.py"
+MODELS = ROOT / "delivery" / "models.py"
 MODEL = re.compile(
     r"(?<![a-z])(?:opus(?:plan)?|sonnet|haiku|fable)(?![a-z])|claude-(?:[a-z]+-)?\d|--(?:effort|model|fallback-model)\b", re.IGNORECASE
 )
@@ -59,14 +59,14 @@ def scan(path, names):
         elif isinstance(v, str) and v in names:
             found.append((n.lineno, f"ontology name {v!r} belongs in the ontology, not in code"))
         elif isinstance(v, str) and not models_file and (MODEL.search(v) or (v in EFFORTS and "effort" in lines[n.lineno - 1].lower())):
-            found.append((n.lineno, f"{v!r}: models and effort come from lib/v1/delivery/models.py session_args()"))
+            found.append((n.lineno, f"{v!r}: models and effort come from delivery/models.py session_args()"))
     return found
 
 
 def files(args):
     if args:
         return [Path(a) for a in args]
-    return sorted((ROOT / "lib" / "v1").rglob("*.py")) + [ROOT / "bin" / "factory"]
+    return sorted(p for d in FOLDERS for p in (ROOT / d).rglob("*.py")) + [ROOT / "bin" / "factory"]
 
 
 def main(argv):

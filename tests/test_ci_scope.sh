@@ -31,42 +31,47 @@ def run(base, head):
 git("init", "-qb", "main")
 CLASSES = "# a comment\nlinux test_old.sh\nmac   test_wall.sh  # why\nlinux test_v1_x.sh\n"
 write("tests/classes.txt", CLASSES)
-write("old/a.py", "a = 1\nb = 2\nc = 3\n"); write("lib/v1/a.py", "x\n"); write("lib/sandbox.py", "a = 1\nb = 2\nc = 3\n"); base = commit()
+write("old/a.py", "a = 1\nb = 2\nc = 3\n"); write("control/a.py", "x\n"); write("lib/sandbox.py", "a = 1\nb = 2\nc = 3\n"); base = commit()
 def diff_of(*paths):
     git("checkout", "-qB", "t", base)
     for p in paths: write(p, "new\n")
     return run("main", commit())
 
-LINUX = ["lib/v1/a.py", "tests/v1/fakegh/x.py", "tests/test_v1_x.sh", "core/ontology-v1/x.yaml", "templates/v1/x.yaml", "docs/v1/x.md",
-         "agents/v1/checker.md", "lib/projects.py", "bin/factory", "bot/bot.py", "tests/test_old.sh", "tests/tmpdir.sh", "archive/lib/x.py", "tests/classes.txt",
+LINUX = ["control/a.py", "delivery/a.py", "github/a.py", "ideas/a.py", "reports/a.py", "setup/a.py", "lib/a.py", "tests/factory/fakegh/x.py", "tests/test_v1_x.sh", "core/ontology-v1/x.yaml", "templates/x.yaml", "docs/x.md",
+         "agents/roles/checker.md", "lib/projects.py", "bin/factory", "bot/bot.py", "tests/test_old.sh", "tests/tmpdir.sh", "archive/lib/x.py", "tests/classes.txt",
          "tools/lint_hardcoded.py", "CLAUDE.md", "README.md", "docs/ci.md"]
 for p in LINUX: ok(f"linux: {p}", diff_of(p) == (0, "linux"))
 ok("linux: all of them at once", diff_of(*[p for p in LINUX if p != "tests/classes.txt"]) == (0, "linux"))
 # the Mac list the deliverable names: a change to one of these waits for a Mac
 MAC = {"lib/sandbox.py", "lib/wall.py", "lib/egress.py", "lib/prepare.py", "lib/starter.py",
-       "lib/v1/delivery/session.py", "tests/v1/test_build.py", "lib/v1/delivery/runner.py", "lib/v1/control/contracts.py", "lib/v1/delivery/models.py",
-       "lib/v1/control/service.py",
-       "lib/v1/delivery/stages/build.py", "agents/v1/builder.md", "templates/launchd/starter.plist", ".github/workflows/tests.yml",
+       "delivery/session.py", "tests/factory/test_build.py", "delivery/runner.py", "control/contracts.py", "delivery/models.py",
+       "control/service.py",
+       "delivery/stages/build.py", "agents/roles/builder.md", "templates/launchd/starter.plist", ".github/workflows/tests.yml",
        ".github/workflows/nightly.yml", "tools/ci_scope.py", "tests/run-all.sh"}
-for p in sorted(MAC): ok(f"full: on the Mac list: {p}", diff_of("lib/v1/a.py", p) == (0, "full"))
-ok("full: a Mac-only test", diff_of("lib/v1/a.py", "tests/test_wall.sh") == (0, "full"))
-ok("full: a part of a Mac-only test", diff_of("lib/v1/a.py", "tests/make-stub-claude.sh") == (0, "full"))
+for p in sorted(MAC): ok(f"full: on the Mac list: {p}", diff_of("control/a.py", p) == (0, "full"))
+ok("full: a Mac-only test", diff_of("control/a.py", "tests/test_wall.sh") == (0, "full"))
+ok("full: a part of a Mac-only test", diff_of("control/a.py", "tests/make-stub-claude.sh") == (0, "full"))
 def reclass(old, new):
-    git("checkout", "-qB", "t", base); write("lib/v1/a.py", "new\n"); write("tests/classes.txt", CLASSES.replace(old, new)); return run("main", commit())
+    git("checkout", "-qB", "t", base); write("control/a.py", "new\n"); write("tests/classes.txt", CLASSES.replace(old, new)); return run("main", commit())
 ok("full: a test's class goes from linux to mac", reclass("linux test_old.sh", "mac test_old.sh") == (0, "full"))
 ok("linux: a test's class goes from mac to linux", reclass("mac   test_wall.sh", "linux test_wall.sh") == (0, "linux"))
-ok("full: a test file with no class", diff_of("lib/v1/a.py", "tests/test_new.sh") == (0, "full"))
+ok("full: a test file with no class", diff_of("control/a.py", "tests/test_new.sh") == (0, "full"))
 for p in ["new.txt", "libs/a.py", ".github/other.yml", "docsé.md"]:
-    ok(f"full: cannot be placed: {p}", diff_of("lib/v1/a.py", p) == (0, "full"))
-git("checkout", "-qB", "t", base); git("mv", "lib/sandbox.py", "lib/v1/box.py")
+    ok(f"full: cannot be placed: {p}", diff_of("control/a.py", p) == (0, "full"))
+git("checkout", "-qB", "t", base); git("mv", "lib/sandbox.py", "control/box.py")
 ok("full: a file moved off the Mac list shows its old path", run("main", commit()) == (0, "full"))
 git("checkout", "-qB", "t", base); git("rm", "-q", "lib/sandbox.py")
 ok("full: a deleted file of the Mac list", run("main", commit()) == (0, "full"))
-git("checkout", "-qB", "t", base); write("lib/v1/a.py", "pr\n"); head = commit()
+git("checkout", "-qB", "t", base); write("control/a.py", "pr\n"); head = commit()
 git("checkout", "-q", "main"); write("lib/wall.py", "x\n"); commit()
 ok("linux: main moved on; only the PR's own changes count", run("main", head) == (0, "linux"))
 ok("full: empty diff", run("main", "main") == (0, "full"))
 ok("full: failed diff (unknown commit)", run("no-such-ref", head) == (0, "full"))
+
+# ---- this repository: every file the Mac list names is there
+def missing(files, folders): return sorted(p for p in [*files, *folders] if not (Path(root) / p).exists())
+ok(f"every listed file and folder exists {missing(c.MAC_FILES, c.MAC_FOLDERS + c.FOLDERS) or ''}", not missing(c.MAC_FILES, c.MAC_FOLDERS + c.FOLDERS) and not missing(c.ROOT_FILES, ()))
+ok("a listed file that does not exist is found", missing({*c.MAC_FILES, "control/gone.py"}, ()) == ["control/gone.py"])
 
 # ---- this repository: every test file has a class
 known, bad = c.classes(root)

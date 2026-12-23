@@ -1,5 +1,5 @@
 # What a human may do on the board. Any other move is invalid: the loop reverts it on its next poll with a comment saying why.
-# `transitions` = ids in transitions.yaml. An accepted move updates the `Code status` marker (lib/v1/control/status.py accept_human_move).
+# `transitions` = ids in transitions.yaml. An accepted move updates the `Code status` marker (control/status.py accept_human_move).
 moves:
   route:
     transitions: [5b, 6b]

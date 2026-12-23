@@ -26,7 +26,8 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXTRA = ("bin", "lib", "bot", "templates")  # the commands themselves: installed beside the plugin parts
+# the commands themselves: installed beside the plugin parts
+EXTRA = ("bin", "lib", "bot", "templates", "control", "delivery", "github", "ideas", "reports", "setup")
 OWNER_COMMANDS = ("factory-login", "factory-bot", "factory-dashboard")
 
 

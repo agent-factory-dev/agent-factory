@@ -1,5 +1,5 @@
 """Deny paths (item 24a): paths in the area no builder may change. Stdlib only.
-Used by lib/v1/delivery/stages/, which passes its own list to problems(). The site file and lib/recipe.py are the prototype's, in archive/.
+Used by delivery/stages/, which passes its own list to problems(). The site file and lib/recipe.py are the prototype's, in archive/.
 
 The globs come from lib/recipe.py (the site file's "## Deny paths", checked by recipe.check_glob) plus the core's floor
 (core/ontology.yaml deny_paths), which always applies: an area adds, never removes. Glob rules (archive/docs/site-recipe.md):

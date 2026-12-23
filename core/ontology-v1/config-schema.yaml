@@ -1,5 +1,5 @@
-# The schema of the site config (templates/v1/site-config.yaml; the live copy sits in the org's work repo under factory/).
-# lib/v1/control/config.py checks a config against this file. No values here, only names, types and ranges.
+# The schema of the site config (templates/site-config.yaml; the live copy sits in the org's work repo under factory/).
+# control/config.py checks a config against this file. No values here, only names, types and ranges.
 # Every key is required unless `optional: true` (absent or null). An unknown key, a wrong type or an unknown ontology name is an error.
 # Scalar types: bool, int, number, str, repo (org/name), and name:<kind> = a name from the ontology
 #   (kinds: state, jobtype, block-reason, source, limit, size, confidence). `enum` takes `values`. `list` takes `of` (a scalar type).
@@ -23,7 +23,7 @@ keys:
     meaning: GitHub App installation ID (not a secret).
   github:
     type: group
-    meaning: How code reaches GitHub (lib/v1/github/core.py). Keychain keys hold item names, never a secret.
+    meaning: How code reaches GitHub (github/core.py). Keychain keys hold item names, never a secret.
     keys:
       api_url:
         type: str
@@ -126,7 +126,7 @@ keys:
   triage:
     type: group
     optional: true
-    meaning: Without it the triage stage does nothing but fail. How triage finds near items, turns scores into a Value and picks out nitpicks (lib/v1/ideas/triage.py).
+    meaning: Without it the triage stage does nothing but fail. How triage finds near items, turns scores into a Value and picks out nitpicks (ideas/triage.py).
     keys:
       at_once:
         type: int
@@ -172,7 +172,7 @@ keys:
         meaning: The effort each Size stands for in the same formula.
   models:
     type: group
-    meaning: The model, effort and fallback model of each role's sessions; lib/v1/delivery/models.py turns them into claude flags.
+    meaning: The model, effort and fallback model of each role's sessions; delivery/models.py turns them into claude flags.
     keys:
       builder:
         type: group
