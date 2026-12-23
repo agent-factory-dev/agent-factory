@@ -5,7 +5,7 @@ It lists what [`factory install`](install.md), the owner's steps of that page an
 
 - `<org>` is the GitHub org. `<home>` is the factory's home on the Mac: `~/.agent-factory`, or `$AGENT_FACTORY_HOME`.
 - Run the commands from a checkout of this repo, with the `gh` login of an owner of the org.
-- Work from the top. Section 1 alone stops all work and deletes nothing.
+- Work from the top. Section 1 alone stops all work and leaves GitHub and Discord as they are.
 - Deleting on GitHub or in Discord is permanent.
 - The install reuses a repo, project, issue type, issue field or channel that already has one of its names. Delete only what the factory
   made. Keep what existed before, and put it back from the files saved before the install ([install guide](install.md)).
@@ -21,12 +21,13 @@ A Mac has one loop service. To see which org it works for:
 plutil -extract ProgramArguments.4 raw ~/Library/LaunchAgents/com.agent-factory.loop.plist
 ```
 
-If it prints another org, do steps 1 and 2 only, and follow the part of section 7 for a Mac that keeps another site.
+If it prints another org, do steps 1, 2 and 4 only, and follow the part of section 7 for a Mac that keeps another site.
 
 1. `bin/factory pause <org>`. No new work starts.
 2. Wait until `pgrep -fl delivery/session.py` prints nothing. A running Claude session finishes first.
-3. Remove or pause the check on https://healthchecks.io, or it raises an alarm when the loop stops.
-4. `bin/factory service stop`, then move the plist out of `~/Library/LaunchAgents`.
+3. `bin/factory service stop`, then move the plist out of `~/Library/LaunchAgents`.
+4. Straight after, remove the check on https://healthchecks.io, or pause it. It raises an alarm once pings stop. Pausing it while the
+   loop still runs does not last: the next ping resumes it, and a paused factory still pings.
 
 | What | Take it out | If it is left |
 |---|---|---|
@@ -41,7 +42,7 @@ The running loop adds these to the enabled repos and the results repo.
 
 | What | Take it out | If it is left |
 |---|---|---|
-| `factory/<number>` branches and their pull requests | `gh pr close <pr> --repo <org>/<repo> --delete-branch`; a branch with no pull request: delete it on the repo's Branches page | Open pull requests stay open and nothing works on them. Merged work stays in the history; `git revert` undoes a commit |
+| `factory/<number>` branches and their pull requests | An open pull request: `gh pr close <pr> --repo <org>/<repo> --delete-branch`. Every other such branch, merged ones too: delete it on the repo's Branches page | Open pull requests stay open and nothing works on them. Merged work stays in the history; `git revert` undoes a commit |
 | `factory/results-<date>` branches and their pull requests, in the results repo | The same | The same |
 | `RESULTS.md` in the results repo | In a pull request, remove the sections the factory added. Delete the file only if the factory created it | It stays as a page that is no longer updated |
 
@@ -61,14 +62,14 @@ The running loop adds these to the enabled repos and the results repo.
 | `Items` and shown issue fields on a project that is kept | Archive or remove the work repo's items from the project. In the project's settings, remove issue fields the factory added to it | The factory's tickets and columns stay on the board |
 | `Dump`, `Idea`, `Research`, issue types | Org Settings, Planning, Issue types: Disable hides a type and can be undone; Delete is permanent. A type that existed before the install: keep it and set the saved description back | Every repo of the org offers them on new issues |
 | `Bug`, `Feature`, GitHub's own issue types | Do not delete. Edit each and set the saved description back; disable one that was disabled before the install | The factory's descriptions stay |
-| `Size`, `Block reason`, `Source`, `Impact`, `Confidence`, `Value`, issue fields | Org Settings, Planning, Issue fields, Delete. This removes their values from every issue for good. A field that existed before the install: keep it, remove the added options and set the saved description back | Every issue of the org offers them |
-| `Priority`, an issue field GitHub makes by itself | Do not delete one that existed before. Edit it: rename `p0`, `p1`, `p2`, `p3` back to Urgent, High, Medium, Low (values on issues are kept) and set the saved description back. One the factory created: delete it as above | Priorities are shown as p0 to p3, with the factory's description |
+| `Size`, `Block reason`, `Source`, `Impact`, `Confidence`, `Value`, issue fields | Org Settings, Planning, Issue fields, Delete. This removes their values from every issue for good. A field that existed before the install: keep it, remove the added options, and set the saved option order and description back | Every issue of the org offers them |
+| `Priority`, an issue field GitHub makes by itself | Do not delete one that existed before. Edit it: rename `p0`, `p1`, `p2`, `p3` back to Urgent, High, Medium, Low (values on issues are kept) and set the saved option order and description back. One the factory created: delete it as above | Priorities are shown as p0 to p3, with the factory's description |
 
 Comments, assignees, sub-issue links, blocked-by links and field values that the factory wrote are on the work repo's issues and go or stay with that repo.
 
 ## 4. The factory's identity
 
-A site has an App or a machine user. Remove the one `identity` in the config names.
+A site has an App or a machine user, named by `identity` in the config. Remove every one that was set up, also one the config no longer names.
 
 | What | Take it out | If it is left |
 |---|---|---|
@@ -83,13 +84,13 @@ A site has an App or a machine user. Remove the one `identity` in the config nam
 
 | What | Take it out | If it is left |
 |---|---|---|
-| `needs-you`, `daily`, `controls`, channels | In Discord, Delete Channel, for a channel the factory made. The messages and buttons go with it | History stays. The buttons get no answer |
+| `needs-you`, `daily`, `controls`, channels, or the one channel `<org>` of a config without `discord` | In Discord, Delete Channel, for a channel the factory made. The messages and buttons go with it | History stays. The buttons get no answer |
 | `<org>` category, moved to the top of the server's list | Delete Category, once it is empty, if the factory made it | An empty or unused group at the top |
 | `Archive` category, with the old channels listed under `discord.archive` | Drag each channel back to where it was, then delete the category if the factory made it | The old channels stay in it |
-| `Discord bot` in the server | Member list, the bot, Kick | It stays with the permission to manage channels |
+| `Discord bot` in the server | Member list, the bot, Kick, unless another site uses the same bot | It stays with the permission to manage channels |
 | `Discord application` and its token | https://discord.com/developers/applications , the application, Delete App | The token keeps working |
 
-An application that other sites or tools use stays. The names of channels and categories are those of `discord` in the site config.
+A bot and application that other sites or tools use stay. The names of channels and categories are those of `discord` in the site config.
 
 ## 6. Keychain
 
@@ -97,6 +98,7 @@ Use the item names noted from the config. The commands below have the names the 
 
 | What | Take it out | If it is left |
 |---|---|---|
+| `.pem` file of the App's private key, downloaded during the install | Delete it, if it is still there | A usable key lies on the disk |
 | `agent-factory-app-key-<org>` | `security delete-generic-password -s agent-factory-app-key-<org> -a <org>` | The App's private key stays on the Mac |
 | `agent-factory-machine-user-<org>` | `security delete-generic-password -s agent-factory-machine-user-<org> -a <org>` | The token stays on the Mac |
 | `agent-factory-healthchecks-<org>` | `security delete-generic-password -s agent-factory-healthchecks-<org> -a <org>` | The ping address stays on the Mac |
@@ -104,11 +106,12 @@ Use the item names noted from the config. The commands below have the names the 
 
 ## 7. The Mac
 
-When no other site and no [project tool](projects.md) uses `<home>`, move the whole folder elsewhere.
+First, for each area that `factory-login` signed in: `CLAUDE_CONFIG_DIR=<area>/.factory/config claude auth logout`. It does not work
+once the folder has moved. Then, when no other site and no [project tool](projects.md) uses `<home>`, move the whole folder elsewhere.
 
 On a Mac that keeps another site, move only `v1/config/<org>.yaml`, `v1/discord/<org>.json`, the folders `v1/areas/<org>__*` and the
-session folders that `grep -l '<org>/' <home>/v1/sessions/*/job.json` lists. A session without a repo is not listed. `events`, `logs`,
-`drop` and `v1/service` are shared by the sites and stay.
+session folders that `grep -l '"<org>/' <home>/v1/sessions/*/job.json` lists. A session without a repo, such as the scoring of Ideas,
+is not listed: its folder stays, with the text it read. `events`, `logs`, `drop` and `v1/service` are shared by the sites and stay.
 
 | What | Take it out | If it is left |
 |---|---|---|

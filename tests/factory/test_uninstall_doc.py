@@ -7,6 +7,7 @@ Discord and, for what only a running loop makes, from the source.
 """
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -53,7 +54,7 @@ CODE = ("bot", "control", "delivery", "github", "ideas", "lib", "reports", "setu
 # A folder under the factory's home, as the code writes it: `ctx.home / "v1" / "sessions"`, `site.home().parent / "bot"`.
 # `site.home()`, and `home()` inside control/site.py, are <home>/v1.
 UNDER_HOME = re.compile(
-    r"""(?<![\w.])(site\.home\(\)\.parent|site\.home\(\)|home\(\)|Path\(home\)|(?:ctx\.|self\.)?home)((?:\s*/\s*"[^"]+")+)"""
+    r"""(?<![\w.])(site\.home\(\)\.parent|site\.home\(\)|home\(\)|(?:contracts\.)?factory_home\(\)|Path\(home\)|(?:ctx\.|self\.)?home)((?:\s*/\s*"[^"]+")+)"""
 )
 
 
@@ -150,7 +151,10 @@ def test_all_that_the_installer_writes_to_github_has_a_removal_step():
     for options in (APP, MACHINE):
         with world() as w:
             seen = record(w)
-            assert not w.install(*options)[2]
+            _, out, err = w.install(*options)
+            assert not err
+            assert "turn it off" in out  # GitHub's own project workflows, which a person turns off
+            covered(["Built-in workflows"])
             made = {n for what, body in seen for n in named(w, what, body)}
             want = board_fields.spec()
             names = {n for _, n in made}
@@ -176,8 +180,14 @@ def test_all_that_the_installer_changes_in_an_org_has_a_removal_step():
 
 def test_all_that_the_installer_puts_on_the_mac_has_a_removal_step():
     with world() as w:
-        before = {p.relative_to(w.home) for p in w.home.rglob("*")}  # the bot's folder is the test's own
-        w.install(*APP)
+        user, real = w.home / "user", os.environ["HOME"]  # so that a write anywhere under ~ is seen too
+        user.mkdir()
+        before = {p.relative_to(w.home) for p in w.home.rglob("*")}  # the bot's folder and ~ are the test's own
+        os.environ["HOME"] = str(user)
+        try:
+            w.install(*APP)
+        finally:
+            os.environ["HOME"] = real
         new = [p.relative_to(w.home).parts for p in w.home.rglob("*") if p.relative_to(w.home) not in before]
         made = {"/".join(p[: 2 if p[0] == "v1" else 1]) for p in new if p[0] != "agents" and p != ("v1",)}
         assert {"v1/config", "v1/service", "logs"} <= made, made
@@ -224,6 +234,7 @@ def test_every_keychain_item_that_the_code_names_itself_has_a_removal_step():
 def test_every_step_the_installer_gives_a_person_is_accounted_for():
     assert set(STEPS) == set(install.STEPS), "say in STEPS what a person makes in the new or removed step"
     covered({n for made in STEPS.values() for n in made})
+    covered(["machine user"], "GitHub account")  # the person makes it, not only its membership
 
 
 def test_every_login_scope_the_guide_asks_for_is_named():
@@ -266,6 +277,8 @@ def test_what_the_bot_makes_in_discord_has_a_removal_step():
 
 def test_what_the_loop_adds_to_a_repo_has_a_removal_step():
     covered({weekly.PAGE, f"{weekly.BRANCH}<date>", "factory/<number>"})
+    assert "projects.add_item(" in (ROOT / "github" / "client.py").read_text(encoding="utf-8")  # the loop puts tickets on the board
+    covered({"Items"}, "project that is kept")
     assert 'f"factory/{key(' in (ROOT / "delivery" / "claim.py").read_text(encoding="utf-8"), "the builder's branch has a new name"
 
 
