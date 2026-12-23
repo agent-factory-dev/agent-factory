@@ -16,6 +16,26 @@ Run it, do the steps it lists, run it again with the same options, until it prin
 - A Mac that stays on power with its lid open: the service holds off idle sleep, not the sleep of a closed lid.
 - A `work` repo that exists already must be private and have at least one commit.
 
+## What cannot be put back
+
+The factory changes some things an org may already have, and keeps no record of what they were:
+
+- the descriptions of the issue types it uses under an existing name, such as GitHub's `Bug` and `Feature` (a disabled one is also enabled);
+- the description of an issue field it finds under one of its names, such as GitHub's `Priority`, and the names and order of that field's options;
+- in a project already called `Work`: its Status options, and the layout, filter and fields of views that have the factory's view names;
+- where Discord channels listed under `discord.archive` were before they were moved.
+
+Save them before the first run, and keep the files. [Removing a site](uninstall.md) puts them back by hand.
+
+```sh
+gh api orgs/<org>/issue-types > issue-types-before.json
+gh api orgs/<org>/issue-fields > issue-fields-before.json
+gh project list --owner <org>
+gh project field-list <number> --owner <org> --format json > project-fields-before.json
+```
+
+The last command is only for an existing `Work` project. Note its views by hand.
+
 ## What it does, in order
 
 | Part | What it does | Again, on a rerun |

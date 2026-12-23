@@ -49,3 +49,4 @@ linux test_v1_status.sh
 linux test_v1_telemetry.sh
 linux test_v1_ticket.sh
 linux test_v1_triage.sh
+linux test_v1_uninstall.sh
