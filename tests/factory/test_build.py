@@ -383,7 +383,7 @@ def test_runner_stops_loses_and_times_out():
             time.sleep(0.1)
         stop_session(ctx, handle)
         assert poll_session(ctx, handle).error == "lost" and gone(w.saw()["pid"]) and gone(int((w.home / "left-0").read_text()))
-        assert not wall.session_temp(workdir).exists()  # a stopped session leaves no temp folder
+        assert not wall.session_temp(workdir).exists()  # a builder gets no temp folder of its own
         assert start_session(ctx, "builder", "build", workdir, inputs) == handle and poll_session(ctx, handle).error == "lost"
         late = start_session(ctx, "builder", "build", session_dir(ctx, "r1", "builder", "0-1"), {**inputs, "seconds": 8})
         got = wait(ctx, late)
@@ -462,6 +462,14 @@ def test_a_checker_sees_exit_statuses_and_writes_no_shared_folder():
         shared = [*wall.tool_scratch(), *wall.path_variants(args[args.index("--add-dir") + 1])]
         assert set(shared) <= set(fs["denyWrite"]), fs["denyWrite"]
         assert not [a for a in fs["allowWrite"] for d in shared if Path(a).is_relative_to(d)], fs["allowWrite"]
+        ctx, stopped = w.ctx(), session_dir(w.ctx(), "r1", "checker", 1)
+        inputs = {"files": {"ticket.md": "stub: hang"}, "repo": TARGET, "branch": "factory/1"}
+        handle = start_session(ctx, "checker", "check it", stopped, inputs)
+        while not (w.home / "left-1").exists():
+            time.sleep(0.1)
+        assert wall.session_temp(stopped).is_dir()
+        stop_session(ctx, handle)
+        assert not wall.session_temp(stopped).exists()  # a stopped checker leaves no temp folder
 
 
 def test_nothing_a_checker_writes_reaches_the_pull_request():

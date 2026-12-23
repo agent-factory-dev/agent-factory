@@ -69,6 +69,11 @@ class Role:
     edits: bool = False  # its commits come back as a bundle
     prepared: bool = False  # it runs the repo's tests, so the repo's packages are installed
 
+    @property
+    def own_temp(self):
+        """It runs commands and gives no commits back: its temp files go into a folder of its own (wall.session_temp)."""
+        return "Bash" in self.tools and not self.edits
+
 
 _READ, _EDIT = ("Read", "Grep", "Glob"), ("Read", "Write", "Edit", "Bash", "Grep", "Glob")
 ROLES = {
@@ -296,7 +301,7 @@ class Keeper:
         self.state = area.state(self.home / "v1" / "areas" / (self.login_of.replace("/", "__") if self.login_of else NO_REPO))
         self.files = self.state / "work" / f"{workdir.name}-files"
         self.clone = self.state / "work" / workdir.name if self.repo else self.files
-        self.scratch = wall.session_temp(workdir)  # the temp folder of a session that runs code but gives none back
+        self.scratch = wall.session_temp(workdir)  # made only for a role with its own_temp
         self.origin, self.tmp = workdir / "origin.git", workdir / "tmp"
         self.default = self.base = self.start_at = None  # the default branch, its commit, the commit the session starts from
         self.first = None  # start_at, once the clone is ready: from then on there may be commits to bring back
@@ -341,8 +346,9 @@ class Keeper:
         for folder in (self.clone, self.files):
             items.remove_tree(folder)
             folder.mkdir(parents=True, exist_ok=True)
-        items.remove_tree(self.scratch)
-        self.scratch.mkdir(mode=0o700)  # lint: ok (in /private/tmp: this user's only, and never one that was there already)
+        if self.role.own_temp:
+            items.remove_tree(self.scratch)
+            self.scratch.mkdir(mode=0o700)  # lint: ok (in /private/tmp: this user's only, and never one that was there already)
         for name, text in self.inputs["files"].items():
             (self.files / name).write_text(text, encoding="utf-8")
         if self.repo:
@@ -440,7 +446,7 @@ class Keeper:
             rules += [r for r in wall.builder_allowed(self.clone).split(",") if r.startswith("Bash(")] + [MERGE_RULE, "Bash(uv run *)"]
         fs = {"allowRead": [str(self.clone), str(self.files)], "allowWrite": [str(self.clone)]}
         own = {"sandbox": {"filesystem": fs}}
-        if "Bash" in role.tools and not role.edits:  # its temp files go with the clone, not into the folder later sessions use
+        if role.own_temp:  # its temp files go with the clone, not into the folder later sessions use
             tmp = str(self.scratch)
             fs |= {
                 "allowRead": [*fs["allowRead"], tmp],
