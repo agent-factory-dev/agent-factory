@@ -60,3 +60,6 @@
 15c | New | Gate | code
 # SPEC "Board" (Your merge: level 0, or a PR touching protected paths), found right before the merge instead of in CI, added in D21:
 36b | Merging | Your merge | code
+# Only the commit the checker passed is merged, so a PR that holds another goes back to it, added in D82:
+29b | CI | Checking | code
+29c | Merging | Checking | code

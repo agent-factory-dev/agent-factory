@@ -39,8 +39,8 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 | Building | build | claim.session, builder-result, bundle | branch, PR, claim.pr, drop-file (follow-ups) | Checking, Blocked, Rethink |
 | Sent back | build | `feedback(ctx, item)`, claim (branch) | claim.session | Building, Blocked |
 | Checking | check | the PR's diff and text, ticket, checker-verdict | claim.session, checker-verdict note, send-back note, Rounds | CI, Sent back, Blocked |
-| CI | ci | claim.pr, its checks, changed paths, `level(ctx, repo)` | send-back note, Rounds | Merging, Your merge, Sent back, Blocked |
-| Merging | merge | claim.pr, its checks, changed paths, `level(ctx, repo)`, whether the ticket is still open | rebase, squash-merge, issue closed, send-back note, Rounds | Done, Your merge, Sent back, Blocked |
+| CI | ci | claim.pr, its checks, changed paths, `level(ctx, repo)`, checker-verdict | send-back note, Rounds, claim (session, counts) | Merging, Your merge, Checking, Sent back, Blocked |
+| Merging | merge | claim.pr, its checks, changed paths, `level(ctx, repo)`, whether the ticket is still open, checker-verdict | rebase, squash-merge, issue closed, send-back note, Rounds, claim (session, counts) | Done, Your merge, Checking, Sent back, Blocked |
 | Your merge | merge | claim.pr: did a human merge it? | issue closed | Done |
 | Blocked | timeouts | claim (`error`, `retry_at`, `counts`), Block reason | counts, Block reason cleared | Ready |
 
@@ -112,6 +112,7 @@ if result is None:
 - One workdir is one session. Starting again in the same workdir returns the session already there, so a crash between the start and `update_claim` starts nothing twice. For a retry use another `n`: `f"{rounds}-1"`, and keep the number of retries in the claim's `counts`.
 - A session never holds a token. It gets files and a clone; it gives back a result JSON and, for builder and researcher, a git bundle. `poll_session` has checked the JSON against the role's shape.
 - The checker runs the change. It gets the builder's sandbox and an installed clone of the branch, writes only there and in a temp folder of its own, and all of it is thrown away. Only its result JSON is read, and it counts only while the PR is still at the commit the session was given (`result.commit`); else the check is run once more.
+- Code writes the judged commit into the verdict it keeps. `ci` and `merge` act only while the PR holds that commit, or the same commits and diff on a newer base, as after a rebase (`_pr.unchecked`). Anything else, or a verdict without a commit, goes back to Checking with the reason on the ticket; Rounds stay, and the claim's `counts` give the new session its own folder. Where a change on the base touches the lines next to the PR's change, the rebased commit is checked again too.
 - A checker's PASS counts only with a command and its result for each Done-when line, enough cases beyond the builder's tests (`checker-cases` of the job type), and the builder's claims compared with what happened (`_moved` and `_missed` in `delivery/stages/check.py`). After a FAIL the builder gets the reasons, each failed case (command, expected, actual) and each claim that does not hold.
 - The checker gets the ticket's comments as `comments.md`, without the factory's own. Code marks each one: it counts when a person with write access to the ticket's repository wrote it, and the ticket's text was not changed after it (`_comments` in `delivery/stages/check.py`). An answer that counts wins over the Done-when line it answers.
 - The builder's summary is the "What changed" part of the PR, which the checker tests. When a ticket was sent back, the new summary replaces it.

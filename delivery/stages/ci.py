@@ -1,6 +1,7 @@
 """CI stage: waits for the checks of the PR, then says who merges it.
 
   red                                                   Sent back (Rounds + 1)
+  green, but with a commit no checker has passed        Checking (`_pr.unchecked`)
   green, readiness level 1 and no protected path        Merging
   green otherwise                                       Your merge
   a conflict with the base                              Sent back: GitHub starts no pull_request workflow on such a PR
@@ -30,6 +31,8 @@ def run(ctx, item):
         send_back(ctx, item, "merge", [_pr.conflict(pr)])
     elif state == "pending":
         return
+    elif why := _pr.unchecked(ctx, item, repo, pr):  # for Your merge too: a person gets what was checked
+        _pr.check_again(ctx, item, pr, why)
     elif why := _pr.human_only(ctx, repo, pr, names):
         if pr.get("mergeable", True) is not None:  # nothing looks for a conflict after this: wait until GitHub knows
             ctx.move(item, STATE.YOUR_MERGE, f"no check is red; {why}")

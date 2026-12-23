@@ -17,6 +17,7 @@ from tests.factory.stubs import TARGET, World
 ALL = pipeline.discover()
 FOUND = {name: ALL[name] for name in ("ci", "merge")}
 WITH_MOVES = FOUND | {"moves": ALL["moves"]}
+WITH_CHECK = FOUND | {"check": ALL["check"]}
 
 
 @contextlib.contextmanager
@@ -346,6 +347,161 @@ def test_a_pr_closed_without_a_merge_is_blocked():
         with world(state) as (w, item):
             pull(w, item)["state"] = "closed"
             assert tick(w, item) == STATE.BLOCKED and w.fields(item)[BLOCK_REASON] == REASON.NEEDS_DECISION
+
+
+# ---- only what the checker passed is merged ----
+
+COMMIT = "no record of which commit passed"
+OTHER = "what passed the check is commit"
+
+
+def push(w, item, message="one more", diff="+one more\n"):
+    """A commit that somebody else adds to the PR's branch."""
+    head = pull(w, item)["head"]
+    messages, held = w.server.pr.holds_of(head["sha"])
+    new = f"{head['sha']}-pushed"
+    w.server.pr.holds[new] = ([*messages, message], held + diff)
+    pull(w, item)["head"] = {**head, "sha": new}
+
+
+def said(w, item):
+    """The comments that say why the ticket went back to be checked."""
+    found = issues.comments(w.core, *w.ctx().issue(item))
+    return [c["body"] for c in found if c["body"].startswith("<!-- factory:check-again")]
+
+
+def assert_checked_again(w, item, why):
+    assert w.status(item) == STATE.CHECKING and w.server.merged == [] and not pull(w, item)["merged"]
+    assert len(said(w, item)) == 1 and why in said(w, item)[0], said(w, item)
+    claim = w.claim(item)
+    assert claim["outcome"] is None and claim["session"] is None and not w.fields(item).get(ROUNDS)
+
+
+def test_a_commit_pushed_after_the_pass_is_not_merged():
+    for state in (STATE.CI, STATE.MERGING):
+        with world(state) as (w, item):
+            push(w, item)
+            w.checks(item, "success")
+            tick(w, item)
+            assert_checked_again(w, item, OTHER)
+
+
+def test_a_commit_pushed_after_the_pass_is_not_offered_to_a_person_either():
+    with world(STATE.CI) as (w, item):
+        w.levels[TARGET] = 0
+        push(w, item)
+        w.checks(item, "success")
+        tick(w, item)
+        assert_checked_again(w, item, OTHER)
+
+
+def test_a_commit_that_arrives_during_the_merge_is_not_merged():
+    with world(STATE.MERGING) as (w, item):
+        send = w.core._send
+
+        def arrives(method, path, *a, **k):
+            if method == "PUT" and path.endswith("/merge"):
+                push(w, item)
+            return send(method, path, *a, **k)
+
+        w.core._send = arrives
+        assert len(w.tick(FOUND).failed) == 1 and w.server.merged == [] and w.status(item) == STATE.MERGING
+        w.core._send = send
+        w.checks(item, "success")
+        tick(w, item)
+        assert_checked_again(w, item, OTHER)
+
+
+def test_a_commit_pushed_before_the_rebase_is_caught():
+    with world(STATE.MERGING) as (w, item):
+        w.server.pr.behind = 1
+        push(w, item)
+        tick(w, item)
+        assert w.server.rebased == []
+        assert_checked_again(w, item, OTHER)
+
+
+def test_a_commit_pushed_after_the_rebase_is_caught():
+    with world(STATE.MERGING) as (w, item):
+        w.server.pr.behind = 1
+        tick(w, item)
+        assert len(w.server.rebased) == 1
+        push(w, item)
+        w.checks(item, "success")
+        tick(w, item)
+        assert_checked_again(w, item, OTHER)
+
+
+def test_the_factorys_rebase_is_merged_without_a_second_check():
+    with world(STATE.MERGING) as (w, item):
+        judged = pull(w, item)["head"]["sha"]
+        for _ in range(2):  # main may move again while the checks of the first rebase run
+            w.server.pr.behind = 1
+            assert tick(w, item, WITH_CHECK) == STATE.MERGING
+        assert pull(w, item)["head"]["sha"] == f"{judged}-rebased-rebased"
+        w.checks(item, "success")
+        tick(w, item, WITH_CHECK)
+        assert_done(w, item)
+        assert not said(w, item) and w.runner.started == []
+        assert len(contracts.notes(w.ctx(), item, "checker-verdict")) == 1
+
+
+def test_any_difference_but_the_base_is_checked_again():
+    files = "diff --git a/a.py b/a.py\nindex 1111..2222 100644\n@@ -1 +1 @@\n-a\n+b\n"
+    binary = "diff --git a/i.png b/i.png\nindex 3333..4444 100644\nBinary files a/i.png and b/i.png differ\n"
+    for messages, diff in (
+        (["work", "an empty commit"], files + binary),
+        (["work"], files.replace("+b", "+c") + binary),
+        (["work"], files.replace("100644", "100755") + binary),
+        (["work"], files + binary.replace("4444", "5555")),  # a binary file has only its blob id to show
+    ):
+        with world(STATE.MERGING) as (w, item):
+            head = pull(w, item)["head"]
+            w.server.pr.holds[head["sha"]] = (["work"], files + binary)
+            w.server.pr.holds["other"] = (messages, diff)
+            pull(w, item)["head"] = {**head, "sha": "other"}
+            w.checks(item, "success")
+            tick(w, item)
+            assert_checked_again(w, item, OTHER)
+
+
+def test_a_passed_commit_that_github_cannot_compare_is_checked_again():
+    with world(STATE.MERGING) as (w, item):
+        w.server.routes.insert(0, ("GET", re.compile(r".*/compare/.*"), lambda *_: (404, {"message": "Not Found"})))
+        push(w, item)
+        w.checks(item, "success")
+        tick(w, item)
+        assert_checked_again(w, item, OTHER)
+
+
+def test_a_pass_without_a_commit_is_checked_before_it_is_merged():
+    for state in (STATE.CI, STATE.MERGING):
+        with world(state) as (w, item):
+            comment, note = contracts.notes(w.ctx(), item, "checker-verdict")[-1]
+            old = contracts.render_note("checker-verdict", note | {"commit": None}, "PASS").replace('"commit": null, ', "")
+            assert '"commit"' not in old
+            issues.edit_comment(w.core, w.ctx().issue(item)[0], comment, old)
+            w.checks(item, "success")
+            tick(w, item)
+            assert_checked_again(w, item, COMMIT)
+
+
+def test_a_new_pass_of_the_late_commit_is_merged():
+    """The whole way round with the real check stage, twice: each check is a session of its own, and it records its commit."""
+    with world(STATE.CI) as (w, item):
+        for n in (1, 2):
+            push(w, item, f"late {n}")
+            w.checks(item, "success")
+            assert tick(w, item, WITH_CHECK) == STATE.CHECKING
+            assert tick(w, item, WITH_CHECK) == STATE.CHECKING  # the session starts
+            assert tick(w, item, WITH_CHECK) == STATE.CI
+            assert [Path(d).name.partition("-checker-")[2] for _, d in w.runner.started] == ["0.1", "0.2"][:n]
+            assert contracts.notes(w.ctx(), item, "checker-verdict")[-1][1]["commit"] == pull(w, item)["head"]["sha"]
+        w.checks(item, "success")
+        assert tick(w, item, WITH_CHECK) == STATE.MERGING
+        tick(w, item, WITH_CHECK)
+        assert_done(w, item)
+        assert not w.claim(item)["counts"].get("checker-retries")
 
 
 # ---- split parents ----

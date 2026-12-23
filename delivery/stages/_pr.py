@@ -1,8 +1,16 @@
 """What the ci and merge stages both ask about an item's PR. Not a stage itself (the name starts with `_`)."""
 
+from http import HTTPStatus
+
 from control import config, contracts
 from delivery import readiness
-from github import changes, pulls
+from github import changes, issues, pulls
+from github.core import GHError
+
+# In the claim's counts: how often the item went back to Checking from here. check.py names the next session's folder with it.
+CHECKED_AGAIN = "checked-again"
+# GitHub's answers for a commit it cannot compare: gone, or a diff over its size limit
+NO_COMPARE = (HTTPStatus.NOT_FOUND, HTTPStatus.NOT_ACCEPTABLE, HTTPStatus.UNPROCESSABLE_ENTITY)
 
 
 def of(ctx, item):
@@ -31,6 +39,36 @@ def ci(ctx, repo, pr, names):
         state = "pending"
     bad = [r for r in runs if pulls.checks_state([r]) == "failure"] if state == "failure" else []
     return state, [f"The check `{r['name']}` ended in {r['conclusion']} on commit {sha[:7]}." for r in bad]
+
+
+def unchecked(ctx, item, repo, pr):
+    """Why no checker has passed what the PR's branch holds now, or None. The last verdict counts: a PASS of this very commit,
+    or of one that differs from it only in the base under it, as after the factory's own rebase."""
+    found = contracts.notes(ctx, item, "checker-verdict")
+    last = found[-1][1] if found else {}
+    passed, head = last.get("commit") if last.get("verdict") == "PASS" else None, pr["head"]["sha"]
+    if not passed:
+        return "There is no record of which commit passed the check"
+    base = pr["base"]["ref"]
+    try:
+        if passed == head or changes.change(ctx.core, repo, base, passed) == changes.change(ctx.core, repo, base, head):
+            return None
+    except GHError as e:
+        if e.status not in NO_COMPARE:
+            raise  # the next tick asks again
+    return f"The pull request holds commit {head[:10]}, and what passed the check is commit {passed[:10]}"
+
+
+def check_again(ctx, item, pr, why):
+    """Back to Checking, with the reason on the ticket. The old session is let go, and the count gives the next one a folder of its
+    own. Rounds stay: nothing was found to fix."""
+    mark = f'<!-- factory:check-again {{"commit": "{pr["head"]["sha"]}"}} -->'
+    if not any(c["body"].startswith(mark) for c in issues.comments(ctx.core, *ctx.issue(item))):
+        text = f"**The work is checked again before it can be merged.** {why}. {contracts.NOTHING}"
+        issues.comment(ctx.core, *ctx.issue(item), f"{mark}\n{text}")
+    counts = contracts.read_claim(ctx, item)[1]["counts"]
+    contracts.update_claim(ctx, item, session=None, counts={**counts, CHECKED_AGAIN: counts.get(CHECKED_AGAIN, 0) + 1})
+    ctx.move(item, contracts.STATE.CHECKING, why)
 
 
 def human_only(ctx, repo, pr, names):
