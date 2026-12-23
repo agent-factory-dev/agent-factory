@@ -128,13 +128,18 @@ def _python():
     return [sys.executable if sys.prefix == sys.base_prefix else sys._base_executable, "-I"]
 
 
+def search_path():
+    """The PATH of the loop service, and so of the sessions it starts."""
+    return os.pathsep.join(os.path.expanduser(p) for p in PATHS)
+
+
 def render_plist(org, code):
     command = [*_python(), str(code / PROGRAM), "run", org]
     values = {
         "LABEL": LABEL,
         "USER_HOME": str(Path.home()),
         "HOME_DIR": str(site.home().parent),
-        "PATH": os.pathsep.join(os.path.expanduser(p) for p in PATHS),
+        "PATH": search_path(),
         "LOG": str(log_path()),
     }
     text = TEMPLATE.read_text(encoding="utf-8")
