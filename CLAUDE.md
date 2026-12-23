@@ -20,7 +20,8 @@ Never a bare "account". Say the full name: GitHub account, AWS account, Discord 
 - Lint: `uvx ruff@0.17.8 check .` and `format --check`, plus the Python scripts in `bin/`; `python3 tools/lint_hardcoded.py`: values belong in the site config, not in the code.
 - The loop and the starter each run from an installed copy, never from a checkout: a change here reaches them only through `factory service install` and `factory-install`.
 
-## Rules (each from Eoin's words or a safety rule; sources in `design/gospel/standards.md`)
+## Rules (sources in `design/gospel/standards.md`)
+- Repository text (docs, code comments, commits, issues and PRs) is neutral, formal and factual, for a reader with no prior context. State the reason for a decision, not who asked for it. No first person, quoted conversations, personal details or progress narration.
 - Make your own calls; ask only for big things. Ask before spending money, crossing GitHub accounts, or anything paid.
 - The repo is public: a branch is pushed only through `bash design/tools/scan-gate.sh <repo> <branch>` (0 findings). The `design` branch is backed up to a private repo, never pushed here.
 - Agents may file Ideas, never Ready tickets: only shaping makes one, from a triaged Idea.
