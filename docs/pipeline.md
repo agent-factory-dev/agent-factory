@@ -169,7 +169,7 @@ The event log is the only record: on a new machine the first session that fails 
 
 A comment that carries data starts with `<!-- factory:<kind> {json} -->`, then one line for a person. Only the first line counts.
 
-A comment counts only when the factory's own GitHub identity wrote it, also one without data that code finds by its mark (the text kept before shaping, a rethink verdict). Nothing is taken from the mark in anybody else's comment. Code reads them through `contracts.own_comments`; `core.own` in `github/core.py` says who the factory is: the bot user of the App in `app_id`, or the user of the machine user's token. `factory idea show` reads with the owner's `gh` login and takes the factory's identity from the site config. On a machine-user site it needs the machine user's token for that; where the token is out of reach, it shows the factory's records as ordinary comments and no `Last step`.
+A comment counts only when the factory's own GitHub identity wrote it, also one without data that code finds by its mark (the text kept before shaping, a rethink verdict). Nothing is taken from the mark in anybody else's comment. Code reads them through `contracts.own_comments`; `core.own` in `github/core.py` says who the factory is: the bot user of the App in `app_id`, or the user of the machine user's token. `factory idea show` uses the owner's `gh` login and reads no token of the factory's, so it can tell an App's comments and no machine user's: on a machine-user site it shows the factory's records as ordinary comments, which hold the same words, and no `Last step`.
 
 ## Changing a contract
 

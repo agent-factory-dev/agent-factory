@@ -8,7 +8,7 @@ import json
 import re
 import subprocess
 
-from github.core import ConfigError, GHError
+from github.core import GHError, by_app
 
 
 def _gh(args, stdin):
@@ -20,18 +20,15 @@ def _gh(args, stdin):
 
 
 class OwnerCore:
-    factory = None  # a core.Core of the site's identity, made by the caller from the site config; only `own` uses it
+    app_id = None  # of the site's App, for `own`: the caller takes it from the site config
 
     def __init__(self, run=_gh):
         self.run = run
 
     def own(self, comments):
-        """Core.own of the factory's identity: this login is not it. A machine user is known only by its token; where that is
-        out of reach (a sandbox), no comment is taken for the factory's."""
-        try:
-            return self.factory.own(comments) if self.factory else []
-        except (ConfigError, GHError):
-            return []
+        """Core.own, as far as this login can tell: only an App's comments. A machine user is known only by its token, and a
+        command that a Claude session may run reads no token of the factory's."""
+        return by_app(comments, self.app_id) if self.app_id else []
 
     def _call(self, args, body, what):
         if body is not None:

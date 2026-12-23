@@ -95,6 +95,12 @@ def sign_jwt(app_id, private_key_pem, now, ttl_s):
     return (signing_input + b"." + _b64url(r.stdout)).decode()
 
 
+def by_app(comments, app_id):
+    """Those of these comments that the App's bot user wrote. A person who signs in through the App writes as that person."""
+    found = [c for c in comments if (c.get("performed_via_github_app") or {}).get("id") == app_id]
+    return [c for c in found if (c.get("user") or {}).get("type") == "Bot"]
+
+
 def _parse_time(s):
     return datetime.fromisoformat(s).astimezone(UTC).timestamp()
 
@@ -132,10 +138,8 @@ class Core:
 
     def own(self, comments):
         """Those of these comments, as GitHub returned them, that the factory's identity wrote."""
-        if self.identity == "app":  # the App's bot user: a person who signs in through the App writes as that person
-            app_id = int(self._need("app_id"))
-            by_app = [c for c in comments if (c.get("performed_via_github_app") or {}).get("id") == app_id]
-            return [c for c in by_app if (c.get("user") or {}).get("type") == "Bot"]
+        if self.identity == "app":
+            return by_app(comments, int(self._need("app_id")))
         if not comments:
             return []
         token = self.token()

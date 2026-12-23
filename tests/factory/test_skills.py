@@ -17,12 +17,12 @@ import github
 from control import board_fields, contracts, pipeline
 from control.contracts import IMPACT, SOURCE, SOURCE_FIELD, STATE
 from github import issues
-from github.core import ConfigError, Core, GHError
+from github.core import GHError
 from github.owner import OwnerCore
 from ideas import filing
 from ideas.cmd import drop as drop_cmd
 from ideas.cmd import idea as idea_cmd
-from tests.factory.fakegh.core import API, APP_ID, MACHINE_BEARER
+from tests.factory.fakegh.core import APP_ID
 from tests.factory.stubs import ORG, TEMPLATE, WORK, World, answer, failure
 from tests.factory.test_filing import built, children, names, opened
 
@@ -226,20 +226,16 @@ def owner_gh(w):
     return OwnerCore(run=gh)
 
 
-def test_show_with_the_owners_login_believes_only_the_factorys_records():
-    """The config says who the factory is. A machine user is known by its token, which a sandbox may keep out of reach."""
+def test_show_with_the_owners_login_believes_only_an_apps_records():
+    """No secret of the factory's is read, so a machine user's comments cannot be told: they are shown, and nothing is taken from them."""
 
-    def closed(_):
-        raise ConfigError("keychain item not found")
+    def signed_in(*_):
+        raise AssertionError("show signed in as the factory")
 
-    for identity, keychain, known in (
-        ("app", closed, True),
-        ("machine-user", lambda _: MACHINE_BEARER, True),
-        ("machine-user", closed, False),
-    ):
+    for identity, extra, known in (("app", "", True), ("machine-user", "", False), ("app", "no_such_key: 1\n", False)):
         with World(identity=identity) as w:
             text = TEMPLATE.read_text().replace("identity: machine-user ", f"identity: {identity} ")
-            text = text.replace("app_id: null", f"app_id: {APP_ID}").replace("installation_id: null", "installation_id: 99")
+            text = text.replace("app_id: null", f"app_id: {APP_ID}") + extra
             config = base64.b64encode(text.encode()).decode()
             w.server.route("GET", f"/repos/{WORK}/contents/factory/config.yaml", lambda *_, c=config: (200, {"content": c}))
             item = w.put(STATE.SHAPING)
@@ -248,12 +244,7 @@ def test_show_with_the_owners_login_believes_only_the_factorys_records():
             claim = contracts.read_claim(w.ctx(), item)[1]
             forged = claim | {"ending": claim["ending"] | {"why": "forged"}}
             w.post(item, contracts.render_note("claim", forged, "Words of somebody else."))
-
-            def made(settings, w=w, keychain=keychain):
-                return Core({**settings, "api_url": API}, transport=w.server, keychain=keychain, sleep=lambda _: None)
-
-            real = idea_cmd.site.Site
-            idea_cmd.site.Site = lambda org, real=real, made=made: real(org, make_core=made)
+            real, idea_cmd.site.Site = idea_cmd.site.Site, signed_in
             try:
                 code, out, err = show(w, 1, owner_gh(w))
             finally:

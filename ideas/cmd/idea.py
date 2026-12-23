@@ -2,7 +2,7 @@
 
 `file` signs in as the factory, as the site config says. `search` and `show` use the caller's own `gh` login, which stays inside `gh`,
 and only read, so a Claude session of the owner (skills/braindump, skills/rethink) may run them: it sees the answer, never a token.
-On a machine-user site `show` also uses the factory's token, inside this process, to ask which user's comments are the factory's.
+Neither reads a secret of the factory's, so nothing that a session types can make one be read.
 A session does not run `file`: it writes a drop file (ideas/cmd/drop.py)."""
 
 import argparse
@@ -100,12 +100,22 @@ def _items(ctx):
     }
 
 
+def _app_id(ctx):
+    """The site's App, which the owner's login can tell the factory's comments by. None: the site has a machine user, or no config
+    that can be read; the item is shown all the same."""
+    try:
+        cfg = site_config(ctx.core, ctx.org)
+    except config.ConfigError:
+        return None
+    return cfg["app_id"] if cfg and cfg["identity"] == "app" else None
+
+
 def _show(ctx, a):
     issue = issues.get(ctx.core, f"{ctx.org}/{filing.work_repo()}", a.number)
     kind = ((issue["type"] or {}).get("name") or "").lower()
     item = ontology.full_name(filing.work_repo(), kind if kind in ctx.onto.objects else "ticket", a.number)
-    if isinstance(ctx.core, OwnerCore) and (cfg := site_config(ctx.core, ctx.org)):  # who the factory is, the site config says
-        ctx.core.factory = site.Site(ctx.org).core(cfg)
+    if isinstance(ctx.core, OwnerCore):
+        ctx.core.app_id = _app_id(ctx)
     ending = (contracts.read_claim(ctx, item)[1] or {}).get("ending")
     fields = ctx.gh.get_fields(item)
     out = [f"{item}  {fields.get(status.STATUS) or 'not on the board'}", f"Target repo: {fields.get(TARGET_REPO) or 'not set'}"]

@@ -92,7 +92,8 @@ The installer prints only the ones that are missing, with the names filled in. S
 `https://github.com/<org>/work/blob/HEAD/factory/config.yaml`.
 
 A ticket's records (who holds it, the check's verdict, its split, its scores) count only when the identity named in the config wrote them.
-After a change to another App or to the other kind of identity, the factory does not read what the one before wrote. Change it only while no
+After a change to another App, to another machine user or to the other kind of identity, the factory does not read what the one
+before wrote. Change it only while no
 ticket is between Taken and Done (Sent back and Blocked included) and no split ticket waits for its children. Ideas scored before the
 change keep their scores, but a later duplicate no longer raises their Confidence, and a ticket made before it is reshaped from its own text.
 
