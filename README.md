@@ -1,6 +1,6 @@
 # Agent Factory
 
-[![tests](https://github.com/eoin-james-factory-lab/agent-factory/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/eoin-james-factory-lab/agent-factory/actions/workflows/tests.yml?query=branch%3Amain)
+[![tests](https://github.com/agent-factory-dev/agent-factory/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/agent-factory-dev/agent-factory/actions/workflows/tests.yml?query=branch%3Amain)
 
 Agent Factory is a fixed process that moves clear tickets from left to right and uses Claude for parts of the work.
 
@@ -21,13 +21,13 @@ The factory **begins at the Ready gate**, which tickets written by hand pass too
 
 ## One ticket's journey
 
-A ticket from a trial run on the test project, [linkcheck](https://github.com/eoin-james-factory-lab/linkcheck), a small public tool that lists a file's links:
+A ticket from a trial run on the test project, [linkcheck](https://github.com/agent-factory-dev/linkcheck), a small public tool that lists a file's links:
 
 1. **Idea:** an idea written by Claude to test the factory said that `linkcheck big.md | head -1` ends in an error.
 2. **Ready gate:** Claude rewrote it as a ticket whose "Done when" lines can be checked, and the program let it in.
-3. **Build:** a Claude session wrote the fix, and the program opened [pull request 15](https://github.com/eoin-james-factory-lab/linkcheck/pull/15), which contains the ticket.
-4. **Check:** a second session ran the code, found a case that lost output and sent it back. The builder [fixed it](https://github.com/eoin-james-factory-lab/linkcheck/pull/15/commits/415d1f0d0dcb8a313f67872f81d1425b9175fce2), and the second check passed.
-5. **Done:** [the tests](https://github.com/eoin-james-factory-lab/linkcheck/actions/runs/51203952862) passed and the program merged the change, 30 minutes after the factory took the ticket for building (the trial's median was 19; both times are from the private event log).
+3. **Build:** a Claude session wrote the fix, and the program opened [pull request 15](https://github.com/agent-factory-dev/linkcheck/pull/15), which contains the ticket.
+4. **Check:** a second session ran the code, found a case that lost output and sent it back. The builder [fixed it](https://github.com/agent-factory-dev/linkcheck/pull/15/commits/415d1f0d0dcb8a313f67872f81d1425b9175fce2), and the second check passed.
+5. **Done:** [the tests](https://github.com/agent-factory-dev/linkcheck/actions/runs/51203952862) passed and the program merged the change, 30 minutes after the factory took the ticket for building (the trial's median was 19; both times are from the private event log).
 
 ## The board
 
@@ -57,7 +57,7 @@ Ideas have their own view of the board, where they wait to become tickets. The p
 First, try it without installing anything. On a Mac with Python 3.12 or newer and Xcode's command line tools, this needs no login:
 
 ```sh
-git clone https://github.com/eoin-james-factory-lab/agent-factory.git
+git clone https://github.com/agent-factory-dev/agent-factory.git
 cd agent-factory
 tests/run-all.sh --noclaude v1_research
 ```
@@ -68,7 +68,7 @@ To install it for real work, [set it up on a GitHub organization and file a firs
 
 ## Proof
 
-In the trial, on 22 and 23 December 2026, 20 test ideas were filed and 17 became merged code: linkcheck pull requests [15](https://github.com/eoin-james-factory-lab/linkcheck/pull/15) to [31](https://github.com/eoin-james-factory-lab/linkcheck/pull/31). The other 3 ideas scored too low to be taken up. The checker sent 5 of the 17 back once, and one of the 17 needed a decision from a person. [Numbers, limits and how to check the main claims](docs/evidence.md)
+In the trial, on 22 and 23 December 2026, 20 test ideas were filed and 17 became merged code: linkcheck pull requests [15](https://github.com/agent-factory-dev/linkcheck/pull/15) to [31](https://github.com/agent-factory-dev/linkcheck/pull/31). The other 3 ideas scored too low to be taken up. The checker sent 5 of the 17 back once, and one of the 17 needed a decision from a person. [Numbers, limits and how to check the main claims](docs/evidence.md)
 
 ## Not proven yet
 

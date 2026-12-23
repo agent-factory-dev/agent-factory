@@ -25,15 +25,15 @@ This ticket went through the trial on 22 and 23 December 2026 (times in UTC). Th
 
    The Ready gate, a check made by the program and not by Claude, found the ticket complete. The factory took it for building at 23:43.
 
-3. **Build, 23:47.** A Claude session wrote the fix and its tests in a throwaway copy of the repository. The program opened [pull request 15](https://github.com/eoin-james-factory-lab/linkcheck/pull/15).
+3. **Build, 23:47.** A Claude session wrote the fix and its tests in a throwaway copy of the repository. The program opened [pull request 15](https://github.com/agent-factory-dev/linkcheck/pull/15).
 
 4. **Check, 23:57.** A second Claude session, which had not seen the first one work, ran the code and tried cases of its own. One failed, and it sent the ticket back *(private record)*:
 
    > Only stderr's reader is gone and the missing file comes before two good files [...] linkcheck stops at the error message and never lists one.md or two.md
 
-5. **Build and Check again, 00:00 to 00:08.** The builder [fixed it](https://github.com/eoin-james-factory-lab/linkcheck/pull/15/commits/415d1f0d0dcb8a313f67872f81d1425b9175fce2), and the second check passed.
+5. **Build and Check again, 00:00 to 00:08.** The builder [fixed it](https://github.com/agent-factory-dev/linkcheck/pull/15/commits/415d1f0d0dcb8a313f67872f81d1425b9175fce2), and the second check passed.
 
-6. **Tests and Merge, 00:13.** [The repository's tests](https://github.com/eoin-james-factory-lab/linkcheck/actions/runs/51203952862) were green, so the program merged the change and closed the ticket: 30 minutes after it took the ticket for building.
+6. **Tests and Merge, 00:13.** [The repository's tests](https://github.com/agent-factory-dev/linkcheck/actions/runs/51203952862) were green, so the program merged the change and closed the ticket: 30 minutes after it took the ticket for building.
 
 The event log records no move by a person on this ticket *(private record)*.
 

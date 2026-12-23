@@ -6,23 +6,23 @@ Facts marked *(private record)* come from the factory's private `work` repositor
 
 ## The trial
 
-On 22 and 23 December 2026 the factory ran by itself on [linkcheck](https://github.com/eoin-james-factory-lab/linkcheck), its test project: a small public command-line tool that lists the links in a text file. It was given 20 ideas, drafted and approved by Claude sessions, with no person reading the list *(private record)*, and worked on one ticket at a time.
+On 22 and 23 December 2026 the factory ran by itself on [linkcheck](https://github.com/agent-factory-dev/linkcheck), its test project: a small public command-line tool that lists the links in a text file. It was given 20 ideas, drafted and approved by Claude sessions, with no person reading the list *(private record)*, and worked on one ticket at a time.
 
 | Trial | Result |
 | --- | --- |
-| Ideas that became merged code | 17 of 20: pull requests [15](https://github.com/eoin-james-factory-lab/linkcheck/pull/15) to [31](https://github.com/eoin-james-factory-lab/linkcheck/pull/31). The target was 15. The other 3 scored too low to be taken up and still wait *(private record)* |
+| Ideas that became merged code | 17 of 20: pull requests [15](https://github.com/agent-factory-dev/linkcheck/pull/15) to [31](https://github.com/agent-factory-dev/linkcheck/pull/31). The target was 15. The other 3 scored too low to be taken up and still wait *(private record)* |
 | Tickets the checker sent back to the builder | 5 of the 17, once each; all passed the second time *(private record)* |
 | Tickets that needed a person | 1 of the 17: its text no longer fitted code that was merged after it was written, and it waited for a decision *(private record)* |
 | Median time from idea to merged code | 3 hours 34 minutes. All ideas were filed together and built one at a time, so this is mostly waiting in line *(private record)* |
 | Median time from taking a ticket to its merge | 19 minutes *(private record)* |
 | Claude tokens for each merged ticket | median 1.1 million or more, counting cached input. The record leaves out part of some sessions' tokens *(private record)* |
 
-Two weaknesses of the checker are known from the trial. In both it noted the limit and passed the change *(private record)*: one change reports a web address with a user name and password as broken; [pull request 19](https://github.com/eoin-james-factory-lab/linkcheck/pull/19) stopped one rare form of link from being listed, which a later ticket covered ([pull request 25](https://github.com/eoin-james-factory-lab/linkcheck/pull/25)).
+Two weaknesses of the checker are known from the trial. In both it noted the limit and passed the change *(private record)*: one change reports a web address with a user name and password as broken; [pull request 19](https://github.com/agent-factory-dev/linkcheck/pull/19) stopped one rare form of link from being listed, which a later ticket covered ([pull request 25](https://github.com/agent-factory-dev/linkcheck/pull/25)).
 
 ## Before the trial
 
-- 11 earlier pull requests, [3](https://github.com/eoin-james-factory-lab/linkcheck/pull/3) to [13](https://github.com/eoin-james-factory-lab/linkcheck/pull/13), were merged with a checker that could only read. It passed all of them, including two in which a later review [found bugs](https://github.com/eoin-james-factory-lab/agent-factory/pull/111). The checker was then replaced by the present one, which runs the code and tries cases of its own.
-- A change with a fault planted on purpose, which passed the project's own tests, was rejected by the present checker, repaired by the builder and merged as [pull request 14](https://github.com/eoin-james-factory-lab/linkcheck/pull/14). The planting is a *(private record)*.
+- 11 earlier pull requests, [3](https://github.com/agent-factory-dev/linkcheck/pull/3) to [13](https://github.com/agent-factory-dev/linkcheck/pull/13), were merged with a checker that could only read. It passed all of them, including two in which a later review [found bugs](https://github.com/agent-factory-dev/agent-factory/pull/111). The checker was then replaced by the present one, which runs the code and tries cases of its own.
+- A change with a fault planted on purpose, which passed the project's own tests, was rejected by the present checker, repaired by the builder and merged as [pull request 14](https://github.com/agent-factory-dev/linkcheck/pull/14). The planting is a *(private record)*.
 - On the same setup, these were tried and behaved as intended *(private record)*: a build whose process was killed was taken up again; a card moved by hand to a place that is not allowed was put back; while Claude could not be reached no work started, and work went on afterwards; a stopped factory raised an alarm; and a second run of the installer changed nothing.
 
 ## What it does not do
@@ -41,7 +41,7 @@ The commands run tests from the cloned folder on a Mac, against stand-ins for Gi
 
 | Claim | Evidence |
 | --- | --- |
-| It opens and merges pull requests by itself | Pull requests [3](https://github.com/eoin-james-factory-lab/linkcheck/pull/3) to [31](https://github.com/eoin-james-factory-lab/linkcheck/pull/31) of the test project; each shows the factory's GitHub App as the one that opened and merged it |
+| It opens and merges pull requests by itself | Pull requests [3](https://github.com/agent-factory-dev/linkcheck/pull/3) to [31](https://github.com/agent-factory-dev/linkcheck/pull/31) of the test project; each shows the factory's GitHub App as the one that opened and merged it |
 | The conditions for a merge without a person are those in [Who merges](../README.md#who-merges) | `tests/run-all.sh --noclaude v1_merge` |
 | Only a change with a PASS goes on from the check, and a PASS counts only with a command and its result for each "Done when" line | `tests/run-all.sh --noclaude v1_check` |
 | A research ticket goes through every step, from Ready to Done | `tests/run-all.sh --noclaude v1_research` |
@@ -50,4 +50,4 @@ The commands run tests from the cloned folder on a Mac, against stand-ins for Gi
 | With refinement switched off, ideas stay where they are and Ready tickets still go on (with stand-ins for the steps after Ready) | `tests/run-all.sh --noclaude v1_shaping` |
 | An outage of Claude stops new work, and the work goes on afterwards | `tests/run-all.sh --noclaude v1_blocks` |
 | The installer sets up an organization that has nothing yet, and a second run changes nothing | `tests/run-all.sh --noclaude v1_install` |
-| Test results of this repository's main branch | [on Linux, at every change, without the tests that need a Mac](https://github.com/eoin-james-factory-lab/agent-factory/actions/workflows/tests.yml?query=branch%3Amain); [on a Mac, scheduled every night, without the tests that need Claude](https://github.com/eoin-james-factory-lab/agent-factory/actions/workflows/nightly.yml) |
+| Test results of this repository's main branch | [on Linux, at every change, without the tests that need a Mac](https://github.com/agent-factory-dev/agent-factory/actions/workflows/tests.yml?query=branch%3Amain); [on a Mac, scheduled every night, without the tests that need Claude](https://github.com/agent-factory-dev/agent-factory/actions/workflows/nightly.yml) |
