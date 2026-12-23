@@ -383,6 +383,7 @@ def test_runner_stops_loses_and_times_out():
             time.sleep(0.1)
         stop_session(ctx, handle)
         assert poll_session(ctx, handle).error == "lost" and gone(w.saw()["pid"]) and gone(int((w.home / "left-0").read_text()))
+        assert not wall.session_temp(workdir).exists()  # a stopped session leaves no temp folder
         assert start_session(ctx, "builder", "build", workdir, inputs) == handle and poll_session(ctx, handle).error == "lost"
         late = start_session(ctx, "builder", "build", session_dir(ctx, "r1", "builder", "0-1"), {**inputs, "seconds": 8})
         got = wait(ctx, late)
@@ -441,11 +442,26 @@ def test_a_checker_runs_code_in_the_builders_sandbox_and_leaves_nothing_behind()
             and "Bash(uv run *)" in args[args.index("--allowedTools") + 1]
         )
         work = w.home / "v1" / "areas" / TARGET.replace("/", "__") / ".factory" / "work"
-        clone, temp, fs = str(work / workdir.name), str(work / f"{workdir.name}-tmp"), own["sandbox"]["filesystem"]
+        clone, temp, fs = str(work / workdir.name), str(wall.session_temp(workdir)), own["sandbox"]["filesystem"]
         assert w.saw()["cwd"] == clone and w.saw()["remotes"] == "" and session.LOGIN not in w.saw()["env"]
         assert fs["allowWrite"] == [clone, temp] and set(fs["denyWrite"]) >= {str(work.parent / "shell" / "tmp"), *wall.tool_scratch()}
         assert own["env"]["TMPDIR"] == own["env"]["CLAUDE_CODE_TMPDIR"] == temp
-        assert not list(work.glob(f"{workdir.name}*"))  # the clone, its files and its temp folder are gone
+        assert not list(work.glob(f"{workdir.name}*")) and not Path(temp).exists()  # the clone, its files and its temp folder are gone
+
+
+def test_a_checker_sees_exit_statuses_and_writes_no_shared_folder():
+    with Site() as w:
+        w.commit("work.txt", "built", "factory/1")
+        got, _, args, own = check(w, "check")
+        assert got.ok, got
+        fs, temp = own["sandbox"]["filesystem"], w.saw()["env"].get("CLAUDE_CODE_TMPDIR")
+        # the Bash tool's files, and so each exit status: a folder named in the process env (a settings' env comes too late),
+        # short (a long path falls back to the shared folder) and writable
+        assert temp and len(temp) <= 24 and temp in fs["allowWrite"], temp
+        assert not [d for d in fs["denyWrite"] if Path(temp).is_relative_to(d)], temp
+        shared = [*wall.tool_scratch(), *wall.path_variants(args[args.index("--add-dir") + 1])]
+        assert set(shared) <= set(fs["denyWrite"]), fs["denyWrite"]
+        assert not [a for a in fs["allowWrite"] for d in shared if Path(a).is_relative_to(d)], fs["allowWrite"]
 
 
 def test_nothing_a_checker_writes_reaches_the_pull_request():

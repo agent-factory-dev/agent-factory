@@ -169,10 +169,8 @@ def _lost(ctx, workdir, why):
     out = _result(error="lost", why=why)
     if not workdir.is_dir():
         return out
-    made = [
-        w / n
-        for w in (ctx.home / "v1" / "areas").glob(f"*/{area.STATE}/work")
-        for n in (workdir.name, f"{workdir.name}-files", f"{workdir.name}-tmp")
+    made = [w / n for w in (ctx.home / "v1" / "areas").glob(f"*/{area.STATE}/work") for n in (workdir.name, f"{workdir.name}-files")] + [
+        wall.session_temp(workdir)
     ]
     if (workdir / "mark").exists():
         _sweep(workdir / "mark", made)
@@ -298,7 +296,7 @@ class Keeper:
         self.state = area.state(self.home / "v1" / "areas" / (self.login_of.replace("/", "__") if self.login_of else NO_REPO))
         self.files = self.state / "work" / f"{workdir.name}-files"
         self.clone = self.state / "work" / workdir.name if self.repo else self.files
-        self.scratch = self.state / "work" / f"{workdir.name}-tmp"  # the temp folder of a session that runs code but gives none back
+        self.scratch = wall.session_temp(workdir)  # the temp folder of a session that runs code but gives none back
         self.origin, self.tmp = workdir / "origin.git", workdir / "tmp"
         self.default = self.base = self.start_at = None  # the default branch, its commit, the commit the session starts from
         self.first = None  # start_at, once the clone is ready: from then on there may be commits to bring back
@@ -340,9 +338,11 @@ class Keeper:
             self.fetch()
         with self.area_lock():
             set_up_area(self.state)
-        for folder in (self.clone, self.files, self.scratch):
+        for folder in (self.clone, self.files):
             items.remove_tree(folder)
             folder.mkdir(parents=True, exist_ok=True)
+        items.remove_tree(self.scratch)
+        self.scratch.mkdir(mode=0o700)  # lint: ok (in /private/tmp: this user's only, and never one that was there already)
         for name, text in self.inputs["files"].items():
             (self.files / name).write_text(text, encoding="utf-8")
         if self.repo:
@@ -460,6 +460,8 @@ class Keeper:
             "--add-dir", str(self.files), *agent, "--tools", ",".join(role.tools), "--allowedTools", ",".join(rules), *self.job["model_args"],
         ]  # fmt: skip
         env = wall.session_env(self.state, binary) | {SCRUB: "1"}
+        if "env" in own:  # the Bash tool takes its own folder from the process env: a settings' env comes too late for it
+            env["CLAUDE_CODE_TMPDIR"] = own["env"]["CLAUDE_CODE_TMPDIR"]
         if login := claude_login(self.job["claude_item"]):
             env[LOGIN] = login
         return cmd, env
