@@ -128,10 +128,10 @@ Not tried on a live org: whether such a token may read the checks of a private r
 ### Programs a build needs
 
 The installer looks for them where the loop service looks: `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and
-`/bin`. The shell's `PATH` does not count.
+`/bin`, except `git`, which `xcode-select` names (below). The shell's `PATH` does not count.
 
-- **`python3` outside the home folder**, always: a build refuses one that resolves under it (`uv python install`, pyenv and asdf
-  put theirs there). The installer names the path the service finds (`<found>`) and what it resolves to (`<real>`). Move `<found>`
+- **`python3` outside the home folder**, always: the factory's sandbox does not read one that resolves under it (`uv python install`,
+  pyenv and asdf put theirs there). The installer names the path the service finds (`<found>`) and what it resolves to (`<real>`). Move `<found>`
   out of the way and install Python with Homebrew (https://brew.sh): `brew install python`
 - **`git` outside the home folder**, always. The factory uses the git of the developer tools that `xcode-select` names, so a git from
   Homebrew does not replace one under the home folder. Install Apple's Command Line Tools if they are not there,

@@ -55,11 +55,11 @@ STEPS = {
         "(a wrapper script does not count). Run `curl -fsSL https://claude.ai/install.sh | bash`"
     ),
     "home-python3": (
-        "python3 is under the home folder, where a build refuses it: the loop service finds {found}, which is {real}. Move that "
+        "python3 is under the home folder, which the factory's sandbox does not read: the loop service finds {found}, which is {real}. Move that "
         "first path out of the way and install Python with Homebrew (https://brew.sh): `brew install python`"
     ),
     "home-git": (
-        "git is {real}, under the home folder, where a build refuses it. Use the git of Apple's Command Line Tools: install them with "
+        "git is {real}, under the home folder, which the factory's sandbox does not read. Use the git of Apple's Command Line Tools: install them with "
         "`xcode-select --install` if they are not there, then select them: `sudo xcode-select --switch /Library/Developer/CommandLineTools`"
     ),
     "uv": (
@@ -272,7 +272,7 @@ class Install:
             return False
 
     def _home_tools(self):
-        """A build refuses a python3 or git under the home folder (lib/prepare.py): looked for as the loop service finds them."""
+        """The factory's sandbox does not read a python3 or git under the home folder: looked for as the loop service finds them."""
         for name, found, real in sandbox.home_tool_paths(service.search_path()):
             self.step(f"home-{name}", found=found, real=real)
 
