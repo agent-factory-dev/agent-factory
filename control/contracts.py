@@ -537,6 +537,7 @@ SHAPES = {
         model_of=(_text, _none),  # use this role's model
         branch=(_text, _none),  # work on this branch: continued when it exists, else made from the default branch
         commit=(_text, _none),  # run only while the branch is at it (else "bad-result"); diff.patch is then made from it
+        base=(_text, _none),  # the branch `commit` is to be merged into, for diff.patch; null: the default branch
         seconds=(_number, _none),  # the runner ends the session after this long (error "timeout")
     ),
     "idea": _idea,

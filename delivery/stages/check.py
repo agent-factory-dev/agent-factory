@@ -129,6 +129,7 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
         "repo": parse_ref(claim["pr"])[0],
         "branch": claim["branch"],
         "commit": pr["head"]["sha"],  # the only one a verdict can be about
+        "base": pr["base"]["ref"],
     }
     handle = start_session(ctx, ROLE, _prompt(kind, job, wanted), workdir, inputs)
     counts = {**claim["counts"], "checker-retries": claim["counts"].get("checker-retries", 0) + retries}

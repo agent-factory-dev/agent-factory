@@ -439,6 +439,21 @@ def test_a_session_does_not_run_when_its_branch_left_the_commit_it_was_given():
         assert len(list(w.home.glob("saw-*"))) == 1  # Claude was not asked
 
 
+def test_the_diff_is_against_the_branch_the_change_goes_into():
+    with Site() as w:
+        git(w.src, "push", "-q", str(w.bare), "trunk:release")
+        w.commit("newer.txt", "on the default branch only")
+        w.commit("work.txt", "built", "factory/1")
+        given = git(w.bare, "rev-parse", "factory/1")
+        ctx, files = w.ctx(), {"ticket.md": "stub: check", "diff.patch": "+x"}
+        inputs = {"files": files, "repo": TARGET, "branch": "factory/1", "commit": given}
+        for n, (base, newer) in enumerate(((None, False), ("release", True))):
+            run = session_dir(ctx, "r1", "checker", n)
+            got = wait(ctx, start_session(ctx, "checker", "check it", run, {**inputs, "base": base}))
+            diff = w.saw(n)["files"]["diff.patch"]
+            assert got.ok and "+++ b/work.txt" in diff and ("+++ b/newer.txt" in diff) == newer, (base, got, diff)
+
+
 def check(w, mode):
     """One checker session on the branch factory/1; (its result, its folder, the settings it was given)."""
     ctx, workdir = w.ctx(), session_dir(w.ctx(), "r1", "checker", 0)
