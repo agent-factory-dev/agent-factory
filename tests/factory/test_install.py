@@ -224,13 +224,14 @@ def test_missing_alerts_are_listed_but_do_not_stop_the_setup():
 
 def test_a_missing_claude_token_is_a_step_and_the_token_is_never_shown():
     with world() as w:
-        token = w.keychain[session.CLAUDE_ITEM]
+        # made here: the source, which the service's own copy of the code holds, must not contain it
+        token = w.keychain[session.CLAUDE_ITEM] = f"fake-claude-token-{os.urandom(8).hex()}"
         code, out, err = w.install(*APP)
         w.workflows_off()
         assert "claude setup-token" not in out, out
         shown = out + err + "".join(w.install()[1:]) + w.writes()
         shown += "".join(f.read_text(errors="replace") for f in w.home.rglob("*") if f.is_file())
-        assert token not in shown
+        assert token not in shown, "the token was shown or written"
         del w.keychain[session.CLAUDE_ITEM]
         code, out, _ = w.install()
         assert code == 1 and "run `claude setup-token`" in out

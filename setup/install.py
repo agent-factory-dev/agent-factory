@@ -217,7 +217,7 @@ class Install:
         for i, step in enumerate(self.steps, 1):
             print(f"{i}. {step}")
         if self.optional:
-            print("optional: the factory runs without these, but then does not tell anyone when it stops or waits for a person:")
+            print("optional, the factory runs without these (the alarm says when it has stopped, Discord when it waits for a person):")
         for i, step in enumerate(self.optional, len(self.steps) + 1):
             print(f"{i}. {step}")
 
