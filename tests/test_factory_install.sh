@@ -35,4 +35,9 @@ case "$(readlink "$CUR")" in *-dirty) ok "...and is named -dirty" 0;; *) ok "...
 rm "$T/skills/untracked.txt"; ln -s /etc/hosts "$T/skills/link"; git -C "$T" add -A; git -C "$T" commit -qm link
 "$T/bin/factory-install" >/dev/null 2>&1; [ $? = 1 ]; ok "a committed symlink is refused" $?
 "$T/bin/factory-install" --area /x >/dev/null 2>&1; [ $? = 2 ]; ok "an unknown option: exit 2" $?
+mkdir -p "$H/user/.local/bin"; git -C "$T" rm -q skills/link; git -C "$T" commit -qm "no link"
+ln -s "$H/user/.agent-factory/plugin/current/bin/gone" "$H/user/.local/bin/gone"; ln -s /nowhere "$H/user/.local/bin/other"
+env -u AGENT_FACTORY_HOME HOME="$H/user" PATH="$H/user/.local/bin:$PATH" "$T/bin/factory-install" >"$H/out" 2>&1; ok "installs into a home of its own" $?
+"$H/user/.local/bin/factory-dashboard" --help >/dev/null 2>&1; ok "...the owner's commands are linked" $?
+grep "^note: " "$H/out" | grep -q "/gone" && ! grep -q "/other" "$H/out" && [ -L "$H/user/.local/bin/gone" ]; ok "...an old link of its own that leads nowhere is named, and left" $?
 exit $fail

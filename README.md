@@ -14,7 +14,7 @@ Version 1 is not released yet. The tag `v1.0.0` belongs to an earlier prototype,
 
 | Folder | What is in it |
 |---|---|
-| `bin/` | The commands. `factory` is the program |
+| `bin/` | The commands. `factory` is the program; `factory-project` runs the projects that build this repository |
 | `lib/` | The program's code: `lib/v1/`, and the helpers it shares with the project tool |
 | `core/` | The names and rules the program works by: states, allowed moves, ticket types. [core/README.md](core/README.md) says which file is whose |
 | `agents/` | The instructions each Claude session gets |

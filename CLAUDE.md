@@ -23,6 +23,7 @@ Never a bare "account". Say the full name: GitHub account, AWS account, Discord 
 ## Rules (each from Eoin's words or a safety rule; sources in `design/gospel/standards.md`)
 - Make your own calls; ask only for big things. Ask before spending money, crossing GitHub accounts, or anything paid.
 - The repo is public: a branch is pushed only through `bash design/tools/scan-gate.sh <repo> <branch>` (0 findings). The `design` branch is backed up to a private repo, never pushed here.
+- Agents may file Ideas, never Ready tickets: only shaping makes one, from a triaged Idea.
 - No item caps. Claude Code only.
 - Never print or read secrets (webhooks, bot tokens).
 - Archive, never delete.

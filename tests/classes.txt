@@ -9,6 +9,12 @@ linux test_ci_scope.sh
 linux test_docs.sh
 linux test_factory_bot.sh
 linux test_factory_install.sh
+linux test_lib_denypaths.sh
+mac   test_lib_prepare.sh
+mac   test_lib_prepare_uv.sh
+mac   test_lib_sandbox.sh
+linux test_lib_scan.sh
+mac   test_lib_wall.sh
 linux test_source_scans.sh
 linux test_v1_alerts.sh
 linux test_v1_blocks.sh

@@ -85,11 +85,8 @@ def base_name(site):
     return site.split(" (")[0]
 
 
-def command_for(site, item, reason, doing):
-    """The next command for a held event: ontology next_commands when the reason has one, else what the event says."""
-    template = ontology.load().get("next_commands", {}).get(reason)
-    if template:
-        return template.replace("{area}", base_name(site)).replace("{item}", item)
+def next_step(doing):
+    """What the event of a held item says. Not the ontology's next_commands: those commands are in archive/."""
     return f"see: {doing}"[:160] if doing else "see the item"
 
 
@@ -118,7 +115,7 @@ def areas_and_held(events, now):
             "site": site,
             "item": item,
             "reason": reason,
-            "command": command_for(site, item, it["reason"], it["doing"]),
+            "command": next_step(it["doing"]),
             "seconds_here": max(0, int((now - it["since"]).total_seconds())),
             "title": it["title"] or item,
         }

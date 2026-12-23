@@ -5,8 +5,8 @@ Things removed because nothing used them. Git history keeps them: `git show <com
 | Cut | Why | Commit |
 | --- | --- | --- |
 | `item-sources/` (README only) | No code read it; items come from `inbox/` | `b34fe52` |
-| `item-checks/` (README only) | The item check is `bin/item-check` | `b34fe52` |
-| `roles/` (README only) | The briefs are `agents/*.md` | `b34fe52` |
+| `item-checks/` (README only) | The item check was `bin/item-check`, now archived too | `b34fe52` |
+| `roles/` (README only) | The briefs were `agents/*.md`, now archived too | `b34fe52` |
 | Config key `held_after_minutes` | Only validated, never acted on | `b34fe52` |
 | Config key `item_source` | Only validated, never acted on | `b34fe52` |
 | Config keys `roles.requester`, `.builder`, `.checker`, `.finisher` | Only validated; no run asked a person to fill a role (a later change brought back `roles.requester`, `.builder`, `.checker` and `.merger`, now acted on: archive/docs/site-recipe.md) | `b34fe52` |
@@ -38,7 +38,7 @@ Version 1 does not use these. Each keeps its path under `archive/`, so `lib/boar
 | The blank site file and item | `archive/templates/factory.md`, `archive/templates/item.md` |
 | The README | `archive/prototype-README.md` |
 | Its pages: this list as it was, how it works, structure, glossary, site recipe, item home, events, how-to, explainer, proof runs, wall check results, and the older archive | `archive/docs/` |
-| Its tests, their helpers and fixtures | `archive/tests/` |
+| Its tests, their helpers and fixtures | `archive/tests/`. Their checks of the modules that stay in `lib/` are in `tests/test_lib_*.sh` |
 
 Files that stay lost the parts that needed the ones above. The last full versions are in commit `c1e85ac2` (`git show c1e85ac2:<path>`):
 

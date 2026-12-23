@@ -49,7 +49,7 @@ def link_commands(home, env):
     """Symlinks for the owner's commands in ~/.local/bin, when that folder exists and is on PATH (never made, no shell file
     edited). Each points at <home>/plugin/current/bin/<name>, so an upgrade follows `current`. Only for the default home
     (an AGENT_FACTORY_HOME is a test or a second install). A file there that is not already our own link is left and
-    warned about. Returns lines to print."""
+    warned about, and so is a link of ours whose command is gone. Returns lines to print."""
     if env.get("AGENT_FACTORY_HOME"):
         return []
     lb = Path.home() / ".local" / "bin"
@@ -71,6 +71,9 @@ def link_commands(home, env):
             link.unlink()
         link.symlink_to(target)
         out.append(f"command: {link} -> {target}")
+    dead = sorted(str(p) for p in lb.iterdir() if p.is_symlink() and Path(os.readlink(p)).parent == cur and not p.exists())
+    if dead:
+        out.append(f"note: these links lead to commands this version does not have; they can be removed: {' '.join(dead)}")
     return out
 
 
