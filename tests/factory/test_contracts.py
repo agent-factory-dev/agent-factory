@@ -29,6 +29,7 @@ from control.contracts import (  # fmt: skip
 from delivery import runner
 from ideas import filing
 from tests.factory import words
+from tests.factory.fakegh.core import APP_BOT, APP_ID, MACHINE_USER
 from tests.factory.stubs import BAD, GOOD, STAGES, TARGET, World, failed_check, failure
 
 DOC = ROOT / "docs" / "pipeline.md"
@@ -288,6 +289,31 @@ def test_the_comments_that_are_on_tickets_already_still_count():
         contracts.issues.edit_comment(w.core, w.ctx().issue(item)[0], comment, old.replace("Lease until", "Until"))
         assert contracts.read_claim(w.ctx(), item) == (comment, claim)
         assert contracts.update_claim(w.ctx(), item, step="taken over") == {**claim, "step": "taken over"}
+
+
+def test_only_the_factorys_own_identity_writes_a_note():
+    app_id = int(APP_ID)
+    person = {"login": "someone", "id": 9001, "type": "User"}
+    others = [
+        {},  # a person
+        {"user": person, "performed_via_github_app": {"id": app_id}},  # a person who is signed in through the factory's App
+        {"user": {"login": "github-actions[bot]", "id": 9002, "type": "Bot"}, "performed_via_github_app": {"id": app_id + 1}},
+        {"user": None},  # a deleted user
+    ]
+    for identity, own in (("app", APP_BOT), ("machine-user", MACHINE_USER)):
+        with World(identity=identity) as w:
+            item = w.put(STATE.BUILDING)
+            ctx = w.ctx()
+            comment, claim = contracts.read_claim(ctx, item)
+            assert w.server.comments[comment]["user"] == own and claim["worker"] == ctx.worker, identity
+            sent = contracts.render_note("send-back", GOOD["send-back"], "a note")
+            for who in others:
+                w.post(item, sent, **who)
+                w.post(item, contracts.render_note("claim", claim | {"worker": "another"}, "a note"), **who)
+            assert contracts.notes(ctx, item, "send-back") == [] and contracts.read_claim(ctx, item) == (comment, claim), identity
+            assert contracts.update_claim(ctx, item, step="taken over")["worker"] == ctx.worker
+            mine = contracts.add_note(ctx, item, "send-back", GOOD["send-back"], "a note")
+            assert [i for i, _ in contracts.notes(ctx, item, "send-back")] == [mine], identity
 
 
 def test_a_claim_comment_says_what_happens_and_what_to_do():

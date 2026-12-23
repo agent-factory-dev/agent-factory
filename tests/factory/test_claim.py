@@ -12,6 +12,7 @@ from control import contracts, pipeline
 from control.contracts import BLOCK_REASON, LIMIT, LOST_RACE, PRIORITY, REASON, STATE, TARGET_REPO, WORKER
 from delivery import runner
 from github import hierarchy, issues
+from tests.factory.fakegh.core import MACHINE_USER
 from tests.factory.stubs import GOOD, STAGES, TARGET, WORK, World, failure
 
 CLAIM = {"claim": pipeline.discover()["claim"]}
@@ -22,7 +23,7 @@ LOGIN = "factory-bot"
 def world(**cfg):
     """A world whose GitHub knows the token's user, so the assignee can be set."""
     w = World(**cfg)
-    w.server.route("GET", "/user", lambda *a: (200, {"login": LOGIN}))
+    w.server.route("GET", "/user", lambda *a: (200, {**MACHINE_USER, "login": LOGIN}))
     return w
 
 
@@ -162,7 +163,7 @@ def test_what_a_claim_leaves():
 
 
 def test_an_identity_that_cannot_be_assigned():
-    with World() as w:  # GitHub does not say who the token is (an App)
+    with World(identity="app") as w:  # GitHub does not say who the token is (an App)
         item = w.put(STATE.READY)
         tick(w)
         assert taken(w) == [item] and assignees(w, item) == [] and open_claims(w, item)[0]["assignee"] is None

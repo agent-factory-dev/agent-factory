@@ -72,7 +72,7 @@ def install(server):
         issue = find(srv, m)
         if not issue:
             return 404, {"message": "Not Found"}
-        c = {"id": new_id(), "body": body["body"], "issue": issue["number"], "repo": m[1]}
+        c = {"id": new_id(), "body": body["body"], "issue": issue["number"], "repo": m[1], **srv.writer(headers)}
         srv.comments[c["id"]] = c
         words.heard("ticket", c["body"])
         issue["updated_at"] = stamp(srv)

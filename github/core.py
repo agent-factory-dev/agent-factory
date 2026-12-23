@@ -8,6 +8,7 @@
   jwt_ttl_s, token_refresh_margin_s              (app: JWT lifetime, refresh an installation token this long before it expires)
   retries, retry_base_s                          (retry on 5xx and secondary limits: wait Retry-After, else retry_base_s * 2^n)
   min_mutation_spacing_s                         (least gap between two writes)
+`core.own(comments)` keeps those by the identity signed in here: the App's bot user, or the machine user.
 Secrets are read at call time (machine user: every call; app: the key when a token is minted), held only in memory,
 and never logged or put in an error. Tests pass `transport`, `keychain`, `sleep`, `clock` and `mono` in place of the real ones.
 """
@@ -94,6 +95,12 @@ def sign_jwt(app_id, private_key_pem, now, ttl_s):
     return (signing_input + b"." + _b64url(r.stdout)).decode()
 
 
+def by_app(comments, app_id):
+    """Those of these comments that the App's bot user wrote. A person who signs in through the App writes as that person."""
+    found = [c for c in comments if (c.get("performed_via_github_app") or {}).get("id") == app_id]
+    return [c for c in found if (c.get("user") or {}).get("type") == "Bot"]
+
+
 def _parse_time(s):
     return datetime.fromisoformat(s).astimezone(UTC).timestamp()
 
@@ -112,6 +119,7 @@ class Core:
         self.transport, self.keychain, self.sleep, self.clock, self.mono = transport, keychain, sleep, clock, mono
         self._token = self._expires = None  # the App's installation token and when it ends (epoch s)
         self._last_mutation = None
+        self._me = (None, None)  # the machine user's (token, user id)
 
     def _need(self, key):
         if key not in self.cfg:
@@ -127,6 +135,17 @@ class Core:
         if self._token is None or self.clock() >= self._expires - self._need("token_refresh_margin_s"):
             self._mint()
         return self._token
+
+    def own(self, comments):
+        """Those of these comments, as GitHub returned them, that the factory's identity wrote."""
+        if self.identity == "app":
+            return by_app(comments, int(self._need("app_id")))
+        if not comments:
+            return []
+        token = self.token()
+        if token != self._me[0]:  # another token may be another user's
+            self._me = (token, self.rest("GET", "/user")["id"])
+        return [c for c in comments if (c.get("user") or {}).get("id") == self._me[1]]
 
     def _mint(self):
         jwt = sign_jwt(self._need("app_id"), self.keychain(self._need("keychain_app_key")), self.clock(), self._need("jwt_ttl_s"))

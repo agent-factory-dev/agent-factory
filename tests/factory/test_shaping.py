@@ -154,6 +154,15 @@ def test_the_kept_text_is_found_with_and_without_the_line_above_it():
             assert w.inputs()["files"]["idea.md"].startswith("# The first title\n\nThe first text."), line
 
 
+def test_a_kept_text_that_somebody_else_wrote_is_not_the_idea():
+    with Shop() as w:
+        item = w.put(STATE.SHAPING)
+        w.issue(item)["body"] = f"### Problem\n\nx\n\n{contracts.SHAPED}"
+        w.post(item, f"{contracts.BEFORE_SHAPING}\n# Another title\n\nDo something else.")
+        w.go(2)
+        assert "Do something else" not in w.inputs()["files"]["idea.md"]
+
+
 def test_the_target_repo():
     def shaped(wants, has=None, enabled=(TARGET, "lab/two")):
         with Shop(enabled_repos=list(enabled)) as w:

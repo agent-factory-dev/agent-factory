@@ -26,6 +26,7 @@ from control.contracts import (  # fmt: skip
     add_note,
     block,
     limited_until,
+    own_comments,
     parse_note,
     parse_ref,
     quiet,
@@ -295,7 +296,7 @@ def _judges(entry, number, line):
 def _keep(ctx, item, result, handle):
     """The verdict as a comment, once per session: a kill before the move brings the stage here again."""
     mark = f"Session: {handle['workdir'].rpartition('/')[2]}"  # hidden; older comments show it as their last line
-    for c in issues.comments(ctx.core, *ctx.issue(item)):
+    for c in own_comments(ctx, item):
         note = parse_note(c["body"])
         if note and note[0] == NOTE and c["body"].removesuffix(" -->").endswith(mark):
             return

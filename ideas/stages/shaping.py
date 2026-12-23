@@ -48,6 +48,7 @@ from control.contracts import (
     key,
     limited_until,
     notes,
+    own_comments,
     parse_note,
     read_claim,
     session_failed,
@@ -234,7 +235,8 @@ def _inputs(ctx, item):
     repo, number = ctx.issue(item)
     issue, have = issues.get(ctx.core, repo, number), ctx.fields(item).get(TARGET_REPO)
     comments, now = [c["body"] for c in issues.comments(ctx.core, repo, number)], gate.text_of(issue["body"])
-    kept = [c.removeprefix(BEFORE).strip().removeprefix(KEPT).strip() for c in comments if c.startswith(BEFORE)]
+    mine = [c["body"] for c in own_comments(ctx, item)]
+    kept = [c.removeprefix(BEFORE).strip().removeprefix(KEPT).strip() for c in mine if c.startswith(BEFORE)]
     if gate.is_shaped(issue["body"]) and kept:
         idea = [kept[-1], "# The ticket made of it before, as it is now", f"Title: {issue['title']}", now]
     else:  # an Idea, a body the owner wrote anew, or a split's child
@@ -307,7 +309,7 @@ def _apply(ctx, item, result):
     if found:
         return "", found
     (repo, number), have, ticket = ctx.issue(item), ctx.fields(item), tickets[0]
-    _keep_before(ctx, repo, number)
+    _keep_before(ctx, item)
     change = {"title": ticket["title"], "body": gate.render(ctx.onto, ticket), "type": ctx.onto.jobtypes[ticket["job_type"]]["github-type"]}
     ctx.core.rest("PATCH", f"/repos/{repo}/issues/{number}", change)  # one write, so the issue is never half a ticket
     _write_fields(ctx, item, ticket, have.get(PRIORITY), have.get(TARGET_REPO) or ticket["target_repo"] or _target(ctx, None))
@@ -333,11 +335,12 @@ def _apply(ctx, item, result):
     return passed, None
 
 
-def _keep_before(ctx, repo, number):
+def _keep_before(ctx, item):
     """Save the title and text the shaper worked from, once, before they are replaced."""
+    repo, number = ctx.issue(item)
     issue = issues.get(ctx.core, repo, number)
     text = f"{BEFORE}\n{KEPT}\n\n# {issue['title']}\n\n{gate.text_of(issue['body']) or '(It had a title only.)'}"
-    if not gate.is_shaped(issue["body"]) and text not in [c["body"] for c in issues.comments(ctx.core, repo, number)]:
+    if not gate.is_shaped(issue["body"]) and text not in [c["body"] for c in own_comments(ctx, item)]:
         issues.comment(ctx.core, repo, number, text)
 
 

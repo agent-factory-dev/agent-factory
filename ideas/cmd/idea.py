@@ -2,6 +2,7 @@
 
 `file` signs in as the factory, as the site config says. `search` and `show` use the caller's own `gh` login, which stays inside `gh`,
 and only read, so a Claude session of the owner (skills/braindump, skills/rethink) may run them: it sees the answer, never a token.
+Neither reads a secret of the factory's, so nothing that a session types can make one be read.
 A session does not run `file`: it writes a drop file (ideas/cmd/drop.py)."""
 
 import argparse
@@ -99,18 +100,32 @@ def _items(ctx):
     }
 
 
+def _app_id(ctx):
+    """The site's App, which the owner's login can tell the factory's comments by. None: the site has a machine user, or no config
+    that can be read; the item is shown all the same."""
+    try:
+        cfg = site_config(ctx.core, ctx.org)
+    except config.ConfigError:
+        return None
+    return cfg["app_id"] if cfg and cfg["identity"] == "app" else None
+
+
 def _show(ctx, a):
     issue = issues.get(ctx.core, f"{ctx.org}/{filing.work_repo()}", a.number)
     kind = ((issue["type"] or {}).get("name") or "").lower()
     item = ontology.full_name(filing.work_repo(), kind if kind in ctx.onto.objects else "ticket", a.number)
+    if isinstance(ctx.core, OwnerCore):
+        ctx.core.app_id = _app_id(ctx)
     ending = (contracts.read_claim(ctx, item)[1] or {}).get("ending")
     fields = ctx.gh.get_fields(item)
     out = [f"{item}  {fields.get(status.STATUS) or 'not on the board'}", f"Target repo: {fields.get(TARGET_REPO) or 'not set'}"]
     if ending and ending["why"]:
         out.append(f"Last step: {ending['why']}")
     out += [f"# {issue['title']}", _plain(issue["body"])]
-    for c in issues.comments(ctx.core, *ctx.issue(item)):
-        if not contracts.parse_note(c["body"]) and not c["body"].startswith(contracts.FORM_CHECK):  # the factory's own records
+    said = issues.comments(ctx.core, *ctx.issue(item))
+    records = {c["id"] for c in ctx.core.own(said) if contracts.parse_note(c["body"])}  # the factory's own, not shown
+    for c in said:
+        if c["id"] not in records and not c["body"].startswith(contracts.FORM_CHECK):
             out.append(f"--- comment ---\n{_plain(c['body'])}")
     return "\n\n".join(out)
 

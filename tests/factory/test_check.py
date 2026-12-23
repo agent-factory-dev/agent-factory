@@ -113,7 +113,6 @@ def access(w, edited=None, **levels):
         return (200, {"permission": levels[m[1]]}) if m[1] in levels else (404, {"message": "Not Found"})
 
     w.server.route("GET", r"/repos/lab/work/collaborators/([\w-]+)/permission", level)
-    w.server.route("GET", "/user", lambda *a: (200, {"login": "factory-user"}))
     w.server.graphql_handlers.append(("IssueEdited", lambda srv, v: {"repository": {"issue": {"lastEditedAt": edited}}}))
 
 
@@ -189,7 +188,6 @@ def test_a_comment_cannot_pass_for_one_that_counts():
 def test_no_check_starts_while_github_does_not_say_who_may_answer():
     with World() as w:
         item = w.put(STATE.CHECKING)
-        w.server.route("GET", "/user", lambda *a: (200, {"login": "factory-user"}))
         w.server.route("GET", r"/repos/lab/work/collaborators/owner/permission", lambda *a: (403, {"message": "no"}))
         say(w, item, "Use JSON.", "owner")
         assert w.tick(CHECK).failed and started(w) == [] and w.status(item) == STATE.CHECKING

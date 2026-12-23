@@ -4,7 +4,8 @@ docs/pipeline.md is the map (who owns which state, who writes what). In this fil
   names       STATE.READY, REASON.KEEPS_FAILING, ...: ontology names without quoting them (tools/lint_hardcoded.py)
   Ctx         one per tick: config, GitHub, board, clock, events, and the only ways to change an item
   validate    one checked shape per kind of data; returns a clean copy, raises ContractError
-  notes       data kept on GitHub as a comment on the issue: the claim, the checker's verdict, a send-back
+  notes       data kept on GitHub as a comment on the issue: the claim, the checker's verdict, a send-back. A comment
+              counts as one only when the factory's own GitHub identity wrote it (`own_comments`)
   words       what a person reads: the visible part of a comment, and an event's `why` without the code words
   moves       send_back, block, release: the steps several stages share, in the order that survives a crash
 Everything here is safe to repeat: the loop may be killed between any two lines and starts again from GitHub.
@@ -623,7 +624,8 @@ def render_note(kind, data, text):
 
 
 def parse_note(body):
-    """(kind, data) of a comment the factory wrote, or None. Only the first line counts, so quoting a note does not make one."""
+    """(kind, data) of a text in the form of a note, or None. Only the first line counts, so quoting a note does not make one.
+    The text does not say who wrote it: before a note is believed, take its comment from `own_comments`."""
     m = _NOTE.fullmatch((body or "").partition("\n")[0].strip())
     if not m or m[1] not in SHAPES:
         return None
@@ -634,10 +636,15 @@ def parse_note(body):
         return None
 
 
+def own_comments(ctx, item):
+    """The item's comments that the factory's own GitHub identity wrote, oldest first. In anybody else's, a mark is only text."""
+    return ctx.core.own(issues.comments(ctx.core, *ctx.issue(item)))
+
+
 def notes(ctx, item, kind):
     """[(comment id, data)] of the item's notes of one kind, oldest first."""
     found = []
-    for c in issues.comments(ctx.core, *ctx.issue(item)):
+    for c in own_comments(ctx, item):
         note = parse_note(c["body"])
         if note and note[0] == kind:
             found.append((c["id"], note[1]))
