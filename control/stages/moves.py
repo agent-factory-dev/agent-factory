@@ -64,7 +64,7 @@ def _settle(ctx, card):
     elif _allowed(ctx, marker, now):
         _let_go(ctx, card.name, marker, f"a person moved it to {now}")  # triage may be scoring an Inbox item
         if (marker, now) == (STATE.BLOCKED, STATE.READY):
-            _stop_waiting(ctx, card.name)  # first: killed after the move is kept, nothing would come back here
+            contracts.stop_waiting(ctx, card.name)  # first: killed after the move is kept, nothing would come back here
         status.accept_human_move(card.name)
     else:
         said = _say(ctx, card.name, _why(ctx, marker, now))  # first: killed after the undo, nobody would know why it went back
@@ -138,13 +138,6 @@ def _let_go(ctx, item, state, outcome):
     if claim["session"]:
         runner.stop_session(ctx, claim["session"])
     contracts.end(ctx, item, outcome)
-
-
-def _stop_waiting(ctx, item):
-    """A person says the ticket is ready: the wait after its last failure is over. A usage limit's reset is not a person's to end."""
-    claim = contracts.read_claim(ctx, item)[1]
-    if claim and claim["retry_at"] and claim["error"] != contracts.USAGE_LIMIT:
-        contracts.update_claim(ctx, item, retry_at=None)
 
 
 def _why(ctx, frm, to):

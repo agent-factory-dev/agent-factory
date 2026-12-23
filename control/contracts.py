@@ -1006,6 +1006,13 @@ def block(ctx, item, reason, why, fields=None, error=None, retry_at=None, **usag
     end(ctx, item, f"blocked, {reason}", STATE.BLOCKED, f"{reason}: {why}", fields, error, retry_at, **usage)
 
 
+def stop_waiting(ctx, item):
+    """A person says a Blocked ticket is ready: the wait after its last failure is over. A usage limit's reset is not a person's to end."""
+    claim = read_claim(ctx, item)[1]
+    if claim and claim["retry_at"] and claim["error"] != USAGE_LIMIT:
+        update_claim(ctx, item, retry_at=None)
+
+
 def is_split_parent(ctx, item):
     """Shaping split this ticket: it waits in Ready for its children and is never claimed. Shaping leaves the "split" note
     before it moves the parent to Ready."""
