@@ -638,7 +638,7 @@ def parse_note(body):
 
 def own_comments(ctx, item):
     """The item's comments that the factory's own GitHub identity wrote, oldest first. In anybody else's, a mark is only text."""
-    return [c for c in issues.comments(ctx.core, *ctx.issue(item)) if ctx.core.wrote(c)]
+    return ctx.core.own(issues.comments(ctx.core, *ctx.issue(item)))
 
 
 def notes(ctx, item, kind):

@@ -8,7 +8,7 @@ import json
 import re
 import subprocess
 
-from github.core import GHError, written_by_app
+from github.core import ConfigError, GHError
 
 
 def _gh(args, stdin):
@@ -20,14 +20,18 @@ def _gh(args, stdin):
 
 
 class OwnerCore:
-    app_id = None  # of the site's App, for `wrote`: the caller takes it from the site config
+    factory = None  # a core.Core of the site's identity, made by the caller from the site config; only `own` uses it
 
     def __init__(self, run=_gh):
         self.run = run
 
-    def wrote(self, comment):
-        """Core.wrote, as far as this login can tell: only an App's comments. No file names a machine user."""
-        return self.app_id is not None and written_by_app(comment, self.app_id)
+    def own(self, comments):
+        """Core.own of the factory's identity: this login is not it. A machine user is known only by its token; where that is
+        out of reach (a sandbox), no comment is taken for the factory's."""
+        try:
+            return self.factory.own(comments) if self.factory else []
+        except (ConfigError, GHError):
+            return []
 
     def _call(self, args, body, what):
         if body is not None:
