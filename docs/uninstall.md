@@ -6,7 +6,9 @@ It lists what [`factory install`](install.md), the owner's steps of that page an
 - `<org>` is the GitHub org. `<home>` is the factory's home on the Mac: `~/.agent-factory`, or `$AGENT_FACTORY_HOME`.
 - Run the commands from a checkout of this repo, with the `gh` login of an owner of the org.
 - Work from the top. Section 1 alone stops all work and deletes nothing.
-- Deleting on GitHub or in Discord is permanent. Where a row offers a way to keep the thing instead, it says so.
+- Deleting on GitHub or in Discord is permanent.
+- The install reuses a repo, project, issue type, issue field or channel that already has one of its names. Delete only what the factory
+  made. Keep what existed before, and put it back from the files saved before the install ([install guide](install.md)).
 
 Before anything is removed, note the keychain item names in `factory/config.yaml` of the work repo (also in `<home>/v1/config/<org>.yaml`),
 and `enabled_repos` and `results_repo` there.
@@ -19,7 +21,7 @@ A Mac has one loop service. To see which org it works for:
 plutil -extract ProgramArguments.4 raw ~/Library/LaunchAgents/com.agent-factory.loop.plist
 ```
 
-If it prints another org, do step 1, skip steps 3 and 4, and in section 7 remove only what is named after `<org>`.
+If it prints another org, do steps 1 and 2 only, and follow the part of section 7 for a Mac that keeps another site.
 
 1. `bin/factory pause <org>`. No new work starts.
 2. Wait until `pgrep -fl delivery/session.py` prints nothing. A running Claude session finishes first.
@@ -31,7 +33,7 @@ If it prints another org, do step 1, skip steps 3 and 4, and in section 7 remove
 | `com.agent-factory.loop`, the launchd job | `bin/factory service stop` | It keeps the loop running, also after a login or a crash |
 | `com.agent-factory.loop.plist` in `~/Library/LaunchAgents` | Move it elsewhere after the job is stopped | Nothing runs: `service stop` marks the job disabled. launchd keeps that mark, which `factory service install` clears |
 | `healthchecks.io check` | Remove it on https://healthchecks.io | It alerts that the factory is down |
-| `Discord integration` of the check | In the healthchecks.io project, Integrations: remove the Discord entry | Other checks of that project keep posting to the channel |
+| `Discord integration` of the check | In the healthchecks.io project, Integrations: remove the Discord entry, unless other checks of the project use it | Other checks of that project keep posting to the channel |
 
 ## 2. The repos the factory worked in
 
@@ -41,22 +43,23 @@ The running loop adds these to the enabled repos and the results repo.
 |---|---|---|
 | `factory/<number>` branches and their pull requests | `gh pr close <pr> --repo <org>/<repo> --delete-branch`; a branch with no pull request: delete it on the repo's Branches page | Open pull requests stay open and nothing works on them. Merged work stays in the history; `git revert` undoes a commit |
 | `factory/results-<date>` branches and their pull requests, in the results repo | The same | The same |
-| `RESULTS.md` in the results repo | Delete the file in a pull request | It stays as a page that is no longer updated |
+| `RESULTS.md` in the results repo | In a pull request, remove the sections the factory added. Delete the file only if the factory created it | It stays as a page that is no longer updated |
 
 ## 3. The org
 
 | What | Take it out | If it is left |
 |---|---|---|
-| `work`, the work repo | `gh repo archive <org>/work` keeps every ticket, read-only, and stops its workflow. To delete: the repo's Settings, Danger Zone | Tickets stay. The form check still runs on each new or edited issue and uses Actions minutes |
+| `work`, the work repo | `gh repo archive <org>/work` keeps every ticket, read-only, and stops its workflow. To delete: the repo's Settings, Danger Zone. A work repo that existed before the install is not deleted: keep it and use the next three rows | Tickets stay. The form check still runs on each new or edited issue and uses Actions minutes |
 | `factory/config.yaml` in the work repo | Goes with the repo. In a repo that stays in use, delete the file | Nothing reads it once the loop is stopped. It holds no secret |
-| `.github/ISSUE_TEMPLATE/dump.yml`, `.github/ISSUE_TEMPLATE/idea.yml`, `.github/ISSUE_TEMPLATE/research.yml`, `.github/ISSUE_TEMPLATE/fix.yml`, `.github/ISSUE_TEMPLATE/feature.yml` | Go with the repo. In a repo that stays in use, delete the files | New issues are still offered these forms |
+| `.github/ISSUE_TEMPLATE/dump.yml`, `.github/ISSUE_TEMPLATE/idea.yml`, `.github/ISSUE_TEMPLATE/research.yml`, `.github/ISSUE_TEMPLATE/fix.yml`, `.github/ISSUE_TEMPLATE/feature.yml` | Go with the repo. In a repo that stays in use, delete the files the factory added, and restore from git history a file it overwrote | New issues are still offered these forms |
 | `.github/workflows/issue-form-check.yml` | The same | It comments on issues that leave a section of their form empty |
-| `Work`, the project | `gh project list --owner <org>`, then `gh project close <number> --owner <org>` (it can be opened again) or `gh project delete <number> --owner <org>`. A project that existed before the install: keep it and use the next three rows | A board that nothing moves. A later install stops at a closed project of this name until it is reopened or renamed |
+| `Work`, the project | `gh project list --owner <org>`, then `gh project close <number> --owner <org>` (it can be opened again) or `gh project delete <number> --owner <org>`. A project that existed before the install: keep it and use the rows below for a project that is kept | A board that nothing moves. A later install stops at a closed project of this name until it is reopened or renamed |
 | `Status` options, on a project that is kept | In the project's settings, set the options saved before the install. Move items off an option before removing it | The factory's columns stay |
-| `Since`, `Rounds`, `Code status`, `Worker`, `Target repo`, project fields | Go with the project. On a project that is kept: project settings, the field, Delete field | Unused fields with their last values |
-| `Funnel`, `Refine`, `Factory`, `Waiting on you`, `Stuck`, `Done this week`, `Queue`, views | Go with the project. On a project that is kept: the view's tab menu, Delete view. A view of one of these names that existed before: set its layout, filter and fields back | Views with the factory's filters |
+| `Since`, `Rounds`, `Code status`, `Worker`, `Target repo`, project fields | Go with the project. On a project that is kept: project settings, the field, Delete field, only for a field the factory added | Unused fields with their last values |
+| `Funnel`, `Refine`, `Factory`, `Waiting on you`, `Stuck`, `Done this week`, `Queue`, views | Go with the project. On a project that is kept: the view's tab menu, Delete view. A view of one of these names that existed before: keep it and set its layout, filter, fields, sort, grouping and columns back | Views with the factory's filters |
 | `Built-in workflows` of the project, turned off by hand during the install | Only on a project that is kept: its Workflows page, turn them on again | GitHub no longer closes or moves items on that board by itself |
-| `Dump`, `Idea`, `Research`, issue types | Org Settings, Planning, Issue types: Disable hides a type and can be undone; Delete is permanent | Every repo of the org offers them on new issues |
+| `Items` and shown issue fields on a project that is kept | Archive or remove the work repo's items from the project. In the project's settings, remove issue fields the factory added to it | The factory's tickets and columns stay on the board |
+| `Dump`, `Idea`, `Research`, issue types | Org Settings, Planning, Issue types: Disable hides a type and can be undone; Delete is permanent. A type that existed before the install: keep it and set the saved description back | Every repo of the org offers them on new issues |
 | `Bug`, `Feature`, GitHub's own issue types | Do not delete. Edit each and set the saved description back; disable one that was disabled before the install | The factory's descriptions stay |
 | `Size`, `Block reason`, `Source`, `Impact`, `Confidence`, `Value`, issue fields | Org Settings, Planning, Issue fields, Delete. This removes their values from every issue for good. A field that existed before the install: keep it, remove the added options and set the saved description back | Every issue of the org offers them |
 | `Priority`, an issue field GitHub makes by itself | Do not delete one that existed before. Edit it: rename `p0`, `p1`, `p2`, `p3` back to Urgent, High, Medium, Low (values on issues are kept) and set the saved description back. One the factory created: delete it as above | Priorities are shown as p0 to p3, with the factory's description |
@@ -69,18 +72,19 @@ A site has an App or a machine user. Remove the one `identity` in the config nam
 
 | What | Take it out | If it is left |
 |---|---|---|
-| `App installation` | https://github.com/organizations/<org>/settings/installations , Configure beside the App, Uninstall | The App keeps write access to the repos for whoever holds its private key |
-| `GitHub App` and its private keys | https://github.com/organizations/<org>/settings/apps , the App, Advanced, Delete GitHub App | The registration and its keys stay and the App can be installed again |
-| `machine user` membership | https://github.com/orgs/<org>/people , remove it from the org | It keeps its access to the repos and the board |
-| `machine user token` | Signed in as that account: https://github.com/settings/personal-access-tokens , delete it. An org owner can revoke it at https://github.com/organizations/<org>/settings/personal-access-tokens/active | It works until it expires |
-| `Write role` of the machine user, on repos and the board | Goes with the membership. A role given without membership: the repo's Settings, Collaborators; the project's Settings, Manage access | The account can still write there |
+| `App installation` | `https://github.com/organizations/<org>/settings/installations`, Configure beside the App, Uninstall | The App keeps write access to the repos for whoever holds its private key |
+| `GitHub App` and its private keys | `https://github.com/organizations/<org>/settings/apps`, the App, Advanced, Delete GitHub App | The registration and its keys stay and the App can be installed again |
+| `machine user` membership | `https://github.com/orgs/<org>/people`, remove it from the org | It keeps its access to the repos and the board |
+| `machine user token` | Signed in as the machine user: `https://github.com/settings/personal-access-tokens`, delete it. An org owner can revoke it at `https://github.com/organizations/<org>/settings/personal-access-tokens/active` | It works until it expires |
+| `Write role` of the machine user, on repos and the board | Goes with the membership. A role given without membership: the repo's Settings, Collaborators; the project's Settings, Manage access | The machine user can still write there |
+| `machine user` GitHub account, if it was made for this site alone | Signed in as it: Settings, Account, Delete account. Keep it if another org uses it | A GitHub account that nothing uses |
 
 ## 5. Discord
 
 | What | Take it out | If it is left |
 |---|---|---|
-| `needs-you`, `daily`, `controls`, channels | In Discord, Delete Channel. The messages and buttons go with them | History stays. The buttons get no answer |
-| `<org>` category, moved to the top of the server's list | Delete Category, once it is empty | An empty or unused group at the top |
+| `needs-you`, `daily`, `controls`, channels | In Discord, Delete Channel, for a channel the factory made. The messages and buttons go with it | History stays. The buttons get no answer |
+| `<org>` category, moved to the top of the server's list | Delete Category, once it is empty, if the factory made it | An empty or unused group at the top |
 | `Archive` category, with the old channels listed under `discord.archive` | Drag each channel back to where it was, then delete the category if the factory made it | The old channels stay in it |
 | `Discord bot` in the server | Member list, the bot, Kick | It stays with the permission to manage channels |
 | `Discord application` and its token | https://discord.com/developers/applications , the application, Delete App | The token keeps working |
@@ -100,8 +104,11 @@ Use the item names noted from the config. The commands below have the names the 
 
 ## 7. The Mac
 
-When no other site and no [project tool](projects.md) uses `<home>`, move the whole folder elsewhere. Otherwise remove only what is named after `<org>`:
-`v1/config/<org>.yaml`, `v1/discord/<org>.json` and the folders `v1/areas/<org>__*`.
+When no other site and no [project tool](projects.md) uses `<home>`, move the whole folder elsewhere.
+
+On a Mac that keeps another site, move only `v1/config/<org>.yaml`, `v1/discord/<org>.json`, the folders `v1/areas/<org>__*` and the
+session folders that `grep -l '<org>/' <home>/v1/sessions/*/job.json` lists. A session without a repo is not listed. `events`, `logs`,
+`drop` and `v1/service` are shared by the sites and stay.
 
 | What | Take it out | If it is left |
 |---|---|---|
@@ -114,7 +121,7 @@ When no other site and no [project tool](projects.md) uses `<home>`, move the wh
 | `events`, the history of every move | Move it, or keep it as the record | Nothing |
 | `logs` | Move it | Nothing |
 | `drop`, Ideas that sessions handed over | Move it | Ideas not yet filed stay unfiled |
-| `bot`, the folder with `bot.json` | Move it. A link: remove the link, then the folder it leads to | The bot's token stays on the Mac |
+| `bot`, the folder with `bot.json` | Move it. A link: remove the link. Move the folder it leads to only if nothing else uses that bot | The bot's token stays on the Mac |
 | `plugin` in `<home>`, only after `factory-install` | Move it | Disk space |
 | `factory-login`, `factory-bot`, `factory-dashboard`, links in `~/.local/bin`, only after `factory-install` | `rm` the three links | Commands that lead nowhere once `plugin` is gone |
 | `factory-prepare-*` folders in the per-user temp folder | Removed after each use. macOS clears one that a crash left | Disk space |

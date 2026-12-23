@@ -2,7 +2,7 @@
 removal step fails. Run: `tests/run-all.sh --noclaude v1_uninstall`.
 
 A thing has a removal step when its name is code in the first cell of a table row that also says how to take it out and what
-happens if it is left. The names come from a run of the installer on the fake GitHub, from the bot's channel code on a fake
+happens if it is left. Where two things could share a name, the cell must also say which kind it is. The names come from a run of the installer on the fake GitHub, from the bot's channel code on a fake
 Discord and, for what only a running loop makes, from the source.
 """
 
@@ -48,15 +48,31 @@ STEPS = {
     "service": [],
 }
 
+CODE = ("bot", "control", "delivery", "github", "ideas", "lib", "reports", "setup")
+
 # A folder under the factory's home, as the code writes it: `ctx.home / "v1" / "sessions"`, `site.home().parent / "bot"`.
-# `site.home()` and `home()` are <home>/v1.
+# `site.home()`, and `home()` inside control/site.py, are <home>/v1.
 UNDER_HOME = re.compile(
     r"""(?<![\w.])(site\.home\(\)\.parent|site\.home\(\)|home\(\)|Path\(home\)|(?:ctx\.|self\.)?home)((?:\s*/\s*"[^"]+")+)"""
 )
 
 
-def removals(page=PAGE):
-    """The names that have a removal step."""
+# Paths the scan finds that neither `factory install` nor the loop makes. Any other path needs a removal step.
+NOT_OF_A_SITE = {
+    "starter": "the project tool (docs/projects.md)",
+    "projects.json": "the project tool",
+    "notify.log": "lib/notify.py's log notifier, which no code of a site calls",
+    ".local/bin/uv": "the user's own uv, only looked for",
+    ".cargo/bin/uv": "the same",
+}
+
+
+def code():
+    return [file for folder in CODE for file in (ROOT / folder).rglob("*.py")]
+
+
+def removals(kind="", page=PAGE):
+    """The names that have a removal step, in the rows whose first cell names the kind of thing."""
     names, table = set(), False
     for line in page.splitlines():
         if line == HEADER:
@@ -66,14 +82,20 @@ def removals(page=PAGE):
         elif table and not line.startswith("|---"):
             cells = [c.strip() for c in line.strip("|").split("|")]
             assert len(cells) == 3 and all(cells), f"a row needs a name, a way out and what happens if it is left: {line}"
-            names |= set(re.findall(r"`([^`]+)`", cells[0]))
+            if kind in cells[0]:
+                names |= set(re.findall(r"`([^`]+)`", cells[0]))
     return names
 
 
-def covered(made):
+def covered(made, kind=""):
     assert made, "nothing was found to compare: the test no longer sees what the code makes"
-    missing = sorted(set(made) - removals())
-    assert not missing, f"docs/uninstall.md has no removal step for: {', '.join(missing)}"
+    missing = sorted(set(made) - removals(kind))
+    assert not missing, f"docs/uninstall.md has no removal step for {kind or 'the'}: {', '.join(missing)}"
+
+
+def covered_by_kind(made):
+    for kind in {kind for kind, _ in made}:
+        covered({name for k, name in made if k == kind}, kind)
 
 
 def record(w):
@@ -94,31 +116,33 @@ def record(w):
 
 
 def named(w, what, body):
-    """The names that one write makes or changes. A write that is not listed here fails: give the thing a removal step on the
-    page first, then list the write."""
+    """(kind, name) of all that one write makes or changes. A write that is not listed here fails: give the thing a removal step
+    on the page first, then list the write."""
     server = w.server
     issue_fields = server.issue_fields.get(ORG, [])
     projects = server.projects.values()
     if what == f"POST /orgs/{ORG}/repos":
-        return [body["name"]]
+        return [("work repo", body["name"])]
     if what == "CommitFiles":
-        return [a["path"] for a in body["fileChanges"]["additions"]]
-    if re.fullmatch(rf"POST /orgs/{ORG}/issue-types|PUT /orgs/{ORG}/issue-types/\w+|POST /orgs/{ORG}/issue-fields", what):
-        return [body["name"]]
+        return [("", a["path"]) for a in body["fileChanges"]["additions"]]
+    if re.fullmatch(rf"POST /orgs/{ORG}/issue-types|PUT /orgs/{ORG}/issue-types/\w+", what):
+        return [("issue type", body["name"])]
+    if what == f"POST /orgs/{ORG}/issue-fields":
+        return [("issue field", body["name"])]
     if found := re.fullmatch(rf"PATCH /orgs/{ORG}/issue-fields/(\w+)", what):
-        return [next(f["name"] for f in issue_fields if str(f["id"]) == found[1])]
+        return [("issue field", next(f["name"] for f in issue_fields if str(f["id"]) == found[1]))]
     if what == "CreateProject":
-        return [body["title"]]
+        return [("the project", body["title"])]
     if what == "CreateField":
-        return [body["name"]]
+        return [("project field", body["name"])]
     if what == "UpdateField":
-        return [next(p["fields"][body["fieldId"]]["name"] for p in projects if body["fieldId"] in p["fields"])]
+        return [("options", next(p["fields"][body["fieldId"]]["name"] for p in projects if body["fieldId"] in p["fields"]))]
     if what == "ShowIssueField":
-        return [next(f["name"] for f in issue_fields if f["node_id"] == body["issueFieldId"])]
+        return [("issue field", next(f["name"] for f in issue_fields if f["node_id"] == body["issueFieldId"]))]
     if re.fullmatch(rf"POST /orgs/{ORG}/projectsV2/\d+/views", what):
-        return [body["name"]]
+        return [("views", body["name"])]
     if what == "UpdateView":
-        return [next(v["name"] for p in projects for v in p["views"] if v["id"] == body["viewId"])]
+        return [("views", next(v["name"] for p in projects for v in p["views"] if v["id"] == body["viewId"]))]
     raise AssertionError(f"the installer writes something with no removal step: {what}")
 
 
@@ -129,8 +153,9 @@ def test_all_that_the_installer_writes_to_github_has_a_removal_step():
             assert not w.install(*options)[2]
             made = {n for what, body in seen for n in named(w, what, body)}
             want = board_fields.spec()
-            assert {"work", PATH, want["title"], "Status", *want["types"], *want["issue-fields"], *want["project-fields"]} <= made
-            covered(made)
+            names = {n for _, n in made}
+            assert {"work", PATH, want["title"], "Status", *want["types"], *want["issue-fields"], *want["project-fields"]} <= names
+            covered_by_kind(made)
 
 
 def test_all_that_the_installer_changes_in_an_org_has_a_removal_step():
@@ -146,7 +171,7 @@ def test_all_that_the_installer_changes_in_an_org_has_a_removal_step():
         writes = [what for what, _ in seen]
         for kind in ("PUT /orgs/lab/issue-types/", "PATCH /orgs/lab/issue-fields/", "UpdateView"):
             assert any(what.startswith(kind) for what in writes), f"no write of the kind {kind}"
-        covered({n for what, body in seen for n in named(w, what, body)})
+        covered_by_kind({n for what, body in seen for n in named(w, what, body)})
 
 
 def test_all_that_the_installer_puts_on_the_mac_has_a_removal_step():
@@ -156,19 +181,20 @@ def test_all_that_the_installer_puts_on_the_mac_has_a_removal_step():
         new = [p.relative_to(w.home).parts for p in w.home.rglob("*") if p.relative_to(w.home) not in before]
         made = {"/".join(p[: 2 if p[0] == "v1" else 1]) for p in new if p[0] != "agents" and p != ("v1",)}
         assert {"v1/config", "v1/service", "logs"} <= made, made
-        covered(made | {service.plist_path().name, service.LABEL})
+        assert service.plist_path().parent == w.home / "agents"
+        covered(made | {p.name for p in (w.home / "agents").iterdir()} | {service.LABEL})
 
 
 def test_every_folder_the_code_uses_under_the_factory_home_has_a_removal_step():
     made = set()
-    for folder in ("bot", "control", "delivery", "github", "ideas", "reports", "setup"):
-        for file in (ROOT / folder).rglob("*.py"):
-            for base, rest in UNDER_HOME.findall(file.read_text(encoding="utf-8")):
-                parts = re.findall(r'"([^"]+)"', rest)
-                if base in ("site.home()", "home()"):
-                    parts = ["v1", *parts]
-                made.add("/".join(parts[: 2 if parts[0] == "v1" else 1]))
+    for file in code():
+        for base, rest in UNDER_HOME.findall(file.read_text(encoding="utf-8")):
+            parts = re.findall(r'"([^"]+)"', rest)
+            if base == "site.home()" or (base == "home()" and file == ROOT / "control" / "site.py"):
+                parts = ["v1", *parts]
+            made.add("/".join(parts[: 2 if parts[0] == "v1" else 1]))
     made.discard("v1")  # site.py's own definition of <home>/v1
+    made -= set(NOT_OF_A_SITE)
     assert {"v1/sessions", "v1/areas", "v1/discord", "v1/machine", "v1/locks", "events", "drop", "bot"} <= made, made
     covered(made)
 
@@ -187,6 +213,12 @@ def test_every_keychain_item_has_a_removal_step():
         items = set(keychain_items(config.parse(w.server.repos[WORK][PATH])))
     assert len(items) == 3 and all(i.endswith(f"-{ORG}") for i in items), items
     covered({i.removesuffix(ORG) + "<org>" for i in items} | {session.CLAUDE_ITEM})
+
+
+def test_every_keychain_item_that_the_code_names_itself_has_a_removal_step():
+    found = {n for file in code() for n in re.findall(r"""["'](agent-factory-[a-z-]+)["']""", file.read_text(encoding="utf-8"))}
+    assert session.CLAUDE_ITEM in found, found
+    covered(found)
 
 
 def test_every_step_the_installer_gives_a_person_is_accounted_for():
@@ -222,13 +254,14 @@ def test_what_the_bot_makes_in_discord_has_a_removal_step():
     made = set()
     for method, path, payload in calls:
         if (method, path) == ("POST", "/guilds/7/channels"):
-            made.add("<org>" if payload["name"] == ORG else payload["name"])
+            kind = "category" if payload["type"] == notify.CATEGORY else "channel"
+            made.add((kind, "<org>" if payload["name"] == ORG else payload["name"]))
         elif method == "PATCH" and path == "/channels/1":  # an old channel is moved
-            made.add(names["archive_category"])
+            made.add(("category", names["archive_category"]))
         elif not (method == "GET" or path.endswith("/messages") or (method, path) == ("PATCH", "/guilds/7/channels")):
             raise AssertionError(f"the bot does something in Discord with no removal step: {method} {path}")
-    assert {"<org>", "needs-you", "daily", "controls", "Archive"} <= made, made
-    covered(made)
+    assert {"<org>", "needs-you", "daily", "controls", "Archive"} <= {n for _, n in made}, made
+    covered_by_kind(made)
 
 
 def test_what_the_loop_adds_to_a_repo_has_a_removal_step():
@@ -238,12 +271,12 @@ def test_what_the_loop_adds_to_a_repo_has_a_removal_step():
 
 def test_a_new_thing_without_a_removal_step_fails():
     spec, real = board_fields.spec(), board_fields.spec
-    more = {**spec, "issue-fields": {**spec["issue-fields"], "Team": {"type": "text", "meaning": "New.", "options": None, "was": {}}}}
+    more = {**spec, "issue-fields": {**spec["issue-fields"], "Queue": {"type": "text", "meaning": "New.", "options": None, "was": {}}}}
     board_fields.spec = lambda *_: more
     try:
         test_all_that_the_installer_writes_to_github_has_a_removal_step()
     except AssertionError as e:
-        assert "no removal step for: Team" in str(e), e
+        assert "no removal step for issue field: Queue" in str(e), e  # `Queue` is a view's name too
     else:
         raise AssertionError("a new issue field passed without a removal step")
     finally:
