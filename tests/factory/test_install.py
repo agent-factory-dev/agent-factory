@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 from control import cli, config, service, site
 from delivery import session
 from github.core import ConfigError, Core
+from lib import sandbox
 from setup import install
 from tests.factory.fakegh import core as fake
 
@@ -27,6 +28,8 @@ APP = ("--app-id", fake.APP_ID, "--installation-id", fake.INSTALLATION_ID, "--re
 MACHINE = ("--identity", "machine-user", "--repo", DEMO)
 GET_UV = "`brew install uv`"
 GET_CLAUDE = "`curl -fsSL https://claude.ai/install.sh | bash`"
+GET_PYTHON = "`brew install python`"
+GET_GIT = "`sudo xcode-select --switch /Library/Developer/CommandLineTools`"
 
 
 class World:
@@ -295,6 +298,58 @@ def test_only_a_claude_the_service_can_run_counts():
             assert code == 1 and GET_CLAUDE in out, out
         finally:
             os.environ.pop("FACTORY_CLAUDE") if old is None else os.environ.update(FACTORY_CLAUDE=old)
+
+
+@contextlib.contextmanager
+def own_home(w):
+    """A home folder of the test's own, with a python3 and a git under it, each reached through a link outside it."""
+    home, links = w.home / "user", w.home / "links"
+    (home / "versions").mkdir(parents=True)
+    links.mkdir()
+    for name in ("python3", "git"):
+        (home / "versions" / name).write_bytes(b"\0")
+        (home / "versions" / name).chmod(0o755)
+        (links / name).symlink_to(home / "versions" / name)
+    old, git_binary = os.environ.get("HOME"), sandbox.git_binary
+    os.environ["HOME"] = str(home)
+    try:
+        yield types.SimpleNamespace(links=links, real={n: str((links / n).resolve()) for n in ("python3", "git")})
+    finally:
+        sandbox.git_binary = git_binary  # a test stands in for Apple's choice of git, which no PATH changes
+        os.environ.pop("HOME") if old is None else os.environ.update(HOME=old)
+
+
+def test_a_python3_or_git_under_the_home_folder_is_a_step():
+    with world() as w, own_home(w) as h:
+        w.install(*APP)
+        w.workflows_off()
+        service.PATHS = (str(h.links), str(w.bin))
+        code, out, err = w.install()
+        assert code == 1 and not err and f"bin/factory start {ORG}" not in out, out + err
+        assert f"{h.links}/python3, which is {h.real['python3']}" in out and GET_PYTHON in out, out
+        assert "\n2. " not in out, out  # the git of this Mac is elsewhere
+        sandbox.git_binary = lambda: str(h.links / "git")
+        service.PATHS = (str(w.bin),)
+        code, out, err = w.install()
+        assert code == 1 and not err and f"bin/factory start {ORG}" not in out, out + err
+        assert f"git is {h.real['git']}" in out and GET_GIT in out and "\n2. " not in out, out
+
+
+def test_python3_is_looked_for_where_the_loop_service_looks():
+    path = os.environ.get("PATH", "")
+    with world() as w, own_home(w) as h:
+        w.install(*APP)
+        w.workflows_off()
+        try:
+            os.environ["PATH"] = f"{h.links}{os.pathsep}{path}"  # this shell's, not the service's
+            code, out, err = w.install()
+            assert code == 0 and not err and "left to do by hand" not in out, out + err
+            os.environ["PATH"] = path  # this shell finds another python3
+            service.PATHS = (str(h.links), str(w.bin))
+            code, out, _ = w.install()
+            assert code == 1 and h.real["python3"] in out, out
+        finally:
+            os.environ["PATH"] = path
 
 
 def test_the_alarm_step_names_the_config_only_once_it_exists():

@@ -33,6 +33,8 @@ STEPS = {
     "app-key": ["agent-factory-app-key-<org>"],
     "app-refused": [],
     "claude-program": ["Claude Code"],
+    "home-python3": ["Homebrew Python"],
+    "home-git": ["Command Line Tools"],
     "uv": ["uv"],
     "claude": ["agent-factory-claude-token"],
     "token": ["machine user", "machine user token", "agent-factory-machine-user-<org>"],

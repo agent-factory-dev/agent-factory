@@ -20,7 +20,7 @@ from delivery import readiness, session
 from github import core, files, projects
 from github.core import GHError
 from github.owner import OwnerCore
-from lib import wall
+from lib import sandbox, wall
 from setup.boardbuild.fields import BoardError
 from setup.cmd import board
 
@@ -53,6 +53,14 @@ STEPS = {
     "claude-program": (
         "Install Claude Code, which runs the factory's sessions: the loop service finds no `claude` program in {places} "
         "(a wrapper script does not count). Run `curl -fsSL https://claude.ai/install.sh | bash`"
+    ),
+    "home-python3": (
+        "python3 is under the home folder, which the factory's sandbox does not read: the loop service finds {found}, which is {real}. Move that "
+        "first path out of the way and install Python with Homebrew (https://brew.sh): `brew install python`"
+    ),
+    "home-git": (
+        "git is {real}, under the home folder, which the factory's sandbox does not read. Use the git of Apple's Command Line Tools: install them with "
+        "`xcode-select --install` if they are not there, then select them: `sudo xcode-select --switch /Library/Developer/CommandLineTools`"
     ),
     "uv": (
         "Install uv: a build installs the packages of {repos} with it (there is a uv.lock), and the loop service finds no uv in "
@@ -189,7 +197,8 @@ class Install:
         self.app = self.cfg["identity"] == APP
         if not new:
             self._differences()
-        self._claude()  # this and uv first: an error in the sign-in check must not hide them
+        self._home_tools()  # these three first: an error in the sign-in check must not hide them
+        self._claude()
         self._uv()
         if not self._identity(new):
             if new and not self.o.repo:
@@ -261,6 +270,11 @@ class Install:
             return bool(self.keychain(item))
         except core.ConfigError:
             return False
+
+    def _home_tools(self):
+        """The factory's sandbox does not read a python3 or git under the home folder: looked for as the loop service finds them."""
+        for name, found, real in sandbox.home_tool_paths(service.search_path()):
+            self.step(f"home-{name}", found=found, real=real)
 
     def _claude(self):
         """The Claude Code program the sessions run, found as the session runner finds it, and the token they sign in with (only
