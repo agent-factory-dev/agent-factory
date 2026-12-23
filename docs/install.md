@@ -100,7 +100,7 @@ change keep their scores, but a later duplicate no longer raises their Confidenc
 
 ### GitHub identity: an App (first choice)
 
-1. Make it at https://github.com/organizations/<org>/settings/apps/new with:
+1. Make it at `https://github.com/organizations/<org>/settings/apps/new` with:
    - a name that no other App has, and any Homepage URL, such as the org's address;
    - webhook off;
    - repository permissions Contents, Issues and Pull requests: read and write, Checks and Commit statuses: read;
@@ -109,18 +109,18 @@ change keep their scores, but a later duplicate no longer raises their Confidenc
 
    This address fills the form in; add a name in place of `<name>`:
    `https://github.com/organizations/<org>/settings/apps/new?name=<name>&url=https://github.com/<org>&public=false&webhook_active=false&contents=write&issues=write&pull_requests=write&checks=read&statuses=read&organization_projects=write`
-2. Install App, All repositories. Later changes, such as accepting new permissions: https://github.com/organizations/<org>/settings/installations
+2. Install App, All repositories. Later changes, such as accepting new permissions: `https://github.com/organizations/<org>/settings/installations`
 3. Generate a private key on the App's settings page (Credentials, Key pairs, New key), store it and delete the file: `security add-generic-password -U -s <item> -a <org> -w "$(cat <file>.pem)"`
 4. Run the installer with both numbers: `--app-id <App ID> --installation-id <installation ID>`.
    The App ID is on the App's settings page; the installation ID is the number that ends the installation page's address (in the list linked in step 2, Configure beside the App opens that page). When the config exists already, write them there as `app_id` and `installation_id`.
 
 ### GitHub identity: a machine user (fallback)
 
-1. Make a GitHub account for the factory, invite it at https://github.com/orgs/<org>/people and accept the invitation.
+1. Make a GitHub account for the factory, invite it at `https://github.com/orgs/<org>/people` and accept the invitation.
 2. Signed in as it, make a fine-grained token at https://github.com/settings/personal-access-tokens/new with the org as resource owner, all repositories,
    repository permissions Contents, Issues and Pull requests: read and write, and organization permission Projects: read and write.
 3. Store it; the command asks for it: `security add-generic-password -U -s <item> -a <org> -w`
-4. Give it the Write role in the work repo, in each enabled repo and in the results repo, if one is named: https://github.com/<repo>/settings/access . 
+4. Give it the Write role in the work repo, in each enabled repo and in the results repo, if one is named: `https://github.com/<repo>/settings/access`.
 5. Give it the Write role on the board: the project's Settings, Manage access (`<url>/settings/access`).
 
 The installer checks this account's role in the repos and on the board. It cannot check the token's own permissions.

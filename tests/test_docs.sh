@@ -73,7 +73,17 @@ for name, t in text.items():
                 bad.append(f"{name}: {x}")
 ok(f"every test pattern that a page shows matches a test ({n} times)", bad)
 
-ok("every command in bin/ is named on a page", [b for b in sorted(bins) if not any(re.search(rf"(?<![\w-]){b}(?![\w-])", t) for t in text.values())])
+# GitHub takes a <name> outside code marks for an HTML tag and drops it, so the link leads somewhere else.
+bad, n = [], 0
+for p in sorted((root / "docs").rglob("*.md")):
+    t = p.read_text(encoding="utf-8")
+    n += len(re.findall(r"https?://|\bwww\.", t))
+    t = re.sub(r"^ *```.*?^ *```", "", t, flags=re.M | re.S)
+    t = re.sub(r"(`+)[^\n]*?\1", "", t)
+    bad += [f"{p.relative_to(root)}: {x}" for x in re.findall(r"(?:https?://|\bwww\.)[^\s<>\"]*<[^<>\s][^<>\n]*>[^\s<>\"]*", t)]
+ok(f"every <name> in an address of docs/ is in code marks ({n} addresses)", bad)
+
+ok("every command in bin/ is named on a page",[b for b in sorted(bins) if not any(re.search(rf"(?<![\w-]){b}(?![\w-])", t) for t in text.values())])
 ok("agents/, archive/, core/ and skills/ say what they are", [d for d in ("agents", "archive", "core", "skills") if not (root / d / "README.md").is_file()])
 sys.exit(fail)
 PY
