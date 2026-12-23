@@ -27,7 +27,7 @@ A ticket from a trial run on the test project, [linkcheck](https://github.com/eo
 2. **Ready gate:** Claude rewrote it as a ticket whose "Done when" lines can be checked, and the program let it in.
 3. **Build:** a Claude session wrote the fix, and the program opened [pull request 15](https://github.com/eoin-james-factory-lab/linkcheck/pull/15), which contains the ticket.
 4. **Check:** a second session ran the code, found a case that lost output and sent it back. The builder [fixed it](https://github.com/eoin-james-factory-lab/linkcheck/pull/15/commits/415d1f0d0dcb8a313f67872f81d1425b9175fce2), and the second check passed.
-5. **Done:** [the tests](https://github.com/eoin-james-factory-lab/linkcheck/actions/runs/51203952862) passed and the program merged the change, 30 minutes after work on the ticket began (19 minutes was the trial's median; both from the private event log).
+5. **Done:** [the tests](https://github.com/eoin-james-factory-lab/linkcheck/actions/runs/51203952862) passed and the program merged the change, 30 minutes after the factory took the ticket for building (the trial's median was 19; both times are from the private event log).
 
 ## The board
 

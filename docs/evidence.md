@@ -2,11 +2,11 @@
 
 What the factory has done so far, what it does not do, and how to check the main claims.
 
-Facts marked *(private record)* come from the factory's private `work` repository or its event log. They are stated here and cannot be opened.
+Facts marked *(private record)* come from the factory's private `work` repository, its event log or the project's private notes. They are stated here and cannot be opened.
 
 ## The trial
 
-On 22 and 23 December 2026 the factory ran by itself on [linkcheck](https://github.com/eoin-james-factory-lab/linkcheck), its test project: a small public command-line tool that lists the links in a text file. It was given 20 ideas, drafted by a Claude session and approved by a person *(private record)*, and worked on one ticket at a time.
+On 22 and 23 December 2026 the factory ran by itself on [linkcheck](https://github.com/eoin-james-factory-lab/linkcheck), its test project: a small public command-line tool that lists the links in a text file. It was given 20 ideas, drafted and approved by Claude sessions, with no person reading the list *(private record)*, and worked on one ticket at a time.
 
 | Trial | Result |
 | --- | --- |
@@ -17,7 +17,7 @@ On 22 and 23 December 2026 the factory ran by itself on [linkcheck](https://gith
 | Median time from taking a ticket to its merge | 19 minutes *(private record)* |
 | Claude tokens for each merged ticket | median 1.1 million or more, counting cached input. The record leaves out part of some sessions' tokens *(private record)* |
 
-One weakness is known from the trial: the checker passed a change that reports a web address with a user name and password as broken, and only noted the limit *(private record)*.
+Two weaknesses of the checker are known from the trial. In both it noted the limit and passed the change *(private record)*: one change reports a web address with a user name and password as broken; [pull request 19](https://github.com/eoin-james-factory-lab/linkcheck/pull/19) stopped one rare form of link from being listed, which a later ticket covered ([pull request 25](https://github.com/eoin-james-factory-lab/linkcheck/pull/25)).
 
 ## Before the trial
 
@@ -41,7 +41,7 @@ The commands run tests from the cloned folder on a Mac, against stand-ins for Gi
 
 | Claim | Evidence |
 | --- | --- |
-| It opens and merges pull requests by itself | [Merged pull requests of the test project](https://github.com/eoin-james-factory-lab/linkcheck/pulls?q=is%3Apr+is%3Amerged) |
+| It opens and merges pull requests by itself | Pull requests [3](https://github.com/eoin-james-factory-lab/linkcheck/pull/3) to [31](https://github.com/eoin-james-factory-lab/linkcheck/pull/31) of the test project; each shows the factory's GitHub App as the one that opened and merged it |
 | The conditions for a merge without a person are those in [Who merges](../README.md#who-merges) | `tests/run-all.sh --noclaude v1_merge` |
 | Only a change with a PASS goes on from the check, and a PASS counts only with a command and its result for each "Done when" line | `tests/run-all.sh --noclaude v1_check` |
 | A research ticket goes through every step, from Ready to Done | `tests/run-all.sh --noclaude v1_research` |
