@@ -73,17 +73,19 @@ for name, t in text.items():
                 bad.append(f"{name}: {x}")
 ok(f"every test pattern that a page shows matches a test ({n} times)", bad)
 
-# GitHub takes a <name> outside code marks for an HTML tag and drops it, so the link leads somewhere else.
+# GitHub takes a <name> outside code marks for an HTML tag and drops it, so the address leads somewhere else. An address here is
+# anything with a slash: a full one, one without http, a relative link, one that starts with the placeholder.
 bad, n = [], 0
 for p in sorted((root / "docs").rglob("*.md")):
     t = p.read_text(encoding="utf-8")
     n += len(re.findall(r"https?://|\bwww\.", t))
-    t = re.sub(r"^ *```.*?^ *```", "", t, flags=re.M | re.S)
-    t = re.sub(r"(`+)[^\n]*?\1", "", t)
-    bad += [f"{p.relative_to(root)}: {x}" for x in re.findall(r"(?:https?://|\bwww\.)[^\s<>\"]*<[^<>\s][^<>\n]*>[^\s<>\"]*", t)]
+    t = re.sub(r"^ *```[^`\n]*\n.*?^ *```", "", t, flags=re.M | re.S)  # a fence's first line holds no other backtick
+    t = re.sub(r"(?<!`)(`+)(?!`)(?:(?!\n *\n).)+?(?<!`)\1(?!`)", "", t, flags=re.S)  # a span may run over lines of a paragraph
+    found = re.findall(r"[^\s<>\"]*<(?!(?:a|br|img|p|source|sub|sup)\b|[a-z]+:)[A-Za-z][^<>\n]*>[^\s<>\"]*", t)
+    bad += [f"{p.relative_to(root)}: {x}" for x in found if "/" in x]
 ok(f"every <name> in an address of docs/ is in code marks ({n} addresses)", bad)
 
-ok("every command in bin/ is named on a page",[b for b in sorted(bins) if not any(re.search(rf"(?<![\w-]){b}(?![\w-])", t) for t in text.values())])
+ok("every command in bin/ is named on a page", [b for b in sorted(bins) if not any(re.search(rf"(?<![\w-]){b}(?![\w-])", t) for t in text.values())])
 ok("agents/, archive/, core/ and skills/ say what they are", [d for d in ("agents", "archive", "core", "skills") if not (root / d / "README.md").is_file()])
 sys.exit(fail)
 PY
