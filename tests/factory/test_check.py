@@ -1,15 +1,18 @@
 """The check stage. Run: `tests/run-all.sh --noclaude v1_check` (tests/test_v1_check.sh runs this file)."""
 
+import json
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from control import contracts, pipeline
 from control.contracts import BLOCK_REASON, JOB, REASON, ROUNDS, STATE, WORKER
-from delivery import runner
+from delivery import runner, session
 from github import pulls
 from github.core import GHError
+from lib import wall
 from tests.factory.stubs import STAGES, TARGET, World, answer, failed_check, failure
 
 CHECK = {"check": pipeline.discover()["check"]}
@@ -439,6 +442,27 @@ def test_a_kill_at_any_write_ends_the_same():
             if not killed:
                 break
         assert not killed and n > 3, (want, n)
+
+
+def test_a_role_that_runs_commands_and_does_not_edit_cannot_write_what_it_is_given():
+    roles = [name for name, role in session.ROLES.items() if "Bash" in role.tools and not role.edits]
+    assert "checker" in roles
+    verify = session.plugincopy.verify
+    session.plugincopy.verify = lambda state: (state / "plugin", {})  # only the settings are asked for: no area is set up
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in roles:
+                workdir = Path(tmp).resolve() / "v1" / "sessions" / name
+                workdir.mkdir(parents=True)
+                inputs = {"files": {}, "repo": TARGET, "branch": "factory/1", "seconds": 0, "area": None}
+                job = {"role": name, "inputs": inputs, "prompt": "", "model_args": [], "claude_item": "agent-factory-test-no-such-item"}
+                (workdir / "job.json").write_text(json.dumps(job), encoding="utf-8")
+                cmd, _ = session.Keeper(workdir, "").command("claude")
+                given, own = cmd[cmd.index("--add-dir") + 1], json.loads(cmd[cmd.index("--settings") + 1])
+                fs = own["sandbox"]["filesystem"]
+                assert set(wall.path_variants(given)) <= set(fs["denyWrite"]), (name, given, fs["denyWrite"])
+    finally:
+        session.plugincopy.verify = verify
 
 
 if __name__ == "__main__":
