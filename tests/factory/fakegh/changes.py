@@ -81,7 +81,8 @@ def install(server, repo, required=("ci",)):
         return {"updatePullRequestBranch": {"pullRequest": {"id": v["id"]}}}
 
     server.route("GET", f"/repos/{repo}/pulls/(\\d+)/files", files)
-    server.route("GET", f"/repos/{repo}/compare/main\\.\\.\\.([\\w.-]+)", compare)
+    server.route("GET", f"/repos/{repo}/compare/(?:main|m\\d+)\\.\\.\\.([\\w.-]+)", compare)
+    server.route("GET", f"/repos/{repo}/git/commits/([\\w.-]+)", lambda *_: (200, {"parents": [{"sha": pr.main}]}))
     server.route("GET", f"/repos/{repo}/rules/branches/main", rules)
     server.route("GET", f"/repos/{repo}/git/trees/([\\w.-]+)", tree)
     server.route("GET", f"/repos/{repo}/git/blobs/(\\w+)", blob)

@@ -362,11 +362,11 @@ def edit(files, path="src/a.py", old=b"", new=b"", mode=None):
     return files | {path: (mode or was_mode, data.replace(old, new, 1) if old else data + new)}
 
 
-def push(w, item, message="one more"):
+def push(w, item, message="one more", sha=None):
     """A commit that somebody else adds to the PR's branch."""
     head = pull(w, item)["head"]
     messages, fork, files = w.server.pr.holds_of(head["sha"])
-    new = f"{head['sha']}-pushed"
+    new = sha or f"{head['sha']}-pushed"
     w.server.pr.holds[new] = ([*messages, message], fork, edit(files, new=b"one more\n"))
     pull(w, item)["head"] = {**head, "sha": new}
 
@@ -627,6 +627,82 @@ def test_marks_that_somebody_else_wrote_do_not_keep_the_factory_quiet():
         w.post(item, f"{forged}\n\n<!-- Session: {session} -->")
         assert tick(w, item, WITH_CHECK) == STATE.CI
         assert contracts.notes(w.ctx(), item, "checker-verdict")[-1][1]["commit"] == sha
+
+
+# ---- Your merge: the person is told what no checker passed ----
+
+
+def told(w, item):
+    """The comments that say a commit of a PR that waits for its person was not checked."""
+    found = issues.comments(w.core, *w.ctx().issue(item))
+    return [c["body"] for c in found if c["body"].startswith("<!-- factory:unchecked-merge")]
+
+
+def test_a_commit_pushed_in_your_merge_is_said_once():
+    with world(STATE.YOUR_MERGE) as (w, item):
+        tick(w, item)
+        assert not told(w, item)
+        for n, sha in enumerate(("aaaaaaaaaa-first", "bbbbbbbbbb-second"), 1):
+            push(w, item, f"late {n}", sha)
+            for _ in range(3):
+                assert tick(w, item) == STATE.YOUR_MERGE and w.server.merged == []
+            found = told(w, item)
+            assert len(found) == n and f"Commit {sha[:10]} was not checked" in found[-1], found
+
+
+def test_a_pass_without_a_commit_is_said_in_your_merge():
+    with world(STATE.YOUR_MERGE) as (w, item):
+        comment, note = contracts.notes(w.ctx(), item, "checker-verdict")[-1]
+        old = contracts.render_note("checker-verdict", note | {"commit": None}, "PASS").replace('"commit": null, ', "")
+        issues.edit_comment(w.core, w.ctx().issue(item)[0], comment, old)
+        tick(w, item)
+        assert len(told(w, item)) == 1 and COMMIT in told(w, item)[0], told(w, item)
+        assert "No record says that commit" in told(w, item)[0] and "was not checked" not in told(w, item)[0]
+
+
+def test_a_different_change_in_your_merge_is_said_whatever_its_commits_are_called():
+    for head, messages in ((edit(REBASED, "a.py", new=b"evil\n"), ("work", "Merge branch 'main'")), (REBASED, ("other words",))):
+        with world(STATE.YOUR_MERGE) as (w, item):
+            rebased_to(w, item, PASSED, head, messages=messages)
+            assert w.status(item) == STATE.YOUR_MERGE and len(told(w, item)) == 1, told(w, item)
+
+
+def test_the_checked_change_draws_no_comment_in_your_merge():
+    """A rebase, and main merged into the branch (GitHub's "Update branch")."""
+    for messages in (("work",), ("work", "Merge branch 'main'")):
+        for main, head in ((NEWER, REBASED), (edit(MAIN, "b.py", new=b"2\n"), edit(PASSED, "b.py", new=b"2\n"))):
+            with world(STATE.YOUR_MERGE) as (w, item):
+                rebased_to(w, item, PASSED, head, main, messages)
+                assert w.status(item) == STATE.YOUR_MERGE and not told(w, item), told(w, item)
+
+
+def merged_by_a_person(w, item):
+    """The PR is merged with a merge commit, so main holds its head: only the commit main was at before can be compared with."""
+    in_main = {"total_commits": 0, "commits": [], "merge_base_commit": {"sha": pull(w, item)["head"]["sha"]}}
+    w.server.routes.insert(0, ("GET", re.compile(r".*/compare/main\.\.\..*"), lambda *_: (200, in_main)))
+    pull(w, item).update(state="closed", merged=True, merge_commit_sha="merge-1")
+
+
+def test_a_commit_pushed_and_merged_between_two_looks_is_still_said():
+    with world(STATE.YOUR_MERGE) as (w, item):
+        push(w, item, sha="aaaaaaaaaa-first")
+        merged_by_a_person(w, item)
+        tick(w, item)
+        assert_done(w, item)
+        assert len(told(w, item)) == 1 and "Commit aaaaaaaaaa was not checked" in told(w, item)[0], told(w, item)
+        assert "before you merge" not in told(w, item)[0]
+
+
+def test_a_merge_of_the_checked_change_draws_no_comment():
+    with world(STATE.YOUR_MERGE) as (w, item):
+        sha = pull(w, item)["head"]["sha"]
+        w.server.pr.trees |= {"f0": MAIN, "m0": NEWER}
+        w.server.pr.holds |= {sha: (["work"], "f0", PASSED), "other": (["work"], "m0", REBASED)}
+        pull(w, item)["head"] = {**pull(w, item)["head"], "sha": "other"}
+        merged_by_a_person(w, item)
+        tick(w, item)
+        assert_done(w, item)
+        assert not told(w, item), told(w, item)
 
 
 # ---- split parents ----

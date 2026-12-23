@@ -1,5 +1,6 @@
 """Merge stage. Merging: code rebases the PR when it is behind its base, squash-merges it and closes the ticket. Your merge: a human
-merges the PR, code only closes the ticket. Each tick: a split parent, which is never built, closes when its children are done.
+merges the PR and code closes the ticket; until then code says on the ticket, once per commit, that the PR holds one no checker passed.
+Each tick: a split parent, which is never built, closes when its children are done.
 
 A rebase makes a new commit, so its checks run again: the item stays in Merging, and the merge happens at the tick that finds the branch
 up to date and its last commit green. What decides who merges is asked again right before the merge, since the PR, the config or the
@@ -11,7 +12,7 @@ names the commit that was looked at, so GitHub refuses it when another one arriv
 
 from http import HTTPStatus
 
-from control.contracts import STATE, end, send_back, split_is_done
+from control.contracts import STATE, end, own_comments, send_back, split_is_done
 from control.status import STATUS
 from delivery.stages import _pr
 from github import changes, issues, pulls
@@ -24,13 +25,29 @@ def run(ctx, item):
     repo, pr = _pr.of(ctx, item)
     yours = ctx.gh.get_fields(item)[STATUS] == STATE.YOUR_MERGE
     if pr["merged"]:  # by the human, or by code that was killed before it could close the ticket
+        if yours:  # a commit may have been pushed and merged since the last tick
+            _say_unchecked(ctx, item, repo, pr)
         _done(ctx, item, pr, "a human merged" if yours else "merged")
     elif yours:
-        return
+        if pr["state"] == "open":
+            _say_unchecked(ctx, item, repo, pr)
     elif pr["state"] != "open":
         _pr.block_closed(ctx, item, pr)
     else:
         _merge(ctx, item, repo, pr)
+
+
+def _say_unchecked(ctx, item, repo, pr):
+    """The card is not moved: the commit may have been pushed on purpose, and the merge is the person's."""
+    if why := _pr.unchecked(ctx, item, repo, pr, merges=True):
+        head = pr["head"]["sha"]
+        mark = f'<!-- factory:unchecked-merge {{"commit": "{head}"}} -->'
+        if not any(c["body"].startswith(mark) for c in own_comments(ctx, item)):
+            unknown = why == _pr.NO_RECORD
+            what = f"No record says that commit {head[:10]} was checked" if unknown else f"Commit {head[:10]} was not checked"
+            then = "It is merged now: look at what changed" if pr["merged"] else "Look at what changed before you merge"
+            text = f"**{what}.** {why}. {then}: {pr['html_url']}"
+            issues.comment(ctx.core, *ctx.issue(item), f"{mark}\n{text}")
 
 
 def _merge(ctx, item, repo, pr):

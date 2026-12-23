@@ -10,6 +10,7 @@ from github.core import GHError
 
 # In the claim's counts: how often the item went back to Checking from here. check.py names the next session's folder with it.
 CHECKED_AGAIN = "checked-again"
+NO_RECORD = "There is no record of which commit passed the check"
 # GitHub's answers for a commit it cannot compare: gone, or a diff over its size limit
 NO_COMPARE = (HTTPStatus.NOT_FOUND, HTTPStatus.NOT_ACCEPTABLE, HTTPStatus.UNPROCESSABLE_ENTITY)
 
@@ -42,17 +43,20 @@ def ci(ctx, repo, pr, names):
     return state, [f"The check `{r['name']}` ended in {r['conclusion']} on commit {sha[:7]}." for r in bad]
 
 
-def unchecked(ctx, item, repo, pr):
+def unchecked(ctx, item, repo, pr, merges=False):
     """Why no checker has passed what the PR's branch holds now, or None. The last verdict counts: a PASS of this very commit,
-    or of one that differs from it only in the base under it, as after the factory's own rebase."""
+    or of one that differs from it only in the base under it, as after the factory's own rebase. `merges`: see `same_change`."""
     found = contracts.notes(ctx, item, "checker-verdict")
     last = found[-1][1] if found else {}
     passed, head = last.get("commit") if last.get("verdict") == "PASS" else None, pr["head"]["sha"]
     if not passed:
-        return "There is no record of which commit passed the check"
-    base = pr["base"]["ref"]
+        return NO_RECORD
+    if passed == head:
+        return None
     try:
-        if passed == head or changes.same_change(ctx.core, repo, base, passed, head):
+        # once merged, the base branch holds the change itself, so the comparison is with where it was before
+        base = changes.parent(ctx.core, repo, pr["merge_commit_sha"]) if pr["merged"] else pr["base"]["ref"]
+        if changes.same_change(ctx.core, repo, base, passed, head, merges):
             return None
     except GHError as e:
         if e.status not in NO_COMPARE:
