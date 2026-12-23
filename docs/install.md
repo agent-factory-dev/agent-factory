@@ -12,9 +12,10 @@ Then start the work: `bin/factory start <org>`, and file [a first ticket](#the-f
 
 ## Before the first run
 
-- macOS with these on the Mac, in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`, where the service looks: Python 3.11
-  or newer as `python3` (the one macOS ships is older, and `bin/factory` then stops with `ImportError`), `uv`, `git`, `gh` and
-  [Claude Code](https://claude.com/claude-code). The installer does not check for these.
+- macOS with Python 3.11.4 or newer as `python3` (the one macOS ships is older, and `bin/factory` then stops with `ImportError`), `git`,
+  `gh`, `uv` and [Claude Code](https://claude.com/claude-code). The service looks for them in `~/.local/bin`, `/opt/homebrew/bin`,
+  `/usr/local/bin` and `/usr/bin`. `python3` and `git` must come from the system or Homebrew, not from a folder under the home folder.
+  Of these tools the installer reports only a missing `gh`.
 - A Claude token of the factory's own in the keychain: `claude setup-token`, then
   `security add-generic-password -U -s agent-factory-claude-token -a claude -w`. The installer lists it while it is missing.
 - A repo in the org for the factory to work in: [what it needs](#a-repo-the-factory-can-work-in).
@@ -25,14 +26,15 @@ Then start the work: `bin/factory start <org>`, and file [a first ticket](#the-f
 
 ## A repo the factory can work in
 
-Name it with `--repo <org>/<repo>`. It must be in the org, and needs:
+Name it with `--repo <org>/<repo>`. It must be in the org.
 
-- **CI.** A workflow in `.github/workflows/` that runs on pull requests.
-- **A required check, for merging without a person.** The default branch requires the CI check (a ruleset or branch protection). A private
-  repo on a free GitHub plan cannot require one: each ticket then ends in `Your merge`, where a person merges the pull request. The installer
-  prints this as readiness 0 and lists no step for it.
-- **The build backend in `uv.lock`.** With a `uv.lock`, the factory runs `uv sync --frozen` before a session, and installs the repo's own
-  package only when its build backend is locked too. A new `uv init` project is not: run `uv add --dev uv_build`, or for hatchling
+- **CI and a required check, for merging without a person.** A workflow in `.github/workflows/` runs on pull requests, and the default branch
+  requires its check (a ruleset or branch protection). Without both, each ticket ends in `Your merge`, where a person merges the pull request.
+  A private repo on a free GitHub plan cannot require a check. The installer prints this as readiness 0 (`require the check` or `add CI`)
+  and lists no step for it.
+- **The build backend in `uv.lock`.** With a `uv.lock`, the factory runs `uv sync --frozen` before a session and builds the repo's own
+  package with a backend from that file. If the backend is not locked, every build stops at this step and the ticket ends in `Blocked`.
+  Some versions of `uv init` set up `uv_build` without locking it (0.14.0 does): run `uv add --dev uv_build`, or for hatchling
   `uv add --dev hatchling editables`. Other packages need wheels, because the factory builds none from source.
 - **Its Python on the Mac.** The factory never downloads one: `uv python install <version>` for the version the repo asks for.
 
@@ -110,7 +112,7 @@ The installer prints only the ones that are missing, with the names filled in. S
 2. Signed in as it, make a fine-grained token at https://github.com/settings/personal-access-tokens/new with the org as resource owner, all repositories,
    repository permissions Contents, Issues and Pull requests: read and write, and organization permission Projects: read and write.
 3. Store it; the command asks for it: `security add-generic-password -U -s <item> -a <org> -w`
-4. Give it the Write role in the work repo and in each enabled repo: https://github.com/<repo>/settings/access . 
+4. Give it the Write role in the work repo, in each enabled repo and in the results repo, if one is named: https://github.com/<repo>/settings/access . 
 5. Give it the Write role on the board: the project's Settings, Manage access (`<url>/settings/access`).
 
 The installer checks this account's role in the repos and on the board. It cannot check the token's own permissions.
@@ -178,8 +180,9 @@ bin/factory idea file <org> --title "<what changes>" --what "<the behaviour want
   --target-repo <org>/<repo> --impact 3 --confidence high --size S
 ```
 
-With these scores the Idea goes straight on to be shaped; a low one waits in Backlog. A ticket that is already written in full can go to
-Ready instead, with `bin/factory ticket file` (see `--help`). `bin/factory status <org>` shows where the work is. A move can take up to
-`poll_seconds`, 5 minutes in a new config.
+With these scores the Idea goes straight on to be shaped. With lower ones it waits in Backlog, is parked, or is added to the repo's
+`Chores` ticket. A ticket that is already written in full can go to Ready instead, with `bin/factory ticket file`, which refuses a text
+that lacks what its type needs. `bin/factory status <org>` shows where the work is. A move can take up to `poll_seconds`, 5 minutes in a
+new config.
 
 Tests: `tests/run-all.sh --noclaude v1_install`.
