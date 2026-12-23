@@ -15,8 +15,9 @@ Then start the work: `bin/factory start <org>`, and file [a first ticket](#the-f
 - macOS with Python 3.11.4 or newer as `python3` (the one macOS ships is older, and `bin/factory` then stops with `ImportError`), `git`,
   `gh`, `uv` and [Claude Code](https://claude.com/claude-code). The service looks for them in `~/.local/bin`, `/opt/homebrew/bin`,
   `/usr/local/bin` and `/usr/bin`. `python3` and `git` must come from the system or Homebrew, not from a folder under the home folder.
-  Of these tools the installer reports a missing `gh`, a missing Claude Code and, when an enabled repo has a `uv.lock`, a missing `uv`
-  ([Programs a build needs](#programs-a-build-needs)). It does not check `python3` or `git`.
+  Of these tools the installer reports a missing `gh`, a missing Claude Code, a `python3` or `git` under the home folder and, when an
+  enabled repo has a `uv.lock`, a missing `uv` ([Programs a build needs](#programs-a-build-needs)). It does not check the version of
+  `python3`.
 - A Claude token of the factory's own in the keychain: `claude setup-token`, then
   `security add-generic-password -U -s agent-factory-claude-token -a claude -w`. The installer lists it while it is missing.
 - A repo in the org for the factory to work in: [what it needs](#a-repo-the-factory-can-work-in).
@@ -129,6 +130,12 @@ Not tried on a live org: whether such a token may read the checks of a private r
 The installer looks for them where the loop service looks: `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and
 `/bin`. The shell's `PATH` does not count.
 
+- **`python3` outside the home folder**, always: a build refuses one that resolves under it (`uv python install`, pyenv and asdf
+  put theirs there). The installer names the path the service finds (`<found>`) and what it resolves to (`<real>`). Move `<found>`
+  out of the way and install Python with Homebrew (https://brew.sh): `brew install python`
+- **`git` outside the home folder**, always. The factory uses the git of the developer tools that `xcode-select` names, so a git from
+  Homebrew does not replace one under the home folder. Install Apple's Command Line Tools if they are not there,
+  `xcode-select --install`, then select them: `sudo xcode-select --switch /Library/Developer/CommandLineTools`
 - **Claude Code**, always. A wrapper script named `claude` does not count. Install: `curl -fsSL https://claude.ai/install.sh | bash`
 - **uv**, when an enabled repo has a `uv.lock`. Install it with Homebrew (https://brew.sh): `brew install uv`. A session's sandbox can
   also find this one by name, which it cannot do for a `uv` under the home folder.

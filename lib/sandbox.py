@@ -120,15 +120,18 @@ def _under_home(p):
     return q == home or home in q.parents
 
 
+def home_tool_paths(path=None):
+    """(name, where it is found, what that resolves to) for each of python3 and git that resolves to a place under
+    HOME. `path`: the PATH python3 is looked for in (default: this process's). git_binary() asks the system first."""
+    found = (("python3", shutil.which("python3", path=path)), ("git", git_binary()))
+    return [(name, at, str(Path(at).resolve())) for name, at in found if at and _under_home(at)]
+
+
 def home_tools():
     """Tools (python3, git) that resolve to a place under the installer's HOME, as 'name -> path'. The
     profile never widens reads to such a folder (HOME holds the user's data), so a command needing one
     could not run: the caller holds the item with the message in HOME_TOOL_MSG instead."""
-    out = []
-    for name, path in (("python3", shutil.which("python3")), ("git", git_binary())):
-        if path and _under_home(path):
-            out.append(f"{name} -> {Path(path).resolve()}")
-    return out
+    return [f"{name} -> {real}" for name, _, real in home_tool_paths()]
 
 
 HOME_TOOL_MSG = "a tool the sandbox needs is installed under your HOME; install python3 and git from the system or homebrew"
