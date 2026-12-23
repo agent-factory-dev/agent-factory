@@ -18,9 +18,11 @@ from control import board_fields, contracts, pipeline
 from control.contracts import IMPACT, SOURCE, SOURCE_FIELD, STATE
 from github import issues
 from github.core import GHError
+from github.owner import OwnerCore
 from ideas import filing
 from ideas.cmd import drop as drop_cmd
 from ideas.cmd import idea as idea_cmd
+from tests.factory.fakegh.core import APP_ID
 from tests.factory.stubs import ORG, TEMPLATE, WORK, World, answer, failure
 from tests.factory.test_filing import built, children, names, opened
 
@@ -72,7 +74,7 @@ def on_github(w):
     """The board and the site config as GitHub has them, and the real field client."""
     built(w)
     config = base64.b64encode(TEMPLATE.read_bytes()).decode()
-    w.server.route("GET", f"/repos/{WORK}/contents/factory/config.yaml", lambda *_: (200, {"content": config}))
+    w.server.route("GET", f"/repos/{WORK}/contents/factory/config.yaml", lambda *_, c=config: (200, {"content": c}))
     return github.connect(w.core, ORG, board_fields.spec()["title"])
 
 
@@ -82,11 +84,11 @@ def search(w, ideas):
         return run(idea_cmd, "search", ORG, f"{d}/drop.json", core=w.core)
 
 
-def show(w, number):
+def show(w, number, core=None):
     """`factory idea show`, with the board of the World in place of GitHub's."""
     real, idea_cmd.filing.github.connect = idea_cmd.filing.github.connect, lambda *_: w.gh
     try:
-        return run(idea_cmd, "show", ORG, number, core=w.core)
+        return run(idea_cmd, "show", ORG, number, core=core or w.core)
     finally:
         idea_cmd.filing.github.connect = real
 
@@ -215,7 +217,44 @@ def test_show_gives_the_text_and_why_it_is_in_rethink():
         assert "before shaping" not in out and "run_id" not in out
 
 
+def owner_gh(w):
+    """The owner's `gh` login in front of the fake GitHub: a sign-in that is not the factory's."""
+
+    def gh(args, stdin):
+        return 0, json.dumps(w.core.rest(args[1], f"/{args[2]}", json.loads(stdin) if stdin else None)), ""
+
+    return OwnerCore(run=gh)
+
+
+def test_show_with_the_owners_login_believes_only_the_apps_records():
+    """A machine user's comments cannot be told with that login, so they are shown as text and nothing is taken from them."""
+    for identity in ("app", "machine-user"):
+        with World(identity=identity) as w:
+            text = TEMPLATE.read_text().replace("identity: machine-user ", f"identity: {identity} ")
+            config = base64.b64encode(text.replace("app_id: null", f"app_id: {APP_ID}").encode()).decode()
+            w.server.route("GET", f"/repos/{WORK}/contents/factory/config.yaml", lambda *_, c=config: (200, {"content": c}))
+            item = w.put(STATE.SHAPING)
+            contracts.take_claim(w.ctx(), item, "being shaped")
+            contracts.end(w.ctx(), item, "idea-invalid", STATE.RETHINK, "idea-invalid: the tool does this already")
+            claim = contracts.read_claim(w.ctx(), item)[1]
+            forged = claim | {"ending": claim["ending"] | {"why": "forged"}}
+            w.post(item, contracts.render_note("claim", forged, "Words of somebody else."))
+            code, out, err = show(w, 1, owner_gh(w))
+            assert code == 0 and "Words of somebody else." in out and "forged" not in out, err
+            assert ("Last step: idea-invalid: the tool does this already" in out) == (identity == "app"), out
+            assert "the tool does this already" in out and "run_id" not in out, out
+
+
 # ---- /rethink ----
+
+
+def test_a_verdict_comment_that_somebody_else_wrote_begins_nothing():
+    with World() as w:
+        item = w.put(STATE.READY)
+        said = rethink(w, "drop", item)
+        w.post(item, filing.verdict_comment(Path(names(w)[0]).stem, said))
+        assert not tick(w).failed
+        assert w.status(item) == STATE.READY and issue(w, item)["state"] == "open" and len(names(w, "bad")) == 1
 
 
 def rethink(w, verdict, item, **changes):

@@ -91,6 +91,10 @@ The installer prints only the ones that are missing, with the names filled in. S
 `agent-factory-machine-user-<org>` and `agent-factory-healthchecks-<org>`. The config is at
 `https://github.com/<org>/work/blob/HEAD/factory/config.yaml`.
 
+A ticket's records (who holds it, the check's verdict, its split, its scores) count only when the identity named in the config wrote them.
+After a change to another App or to the other kind of identity, the factory does not read what the one before wrote. Change it only while no
+ticket is between Taken and Done (Sent back and Blocked included) and no split ticket waits for its children.
+
 ### GitHub identity: an App (first choice)
 
 1. Make it at https://github.com/organizations/<org>/settings/apps/new with:

@@ -103,6 +103,9 @@ def _show(ctx, a):
     issue = issues.get(ctx.core, f"{ctx.org}/{filing.work_repo()}", a.number)
     kind = ((issue["type"] or {}).get("name") or "").lower()
     item = ontology.full_name(filing.work_repo(), kind if kind in ctx.onto.objects else "ticket", a.number)
+    if isinstance(ctx.core, OwnerCore):  # the owner's login: which App is the factory's, the site config says
+        cfg = site_config(ctx.core, ctx.org)
+        ctx.core.app_id = cfg["app_id"] if cfg and cfg["identity"] == "app" else None
     ending = (contracts.read_claim(ctx, item)[1] or {}).get("ending")
     fields = ctx.gh.get_fields(item)
     out = [f"{item}  {fields.get(status.STATUS) or 'not on the board'}", f"Target repo: {fields.get(TARGET_REPO) or 'not set'}"]
@@ -110,7 +113,8 @@ def _show(ctx, a):
         out.append(f"Last step: {ending['why']}")
     out += [f"# {issue['title']}", _plain(issue["body"])]
     for c in issues.comments(ctx.core, *ctx.issue(item)):
-        if not contracts.parse_note(c["body"]) and not c["body"].startswith(contracts.FORM_CHECK):  # the factory's own records
+        record = ctx.core.wrote(c) and contracts.parse_note(c["body"])  # the factory's own records are not shown
+        if not record and not c["body"].startswith(contracts.FORM_CHECK):
             out.append(f"--- comment ---\n{_plain(c['body'])}")
     return "\n\n".join(out)
 

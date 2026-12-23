@@ -167,7 +167,9 @@ The event log is the only record: on a new machine the first session that fails 
 | PR body | build -> GitHub | `pr_body(...)`; `check_pr_body` returns the ticket it closes |
 | `level(ctx, repo)` | readiness -> ci, merge | 0 or 1 |
 
-A comment that carries data starts with `<!-- factory:<kind> {json} -->`, then one line for a person. Only the first line counts. The work repo is private, so the author is not checked.
+A comment that carries data starts with `<!-- factory:<kind> {json} -->`, then one line for a person. Only the first line counts.
+
+A comment counts only when the factory's own GitHub identity wrote it, also one without data that code finds by its mark (the text kept before shaping, a rethink verdict). The mark in anybody else's comment is only text. Code reads them through `contracts.own_comments`; `core.wrote` in `github/core.py` says who the factory is: the bot user of the App in `app_id`, or the user of the machine user's token. `factory idea show` uses the owner's `gh` login, which can tell an App's comments and no machine user's, so on a machine-user site it shows the factory's records as ordinary comments and no `Last step`.
 
 ## Changing a contract
 

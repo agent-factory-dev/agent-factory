@@ -64,7 +64,7 @@ def check_again(ctx, item, pr, why):
     """Back to Checking, with the reason on the ticket. The old session is let go, and the count gives the next one a folder of its
     own. Rounds stay: nothing was found to fix."""
     mark = f'<!-- factory:check-again {{"commit": "{pr["head"]["sha"]}"}} -->'
-    said = reversed(issues.comments(ctx.core, *ctx.issue(item)))
+    said = reversed(contracts.own_comments(ctx, item))
     since = takewhile(lambda c: not c["body"].startswith("<!-- factory:checker-verdict "), said)
     if not any(c["body"].startswith(mark) for c in since):  # once until the next verdict, also when a kill brings us here again
         text = f"**The work is checked again before it can be merged.** {why}. {contracts.NOTHING}"

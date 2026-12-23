@@ -8,7 +8,7 @@ import json
 import re
 import subprocess
 
-from github.core import GHError
+from github.core import GHError, written_by_app
 
 
 def _gh(args, stdin):
@@ -20,8 +20,14 @@ def _gh(args, stdin):
 
 
 class OwnerCore:
+    app_id = None  # of the site's App, for `wrote`: the caller takes it from the site config
+
     def __init__(self, run=_gh):
         self.run = run
+
+    def wrote(self, comment):
+        """Core.wrote, as far as this login can tell: only an App's comments. No file names a machine user."""
+        return self.app_id is not None and written_by_app(comment, self.app_id)
 
     def _call(self, args, body, what):
         if body is not None:

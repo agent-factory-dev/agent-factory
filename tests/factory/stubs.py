@@ -208,9 +208,9 @@ WITH_PR = (STATE.SENT_BACK, STATE.CHECKING, STATE.CI, STATE.YOUR_MERGE, STATE.ME
 class World:
     """A site in memory: org lab, its work repo, one target repo at readiness level 1. Values: the template config, plus `cfg`."""
 
-    def __init__(self, **cfg):
+    def __init__(self, identity="machine-user", **cfg):
         self.cfg = config.parse(TEMPLATE.read_text(encoding="utf-8")) | {"enabled_repos": [TARGET]} | cfg
-        self.core, self.server, *_ = make_core()
+        self.core, self.server, *_ = make_core(identity)
         self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(self.server.pulls), {TARGET: 1}, timedelta(0)
         self.slept = timedelta(0)
         for name, f in board_fields.spec()["issue-fields"].items():
@@ -268,6 +268,13 @@ class World:
     def file_idea(self, ctx, idea, source, parent):
         self.filed.append((idea, source, parent))
         return self.put(STATE.INBOX, title=idea["title"], **{SOURCE_FIELD: source})
+
+    def post(self, item, body, **author):
+        """A comment that somebody else wrote: `author` is what GitHub says of who (user=, performed_via_github_app=)."""
+        made = issues.comment(self.core, *self.ctx().issue(item), body)
+        self.server.comments[made["id"]] |= {"user": {"login": "someone", "id": 9001, "type": "User"}, "performed_via_github_app": None}
+        self.server.comments[made["id"]] |= author
+        return made["id"]
 
     def drag(self, item, state):
         """A human moves the card: the Status changes, the `Code status` marker does not."""

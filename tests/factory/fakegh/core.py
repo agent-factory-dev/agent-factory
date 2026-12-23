@@ -19,6 +19,8 @@ API = "https://api.fake.test"
 MACHINE_BEARER = "fake-machine-user-token-0001"
 KEYCHAIN_TOKEN, KEYCHAIN_KEY = "factory-machine-token", "factory-app-key"
 APP_ID, INSTALLATION_ID = "424242", "99"
+MACHINE_USER = {"login": "factory-user", "id": 7001, "type": "User"}
+APP_BOT = {"login": "lab-factory[bot]", "id": 7002, "type": "Bot"}
 
 CFG = {
     "identity": "machine-user",
@@ -86,9 +88,22 @@ class FakeServer:
         fields.install(self)
         hierarchy.install(self)
         files.install(self)
+        self.route("GET", "/user", lambda srv, m, body, query, headers: srv.user(headers))
 
     def route(self, method, pattern, handler):
         self.routes.insert(0, (method, re.compile(pattern + "$"), handler))  # a test's own route comes before the area's
+
+    def user(self, headers):
+        """GET /user: who the token is. GitHub refuses it to an installation token."""
+        if headers["Authorization"] != f"Bearer {MACHINE_BEARER}":
+            return 403, {"message": "Resource not accessible by integration"}
+        return 200, dict(MACHINE_USER)
+
+    def writer(self, headers):
+        """What GitHub says of a comment's author, by the token that wrote it."""
+        if headers["Authorization"] == f"Bearer {MACHINE_BEARER}":
+            return {"user": dict(MACHINE_USER), "performed_via_github_app": None}
+        return {"user": dict(APP_BOT), "performed_via_github_app": {"id": int(APP_ID)}}
 
     def fail_next(self, n, status, headers=None, message="boom"):
         self.scripted += [(status, headers or {}, message)] * n

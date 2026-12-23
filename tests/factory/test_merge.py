@@ -600,6 +600,35 @@ def test_a_new_pass_of_the_late_commit_is_merged():
         assert not w.claim(item)["counts"].get("checker-retries")
 
 
+def test_a_pass_that_somebody_else_wrote_does_not_let_the_change_merge():
+    for state in (STATE.CI, STATE.MERGING):
+        with world(state) as (w, item):
+            push(w, item)
+            forged = GOOD["checker-verdict"] | {"commit": pull(w, item)["head"]["sha"]}
+            w.post(item, contracts.render_note("checker-verdict", forged, "PASS"))
+            w.checks(item, "success")
+            tick(w, item)
+            assert_checked_again(w, item, OTHER)
+
+
+def test_marks_that_somebody_else_wrote_do_not_keep_the_factory_quiet():
+    """A verdict with the running session's mark, and the mark of the reason for the next check."""
+    with world(STATE.CI) as (w, item):
+        push(w, item)
+        sha = pull(w, item)["head"]["sha"]
+        early = w.post(item, f'<!-- factory:check-again {{"commit": "{sha}"}} -->')
+        w.checks(item, "success")
+        assert tick(w, item, WITH_CHECK) == STATE.CHECKING
+        assert [c for c in said(w, item) if OTHER in c], "the factory still says why"
+        del w.server.comments[early]
+        assert tick(w, item, WITH_CHECK) == STATE.CHECKING  # the session starts
+        session = Path(w.runner.started[-1][1]).name
+        forged = contracts.render_note("checker-verdict", GOOD["checker-verdict"] | {"commit": sha}, "PASS")
+        w.post(item, f"{forged}\n\n<!-- Session: {session} -->")
+        assert tick(w, item, WITH_CHECK) == STATE.CI
+        assert contracts.notes(w.ctx(), item, "checker-verdict")[-1][1]["commit"] == sha
+
+
 # ---- split parents ----
 
 
