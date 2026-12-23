@@ -116,6 +116,8 @@ is not listed: its folder stays, with the text it read. `events`, `logs`, `drop`
 | What | Take it out | If it is left |
 |---|---|---|
 | `Claude Code`, if installed for the factory | Only when nothing else uses it: https://code.claude.com/docs/en/setup#uninstall-claude-code . Sign areas out first (above) | The program stays on the Mac |
+| `Homebrew Python`, if installed for the factory | Only when nothing else uses it: `brew uninstall python`. Put back a `python3` that was moved out of the way for it | Python stays on the Mac |
+| `Command Line Tools`, if installed or selected for the factory | Select the developer tools used before: `sudo xcode-select --switch <folder>`, or `sudo xcode-select --reset` for the default | The Mac keeps using their git |
 | `uv`, if installed for the factory | Only when nothing else uses it: `brew uninstall uv` | The program and its cache stay on the Mac |
 | `v1/config`, a copy of each site's config | Move `<org>.yaml` | `factory` commands with no org named still take it into account |
 | `v1/service`, the copies of the code that the loop ran | Move the folder | Disk space |
