@@ -212,6 +212,18 @@ transitions:
     to: CI
     mover: code
     trigger: checker verdict PASS
+  - id: 29b
+    from: CI
+    to: Checking
+    mover: code
+    trigger: the PR holds a commit that no checker has passed, whatever its checks say
+    condition: the last PASS names another commit, and not the same change on an older base, or it names none; Rounds stay
+  - id: 29c
+    from: Merging
+    to: Checking
+    mover: code
+    trigger: the PR holds a commit that no checker has passed, found before a rebase or a merge
+    condition: as 29b
   - id: 30
     from: CI
     to: Merging

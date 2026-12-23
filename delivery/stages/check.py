@@ -1,6 +1,7 @@
 """Check stage: a second Claude session runs the PR's change in a clone of its own and judges it against the ticket; code acts on its verdict.
 
-PASS -> CI. FAIL -> Sent back, Rounds + 1 (past max_rounds: Blocked). The verdict is kept as a comment on the issue.
+PASS -> CI. FAIL -> Sent back, Rounds + 1 (past max_rounds: Blocked). The verdict is kept as a comment on the issue, with the
+commit that was judged: ci and merge send an item back here when its PR holds anything else.
 A session that was lost or gave no usable verdict is started once more in the same round; the workdir in the claim says which
 of the two it is, so a restarted loop knows it too.
 While the Claude login is at its usage limit, or Claude is down, nothing is started and the item waits. The Checking time limit and its one re-run belong to
@@ -35,6 +36,7 @@ from control.contracts import (  # fmt: skip
     update_claim,
 )
 from delivery.runner import SessionResult, poll_session, session_dir, session_of, start_session
+from delivery.stages import _pr
 from github import issues, pulls
 from github.core import GHError
 
@@ -62,7 +64,9 @@ def run(ctx, item):
         return  # another loop is checking it
     issue = issues.get(ctx.core, *ctx.issue(item))
     rounds = int(ctx.fields(item).get(ROUNDS) or 0)
-    first, second = (session_dir(ctx, claim["run_id"], ROLE, n) for n in (rounds, f"{rounds}-1"))
+    again = claim["counts"].get(_pr.CHECKED_AGAIN, 0)
+    n = f"{rounds}.{again}" if again else rounds  # a round that is checked again needs another session
+    first, second = (session_dir(ctx, claim["run_id"], ROLE, m) for m in (n, f"{n}-1"))
     retry = session_of(claim, second)
     handle = retry or session_of(claim, first)
     if handle is None:
@@ -81,7 +85,7 @@ def run(ctx, item):
         block(ctx, item, BLOCKS.get(got.error, REASON.KEEPS_FAILING), why, error=got.error, retry_at=got.retry_at, **got.usage)
     else:
         got.result = _tidy(got.result, handle["workdir"].rpartition("/")[2])
-        _keep(ctx, item, got.result, handle)
+        _keep(ctx, item, got.result | {"commit": got.commit}, handle)  # code says which commit, never the session
         if got.verdict == "PASS":
             ctx.move(item, STATE.CI, "checker PASS", **got.usage)
         else:

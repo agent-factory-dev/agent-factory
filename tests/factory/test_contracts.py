@@ -1,6 +1,7 @@
 """The contracts between v1's stages. Run: `tests/run-all.sh --noclaude v1_contracts` (tests/test_v1_contracts.sh runs this file)."""
 
 import ast
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -278,6 +279,8 @@ def test_the_comments_that_are_on_tickets_already_still_count():
     for kind, changes, text in OLD:
         want = contracts.validate(kind, {**GOOD[kind], **changes})
         assert contracts.parse_note(contracts.render_note(kind, want, text)) == (kind, want), text
+    old = f"<!-- factory:checker-verdict {json.dumps(GOOD['checker-verdict'])} -->\nPASS"  # before the commit was kept
+    assert contracts.parse_note(old)[1]["commit"] is None
     with World() as w:
         item = w.put(STATE.BUILDING)
         comment, claim = contracts.read_claim(w.ctx(), item)
