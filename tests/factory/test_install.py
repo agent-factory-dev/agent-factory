@@ -236,6 +236,9 @@ def test_a_missing_claude_token_is_a_step_and_the_token_is_never_shown():
         code, out, _ = w.install()
         assert code == 1 and "run `claude setup-token`" in out
         assert f"`security add-generic-password -U -s {session.CLAUDE_ITEM} -a claude -w`" in out
+        w.server._mint = lambda *_: (502, {}, {"message": "bad gateway"})  # the sign-in check fails with an error
+        code, out, err = w.install()
+        assert code == 1 and "502" in err and "claude setup-token" in out, out + err
 
 
 def test_the_alarm_step_names_the_config_only_once_it_exists():

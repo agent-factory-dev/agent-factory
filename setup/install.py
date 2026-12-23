@@ -178,9 +178,8 @@ class Install:
         self.app = self.cfg["identity"] == APP
         if not new:
             self._differences()
-        signed_in = self._identity(new)
-        self._claude_login()
-        if not signed_in:
+        self._claude_login()  # first: an error in the sign-in check must not hide it
+        if not self._identity(new):
             if new and not self.o.repo:
                 self.step("repos-new")
             self._alerts()
@@ -213,7 +212,7 @@ class Install:
 
     def _list_steps(self):
         if self.steps:
-            print("left to do by hand, then run this again with the same options:")
+            print("left to do by hand, then run this again with the same options and any that a step names:")
         for i, step in enumerate(self.steps, 1):
             print(f"{i}. {step}")
         if self.optional:
