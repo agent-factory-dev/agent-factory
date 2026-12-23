@@ -1,6 +1,6 @@
 # Set up the factory on a GitHub organization
 
-The [README](../README.md#try-it) has a first try that needs no login. This page is the real set-up.
+The [README](../README.md#install) has a first try that needs no login. This page is the real set-up.
 
 ## Two things to know first
 
@@ -17,7 +17,8 @@ All commands run in the folder cloned in the README's first try. Needed:
 
 - a Mac that stays on power with its lid open (the factory stands still while the Mac sleeps), Python 3.12 or newer, git, the [`gh` command](https://cli.github.com), and uv for Python projects that use it;
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) with a Claude login. The factory's sessions count towards that login's usage;
-- owner rights in the organization, and a repository in it. Whether the factory can merge there by itself depends on its tests: see [Who merges](../README.md#who-merges).
+- a `gh` sign-in (`gh auth login`) with an account that owns the organization;
+- a repository in the organization. Whether the factory can merge there by itself depends on its tests: see [Who merges](../README.md#who-merges).
 
 1. Give the factory a Claude login of its own, because its sessions do not use the normal one. The first command prints a token; the second asks for it and stores it in the Mac's keychain:
 
@@ -26,9 +27,9 @@ All commands run in the folder cloned in the README's first try. Needed:
    security add-generic-password -U -s agent-factory-claude-token -a claude -w
    ```
 
-2. Make a GitHub App, as [the install guide](install.md#github-identity-an-app-first-choice) describes. It is a robot identity that the factory uses on GitHub instead of a person's GitHub account, and it has two numbers that the installer needs.
+2. Make a GitHub App, as [the install guide](install.md#github-identity-an-app-first-choice) describes, and store its private key in the keychain under the name `agent-factory-app-key-<org>`. The App is a robot identity that the factory uses on GitHub instead of a person's GitHub account. It has two numbers that the installer needs.
 
-3. Sign in to GitHub and run the installer. It creates a private repository called `work` for ideas and tickets, a project board, and a background service on the Mac:
+3. Give the `gh` sign-in the permissions the installer needs, and run the installer. It creates a private repository called `work` for ideas and tickets, a project board, and a background service on the Mac. An organization that is already in use may have issue types, fields or a project that the installer changes and cannot put back: save them first, as [What cannot be put back](install.md#what-cannot-be-put-back) says.
 
    ```sh
    export PATH="$PWD/bin:$PATH"
@@ -36,7 +37,7 @@ All commands run in the folder cloned in the README's first try. Needed:
    factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
    ```
 
-   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error, unless the output names one. After those steps, run it again until only steps that are not wanted are left. The one for the Discord bot is always listed while there is no bot; the factory can start without it.
+   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error, unless the output names one. After those steps, run it again until only steps that are not wanted are left. Two steps are optional, and each stays listed until it is done: an alarm at [healthchecks.io](https://healthchecks.io) for when the factory stops, and a Discord bot for messages. The factory can start without either. To stop the alarm step being listed, set `dead_man_keychain_item: null` in `factory/config.yaml` of the `work` repository.
 
 4. Write a ticket in a file. This example, `ticket.md`, is for a command-line tool called `mytool`:
 
@@ -55,13 +56,18 @@ All commands run in the folder cloned in the README's first try. Needed:
    Other options.
    ```
 
-5. File it and start the factory. The headings above are those of a `Feature`. A `Fix` needs Problem, How to reproduce and Done when; a `Research` ticket needs Question, Done when and Where to look. The type is one of these three, the priority `p0` (first) to `p3`, and the size `S`, `M` or `L`:
+5. File it and start the factory. The headings above are those of a `Feature`. A `Fix` needs Problem, How to reproduce and Done when; a `Research` ticket needs Question, Done when and Where to look. Each "Done when" line has the form `- [ ] <what is true> (verify: <kind>: <how>)`, where the kind is `test`, `command`, `file`, `url` or `review`. A `Fix` needs at least one line of the kind `test` or `command`. The type is one of these three, the priority `p0` (first) to `p3`, and the size `S`, `M` or `L`:
 
    ```sh
    factory ticket file <org> --title "Add --version" --type Feature --priority p2 --size S ticket.md
    factory start <org>
    factory status <org>   # what it is doing
-   factory pause <org>    # stop taking new work
+   ```
+
+   To stop it taking new work later:
+
+   ```sh
+   factory pause <org>
    ```
 
 To hand in rough ideas instead, in an ordinary Claude Code session outside the factory's sandbox, start Claude Code with `claude --plugin-dir <the cloned folder>` and type `/agent-factory:braindump`. It splits loose notes into separate ideas and asks which to keep.

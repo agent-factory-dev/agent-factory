@@ -28,13 +28,13 @@ text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;f
 <path class="a" d="M155 280H163"/><path class="t" d="M171 280l-10 -7v14z"/>
 <path class="a" d="M312 280H320"/><path class="t" d="M328 280l-10 -7v14z"/>
 <path class="a" d="M469 280H477"/><path class="t" d="M485 280l-10 -7v14z"/>
-<rect class="code" x="485" y="366" width="141" height="76" rx="10"/><text class="b o" x="555.5" y="399">Tests</text><text class="s m o" x="555.5" y="427">GitHub</text>
-<rect class="code" x="328" y="366" width="141" height="76" rx="10"/><text class="b o" x="398.5" y="399">Merge</text><text class="s m o" x="398.5" y="427">program</text>
-<rect class="code" x="171" y="366" width="141" height="76" rx="10"/><text class="b o" x="241.5" y="399">Done</text><text class="s m o" x="241.5" y="427">closed</text>
-<path class="a" d="M590 318V355"/><path class="t" d="M590 366l-7 -10h14z"/>
-<path class="a" d="M485 404H477"/><path class="t" d="M469 404l10 -7v14z"/>
-<path class="a" d="M328 404H320"/><path class="t" d="M312 404l10 -7v14z"/>
-<path class="r" d="M520 318V366M398 366V329M520 342H398"/><path class="rt" d="M398 318l-7 11h14z"/>
+<rect class="code" x="14" y="366" width="141" height="76" rx="10"/><text class="b o" x="84.5" y="399">Tests</text><text class="s m o" x="84.5" y="427">GitHub</text>
+<rect class="code" x="171" y="366" width="141" height="76" rx="10"/><text class="b o" x="241.5" y="399">Merge</text><text class="s m o" x="241.5" y="427">program</text>
+<rect class="code" x="328" y="366" width="141" height="76" rx="10"/><text class="b o" x="398.5" y="399">Done</text><text class="s m o" x="398.5" y="427">closed</text>
+<path class="a" d="M555 318V342H84V355"/><path class="t" d="M84 366l-7 -10h14z"/>
+<path class="a" d="M155 404H163"/><path class="t" d="M171 404l-10 -7v14z"/>
+<path class="a" d="M312 404H320"/><path class="t" d="M328 404l-10 -7v14z"/>
+<path class="r" d="M530 242V228H398V231"/><path class="rt" d="M398 242l-7 -11h14z"/>
 <text class="s m stop" x="320" y="476">A failed check or test, or a clash with newer</text>
 <text class="s m stop" x="320" y="502">code, sends the ticket back to Build.</text>
 <text class="s m" x="320" y="532">A stuck ticket waits in Blocked and says</text>

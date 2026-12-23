@@ -7,7 +7,7 @@ A site is one GitHub org: a private `work` repo that holds every idea and ticket
 bin/factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
 ```
 
-Run it, do the steps it lists, run it again with the same options, until it prints `no changes` and no steps. Then start the work: `bin/factory start <org>`.
+Run it, do the steps it lists, and run it again with the same options, until the only steps left are ones that are not wanted: the alarm and the Discord bot are optional, and each stays listed until it is done. Then start the work: `bin/factory start <org>`.
 
 ## Two things to know first
 
@@ -18,7 +18,7 @@ Run it, do the steps it lists, run it again with the same options, until it prin
 
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) with a Claude login, git, Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/) for Python projects that use it.
 - macOS, the `gh` command signed in as an owner of the org, and a login that may do this: `gh auth refresh -s admin:org,project,workflow`.
-- A Claude login token of the factory's own in the keychain, as [step 1 of the set-up page](try-it.md#set-it-up) says. The factory's sessions do not use the normal login.
+- A Claude login token of the factory's own in the keychain, as [step 1 of the set-up page](try-it.md#set-it-up) says. The factory's sessions do not use the normal login. The installer does not check for this token.
 - A git checkout of this repo. The service runs from its own copy of the commit checked out there, in `$AGENT_FACTORY_HOME/v1/service/`, so the checkout may change or go afterwards.
 - A Mac that stays on power with its lid open: the service holds off idle sleep, not the sleep of a closed lid.
 - A `work` repo that exists already must be private and have at least one commit.
@@ -71,7 +71,7 @@ The options fill in a new config. Afterwards the config is the place to change t
 ## The owner's steps
 
 The installer prints only the ones that are missing, with the names filled in. Secrets go into the macOS keychain; only factory code reads them.
-`<item>` is a keychain item name. The installer prints each command with the name filled in, and the site config, which the installer writes once the identity works, holds the same names. The config is at `https://github.com/<org>/work/blob/HEAD/factory/config.yaml`.
+`<item>` is a keychain item name, made of a fixed part and the org's name: `agent-factory-app-key-<org>` for the App's key, `agent-factory-machine-user-<org>` for a machine user's token, `agent-factory-healthchecks-<org>` for the alarm's address. The installer prints each command with the name filled in, and the site config, which it writes once the identity works, holds the same names. The config is at `https://github.com/<org>/work/blob/HEAD/factory/config.yaml`.
 
 ### GitHub identity: an App (first choice)
 
