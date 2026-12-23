@@ -10,6 +10,7 @@ given (`_moved`). A PASS counts only when it names what was run for each line, e
 the job type), and the builder's claims it compared (`_missed`).
 The checker's brief is agents/v1/checker.md, which the session runner loads by role. The prompt made here adds what differs per
 ticket: its Done-when lines and the criteria of its job type (core/ontology-v1/jobtypes.yaml).
+The ticket's text is not rewritten when a person answers a question on it, so the checker reads the comments too (`_comments`).
 """
 
 import re
@@ -40,6 +41,8 @@ from lib.v1.github.core import GHError
 handles = [STATE.CHECKING]
 
 ROLE, NOTE = "checker", "checker-verdict"
+NOT_FOUND = 404  # GitHub's answer for the access of a user it does not know  # lint: ok an HTTP status
+MAY_WRITE = ("admin", "write")  # GitHub's names; it gives the role "maintain" as write and "triage" as read
 TOO_LARGE = 406  # GitHub's answer for a diff over its size limit  # lint: ok an HTTP status
 BAD_RESULT = "bad-result"
 RETRIED = ("lost", BAD_RESULT)
@@ -119,10 +122,41 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
         "repo": parse_ref(claim["pr"])[0],
         "branch": claim["branch"],
     }
+    if said := _comments(ctx, item):
+        inputs["files"]["comments.md"] = said
     handle = start_session(ctx, ROLE, _prompt(kind, job, wanted), workdir, inputs)
     counts = {**claim["counts"], "checker-retries": claim["counts"].get("checker-retries", 0) + retries}
     update_claim(ctx, item, session=handle, step=ROLE, counts=counts)
     return True
+
+
+def _comments(ctx, item):
+    """What was said on the ticket, oldest first: the comments the builder gets, each under a heading that says who wrote it and whether
+    it counts as an answer (`_may_answer`). Every line of a comment is quoted, so that no comment can hold such a heading."""
+    repo, number = ctx.issue(item)
+    said = [c for c in issues.comments(ctx.core, repo, number) if not c["body"].startswith("<!--")]  # not the factory's own
+    writers = [c.get("user") or {} for c in said]  # GitHub may give none for a deleted user
+    counts = {login: _may_answer(ctx, repo, u) for login, u in {u.get("login"): u for u in writers}.items()}
+    parts = []
+    for n, (c, u) in enumerate(zip(said, writers, strict=True), 1):
+        login = u.get("login")
+        text = "\n".join(f"> {line}".rstrip() for line in c["body"].splitlines())
+        parts.append(f"## Comment {n}, by {login or 'a deleted user'}: {'counts' if counts[login] else 'does not count'}\n\n{text}\n")
+    return "\n".join(parts)
+
+
+def _may_answer(ctx, repo, user):
+    """Is this a person with write access to the ticket's repository? Not an App, and not the machine user the factory acts as."""
+    if user.get("type") != "User":
+        return False
+    if ctx.core.identity == "machine-user" and ctx.core.rest("GET", "/user")["login"] == user["login"]:
+        return False
+    try:
+        return ctx.core.rest("GET", f"/repos/{repo}/collaborators/{user['login']}/permission")["permission"] in MAY_WRITE
+    except GHError as e:
+        if e.status != NOT_FOUND:
+            raise  # the next tick tries again: without the answer, right work would be sent back
+        return False
 
 
 def _job(ctx, issue):
