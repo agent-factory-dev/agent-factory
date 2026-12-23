@@ -102,7 +102,7 @@ Use the item names noted from the config. The commands below have the names the 
 | `agent-factory-app-key-<org>` | `security delete-generic-password -s agent-factory-app-key-<org> -a <org>` | The App's private key stays on the Mac |
 | `agent-factory-machine-user-<org>` | `security delete-generic-password -s agent-factory-machine-user-<org> -a <org>` | The token stays on the Mac |
 | `agent-factory-healthchecks-<org>` | `security delete-generic-password -s agent-factory-healthchecks-<org> -a <org>` | The ping address stays on the Mac |
-| `agent-factory-claude-token`, the optional Claude token | `security delete-generic-password -s agent-factory-claude-token -a claude`, only when no other site and no [project tool](projects.md) uses it | A long-lived Claude token stays usable on this Mac |
+| `agent-factory-claude-token`, the Claude token | `security delete-generic-password -s agent-factory-claude-token -a claude`, only when no other site and no [project tool](projects.md) uses it | A long-lived Claude token stays usable on this Mac |
 
 ## 7. The Mac
 

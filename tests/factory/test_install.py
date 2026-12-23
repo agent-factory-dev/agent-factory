@@ -15,12 +15,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from control import cli, config, service, site
+from delivery import session
 from github.core import ConfigError, Core
 from setup import install
 from tests.factory.fakegh import core as fake
 
 ORG, WORK, DEMO, PATH = "lab", "lab/work", "lab/demo", site.CONFIG_PATH
 DOC = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
+PROJECTS = (ROOT / "docs" / "projects.md").read_text(encoding="utf-8")  # says how to make the Claude token
 APP = ("--app-id", fake.APP_ID, "--installation-id", fake.INSTALLATION_ID, "--repo", DEMO)
 MACHINE = ("--identity", "machine-user", "--repo", DEMO)
 
@@ -35,6 +37,7 @@ class World:
             "agent-factory-app-key-lab": made[fake.KEYCHAIN_KEY],
             "agent-factory-machine-user-lab": "fake-machine-token-of-the-factory",
             "agent-factory-healthchecks-lab": "https://hc.test/x",
+            session.CLAUDE_ITEM: "fake-claude-token-never-to-be-shown",
         }
         self.server.minted[self.keychain["agent-factory-machine-user-lab"]] = self.clock.time() + 10**9
         self.discord(token="t", guild=1, owner=2)
@@ -180,7 +183,9 @@ def test_every_missing_owner_step_is_listed_and_without_an_identity_nothing_chan
         assert code == 1 and "no changes" in out and w.writes() == before and WORK not in w.private
         for says in ("settings/apps/new", "--app-id <App ID>", "-s agent-factory-app-key-lab", "healthchecks.io", "factory-bot setup"):
             assert says in out, says
-        assert "\n5. " not in out and "\n4. " in out
+        for says in ("`claude setup-token`", f"-s {session.CLAUDE_ITEM}", "`--repo <owner>/<name>`"):
+            assert says in out, says
+        assert "\n7. " not in out and "\n6. " in out
         code, out, _ = w.install("--identity", "machine-user")
         assert code == 1 and "personal-access-tokens/new" in out and "-s agent-factory-machine-user-lab" in out and w.writes() == before
 
@@ -215,6 +220,51 @@ def test_missing_alerts_are_listed_but_do_not_stop_the_setup():
         text = w.server.repos[WORK][PATH]
         w.server.repos[WORK][PATH] = re.sub(r"(dead_man_keychain_item: )\S+", r"\1null", text)
         assert "healthchecks.io" not in w.install()[1]  # null: the owner wants none
+
+
+def test_a_missing_claude_token_is_a_step_and_the_token_is_never_shown():
+    with world() as w:
+        # made here: the source, which the service's own copy of the code holds, must not contain it
+        token = w.keychain[session.CLAUDE_ITEM] = f"fake-claude-token-{os.urandom(8).hex()}"
+        code, out, err = w.install(*APP)
+        w.workflows_off()
+        assert "claude setup-token" not in out, out
+        shown = out + err + "".join(w.install()[1:]) + w.writes()
+        shown += "".join(f.read_text(errors="replace") for f in w.home.rglob("*") if f.is_file())
+        assert token not in shown, "the token was shown or written"
+        del w.keychain[session.CLAUDE_ITEM]
+        code, out, _ = w.install()
+        assert code == 1 and "run `claude setup-token`" in out
+        assert f"`security add-generic-password -U -s {session.CLAUDE_ITEM} -a claude -w`" in out
+        w.server._mint = lambda *_: (502, {}, {"message": "bad gateway"})  # the sign-in check fails with an error
+        code, out, err = w.install()
+        assert code == 1 and "502" in err and "claude setup-token" in out, out + err
+
+
+def test_the_alarm_step_names_the_config_only_once_it_exists():
+    with world() as w:
+        del w.keychain["agent-factory-healthchecks-lab"]
+        key = w.keychain.pop("agent-factory-app-key-lab")
+        out = w.install(*APP)[1]  # no identity: nothing is written
+        assert "healthchecks.io" in out and WORK not in w.private and "config" not in out, out
+        w.keychain["agent-factory-app-key-lab"] = key
+        out = w.install(*APP)[1]
+        assert PATH in w.server.repos[WORK]
+        assert f"`dead_man_keychain_item: null` in https://github.com/{WORK}/blob/HEAD/{PATH}" in out, out
+
+
+def test_with_only_optional_steps_left_it_says_how_to_start_and_exits_0():
+    with world() as w:
+        del w.keychain["agent-factory-healthchecks-lab"]
+        w.discord(token="t")
+        code, out, _ = w.install(*APP)  # GitHub's own workflows are still on: required steps
+        assert code == 1 and f"bin/factory start {ORG}" not in out, out
+        assert out.index("turn it off") < out.index("optional,") < out.index("healthchecks.io"), out
+        w.workflows_off()
+        code, out, err = w.install()
+        assert code == 0 and not err and "left to do by hand" not in out, out + err
+        assert out.index("optional,") < out.index("1. Make a check at https://healthchecks.io") < out.index("factory-bot setup"), out
+        assert f"To start the work: bin/factory start {ORG}" in out
 
 
 def test_what_the_identity_cannot_reach_is_a_step():
@@ -394,8 +444,9 @@ def test_the_service_of_another_org_or_commit_is_left_alone():
 def test_the_document_has_every_command_and_address_of_the_steps():
     text = " ".join(DOC.split())
     for name, step in install.STEPS.items():
+        doc = " ".join(PROJECTS.split()) if name == "claude" else text
         for part in re.findall(r"`[^`]+`|https://[^\s`]*[^\s`.,;:]", step):
-            assert re.sub(r"\{(\w+)\}", r"<\1>", part) in text, f"{name}: {part}"
+            assert re.sub(r"\{(\w+)\}", r"<\1>", part) in doc, f"{name}: {part}"
     assert install.PERMISSIONS in text
 
 

@@ -107,7 +107,7 @@ An empty value leaves the flag out. `service install` writes these three into th
 The owner's interactive Claude login expires (`claude auth status` shows `loginExpiresAt`); sessions started on it then stop. To avoid that:
 
 1. Run `claude setup-token` in a terminal and sign in; it prints a long-lived token.
-2. Store it: `security add-generic-password -s agent-factory-claude-token -a claude -w` and paste the token at the prompt (never into a file or chat).
+2. Store it: `security add-generic-password -U -s agent-factory-claude-token -a claude -w` and paste the token at the prompt (never into a file or chat).
 
 At each launch the starter runs `security find-generic-password -s agent-factory-claude-token -w` and, if it finds a token, passes it to that session as `CLAUDE_CODE_OAUTH_TOKEN`. It never logs or writes the token. With no such item it behaves as before (the interactive login).
 

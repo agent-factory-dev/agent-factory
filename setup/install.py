@@ -2,7 +2,7 @@
 
 Order: owner steps, work repo, site config, board, access and readiness, loop service. Each part looks first and changes only what
 is missing, so a run that was cut short or left steps by hand is simply run again. Without a working GitHub identity nothing is
-changed. The Discord bot and the dead-man check are only reported: the loop runs without them, but tells nobody.
+changed. The Discord bot and the dead-man check are optional: the loop runs without them, but tells nobody, so they do not fail a run.
 A new config is `paused: true`, so nothing is worked before `factory start`. An existing config is never edited.
 """
 
@@ -15,7 +15,7 @@ from xml.parsers.expat import ExpatError
 
 from bot.core import read_json
 from control import board_fields, config, loop, service, site
-from delivery import readiness
+from delivery import readiness, session
 from github import core, files, projects
 from github.core import GHError
 from github.owner import OwnerCore
@@ -28,7 +28,8 @@ MISSING = 404  # lint: ok HTTP not found
 GRAPHQL, SERVER_ERROR, TOO_MANY = 200, 500, 429  # lint: ok HTTP
 PAGE = 100  # lint: ok GitHub's largest page
 
-# What only a person can do. docs/install.md holds the same commands and addresses (tests/factory/test_install.py compares them).
+# What only a person can do. docs/install.md holds the same commands and addresses, docs/projects.md those of the Claude token
+# (tests/factory/test_install.py compares them).
 PERMISSIONS = "Contents, Issues and Pull requests: read and write"
 WRITE = ("contents", "issues", "pull_requests", "organization_projects")  # GitHub's names of the App permissions in the first step
 READ = ("checks", "statuses")
@@ -40,13 +41,17 @@ STEPS = {
         "All repositories. Its App ID is on its settings page, the installation ID is the number that ends the installation page's "
         "address. {ids}"
     ),
-    "app-ids-new": "Run this again with `--app-id <App ID> --installation-id <installation ID>`.",
+    "app-ids-new": "Give both when you run this again: `--app-id <App ID> --installation-id <installation ID>`.",
     "app-ids-old": "Write both as `app_id` and `installation_id` in {config}",
     "app-key": (
         "On the App's settings page, generate a private key and store it: "
         '`security add-generic-password -U -s {item} -a {org} -w "$(cat <file>.pem)"`. Then delete the file.'
     ),
     "app-refused": "GitHub refuses the App's sign-in ({why}). Check `app_id`, `installation_id` and the key in the keychain item {item}.",
+    "claude": (
+        "Give the factory's sessions a Claude login of their own: run `claude setup-token` and sign in, then store the token it prints "
+        "(the command asks for it): `security add-generic-password -U -s " + session.CLAUDE_ITEM + " -a claude -w`"
+    ),
     "token": (
         "Make a GitHub account for the factory, invite it at https://github.com/orgs/{org}/people and accept the invitation signed in as it. "
         "Then, still as it, make a fine-grained token at "
@@ -72,14 +77,15 @@ STEPS = {
     ),
     "board-role": "The machine user cannot change the board: give it the Write role at {url}/settings/access",
     "readiness": "GitHub refuses to show the CI set-up of {repo} ({why}). Check the identity's repository permissions.",
+    "repos-new": "Name a repo the factory may work in: add `--repo <owner>/<name>` when you run this again.",
     "repos": "Name at least one repo the factory may work in, under `enabled_repos` in {config}",
     "differs": "The site config exists and is not changed here, but these options differ from it: {keys}. Change them in {config}",
     "dead-man": (
         "Make a check at https://healthchecks.io that alerts you when the factory stops. The loop pings it every {poll} seconds, so choose a "
         "longer period (twice that leaves room for one slow tick). Store its "
-        "ping URL (the command asks for it): `security add-generic-password -U -s {item} -a {org} -w`. "
-        "To go without: `dead_man_keychain_item: null` in {config}"
+        "ping URL (the command asks for it): `security add-generic-password -U -s {item} -a {org} -w`{without}"
     ),
+    "dead-man-without": ". To go without: `dead_man_keychain_item: null` in {config}",
     "discord": (
         "Set up the Discord bot and do the clicks this prints: `FACTORY_BOT_HOME={home} bin/factory-bot setup --replace --guild <server ID> "
         "--owner <your user ID>`. If the bot already has a home elsewhere, link it instead, with no folder in that place: "
@@ -90,6 +96,7 @@ STEPS = {
         "This Mac's loop service is set up for {other}, and there is one service per Mac. To give it to {org}: `bin/factory service install {org}`"
     ),
 }
+OPTIONAL = ("dead-man", "discord")  # steps a site may leave: the loop runs without them
 
 
 def _refused(e):
@@ -121,8 +128,10 @@ class Install:
         self.o, self.owner, self.keychain = options, owner or OwnerCore(), keychain
         self.org = self._exists(f"/orgs/{org}", f"org {org}")["login"]  # as GitHub writes it: other code compares it letter by letter
         self.work = f"{self.org}/{site.WORK_REPO}"
+        self.config_url = f"https://github.com/{self.work}/blob/HEAD/{site.CONFIG_PATH}"
+        self.written = False  # is there a site config that a step may point at
         self.site = site.Site(self.org)
-        self.changes, self.steps = [], []
+        self.changes, self.steps, self.optional = [], [], []
 
     def _exists(self, path, what):
         """The owner's view of something that must be there before anything is written: a typing mistake must not reach the config."""
@@ -145,11 +154,11 @@ class Install:
         print("done:", line, flush=True)
 
     def step(self, name, **values):
-        where = f"https://github.com/{self.work}/blob/HEAD/{site.CONFIG_PATH}"
-        self.steps.append(STEPS[name].format(org=self.org, config=where, **values))
+        text = STEPS[name].format(org=self.org, config=self.config_url, **values)
+        (self.optional if name in OPTIONAL else self.steps).append(text)
 
     def run(self):
-        """0 when the site is complete, 1 when steps are left for a person. An error still shows the steps found before it."""
+        """0 when nothing but optional steps is left, else 1. An error still shows the steps found before it."""
         try:
             return self._run()
         except Exception:
@@ -160,6 +169,7 @@ class Install:
         there = self._work_repo()
         text = files.read(self.owner, self.work, [site.CONFIG_PATH])[2][site.CONFIG_PATH] if there else None
         new = text is None
+        self.written = not new
         if new:
             self.o.repo = [self._repo_name(r) for r in self.o.repo]
             self.o.results_repo = self.o.results_repo and self._repo_name(self.o.results_repo)
@@ -168,7 +178,10 @@ class Install:
         self.app = self.cfg["identity"] == APP
         if not new:
             self._differences()
+        self._claude_login()  # first: an error in the sign-in check must not hide it
         if not self._identity(new):
+            if new and not self.o.repo:
+                self.step("repos-new")
             self._alerts()
             print("stopped before any change: the factory has no working GitHub identity yet")
             return self._end()
@@ -179,6 +192,7 @@ class Install:
         if new:
             branch, head, _ = files.read(self.owner, self.work, [])
             files.commit(self.owner, self.work, branch, head, {site.CONFIG_PATH: text}, "Site config, from the factory's template")
+            self.written = True
             self.done(f"write {site.CONFIG_PATH} in {self.work}")
         self._board()
         if self._access():
@@ -189,8 +203,8 @@ class Install:
     def _end(self):
         if not self.changes:
             print("no changes")
+        self._list_steps()
         if self.steps:
-            self._list_steps()
             return 1
         if self.cfg["paused"]:
             print(f"{self.org} is set up and paused. To start the work: bin/factory start {self.org}")
@@ -198,8 +212,12 @@ class Install:
 
     def _list_steps(self):
         if self.steps:
-            print("left to do by hand, then run this again with the same options:")
+            print("left to do by hand, then run this again with the same options and any that a step names:")
         for i, step in enumerate(self.steps, 1):
+            print(f"{i}. {step}")
+        if self.optional:
+            print("optional, the factory runs without these (the alarm says when it has stopped, Discord when it waits for a person):")
+        for i, step in enumerate(self.optional, len(self.steps) + 1):
             print(f"{i}. {step}")
 
     def _work_repo(self):
@@ -231,6 +249,11 @@ class Install:
             return bool(self.keychain(item))
         except core.ConfigError:
             return False
+
+    def _claude_login(self):
+        """The token the factory's sessions sign in to Claude with. Only whether it is there is looked at."""
+        if not self._stored(session.CLAUDE_ITEM):
+            self.step("claude")
 
     def _identity(self, new):
         """Can the factory sign in to GitHub? Notes a step for each thing that is missing."""
@@ -358,7 +381,8 @@ class Install:
     def _alerts(self):
         item, home = self.cfg["dead_man_keychain_item"], site.home().parent / "bot"  # where the service looks, whatever this shell says
         if item and not self._stored(item):
-            self.step("dead-man", item=item, poll=self.cfg["poll_seconds"])
+            without = STEPS["dead-man-without"].format(config=self.config_url) if self.written else ""
+            self.step("dead-man", item=item, poll=self.cfg["poll_seconds"], without=without)
         file = home / "bot.json"
         found = read_json(file) or {}
         if not all(found.get(k) for k in ("token", "guild", "owner")):
