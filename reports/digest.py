@@ -119,15 +119,17 @@ def text(ctx, start, end, weekly):
 
 def _held_up(ctx, cards):
     """[(item, "#12 (Parked), ...")] of the Ready tickets held by a blocked-by link to something nobody works on: an open item in
-    one of those states, or one closed without its work being done. The ticket is not claimed while the link holds (claim.holds)."""
+    one of those states, or one closed without its work being done. The ticket is not claimed while the link holds (claim.holds).
+    A closed one whose card is still on its way to Done is not named."""
     states, found = {issue_url(ctx, c.name): c.status for c in cards}, []
     for c in cards:
         if c.status == STATE.READY:
             named = []
             for b in hierarchy.blocked_by(ctx.core, *ctx.issue(c.name)):
-                state = states.get(b["html_url"])
-                if state in NOBODY_WORKS_ON if b["state"] == "open" else claim.holds(ctx, c.name, b):
-                    named.append(f"#{b['number']} ({state or 'closed, not done'})")
+                state, closed = states.get(b["html_url"]), b["state"] != "open"
+                if state not in IN_FLIGHT and claim.holds(ctx, c.name, b) if closed else state in NOBODY_WORKS_ON:
+                    said = "closed, not done" if closed and state not in (STATE.DROPPED, STATE.MERGED) else state
+                    named.append(f"#{b['number']} ({said})")
             if named:
                 found.append((c.name, ", ".join(named)))
     return found

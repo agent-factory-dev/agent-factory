@@ -139,6 +139,9 @@ def test_a_ticket_dropped_with_the_default_close_button_holds_in_the_same_tick()
         del w.gh.items[blocker]  # then taken off the board: the history still says Dropped
         tick(w)
         assert w.status(item) == STATE.READY and claims(w, item) == []
+        w.gh.items[blocker] = {TARGET_REPO: TARGET}  # and put back, with no Status from the factory
+        tick(w)
+        assert w.status(item) == STATE.READY and claims(w, item) == []
 
 
 def test_removing_the_link_lets_the_ticket_be_taken():
