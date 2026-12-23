@@ -21,6 +21,7 @@ NO_REQUIRED_CI, REQUIRED_CI = 0, 1
 EVERY = timedelta(days=1)
 TOO_OLD = 2 * EVERY  # a reading that could not be renewed for this long is dropped
 WORKFLOWS = ".github/workflows"
+BY_HAND = "a person merges each change in this repo, because GitHub cannot require a check on a private repo on this plan"
 
 _measured = {}  # repo name in lower case (GitHub names ignore case) -> (Reading, when it was measured)
 
@@ -42,16 +43,23 @@ def _has_workflow(core, repo):
     return any(f["type"] == "file" and f["name"].endswith((".yml", ".yaml")) for f in files)
 
 
-def _required_checks(core, repo, branch):
-    """Names of the checks required on `branch`, from rulesets and from classic branch protection."""
-    ref = quote(branch, safe="")
-    names = set()
+def _rules(core, repo, branch):
+    """The active rules of `branch`, or None for a private repo on a free plan: GitHub cannot require a check there at all."""
     try:
-        rules = core.rest("GET", f"/repos/{repo}/rules/branches/{ref}?per_page=100")  # active rules only
+        return core.rest("GET", f"/repos/{repo}/rules/branches/{quote(branch, safe='')}?per_page=100")
     except GHError as e:
         if e.status == 403 and "upgrade to github" in e.message.lower():  # lint: ok (HTTP forbidden)
-            return []  # a private repo on a free plan: GitHub cannot require a check there at all
+            return None
         raise
+
+
+def _required_checks(core, repo, branch):
+    """Names of the checks required on `branch`, from rulesets and from classic branch protection. None: none can be required."""
+    ref = quote(branch, safe="")
+    names = set()
+    rules = _rules(core, repo, branch)
+    if rules is None:
+        return None
     for rule in rules:
         if rule["type"] == "required_status_checks":
             names |= {c["context"] for c in rule["parameters"]["required_status_checks"]}
@@ -65,8 +73,11 @@ def measure(core, repo):
     """Ask GitHub for the level of `repo` ("owner/name"). Raises GHError when GitHub cannot be read."""
     branch = core.rest("GET", f"/repos/{repo}")["default_branch"]
     if not _has_workflow(core, repo):
-        return Reading(NO_REQUIRED_CI, f"add CI: no workflow in {WORKFLOWS} on {branch}")
+        by_hand = f"; {BY_HAND}" if _rules(core, repo, branch) is None else ""
+        return Reading(NO_REQUIRED_CI, f"add CI: no workflow in {WORKFLOWS} on {branch}{by_hand}")
     checks = _required_checks(core, repo, branch)
+    if checks is None:
+        return Reading(NO_REQUIRED_CI, BY_HAND)
     if not checks:
         return Reading(NO_REQUIRED_CI, f"require the check: CI exists but {branch} does not require it")
     return Reading(REQUIRED_CI, f"CI is required on {branch}: {', '.join(checks)}")

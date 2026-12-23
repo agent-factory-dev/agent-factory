@@ -435,6 +435,14 @@ def test_one_refused_read_or_a_rate_limit():
         assert code == 1 and "rate limit" in err and "token" not in out
 
 
+def test_a_private_repo_on_a_free_plan_is_told_that_a_person_merges():
+    with world() as w:
+        refused = {"message": "Upgrade to GitHub Pro or make this repository public to enable this feature."}
+        w.server.route("GET", f"/repos/{DEMO}/rules/branches/main", lambda *_: (403, refused))
+        out = w.install(*APP)[1]
+        assert f"readiness of {DEMO}: 0, a person merges each change" in out and "require the check" not in out, out
+
+
 def test_a_typing_mistake_stops_before_any_change():
     with world() as w:
         before = w.writes()

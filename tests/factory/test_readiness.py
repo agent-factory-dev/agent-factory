@@ -70,9 +70,16 @@ def test_ci_not_required_is_level_0_require_the_check():
     assert got.level == 0 and got.why.startswith("require the check"), got
 
 
-def test_a_private_repo_on_a_free_plan_is_level_0():
-    got = readiness.measure(setup(ruleset=None)[0], REPO)
-    assert got.level == 0 and got.why.startswith("require the check"), got
+def test_a_private_repo_on_a_free_plan_is_level_0_and_a_person_merges():
+    for workflow in (True, False):  # with no workflow, adding one does not let the factory merge either
+        got = readiness.measure(setup(workflow=workflow, ruleset=None)[0], REPO)
+        assert got.level == 0 and "a person merges each change" in got.why and "require the check" not in got.why, got
+        assert got.why.startswith("add CI") is not workflow, got
+        code, out, _ = command(setup(workflow=workflow, ruleset=None)[0], REPO)
+        assert code == 0 and out.startswith("0  ") and got.why in out, out
+
+
+def test_any_other_refusal_is_an_error():
     core, server, _ = setup()
     server.routes = [r for r in server.routes if "rules/branches" not in r[1].pattern]
     server.route("GET", f"/repos/{REPO}/rules/branches/main", lambda *_: (403, {"message": "Resource not accessible"}))

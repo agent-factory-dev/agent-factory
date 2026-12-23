@@ -25,7 +25,7 @@ def of(ctx, item):
 
 def required(ctx, repo, pr):
     """The names of the checks its base branch requires now."""
-    return readiness._required_checks(ctx.core, repo, pr["base"]["ref"])
+    return readiness._required_checks(ctx.core, repo, pr["base"]["ref"]) or []
 
 
 def ci(ctx, repo, pr, names):
