@@ -10,6 +10,7 @@ import json
 import logging
 import re
 from datetime import date, timedelta
+from urllib.parse import quote
 
 from control import config
 from control.contracts import (
@@ -186,24 +187,26 @@ def _merge(ctx, repo, pr, events):
 
 
 def _checked(ctx, repo, pr, events):
-    """The checker session's result on this commit, or None while it runs. One that broke is started once more; one that met the
-    usage limit or found Claude down does not count, and the next starts after it. There is no claim to keep the session in: starting again in the
-    same folder finds it (delivery/runner.py)."""
+    """The checker session's result on this commit, or None while it runs. Its diff is asked for by the commit, which is the one that
+    is merged: the diff asked for by the PR's number is of another one while a commit is pushed and taken back. A session that
+    broke is started once more; one that met the usage limit or found Claude down does not count, and the next starts after it.
+    There is no claim to keep the session in: starting again in the same folder finds it (delivery/runner.py)."""
     week = pr["head"]["ref"].removeprefix(BRANCH)
     start, end = telemetry.week_to(ctx.cfg, date.fromisoformat(week))
     moved = {key(e["item"]) for e in events if telemetry.is_move(e) and start <= when(e["ts"]) < end}
     about = [e for e in events if about_item(e) and key(e["item"]) in moved]
+    base, sha = quote(pr["base"]["ref"], safe=""), pr["head"]["sha"]
     inputs = {
         "files": {
             "ticket.md": TICKET.format(start=iso(start), end=iso(end)),
-            "diff.patch": pulls.diff(ctx.core, repo, pr["number"]),
+            "diff.patch": ctx.core.rest("GET", f"/repos/{repo}/compare/{base}...{sha}", accept=pulls.DIFF),
             "events.jsonl": "\n".join(json.dumps(e) for e in about) or "(none)",
         },
         "seconds": ctx.cfg["limits_seconds"][LIMIT.CHECKING],
     }
     broke = 0
     for n in itertools.count():
-        workdir = runner.session_dir(ctx, f"results-{pr['head']['sha']}", CHECKER, n)
+        workdir = runner.session_dir(ctx, f"results-{sha}", CHECKER, n)
         if not workdir.exists() and limited_until(ctx):
             return None
         got = runner.poll_session(ctx, runner.start_session(ctx, CHECKER, PROMPT, workdir, inputs))
