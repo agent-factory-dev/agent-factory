@@ -1,6 +1,6 @@
 """Shared wall rules: what a site's settings must hold, the env a session starts from,
-and which `claude` binary runs. Loaded by path from bin/site-new, site-run, site-check-wall
-and item-check (standard library only).
+and which `claude` binary runs. Used by lib/v1/delivery/session.py and bin/factory-login (standard library only).
+The site-* commands and item-check named in this file are the prototype's, in archive/bin/.
 
 Every Claude Code setting named here was checked against code.claude.com/docs (settings,
 settings-reference, memory, permissions, sandbox-reference, cli-reference) and the installed

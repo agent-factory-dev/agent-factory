@@ -9,7 +9,11 @@ linux test_ci_scope.sh
 linux test_docs.sh
 linux test_factory_bot.sh
 linux test_factory_install.sh
+linux test_lib_claude_result.sh
 linux test_lib_denypaths.sh
+linux test_lib_items.sh
+linux test_lib_lock.sh
+linux test_lib_plugincopy.sh
 mac   test_lib_prepare.sh
 mac   test_lib_prepare_uv.sh
 mac   test_lib_sandbox.sh

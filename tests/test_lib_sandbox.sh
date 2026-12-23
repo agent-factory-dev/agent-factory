@@ -161,4 +161,24 @@ for rc, out in ((1, good), (0, good + b"zjunk\n"), (0, b"")):
     assert killed == [] and "process table" in why, why
 sb.subprocess.run = real
 PY
+
+# ---- the one file taken out of a session's clone
+python3 -I - "$ROOT" "$H" <<'PY'; ok "safe_copy: a link, a folder, a fifo, a file that is no git bundle and one over the limit are refused; a bundle is copied" $?
+import importlib.util, os, sys
+from pathlib import Path
+s = importlib.util.spec_from_file_location("m", sys.argv[1] + "/lib/sandbox.py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+d = Path(sys.argv[2]) / "copy"; d.mkdir(); good = d / "good"; good.write_bytes(b"# v2 git bundle\n" + b"x" * 200)
+(d / "link").symlink_to(good); (d / "dir").mkdir(); os.mkfifo(d / "fifo")
+(d / "gitdir").write_text("gitdir: /private/tmp/x/.git\n"); (d / "v1").write_bytes(b"# v1 git bundle\n" + b"x" * 200)
+def refused(name):
+    try:
+        m.safe_copy(d / name, d / f"out-{name}")
+    except RuntimeError:
+        return
+    raise AssertionError("copied: " + name)
+for name in ("link", "dir", "fifo", "gitdir", "v1", "missing"):
+    refused(name)
+assert m.safe_copy(good, d / "out").read_bytes() == good.read_bytes()
+m.BUNDLE_MAX = 100; refused("good")
+PY
 exit $fail

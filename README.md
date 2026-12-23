@@ -2,7 +2,7 @@
 
 Agent Factory is a fixed process that moves clear tickets from left to right and uses Claude for parts of the work. It runs on a Mac and works in the repositories of one GitHub organization.
 
-Version 1 is not released yet. The tag `v1.0.0` belongs to an earlier prototype, whose files are in [archive/](archive/README.md); the code outside that folder is version 1. `v1` in the name of a folder or a test means this version, the current one.
+Version 1 is not released yet. The tag `v1.0.0` belongs to an earlier prototype, whose files are in [archive/](archive/README.md). The code outside that folder is version 1 and the project tool that builds it; the project tool still uses a few parts the prototype left, which [docs/cuts.md](docs/cuts.md) and [core/README.md](core/README.md) name. `v1` in the name of a folder or a test means this version, the current one.
 
 | Read | For |
 |---|---|

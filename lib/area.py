@@ -1,4 +1,6 @@
-"""Where an area's factory state lives: <area>/.factory/ (item 27a). Loaded by path; stdlib only.
+"""Where an area's factory state lives: <area>/.factory/ (item 27a). Stdlib only.
+site-new and the other site-* commands named in this file are the prototype's, in archive/bin/; version 1 makes its areas in
+lib/v1/delivery/session.py.
 
 An AREA is a folder of the owner's (usually a git repo). site-new makes its state folder `.factory/` inside it:
 id (random) and path (the area's real path when it was made), config/ (the area's login), repo/ (the bare

@@ -433,7 +433,7 @@ function render(d){
   var wr=(d.waiting||[]).map(function(w){
     return '<tr><td>'+esc(w.site)+'</td><td>'+esc(w.item)+'</td><td>'+esc(w.reason)+'</td><td><code>'+esc(w.command)+'</code></td></tr>';}).join("");
   document.getElementById("wait").innerHTML=wr?
-    '<tr><th>Area</th><th>Item</th><th>Why</th><th>Next command</th></tr>'+wr:
+    '<tr><th>Area</th><th>Item</th><th>Why</th><th>Next step</th></tr>'+wr:
     '<tr><td class="mute">Nothing is waiting on you.</td></tr>';
   document.getElementById("projects").innerHTML=(d.projects||[]).map(function(p){
     if(p.unreadable)return '<p><b>'+esc(p.project)+'</b> <span class="mute">'+esc(p.unreadable)+'</span></p>';

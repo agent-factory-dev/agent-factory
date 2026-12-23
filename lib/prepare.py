@@ -1,8 +1,10 @@
 """The prepare step (decision 2026-12-18-prepare-step, amended 2026-12-19): the site file's `prepare:` command (a frozen
 lock-file install, `uv sync --frozen`), run by site-run OUTSIDE the wall for each fresh item clone of the trusted main, so
-the repo's checks work inside the wall, which has no network. Standard library only; loaded by path from bin/site-run.
+the repo's checks work inside the wall, which has no network. Standard library only.
+Version 1 (lib/v1/delivery/session.py) calls install() and passes the command itself; step(), keeps_step() and what is said here of
+site-run, items and the site file are the prototype's, in archive/.
 
-Guard rails (each has a test in tests/test_31_prepare.sh):
+Guard rails (install()'s are tested in tests/test_lib_prepare.sh and tests/test_lib_prepare_uv.sh):
 - Only on a fresh clone of the trusted main: site-run calls step() right after `git clone -b main`, before the item's
   commits are fetched or checked out and before any session starts. step() checks that the clone's HEAD is on the trusted
   main, that the clone holds nothing but what git put there (no `.venv` either), and that work/ holds nothing but item

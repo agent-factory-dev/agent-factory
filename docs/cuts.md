@@ -38,7 +38,7 @@ Version 1 does not use these. Each keeps its path under `archive/`, so `lib/boar
 | The blank site file and item | `archive/templates/factory.md`, `archive/templates/item.md` |
 | The README | `archive/prototype-README.md` |
 | Its pages: this list as it was, how it works, structure, glossary, site recipe, item home, events, how-to, explainer, proof runs, wall check results, and the older archive | `archive/docs/` |
-| Its tests, their helpers and fixtures | `archive/tests/`. Their checks of the modules that stay in `lib/` are in `tests/test_lib_*.sh` |
+| Its tests, their helpers and fixtures | `archive/tests/`. The checks that load a module of `lib/` directly, without a run of `site-run`, are live in `tests/test_lib_*.sh` |
 
 Files that stay lost the parts that needed the ones above. The last full versions are in commit `c1e85ac2` (`git show c1e85ac2:<path>`):
 

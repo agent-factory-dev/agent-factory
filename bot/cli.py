@@ -21,7 +21,8 @@ def cmd_setup(a):
     if core.config_path().exists() and not a.replace:
         return f"{core.config_path()} is already there: add --replace to make it again"
     if not sys.stdin.isatty():
-        return f"no terminal to type the token in. Run this yourself:  factory-bot setup --guild {a.guild} --owner {a.owner}"
+        again = "--replace " if a.replace else ""
+        return f"no terminal to type the token in. Run this yourself:  factory-bot setup {again}--guild {a.guild} --owner {a.owner}"
     print(CLICKS)
     token = getpass.getpass("5. Bot token (hidden): ").strip()
     if not token:

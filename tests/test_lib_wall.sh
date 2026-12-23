@@ -249,4 +249,30 @@ except w.SourceError:
 else:
     raise SystemExit("accepted")
 PY
+python3 -I - "$ROOT" "$H" <<'PY'; ok "a session's env is an allowlist; the factory's git takes no GIT_* and runs no hook; a wrapper script is not the claude binary" $?
+import importlib.util, os, subprocess, sys
+from pathlib import Path
+s = importlib.util.spec_from_file_location("m", sys.argv[1] + "/lib/wall.py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+h = Path(sys.argv[2]) / "env"; real, wrap = h / "real", h / "wrap"
+for d in (real, wrap):
+    d.mkdir(parents=True); (d / "claude").write_bytes(b"#!/bin/sh\n" if d == wrap else b"\x00binary"); (d / "claude").chmod(0o755)
+os.environ.pop("FACTORY_CLAUDE", None)
+binary = m.claude_binary(f"{wrap}:{real}"); assert binary == str((real / "claude").resolve()), binary
+try:
+    m.claude_binary(str(wrap))
+except m.NoClaude:
+    pass
+else:
+    raise AssertionError("a wrapper script was taken")
+caller = {"PATH": f"{wrap}:{real}:/usr/bin:/bin", "LANG": "C", "GH_TOKEN": "x", "AWS_PROFILE": "x", "SSH_AUTH_SOCK": "x", "GIT_DIR": "x"}
+env = m.session_env(h, binary, caller)
+assert set(env) <= {"PATH", "LANG", "TERM", "AGENT_FACTORY_HOME", "HOME", "USER", "LOGNAME", "CLAUDE_CONFIG_DIR"}, sorted(env)
+assert str(wrap) not in env["PATH"].split(":") and str(real) in env["PATH"].split(":"), env["PATH"]
+env = m.git_env(h, {**caller, "GIT_CONFIG_COUNT": "1", "HOME": str(h)}); assert not {"GIT_DIR", "GIT_CONFIG_COUNT"} & set(env), sorted(env)
+repo = h / "repo"; git = ["git", "-C", str(repo), *m.GIT_SAFE]; subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
+hook = repo / ".git/hooks/pre-commit"; hook.parent.mkdir(exist_ok=True); hook.write_text(f"#!/bin/sh\ntouch {h}/ran\n"); hook.chmod(0o755)
+subprocess.run(["git", "-C", str(repo), "config", "core.fsmonitor", f"touch {h}/ran; false"], check=True, env=env)
+(repo / "f").write_text("x"); subprocess.run([*git, "add", "f"], check=True, env=env); subprocess.run([*git, "commit", "-qm", "c"], check=True, env=env)
+assert not (h / "ran").exists(), "a planted hook or fsmonitor ran"
+PY
 exit $fail
