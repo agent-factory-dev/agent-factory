@@ -189,12 +189,16 @@ def page_repo(w, page=None, checks="success"):
             srv.check_runs[(TARGET, p["head"]["sha"])] = [{"name": "ci", "status": "completed", "conclusion": checks}]
         return 200, [p for p in rows if q["state"] in ("all", p["state"]) and branch in ("", p["head"]["ref"])]
 
+    def compare(srv, m, *_):  # a commit's diff: that of the PR which is on it
+        return 200, next(srv.diffs[k] for k, p in srv.pulls.items() if k[0] == TARGET and p["head"]["sha"] == m[1]).encode()
+
     s.route("POST", f"/repos/{TARGET}/git/refs", ref)
     s.route("GET", rf"/repos/{TARGET}/git/ref/heads/(.+)", lambda srv, m, *_: (200, {"object": {"sha": state["branches"][m[1]]["sha"]}}))
     s.routes.insert(0, ("GET", re.compile(f"/repos/{TARGET}/pulls$"), listed))  # before the fake's own, which knows one branch only
     s.route(
         "GET", rf"/repos/{TARGET}/pulls/\d+/files", lambda *_: (200, [{"filename": f, "status": state["how"]} for f in state["changed"]])
     )
+    s.route("GET", rf"/repos/{TARGET}/compare/main\.\.\.([\w.-]+)", compare)
     s.graphql_handlers.insert(0, ("CommitFiles", commit))
     return state
 
@@ -258,6 +262,22 @@ def test_the_weekly_pr_is_opened_once_and_merged_on_green():
         asked = len(w.server.requests)
         tick(w)
         assert len(results_prs(w)) == 1 and not [r for r in w.server.requests[asked:] if "pulls" in r[1]]  # settled: not asked again
+
+
+def test_a_push_taken_back_before_the_merge_gives_the_checker_no_other_diff():
+    with World(results_repo=TARGET) as w:
+        page_repo(w)
+        one_week_later(w)
+        tick(w)
+        (pr,) = results_prs(w)
+        key, sha = (TARGET, pr["number"]), pr["head"]["sha"]  # the commit the PR is on when it is listed, and again at the merge
+        own = w.server.diffs[key]
+        w.server.diffs[key] = "+a line of the pushed commit only\n"  # between the two, the diff by PR number is another commit's
+        w.server.routes.insert(0, ("GET", re.compile(rf"/repos/{TARGET}/compare/main\.\.\.{sha}$"), lambda *_: (200, own.encode())))
+        w.runner.script("checker", full_pass())
+        tick(w)
+        (given,) = (s["inputs"]["files"]["diff.patch"] for d, s in w.runner.sessions.items() if "results-" in d)
+        assert pr["merged"] and given == own, given
 
 
 def test_a_person_merges_when_code_may_not():
