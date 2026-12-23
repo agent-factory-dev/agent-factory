@@ -130,6 +130,7 @@ is not listed: its folder stays, with the text it read. `events`, `logs`, `drop`
 | `plugin` in `<home>`, only after `factory-install` | Move it | Disk space |
 | `factory-login`, `factory-bot`, `factory-dashboard`, links in `~/.local/bin`, only after `factory-install` | `rm` the three links | Commands that lead nowhere once `plugin` is gone |
 | `factory-prepare-*` folders in the per-user temp folder | Removed after each use. macOS clears one that a crash left | Disk space |
+| `af-*` folders in `/private/tmp`, the temp folder of a checker session | Removed after each session. macOS clears one that a crash left | Disk space |
 | `admin:org`, `project`, `workflow`, scopes of the `gh` login | Last of all: `gh auth refresh --remove-scopes admin:org,project,workflow`, naming only those added for the factory | The login keeps these rights |
 
 The checkout of this repo is an ordinary folder and can be moved at any time after section 1.

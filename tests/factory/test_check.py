@@ -279,7 +279,12 @@ def test_a_verdict_on_a_branch_that_moved_does_not_count():
 
 def test_a_verdict_fits_a_comment_and_names_no_folder_of_the_session():
     good, name = answer("checker", verdict="FAIL").result, "r7-1-checker-0"
-    case = {**good["cases"][0], "command": f"cat /x/work/{name}/a.md /x/work/{name}-tmp/b.md", "actual": "z" * 70_000, "passed": False}
+    case = {
+        **good["cases"][0],
+        "command": f"cat /x/work/{name}/a.md /private/tmp/af-0123abcd/claude-501/b.md",
+        "actual": "z" * 70_000,
+        "passed": False,
+    }
     got = CHECK["check"]._tidy({**good, "cases": [case]}, name)
     assert got["cases"][0]["command"] == "cat ./a.md $TMPDIR/b.md" and len(got["cases"][0]["actual"]) < 3000
     assert CHECK["check"]._cut(f"PATH=/usr/bin:/x/work/{name}/.venv/bin", name, 100) == "PATH=/usr/bin:./.venv/bin"

@@ -264,7 +264,8 @@ def _cut(value, name, longest):
         return [_cut(v, name, longest) for v in value]
     if not isinstance(value, str):
         return value
-    text = re.sub(rf"/[^\s:='\"]*/{re.escape(name)}(-files|-tmp)?/?", lambda m: "$TMPDIR/" if m[1] else "./", value)
+    text = re.sub(rf"/[^\s:='\"]*/{re.escape(name)}(-files)?/?", lambda m: "$TMPDIR/" if m[1] else "./", value)
+    text = re.sub(r"(?:/private)?/tmp/af-[0-9a-f]{8}(?:/claude-\d+)?/?", "$TMPDIR/", text)  # wall.session_temp
     return text if len(text) <= longest else f"{text[:longest]} (cut)"
 
 
