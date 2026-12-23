@@ -1,6 +1,57 @@
 # Changelog
 
-## v1.0.0
+## Version 1 (unreleased)
+
+A new program with new commands. It replaces the prototype below: work now lives on a GitHub project board instead of in local files. macOS only.
+
+### From ticket to merged code
+
+- Takes tickets from the Ready column of a GitHub project board, by priority and then by age; one at a time unless set otherwise.
+- A Claude session builds each change in a throwaway copy of the repository. It has no GitHub login, and code opens the pull request.
+- A second Claude session checks the change: it runs it, tries cases of its own and compares what the builder says with what happens. Nothing it writes reaches the pull request.
+- Code merges a change after a PASS from the checker and with green required tests, then closes the ticket. A commit added after the PASS is covered by the tests alone. A change to protected files, or in a repository without required tests, waits for a person to merge it.
+- A change that fails the check or the tests goes back to the builder with the reasons, a limited number of times.
+- Three kinds of ticket: Fix, Feature and Research. A Research ticket ends in a report, added by a pull request.
+- `factory ticket file` files a ticket written by hand.
+
+### From idea to ticket (can be switched off)
+
+- `/agent-factory:braindump` in Claude Code turns loose notes into separate ideas and shows similar ones that exist already. The writer picks which to keep.
+- Ideas are scored for value and size, compared for duplicates, and rewritten as tickets with "Done when" lines that can be checked.
+- The Ready gate, which is code, refuses an incomplete ticket.
+- Ideas that come from the factory's own sessions are not built until a person picks them.
+- `/agent-factory:rethink` reworks an idea that did not become a good ticket.
+
+### Control
+
+- `factory pause`, `factory start` and `factory status`; a background service keeps the factory running.
+- Limits, models and rules are in one settings file in the organization's `work` repository. A change takes effect at the next pass, without a restart.
+- Each step in which the factory works has a time limit. A ticket that is stuck moves to Blocked with the reason and what is needed, or is tried again.
+- After a crash or a restart the factory continues from what is on GitHub. A build that was running may start again. Time in which the Mac slept does not count towards a step's time limit.
+- When Claude is down or its usage limit is reached, no new work starts until it is available again.
+- A card moved by hand to a place that is not allowed is put back, with a comment that says why.
+
+### Reports (optional)
+
+- Discord, in three channels (what needs a person, the daily summary, the controls): a message when a ticket is blocked or needs a rethink, a daily summary that also lists changes waiting for a person to merge, and buttons to pause, start, retry and drop.
+- An alert from an outside service (healthchecks.io) when the factory stops running.
+- `factory summary --week`, and a weekly results page that the factory proposes as a pull request.
+
+### Setup
+
+- `factory install` sets up an organization: the `work` repository, the settings, the project board and the background service. It lists the steps that only a person can do, and can be run again safely.
+
+### Known limits
+
+- One organization and one Mac. More than one ticket at a time has not been tested.
+- Packages are installed only for Python projects with a `uv.lock` file. Each must be available as a wheel, and a project that is itself a package must list its build backend there.
+- The Mac must stay on power with its lid open.
+- The builder has no network access, so it cannot add a new package to a project.
+- The installer has been tested only against a stand-in for GitHub.
+
+## v1.0.0 (prototype)
+
+An earlier program with different commands. Version 1 above replaces it.
 
 The factory now runs real work end to end, runs its own v1 project from files and starts its own sessions. Still macOS only.
 
