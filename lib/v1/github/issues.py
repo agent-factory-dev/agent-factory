@@ -29,6 +29,13 @@ def edit_body(core, repo, number, body):
     return core.rest("PATCH", f"/repos/{repo}/issues/{number}", {"body": body})
 
 
+def body_edited_at(core, repo, number):
+    """When the issue's text was last changed, or None when it is as it was filed. (REST has only `updated_at`, which a comment moves too.)"""
+    q = "query IssueEdited($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { lastEditedAt } } }"
+    owner, name = repo.split("/")
+    return core.graphql(q, {"owner": owner, "name": name, "number": number})["repository"]["issue"]["lastEditedAt"]
+
+
 def set_type(core, repo, number, issue_type):
     return core.rest("PATCH", f"/repos/{repo}/issues/{number}", {"type": issue_type})
 

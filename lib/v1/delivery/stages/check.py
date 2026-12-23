@@ -131,16 +131,20 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
 
 def _comments(ctx, item):
     """What was said on the ticket, oldest first: the comments the builder gets, each under a heading that says who wrote it and whether
-    it counts as an answer (`_may_answer`). Every line of a comment is quoted, so that no comment can hold such a heading."""
+    it counts as an answer: a person who may answer wrote it (`_may_answer`), and the ticket's text was not changed after it. Every line
+    of a comment is quoted, so that no comment can hold such a heading."""
     repo, number = ctx.issue(item)
     said = [c for c in issues.comments(ctx.core, repo, number) if not c["body"].startswith("<!--")]  # not the factory's own
     writers = [c.get("user") or {} for c in said]  # GitHub may give none for a deleted user
-    counts = {login: _may_answer(ctx, repo, u) for login, u in {u.get("login"): u for u in writers}.items()}
+    may = {login: _may_answer(ctx, repo, u) for login, u in {u.get("login"): u for u in writers}.items()}
+    edited = issues.body_edited_at(ctx.core, repo, number) if any(may.values()) else None
     parts = []
     for n, (c, u) in enumerate(zip(said, writers, strict=True), 1):
         login = u.get("login")
+        old = may[login] and edited and c["updated_at"] < edited  # GitHub writes both times in the same way, in UTC
+        counts = "does not count, the ticket's text was changed after it" if old else "counts" if may[login] else "does not count"
         text = "\n".join(f"> {line}".rstrip() for line in c["body"].splitlines())
-        parts.append(f"## Comment {n}, by {login or 'a deleted user'}: {'counts' if counts[login] else 'does not count'}\n\n{text}\n")
+        parts.append(f"## Comment {n}, by {login or 'a deleted user'}: {counts}\n\n{text}\n")
     return "\n".join(parts)
 
 
