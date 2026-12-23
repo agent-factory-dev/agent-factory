@@ -376,8 +376,13 @@ class Keeper:
         git(self.origin, "symbolic-ref", "HEAD", f"refs/heads/{self.default}")
         self.base = out(self.origin, "rev-parse", f"refs/heads/{self.default}")
         self.start_at = out(self.origin, "rev-parse", f"refs/heads/{self.branch}") if kept else self.base
-        if (given := self.inputs["commit"]) and self.start_at != given:  # its files were made for that commit
-            raise Fault("bad-result", f"{self.branch} went from {given[:10]} to {self.start_at[:10]} before it was checked")
+        if given := self.inputs["commit"]:
+            if self.start_at != given:
+                raise Fault("bad-result", f"{self.branch} is no longer at {given[:10]}, the commit it was to be checked at")
+            # made here from the commit itself: a diff read from the PR may be of another one that was pushed for a moment.
+            # In this bare repo no .gitattributes of the change can hide a file's lines.
+            diff = _text(git(self.origin, "diff", f"{self.base}...{given}").stdout).strip()
+            self.inputs["files"]["diff.patch"] = diff or "(this PR changes no file)"
 
     def github(self, *args):
         self.left()

@@ -431,9 +431,11 @@ def test_a_session_does_not_run_when_its_branch_left_the_commit_it_was_given():
         inputs = {"files": files, "repo": TARGET, "branch": "factory/1", "commit": given}
         got = wait(ctx, start_session(ctx, "checker", "check it", session_dir(ctx, "r1", "checker", 0), inputs))
         assert got.ok and got.commit == given, got
+        diff = w.saw()["files"]["diff.patch"]  # made from the commit itself, whatever the stage read from the PR
+        assert "+++ b/work.txt" in diff and "+built" in diff and "+x" not in diff.splitlines(), diff
         w.commit("more.txt", "pushed after the diff was read", "factory/1")
         got = wait(ctx, start_session(ctx, "checker", "check it", session_dir(ctx, "r1", "checker", 1), inputs))
-        assert got.error == "bad-result" and f"from {given[:10]} to " in got.why, got
+        assert got.error == "bad-result" and f"is no longer at {given[:10]}" in got.why, got
         assert len(list(w.home.glob("saw-*"))) == 1  # Claude was not asked
 
 

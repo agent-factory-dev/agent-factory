@@ -536,7 +536,7 @@ SHAPES = {
         area=(_repo, _none),  # without `repo`: run with the login of this repo's area, but without its code
         model_of=(_text, _none),  # use this role's model
         branch=(_text, _none),  # work on this branch: continued when it exists, else made from the default branch
-        commit=(_text, _none),  # run only while the branch is at this commit, else the session ends (error "bad-result")
+        commit=(_text, _none),  # run only while the branch is at it (else "bad-result"); diff.patch is then made from it
         seconds=(_number, _none),  # the runner ends the session after this long (error "timeout")
     ),
     "idea": _idea,

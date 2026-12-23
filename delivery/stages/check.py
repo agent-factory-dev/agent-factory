@@ -7,7 +7,7 @@ of the two it is, so a restarted loop knows it too.
 While the Claude login is at its usage limit, or Claude is down, nothing is started and the item waits. The Checking time limit and its one re-run belong to
 control/stages/timeouts.py: a checker it stopped is a lost one here, so the session gets no time limit of its own.
 Nothing the session writes is taken out of its clone but the verdict (delivery/session.py), and that counts only for the commit it was
-given (`_moved`). That commit is read before the diff, and the session does not run when the branch is on another one.
+given (`_moved`). That commit is read before the diff. The session does not run when the branch is on another one, and its diff.patch is made from it.
 A PASS counts only when it names what was run for each line, enough cases of the checker's own (`checker-cases` of the job type),
 and the builder's claims it compared (`_missed`).
 The checker's brief is agents/roles/checker.md, which the session runner loads by role. The prompt made here adds what differs per
@@ -108,7 +108,7 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
         return False
     try:
         pr = pulls.get(ctx.core, *parse_ref(claim["pr"]))  # before the diff: a later push leaves the branch off this commit
-        diff = pulls.diff(ctx.core, *parse_ref(claim["pr"]))
+        diff = pulls.diff(ctx.core, *parse_ref(claim["pr"]))  # refused when too large; the runner writes diff.patch again
     except GHError as e:
         if e.status != TOO_LARGE:
             raise
