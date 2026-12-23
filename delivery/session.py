@@ -446,6 +446,7 @@ class Keeper:
                 "allowRead": [*fs["allowRead"], tmp],
                 "allowWrite": [*fs["allowWrite"], tmp],
                 "denyWrite": [
+                    *wall.path_variants(self.files),  # what it is given: --add-dir would open it to writes
                     *wall.path_variants(self.state / "shell" / "tmp"),
                     *wall.tool_scratch(),
                     *map(os.path.expanduser, wall.DEFAULT_WRITE),
