@@ -101,7 +101,9 @@ class Bot:
 
     def _connect(self, cfg):
         if not (cfg.guild and cfg.owner):
-            raise ConfigError(f"{config_path()} names no Discord server or no owner yet: run factory-bot once, it fills them in")
+            raise ConfigError(
+                f"{config_path()} names no Discord server or no owner: run factory-bot setup --replace --guild <id> --owner <id>"
+            )
         self.cfg = cfg
         self.gateway = gateway.Gateway(cfg.token, self.memory, self._call, self.connected, self.pressed)
         self.thread = threading.Thread(target=self._listen, args=(self.gateway,), name=f"discord-{self.ctx.org}", daemon=True)

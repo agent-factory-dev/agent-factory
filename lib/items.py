@@ -1,4 +1,4 @@
-"""The item home: <site>/items/<id>/ holds everything about one taken item (docs/item-home.md). Loaded by path.
+"""The item home: <site>/items/<id>/ holds everything about one taken item (archive/docs/item-home.md). Loaded by path.
 
 inbox/ only receives new files from people. take() gives a file an id that is not in use (a clash gets
 <name>-2, -3, ...; nothing is refused or overwritten) and moves it to items/<id>/item.md. migrate() moves

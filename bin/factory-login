@@ -1,23 +1,22 @@
 #!/usr/bin/env python3
-"""Log an area into its own Claude account, then check the wall: one short command.
+"""Log an area into its own Claude account.
 
 usage: factory-login [<area>]      (no area: the one holding the current folder; state: <area>/.factory)
 
 Steps, one short line each:
   1. `claude auth login` with CLAUDE_CONFIG_DIR=<area>/.factory/config and the installer's real HOME, USER and LOGNAME (the
-     env site-run uses: lib/wall.py session_env, the real binary from FACTORY_CLAUDE or PATH). It opens the browser;
+     env a session gets: lib/wall.py session_env, the real binary from FACTORY_CLAUDE or PATH). It opens the browser;
      finish there. Nothing from your own Claude login is copied in.
   2. `claude auth status` in the same env: its exit status says whether the area is logged in (its text is never shown).
-  3. `site-check-wall <area>` (about 40 s): prints whether any row is OPEN, and those rows.
-Replaces the old two-step `CLAUDE_CONFIG_DIR=<area>/.factory/config claude`, then /login and /exit.
 
-Exit status: 0 logged in and the wall check has no OPEN row, 1 the login failed, the status says not logged in, or the
-wall check found something OPEN (or could not run), 2 bad use (not an area, no real claude binary, or an area with no
-settings: run site-new first).
+The loop makes an area for each repo it works in, under $AGENT_FACTORY_HOME/v1/areas/. A login of its own is needed only when the
+keychain holds no long-lived Claude token (docs/projects.md).
+
+Exit status: 0 logged in, 1 the login failed or the status says not logged in, 2 bad use (not an area, no real claude binary, or an
+area with no settings).
 """
 
 import importlib.util
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -47,7 +46,7 @@ def main():
         return 2
     site = area.state(where)
     if not (site / "config" / "settings.json").exists():
-        print(f"factory-login: the area {where} has no settings (run  site-new {where}  first)", file=sys.stderr)
+        print(f"factory-login: the area {where} has no settings: its first session makes them", file=sys.stderr)
         return 2
     try:
         binary = wall.claude_binary()
@@ -79,22 +78,7 @@ def main():
         return 1
     print(f"factory-login: logged in {name}", flush=True)
 
-    print("factory-login: wall check (about 40 s)...", flush=True)
-    check = subprocess.run(
-        [sys.executable, "-I", str(ROOT / "bin" / "site-check-wall"), str(where)],
-        env=os.environ,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    openrows = [ln for ln in check.stdout.splitlines() if "OPEN" in ln]
-    if check.returncode == 0:
-        print(f"factory-login: wall check done, no row OPEN. {name} is ready.")
-        return 0
-    for ln in openrows:
-        print(ln)
-    print(f"factory-login: wall check found a problem (exit {check.returncode}). Details:  site-check-wall {where}", file=sys.stderr)
-    return 1
+    return 0
 
 
 if __name__ == "__main__":

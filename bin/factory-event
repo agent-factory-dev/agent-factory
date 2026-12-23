@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Append one event to $AGENT_FACTORY_HOME/events/<site>.jsonl (see docs/events.md).
+"""Append one event to $AGENT_FACTORY_HOME/events/<site>.jsonl (the fields: `event` in main; the stages and
+held reasons: core/ontology.yaml).
 
 <site> is a plain name, or an area's path: then the file is events/<the area's id>.jsonl (two areas with the same
-folder name never share one) and the event's "site" is the area's label (display only) and "area" its id. The
-events stay in the factory home until item 27e moves them into each area."""
+folder name never share one) and the event's "site" is the area's label (display only) and "area" its id.
+factory-project writes one for each change of a deliverable; factory-dashboard shows them."""
 
 import importlib.util
 import json

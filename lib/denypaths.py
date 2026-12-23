@@ -1,7 +1,7 @@
 """Deny paths (item 24a): paths in the area no builder may change. Loaded by path; stdlib only.
 
 The globs come from lib/recipe.py (the site file's "## Deny paths", checked by recipe.check_glob) plus the core's floor
-(core/ontology.yaml deny_paths), which always applies: an area adds, never removes. Glob rules (docs/site-recipe.md):
+(core/ontology.yaml deny_paths), which always applies: an area adds, never removes. Glob rules (archive/docs/site-recipe.md):
 a pattern is relative to the area's root and anchored there; '*' and '?' match within one name (never a '/'); '**' as a
 whole name matches any number of folders (also none); a pattern that names a folder covers everything in it; names are
 compared after Unicode NFKC and case folding (macOS folders fold case and Unicode forms, so INFRA/x, a long-s

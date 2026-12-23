@@ -7,7 +7,6 @@ settings-reference, memory, permissions, sandbox-reference, cli-reference) and t
 2.1.341 on 2026-12-16. See the commit message for the page of each.
 """
 
-import importlib.machinery
 import importlib.util
 import os
 import re
@@ -667,24 +666,14 @@ def md_excludes(site_dir, installer):
 
 
 class SourceError(Exception):
-    """A .factory/source that factory-config cannot read, or a source it refuses: the wall cannot be built."""
+    """An area with a `source` file. Only the prototype made one, and only it could read it: the wall cannot be built."""
 
 
 def site_sources(site_dir):
-    """This area's own source path (the one line of <state>/source), as read and checked by factory-config's source()
-    (its only parser), and resolved. No other area is ever listed. A source file that cannot be read, or a source
-    check_source refuses, raises SourceError: callers fail closed (wall check OPEN, site-run refuses)."""
-    loader = importlib.machinery.SourceFileLoader(
-        "factory_config_wall",
-        str(Path(__file__).resolve().parents[1].joinpath("bin", "factory-config")),
-    )
-    fc = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(fc)
-    try:
-        src = fc.source(site_dir)
-    except (OSError, UnicodeDecodeError, ValueError, fc.ConfigError) as e:
-        raise SourceError(f"{Path(site_dir) / 'source'} does not load: {str(e)[:150]}") from e
-    return path_variants(src) if src else []
+    """Fail closed: a `source` file names a folder the wall would have to deny, and nothing here can read it."""
+    if os.path.lexists(Path(site_dir) / "source"):
+        raise SourceError(f"{Path(site_dir) / 'source'} is there: an area made by the prototype (archive/) cannot be used")
+    return []
 
 
 def deny_read(site_dir, installer):

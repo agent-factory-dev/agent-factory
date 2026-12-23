@@ -41,21 +41,21 @@ def label(area):
 
 def find(arg=None):
     """The area (its real path) named by `arg`, else the one holding the current folder (nearest first).
-    NotArea if there is none: the caller exits 2 with the site-new command."""
+    NotArea if there is none: the caller exits 2."""
     if arg is not None:
         p = Path(arg).resolve()
         if not is_area(p):
-            raise NotArea(f"{arg} is not an area (no {STATE}/id in it): make it one with  site-new {arg}")
+            raise NotArea(f"{arg} is not an area (no {STATE}/id in it)")
         return p
     here = Path.cwd().resolve()
     for p in (here, *here.parents):  # the nearest folder with .factory or .git decides
         if os.path.lexists(state(p)):
             if is_area(p):
                 return p
-            raise NotArea(f"{p} has a {STATE} that is not a finished area: run  site-new {p}")
+            raise NotArea(f"{p} has a {STATE} that is not a finished area")
         if os.path.lexists(p / ".git"):
-            raise NotArea(f"{p} is a git repo but not an area: run  site-new {p}  here, or give the area's path")
-    raise NotArea(f"no area holds {here}: give the area's path, or make this folder one with  site-new .")
+            raise NotArea(f"{p} is a git repo but not an area: give the area's path")
+    raise NotArea(f"no area holds {here}: give the area's path")
 
 
 def split(argv, rest):

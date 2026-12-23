@@ -1,28 +1,18 @@
 #!/usr/bin/env python3
-"""factory-install: install the plugin for this machine, or pin a copy of it in one area.
+"""factory-install: install the committed code for this Mac.
 
 Usage: factory-install [--dirty]
-       factory-install --area <area> [--approve <tree sha256>]
 
-factory-install copies the plugin to $AGENT_FACTORY_HOME/plugin/<version>-<short git sha>/, writes
-<version>-<short sha>.lock beside it (version, commit, tree hash) and points $AGENT_FACTORY_HOME/plugin/current at
-it. The install also holds the commands themselves (bin/, lib/, bot/, templates/, config/, finish/): run them from
-plugin/current/bin/ (<name> there), never from a checkout; the Discord bot's uv environment is made inside it. Only the
-plugin parts below are hashed in the lock and copied into an area. If ~/.local/bin exists and is on PATH, owner commands
-(factory-setup, factory-login, factory-bot, site-add, site-run, site-approve, factory-dashboard) are linked there (never made, no shell file edited; default home only).
-This machine-wide install is only the SOURCE of each area's copy: no session loads or reads it. The copy is made
-from the COMMITTED tree (`git archive HEAD` of .claude-plugin/, agents/, skills/ and core/, which holds the floors),
-never the working tree, so an untracked or edited file is never installed. It refuses if those folders have
-uncommitted changes (edited, staged or untracked files) unless --dirty is given (the install is still the commit,
-named <version>-<sha>-dirty). A symlink in the commit is refused: none is followed. Old versions are kept. Run again
-after changing and committing the plugin.
-
-factory-install --area <area> pins that install in the area (item 27d, lib/plugincopy.py): <area>/.factory/plugin/
-(what the area's sessions load: --plugin-dir) and <area>/.factory/plugin.lock (version, commit, tree hash). site-run
-refuses (exit 2) while the copy is missing, has no lock, or is not what the lock pins, and names this command. The
-first copy needs nothing more. Changing a pinned copy is red: the command shows the version change and the new tree
-hash and changes nothing until the owner types it:  factory-install --area <area> --approve <tree sha256>. The old
-copy is moved to <area>/.factory/archive/ (never deleted). Safe to run again after a kill.
+Copies the commands and the plugin parts to $AGENT_FACTORY_HOME/plugin/<version>-<short git sha>/, writes <version>-<short sha>.lock
+beside it (version, commit, tree hash) and points $AGENT_FACTORY_HOME/plugin/current at it. Two things run from there, so that
+changes in a checkout never reach them: the session starter of docs/projects.md, and the owner's own sessions with the skills
+(skills/README.md). The v1 loop does not: `factory service install` makes a copy of its own.
+If ~/.local/bin exists and is on PATH, the owner's commands (OWNER_COMMANDS) are linked there (never made, no shell file edited; default
+home only).
+The copy is made from the COMMITTED tree (`git archive HEAD`), never the working tree, so an untracked or edited file is never
+installed. It refuses if a plugin part (.claude-plugin/, agents/, skills/, core/) has uncommitted changes (edited, staged or untracked
+files) unless --dirty is given (the install is still the commit, named <version>-<sha>-dirty). A symlink in the commit is refused: none
+is followed. Old versions are kept. Run again after changing and committing the code.
 """
 
 import importlib.util
@@ -36,18 +26,8 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXTRA = ("bin", "lib", "bot", "templates", "config", "finish")  # the commands themselves: installed beside the plugin parts
-OWNER_COMMANDS = (
-    "factory-setup",
-    "factory-login",
-    "factory-bot",
-    "site-add",
-    "site-run",
-    "site-approve",
-    "factory-dashboard",
-    "site-status",
-    "site-dashboard",
-)
+EXTRA = ("bin", "lib", "bot", "templates")  # the commands themselves: installed beside the plugin parts
+OWNER_COMMANDS = ("factory-login", "factory-bot", "factory-dashboard")
 
 
 def _lib(name):
@@ -78,7 +58,7 @@ def link_commands(home, env):
     out = []
     if not on_path:
         return [
-            f"commands: run them by path, e.g.  {cur / 'factory-setup'}  (or make ~/.local/bin and put it on PATH, then run factory-install again)"
+            f"commands: run them by path, e.g.  {cur / 'factory-dashboard'}  (or make ~/.local/bin and put it on PATH, then run factory-install again)"
         ]
     for name in OWNER_COMMANDS:
         if not (ROOT / "bin" / name).is_file():
@@ -94,47 +74,8 @@ def link_commands(home, env):
     return out
 
 
-def area_install(argv, home):
-    """factory-install --area <area> [--approve <tree>]: the area's pinned copy (lib/plugincopy.py)."""
-    approve = None
-    if "--approve" in argv:
-        i = argv.index("--approve")
-        if i + 1 >= len(argv):
-            print("factory-install: --approve needs the new tree sha256", file=sys.stderr)
-            return 2
-        approve = argv.pop(i + 1)
-        argv.pop(i)
-    if len(argv) != 1:
-        print(__doc__.strip())
-        return 2
-    area, wall, plugincopy = _lib("area"), _lib("wall"), _lib("plugincopy")
-    try:
-        where = area.find(argv[0])
-    except area.NotArea as e:
-        print(f"factory-install: {e}", file=sys.stderr)
-        return 2
-    why = area.refusals(wall, where)
-    if why:
-        print("factory-install: " + "\n".join(why), file=sys.stderr)
-        return 2
-    try:
-        _, lines = plugincopy.install(area.state(where), home, approve)
-    except plugincopy.PluginCopyError as e:
-        print(f"factory-install: {e}", file=sys.stderr)
-        return 1
-    except OSError as e:
-        print(
-            f"factory-install: the area's plugin copy could not be made ({e}); nothing is in use until it is: run it again", file=sys.stderr
-        )
-        return 1
-    print("\n".join(lines))
-    return 0
-
-
 def main(argv):
     home = Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
-    if argv[:1] == ["--area"]:
-        return area_install(argv[1:], home)
     dirty_ok = "--dirty" in argv
     if [a for a in argv if a != "--dirty"]:
         print(__doc__.strip())
@@ -188,13 +129,13 @@ def main(argv):
         return 1
     shutil.rmtree(dest, ignore_errors=True)
     tmp.rename(dest)
-    plugincopy.write_lock(root / f"{name}.lock", version, full, tree)  # the source of every area's copy (27d)
+    plugincopy.write_lock(root / f"{name}.lock", version, full, tree)
     link, newlink = root / "current", root / ".current.new"
     if newlink.is_symlink() or newlink.exists():
         newlink.unlink()
     newlink.symlink_to(name)  # relative: the folder can move with the home
     os.replace(newlink, link)
-    print(f"installed {name} at {dest} (tree {tree})\ncurrent -> {name}\nPin it in an area with  factory-install --area <area>")
+    print(f"installed {name} at {dest} (tree {tree})\ncurrent -> {name}")
     print("\n".join(link_commands(home, os.environ)) or f"commands: {root / 'current' / 'bin'}/<name>")
     return 0
 
