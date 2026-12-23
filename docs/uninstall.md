@@ -116,7 +116,7 @@ is not listed: its folder stays, with the text it read. `events`, `logs`, `drop`
 | What | Take it out | If it is left |
 |---|---|---|
 | `Claude Code`, if installed for the factory | Only when nothing else uses it: https://code.claude.com/docs/en/setup#uninstall-claude-code . Sign areas out first (above) | The program stays on the Mac |
-| `uv`, if installed for the factory | Only when nothing else uses it: https://docs.astral.sh/uv/getting-started/installation/#uninstallation | The program and its cache stay on the Mac |
+| `uv`, if installed for the factory | Only when nothing else uses it: `brew uninstall uv` | The program and its cache stay on the Mac |
 | `v1/config`, a copy of each site's config | Move `<org>.yaml` | `factory` commands with no org named still take it into account |
 | `v1/service`, the copies of the code that the loop ran | Move the folder | Disk space |
 | `v1/areas`, one folder per repo with Claude's settings, clones and a package cache | For an area that `factory-login` signed in, first `CLAUDE_CONFIG_DIR=<area>/.factory/config claude auth logout`. Then move the folders | Copies of the repos, and any such sign-in, stay on the Mac |

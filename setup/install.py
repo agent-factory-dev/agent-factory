@@ -56,7 +56,7 @@ STEPS = {
     ),
     "uv": (
         "Install uv: a build installs the packages of {repos} with it (there is a uv.lock), and the loop service finds no uv in "
-        "{places}. Run `curl -LsSf https://astral.sh/uv/install.sh | sh`"
+        "{places}. With Homebrew (https://brew.sh), run `brew install uv`"
     ),
     "claude": (
         "Give the factory's sessions a Claude login of their own: run `claude setup-token` and sign in, then store the token it prints "

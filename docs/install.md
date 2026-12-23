@@ -101,7 +101,8 @@ The installer looks for them where the loop service looks: `~/.local/bin`, `/opt
 `/bin`. The shell's `PATH` does not count.
 
 - **Claude Code**, always. A wrapper script named `claude` does not count. Install: `curl -fsSL https://claude.ai/install.sh | bash`
-- **uv**, when an enabled repo has a `uv.lock`. Install: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+- **uv**, when an enabled repo has a `uv.lock`. Install it with Homebrew (https://brew.sh): `brew install uv`. A session's sandbox can
+  also find this one by name, which it cannot do for a `uv` under the home folder.
 
 ### Dead-man check
 

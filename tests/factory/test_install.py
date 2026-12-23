@@ -25,7 +25,7 @@ DOC = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
 PROJECTS = (ROOT / "docs" / "projects.md").read_text(encoding="utf-8")  # says how to make the Claude token
 APP = ("--app-id", fake.APP_ID, "--installation-id", fake.INSTALLATION_ID, "--repo", DEMO)
 MACHINE = ("--identity", "machine-user", "--repo", DEMO)
-GET_UV = "`curl -LsSf https://astral.sh/uv/install.sh | sh`"
+GET_UV = "`brew install uv`"
 GET_CLAUDE = "`curl -fsSL https://claude.ai/install.sh | bash`"
 
 
