@@ -32,8 +32,8 @@ Name it with `--repo <org>/<repo>`. It must be in the org.
 
 - **CI and a required check, for merging without a person.** A workflow in `.github/workflows/` runs on pull requests, and the default branch
   requires its check (a ruleset or branch protection). Without both, each ticket ends in `Your merge`, where a person merges the pull request.
-  A private repo on a free GitHub plan cannot require a check. The installer prints this as readiness 0 (`require the check` or `add CI`)
-  and lists no step for it.
+  A private repo on a free GitHub plan cannot require a check. The installer and `factory readiness` report readiness 0 and say that a
+  person merges each change there. The installer lists no step for it.
 - **The build backend in `uv.lock`.** With a `uv.lock`, the factory runs `uv sync --frozen` before a session and builds the repo's own
   package with a backend from that file. If the backend is not locked, every build stops at this step and the ticket ends in `Blocked`.
   Some versions of `uv init` set up `uv_build` without locking it (0.14.0 does): run `uv add --dev uv_build`, or for hatchling

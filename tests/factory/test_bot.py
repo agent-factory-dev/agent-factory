@@ -408,6 +408,15 @@ def test_retry_unblocks_as_a_person_does():
         assert "is not Blocked any more (it is in Ready)" in w.press("retry", item) and len(w.events()) == w.events().index(event) + 1
 
 
+def test_a_ticket_that_retry_unblocks_is_taken_at_once():
+    with Buttons() as w:
+        item = w.put(STATE.BUILDING)
+        contracts.block(w.ctx(), item, REASON.NEEDS_DECISION, "A or B?", error="timeout")  # the claim says to wait
+        w.press("retry", item)
+        w.go(found=MOVES | {"claim": FOUND["claim"]})
+        assert w.status(item) == STATE.TAKEN
+
+
 def test_retry_is_done_by_the_tick_alone():
     """In the bot's own thread, a stage could see the new Status before its marker and take it for a person's drag: two events."""
     with Buttons() as w:

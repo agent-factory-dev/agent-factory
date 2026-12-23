@@ -63,6 +63,8 @@ def _settle(ctx, card):
         return
     elif _allowed(ctx, marker, now):
         _let_go(ctx, card.name, marker, f"a person moved it to {now}")  # triage may be scoring an Inbox item
+        if (marker, now) == (STATE.BLOCKED, STATE.READY):
+            contracts.stop_waiting(ctx, card.name)  # first: killed after the move is kept, nothing would come back here
         status.accept_human_move(card.name)
     else:
         said = _say(ctx, card.name, _why(ctx, marker, now))  # first: killed after the undo, nobody would know why it went back

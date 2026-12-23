@@ -16,7 +16,7 @@ from collections import Counter
 from bot.core import escape
 from bot.gateway import button_row
 from control import config, loop, service, site
-from control.contracts import BLOCK_REASON, NOTHING, STATE, claude_down, key, limited_until, soon
+from control.contracts import BLOCK_REASON, NOTHING, STATE, claude_down, key, limited_until, soon, stop_waiting
 from control.status import CODE_STATUS, STATUS
 from github import core, issues
 from reports import digest
@@ -115,6 +115,7 @@ def _retry(ctx, item, state, name):
     reason, move = ctx.fields(item).get(BLOCK_REASON), ctx.onto.move(STATE.BLOCKED, STATE.READY, "human")
     ctx.write_fields(item, {BLOCK_REASON: None})  # first: after a kill here it is still Blocked, and a second press goes on
     try:
+        stop_waiting(ctx, item)
         ctx.move(item, STATE.READY, "Retry pressed in Discord", who="human", what=move["id"])
     except Exception:
         ctx.write_fields(item, {BLOCK_REASON: reason})  # without it code would never clear an outside-down
