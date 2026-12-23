@@ -9,6 +9,7 @@ A new config is `paused: true`, so nothing is worked before `factory start`. An 
 import plistlib
 import re
 import shlex
+import shutil
 import stat
 from pathlib import Path
 from xml.parsers.expat import ExpatError
@@ -19,6 +20,7 @@ from delivery import readiness, session
 from github import core, files, projects
 from github.core import GHError
 from github.owner import OwnerCore
+from lib import wall
 from setup.boardbuild.fields import BoardError
 from setup.cmd import board
 
@@ -48,6 +50,14 @@ STEPS = {
         '`security add-generic-password -U -s {item} -a {org} -w "$(cat <file>.pem)"`. Then delete the file.'
     ),
     "app-refused": "GitHub refuses the App's sign-in ({why}). Check `app_id`, `installation_id` and the key in the keychain item {item}.",
+    "claude-program": (
+        "Install Claude Code, which runs the factory's sessions: the loop service finds no `claude` program in {places} "
+        "(a wrapper script does not count). Run `curl -fsSL https://claude.ai/install.sh | bash`"
+    ),
+    "uv": (
+        "Install uv: a build installs the packages of {repos} with it (there is a uv.lock), and the loop service finds no uv in "
+        "{places}. Run `curl -LsSf https://astral.sh/uv/install.sh | sh`"
+    ),
     "claude": (
         "Give the factory's sessions a Claude login of their own: run `claude setup-token` and sign in, then store the token it prints "
         "(the command asks for it): `security add-generic-password -U -s " + session.CLAUDE_ITEM + " -a claude -w`"
@@ -97,6 +107,7 @@ STEPS = {
     ),
 }
 OPTIONAL = ("dead-man", "discord")  # steps a site may leave: the loop runs without them
+PLACES = ", ".join(service.PATHS)  # where the loop service looks for programs, whatever this shell's PATH says
 
 
 def _refused(e):
@@ -178,7 +189,8 @@ class Install:
         self.app = self.cfg["identity"] == APP
         if not new:
             self._differences()
-        self._claude_login()  # first: an error in the sign-in check must not hide it
+        self._claude()  # this and uv first: an error in the sign-in check must not hide them
+        self._uv()
         if not self._identity(new):
             if new and not self.o.repo:
                 self.step("repos-new")
@@ -250,10 +262,32 @@ class Install:
         except core.ConfigError:
             return False
 
-    def _claude_login(self):
-        """The token the factory's sessions sign in to Claude with. Only whether it is there is looked at."""
+    def _claude(self):
+        """The Claude Code program the sessions run, found as the session runner finds it, and the token they sign in with (only
+        whether it is there is looked at). A FACTORY_CLAUDE of this shell does not count: the loop service does not get it."""
+        try:
+            wall.claude_binary(service.search_path(), pinned="")
+        except wall.NoClaude:
+            self.step("claude-program", places=PLACES)
         if not self._stored(session.CLAUDE_ITEM):
             self.step("claude")
+
+    def _uv(self):
+        """A build of a repo with a uv.lock installs its packages with uv (delivery/session.py)."""
+        if shutil.which("uv", path=service.search_path()):
+            return
+        if locked := [r for r in self.cfg["enabled_repos"] if self._locked(r)]:
+            self.step("uv", repos=", ".join(locked), places=PLACES)
+
+    def _locked(self, repo):
+        """Has its default branch a uv.lock? Read from the folder's list: GitHub does not give a large file's content."""
+        try:
+            top = self.owner.rest("GET", f"/repos/{repo}/contents")
+        except GHError as e:
+            if e.status != MISSING:  # missing: an empty repo, or one the access check names
+                raise
+            return False
+        return any(f["name"] == "uv.lock" for f in top)
 
     def _identity(self, new):
         """Can the factory sign in to GitHub? Notes a step for each thing that is missing."""

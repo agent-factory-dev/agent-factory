@@ -779,10 +779,10 @@ def _is_script(path):
         return True
 
 
-def claude_binary(env_path=None):
+def claude_binary(env_path=None, pinned=None):
     """The real claude binary: FACTORY_CLAUDE, else the first `claude` on PATH that is not a
-    shell-script wrapper (e.g. a terminal's hook shim), resolved through symlinks."""
-    pinned = os.environ.get("FACTORY_CLAUDE")
+    shell-script wrapper (e.g. a terminal's hook shim), resolved through symlinks. `pinned` "" leaves FACTORY_CLAUDE out."""
+    pinned = os.environ.get("FACTORY_CLAUDE") if pinned is None else pinned
     if pinned:
         return str(Path(pinned).resolve())
     if env_path is None:

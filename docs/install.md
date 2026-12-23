@@ -95,6 +95,14 @@ Not tried on a live org: whether such a token may read the checks of a private r
 - **The sign-in is refused.** For an App, check `app_id`, `installation_id` and the stored key. For a machine user, make a new token and store it.
 - **The CI set-up of a repo is not shown.** Check the identity's repository permissions against the list above.
 
+### Programs a build needs
+
+The installer looks for them where the loop service looks: `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and
+`/bin`. The shell's `PATH` does not count.
+
+- **Claude Code**, always. A wrapper script named `claude` does not count. Install: `curl -fsSL https://claude.ai/install.sh | bash`
+- **uv**, when an enabled repo has a `uv.lock`. Install: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+
 ### Dead-man check
 
 It alerts when the loop stops. The installer does not ping it, so it stays "new" until the loop runs.
