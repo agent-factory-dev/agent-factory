@@ -37,11 +37,13 @@ ok "no hard-coded stage list in bin/ or lib/" $?
 # any path to a factory script (BIN / "x", ROOT / "bin" / "x") in a command must follow "-I" (a shebang would start it without -I)
 ! grep -rnE '(BIN|"bin") / "' bin lib $SIX | grep -v SourceFileLoader | grep -v '"-I"'; ok "every subprocess of a factory python script passes -I" $?
 
-# ---- names out (the org's name is no personal name: links to its repos need it)
-named() { grep -rniE "eoin|/Users/" "$@" --exclude-dir=__pycache__ --exclude=test_source_scans.sh | sed 's/eoin-james-factory-lab//g' | grep -iE "eoin|/Users/"; }
+# ---- names out (the org's name is no personal name: links to its repos need it; nor is GitHub's /users/{name} a home path)
+named() { grep -rniE "eoin|/Users/" "$@" --exclude-dir=__pycache__ --exclude=test_source_scans.sh | sed -e 's/eoin-james-factory-lab//g' -e 's|/users/{||g' | grep -iE "eoin|/Users/"; }
 ! named bin lib $SIX core agents skills templates bot docs archive README.md tests .claude-plugin; ok "no personal name or home path in plugin code or docs" $?
 printf 'https://github.com/eoin-james-factory-lab/x\n' > "$SCAN/org"; printf 'eoin-james-factory-lab by Eoin\n' > "$SCAN/person"
 ! named "$SCAN/org" >/dev/null && named "$SCAN/person" >/dev/null; ok "...the org's name passes, a person's name beside it does not" $?
+printf 'rest("GET", f"/users/{slug}")\n' > "$SCAN/route"; printf '/%s/x/{y}\n' Users > "$SCAN/home"
+! named "$SCAN/route" >/dev/null && named "$SCAN/home" >/dev/null; ok "...GitHub's route for a user passes, a home path does not" $?
 
 # ---- one parser for notify.json
 grep -rIn "notify.json" bin lib $SIX | grep -v "^lib/notify.py\|^lib/area.py" | grep -v "#" | grep -q . && n=1 || n=0

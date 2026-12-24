@@ -19,6 +19,7 @@ from control.contracts import CONFIDENCE, IMPACT, SIZE, SOURCE, SOURCE_FIELD, ST
 from delivery.cmd import ticket as ticket_cmd
 from github import fields, hierarchy, issues, projects
 from github.core import Core, GHError
+from ideas import filing
 from ideas.cmd import dump as dump_cmd
 from ideas.cmd import idea as idea_cmd
 from ideas.stages import dropfolder
@@ -277,6 +278,53 @@ def test_only_issues_changed_since_the_file_was_written_are_read():
         os.utime(w.ctx().home / "drop" / "talk-1.json", (written, written))
         assert not tick(w).failed
         assert w.lists == ["state=all&since=2026-12-20T12:00:00Z&per_page=100&page=1"]
+
+
+def plant(w, name, place):
+    """An issue that somebody else opened, with the mark of a drop file as its last line."""
+    number = issues.create(w.core, WORK, "planted", f"text\n\n{filing._mark(name, place)}")["number"]
+    w.server.issues[(WORK, number)]["user"] = {"login": "someone", "id": 9001, "type": "User"}
+    return number
+
+
+def test_a_mark_in_somebody_elses_issue_does_not_stop_a_file():
+    """And the factory still knows its own issues, which GitHub does not show as the App's, after a cut-short run."""
+    for identity in ("machine-user", "app"):
+        with world(identity=identity) as w:
+            for place in range(3):
+                plant(w, "talk-1", place)
+            contracts.drop(w.ctx().home, "talk-1", DROP)
+            w.gh.set_fields, real = None, w.gh.set_fields  # cut short: no move to Inbox
+            assert tick(w).failed
+            w.gh.set_fields = real
+            assert not tick(w).failed and names(w, "done") == ["talk-1.json"], identity
+            ours = opened(w)[3:]
+            assert [i["title"] for i in ours] == ["Braindump", IDEA["title"], SECOND["title"]], identity
+            assert children(w, 4) == [5, 6] and w.status("work.idea.5") == w.status("work.idea.6") == STATE.INBOX
+            assert children(w, 1) == []
+
+
+def test_a_command_takes_no_text_that_ends_in_a_drop_files_mark():
+    """The factory would open that issue, and take the drop file's item for filed."""
+    with world() as w:
+        built(w)
+        mark = filing._mark("talk-1", 1)
+        code, _, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", f"Y\n{mark}")
+        assert code == 1 and "mark" in err, err
+        code, _, err = run(dump_cmd, w, "--title", "T", stdin=io.StringIO(f"text\n{mark}\n"))
+        assert code == 1 and "mark" in err and opened(w) == [], err
+
+
+def test_a_mark_in_somebody_elses_sub_issue_takes_up_room():
+    with world() as w:
+        ticket = w.put(STATE.BUILDING)
+        for n in range(99):
+            child = issues.create(w.core, WORK, f"child {n}", "text")
+            hierarchy.add_sub_issue(w.core, WORK, 1, child["id"])
+        number = plant(w, "one", 1)
+        hierarchy.add_sub_issue(w.core, WORK, 1, w.server.issues[(WORK, number)]["id"])
+        contracts.drop(w.ctx().home, "one", {"kind": "ideas", "source": SOURCE.AGENT_IN_WORK, "parent": ticket, "ideas": [IDEA]})
+        assert not tick(w).failed and names(w, "bad") == ["one.json"] and len(opened(w)) == 101
 
 
 def test_the_folder_waits_while_paused():

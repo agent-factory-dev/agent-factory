@@ -8,8 +8,10 @@
   jwt_ttl_s, token_refresh_margin_s              (app: JWT lifetime, refresh an installation token this long before it expires)
   retries, retry_base_s                          (retry on 5xx and secondary limits: wait Retry-After, else retry_base_s * 2^n)
   min_mutation_spacing_s                         (least gap between two writes)
-`core.own(comments)` keeps those by the identity signed in here: the App's bot user, or the machine user.
-Secrets are read at call time (machine user: every call; app: the key when a token is minted), held only in memory,
+`core.own(comments)` keeps those by the identity signed in here: the App's bot user, or the machine user. `core.opened(issues)`
+is the same for issues.
+Secrets are read at call time (machine user: every call; app: the key when a token is minted or the App asks who it is), held only
+in memory,
 and never logged or put in an error. Tests pass `transport`, `keychain`, `sleep`, `clock` and `mono` in place of the real ones.
 """
 
@@ -121,6 +123,7 @@ class Core:
         self._token = self._expires = None  # the App's installation token and when it ends (epoch s)
         self._last_mutation = None
         self._me = (None, None)  # the machine user's (token, user id)
+        self._bot = None  # the user id of the App's bot
 
     def _need(self, key):
         if key not in self.cfg:
@@ -152,8 +155,21 @@ class Core:
             self._me = (token, self.rest("GET", "/user")["id"])
         return [c for c in comments if (c.get("user") or {}).get("id") == self._me[1]]
 
+    def opened(self, issues):
+        """Those of these issues, as GitHub returned them, that the factory's identity opened. GitHub names the App on its comments
+        but not on its issues, so an App's issues are told by the user id of its bot."""
+        if self.identity != "app" or not issues:
+            return self.own(issues)
+        if self._bot is None:
+            slug = self._send("GET", "/app", None, bearer=self._jwt())["slug"]
+            self._bot = self.rest("GET", f"/users/{slug}%5Bbot%5D")["id"]
+        return [i for i in issues if (i.get("user") or {}).get("id") == self._bot]
+
+    def _jwt(self):
+        return sign_jwt(self._need("app_id"), self.keychain(self._need("keychain_app_key")), self.clock(), self._need("jwt_ttl_s"))
+
     def _mint(self):
-        jwt = sign_jwt(self._need("app_id"), self.keychain(self._need("keychain_app_key")), self.clock(), self._need("jwt_ttl_s"))
+        jwt = self._jwt()
         path = f"/app/installations/{self._need('installation_id')}/access_tokens"
         data = self._send("POST", path, {}, bearer=jwt, mutation=False)
         self._token, self._expires = data["token"], _parse_time(data["expires_at"])

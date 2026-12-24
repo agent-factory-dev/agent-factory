@@ -95,9 +95,10 @@ The installer prints only the ones that are missing, with the names filled in. S
 
 A ticket's records (who holds it, the check's verdict, its split, its scores) count only when the identity named in the config wrote them.
 After a change to another App, to another machine user or to the other kind of identity, the factory does not read what the one
-before wrote. Change it only while no
-ticket is between Taken and Done (Sent back and Blocked included) and no split ticket waits for its children. Ideas scored before the
-change keep their scores, but a later duplicate no longer raises their Confidence, and a ticket made before it is reshaped from its own text.
+before wrote, and does not know the issues the one before opened from a drop file. Change it only while no
+ticket is between Taken and Done (Sent back and Blocked included), no split ticket waits for its children and no file waits in the drop
+folder. Ideas scored before the change keep their scores, but a later duplicate no longer raises their Confidence, a match with an Idea
+merged before the change is not followed to where it went, and a ticket made before it is reshaped from its own text.
 
 ### GitHub identity: an App (first choice)
 
