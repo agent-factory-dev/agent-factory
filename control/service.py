@@ -168,7 +168,7 @@ def service_state():
 def install(org, load=True, commit=None):
     site_ = site.Site(org)
     try:
-        site_.fetch()  # makes the local copy when there is none
+        site_.fetch()  # stops here when this Mac has no site for the org
     except (core.GHError, core.ConfigError, config.ConfigError):
         site_.reseed()  # the copy's sign-in no longer works: read it again while a person's gh login is at hand
         site_.fetch()  # still broken: stop here, before a job that could never work is loaded

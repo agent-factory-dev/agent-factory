@@ -575,7 +575,13 @@ def test_a_config_that_is_there_already_is_used_only_from_an_org_the_owner_owns(
             code, _, err = w.install()
             assert code == 1 and ORG in err and read == [] and w.writes() == before and not copy.exists(), (role, err)
         w.role = {"role": "admin", "state": "active"}
-        assert w.install()[0] == 0 and copy.read_text() == w.server.repos[WORK][PATH]
+        good = w.server.repos[WORK][PATH]
+        w.server.repos[WORK][PATH] = good.replace("https://api.github.com", "https://api.invalid")
+        before = w.writes()
+        code, _, err = w.install()
+        assert code == 1 and "another address" in err and read == [] and w.writes() == before and not copy.exists(), err
+        w.server.repos[WORK][PATH] = good
+        assert w.install()[0] == 0 and copy.read_text() == good
         w.role = None  # not asked again: this Mac has the site
         assert w.install()[0] == 0
 

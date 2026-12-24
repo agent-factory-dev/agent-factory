@@ -513,23 +513,25 @@ def test_no_command_signs_in_for_an_org_without_a_site():
         w = Work(h)
         w.site.copy.unlink()
         site_ = w.new_site()
-        for act in (
-            site_.last_good,
-            site_.core,
-            site_.read,
-            lambda: service.set_paused(ORG, True, site_),
-            lambda: service.install(ORG),
-        ):
-            try:
-                act()
-                raise AssertionError(act)
-            except site.SiteError as e:
-                assert f"bin/factory install {ORG}" in str(e), e
-        orig, service.launchctl = service.launchctl, lambda *a: types.SimpleNamespace(returncode=1, stdout="", stderr="")
+        orig = service.launchctl, site.Site.__init__.__defaults__
+        service.launchctl = lambda *a: types.SimpleNamespace(returncode=1, stdout="", stderr="")
+        site.Site.__init__.__defaults__ = (site_.make_core, site_.seed, None)  # `install` makes a Site of its own
         try:
+            for act in (
+                site_.last_good,
+                site_.core,
+                site_.read,
+                lambda: service.set_paused(ORG, True, site_),
+                lambda: service.install(ORG),
+            ):
+                try:
+                    act()
+                    raise AssertionError(act)
+                except site.SiteError as e:
+                    assert f"bin/factory install {ORG}" in str(e), e
             assert "cannot be read: this Mac has no site" in "\n".join(service.status(ORG, site_))
         finally:
-            service.launchctl = orig
+            service.launchctl, site.Site.__init__.__defaults__ = orig
         assert w.seeds == 0 and w.signins == [] and not w.site.copy.exists()
 
 
