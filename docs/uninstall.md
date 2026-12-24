@@ -65,6 +65,22 @@ The running loop adds these to the enabled repos and the results repo.
 | `Size`, `Block reason`, `Source`, `Impact`, `Confidence`, `Value`, issue fields | Org Settings, Planning, Issue fields, Delete. This removes their values from every issue for good. A field that existed before the install: keep it, remove the added options, and set the saved option order and description back | Every issue of the org offers them |
 | `Priority`, an issue field GitHub makes by itself | Do not delete one that existed before. Edit it: rename `p0`, `p1`, `p2`, `p3` back to Urgent, High, Medium, Low (values on issues are kept) and set the saved option order and description back. One the factory created: delete it as above | Priorities are shown as p0 to p3, with the factory's description |
 
+Issue types and fields can also be deleted from the command line, and an issue type or `Priority` set back. Run these where the files saved
+before the install are, and check each id against its name first:
+
+```sh
+gh api orgs/<org>/issue-types --jq '.[] | [.id, .name] | @tsv'
+gh api orgs/<org>/issue-fields --jq '.[] | [.id, .name] | @tsv'
+gh api -X DELETE orgs/<org>/issue-types/<id>
+gh api -X DELETE orgs/<org>/issue-fields/<id>
+# Set back an issue type that existed before, such as Bug
+jq '.[] | select(.name == "<name>") | {name, description, color, is_enabled}' issue-types-before.json |
+  gh api -X PUT orgs/<org>/issue-types/<id> --input -
+# Set back Priority: its description, and the names, colours and order of its options
+jq '.[] | select(.name == "Priority") | {description, options: [.options[] | {id, name, color, priority} + (if .description then {description} else {} end)] | sort_by(.priority)}' issue-fields-before.json |
+  gh api -X PATCH orgs/<org>/issue-fields/<id> --input -
+```
+
 Comments, assignees, sub-issue links, blocked-by links and field values that the factory wrote are on the work repo's issues and go or stay with that repo.
 
 ## 4. The factory's identity
@@ -91,6 +107,9 @@ A site has an App or a machine user, named by `identity` in the config. Remove e
 | `Discord application` and its token | https://discord.com/developers/applications , the application, Delete App | The token keeps working |
 
 A bot and application that other sites or tools use stay. The names of channels and categories are those of `discord` in the site config.
+Sites that share a server have `needs-you`, `daily` and `controls` channels of the same names. Delete only this site's: those in the category
+named by `discord.category` (after the org when that is `null`). One that was dragged out of every category is still used, so delete it
+too if it was this site's. The one channel `<org>` of a config without `discord` is found by its name, wherever it is.
 
 ## 6. Keychain
 
@@ -109,9 +128,11 @@ Use the item names noted from the config. The commands below have the names the 
 First, for each area that `factory-login` signed in: `CLAUDE_CONFIG_DIR=<area>/.factory/config claude auth logout`. It does not work
 once the folder has moved. Then, when no other site and no [project tool](projects.md) uses `<home>`, move the whole folder elsewhere.
 
-On a Mac that keeps another site, move only `v1/config/<org>.yaml`, `v1/discord/<org>.json`, the folders `v1/areas/<org>__*` and the
-session folders that `grep -l '"<org>/' <home>/v1/sessions/*/job.json` lists. A session without a repo, such as the scoring of Ideas,
-is not listed: its folder stays, with the text it read. `events`, `logs`, `drop` and `v1/service` are shared by the sites and stay.
+On a Mac that keeps another site, move only `v1/config/<org>.yaml`, `v1/discord/<org>.json`, `v1/locks/loop-<org>.lock`, the folders
+`v1/areas/<org>__*` and the session folders that `grep -l '<org>/' <home>/v1/sessions/*/job.json` lists, each with the file
+`<folder>.shown.json` beside it, if there is one. If another org's name ends in this one's, check that each folder listed is this site's.
+A session whose text names no repo of the org is not listed, which can happen to the scoring of an Idea: its folder stays, with the text
+it read. `events`, `logs`, `drop` and `v1/service` are shared by the sites and stay.
 
 | What | Take it out | If it is left |
 |---|---|---|
