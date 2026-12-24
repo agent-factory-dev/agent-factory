@@ -227,9 +227,9 @@ class Install:
             files.commit(self.owner, self.work, branch, head, {site.CONFIG_PATH: text}, "Site config, from the factory's template")
             self.written = True
             self.done(f"write {site.CONFIG_PATH} in {self.work}")
-        self.site.keep(text)  # from here on this Mac has a site for the org
         self._board()
         if self._access():
+            self.site.keep(text)  # this Mac's site for the org: kept only once the sign-in reaches the work repo and its board
             self._service()
         self._alerts()
         return self._end()

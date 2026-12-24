@@ -586,6 +586,21 @@ def test_a_config_that_is_there_already_is_used_only_from_an_org_the_owner_owns(
         assert w.install()[0] == 0
 
 
+def test_a_sign_in_that_cannot_read_the_work_repo_is_not_kept():
+    """It would replace the copy that works, and the loop could then not read the commit that repairs the config."""
+    with world() as w:
+        w.install(*MACHINE)
+        copy = site.Site(ORG).copy
+        good = copy.read_text()
+        w.server.repos[WORK][PATH] = good.replace("agent-factory-machine-user", "other-item")
+        w.keychain["other-item-lab"] = w.keychain["agent-factory-machine-user-lab"]
+        w.hidden = {WORK}  # the new sign-in gets in, and does not see the work repo
+        code, out, _ = w.install()
+        assert code == 1 and f"cannot write to {WORK}" in out and copy.read_text() == good, out
+        copy.unlink()
+        assert w.install()[0] == 1 and not copy.exists()
+
+
 def test_an_org_whose_service_step_is_left_has_a_site_all_the_same():
     """`factory service install <org>`, which the step names, needs one."""
     with world() as w:
