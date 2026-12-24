@@ -1,4 +1,4 @@
-"""What a PR's branch holds against its base: the paths it changes, how far it is behind, and what a commit of it adds.
+"""What a PR's branch holds against its base: the paths a commit changes, how far it is behind, and what a commit of it adds.
 A `Core` first, a repo as "owner/name"."""
 
 import base64
@@ -8,17 +8,20 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
-from github.hierarchy import paged
-
-MAX_FILES = 3000  # GitHub lists no more files of a PR than this  # lint: ok
+MAX_FILES = 3000  # a change of this many paths is a person's: GitHub's own list of a PR's files stops here  # lint: ok
 
 
-def files(core, repo, number):
-    """Every path the PR touches, a renamed file under both names. None when GitHub does not list them all."""
-    rows = paged(core, f"/repos/{repo}/pulls/{number}/files")
-    if len(rows) >= MAX_FILES:
+def files(core, repo, base, head):
+    """{path: the mode `head` has it with, or None when it removes it} of every path the commit `head` changes since it left `base`
+    (a branch); a renamed file is under both names. Read from the trees of the two commits: GitHub's list of a PR's files is of what
+    its branch holds when asked, which is another commit while one is pushed and taken back. None when GitHub does not list every
+    file, or MAX_FILES or more changed."""
+    fork = core.rest("GET", f"/repos/{repo}/compare/{quote(base, safe='')}...{head}?per_page=1")["merge_base_commit"]["sha"]
+    was, now = (_tree(core, repo, sha) for sha in (fork, head))
+    if was is None or now is None:
         return None
-    return [p for r in rows for p in (r["filename"], r.get("previous_filename")) if p]
+    changed = sorted(p for p in was.keys() | now.keys() if was.get(p) != now.get(p))
+    return None if len(changed) >= MAX_FILES else {p: now[p][0] if p in now else None for p in changed}
 
 
 def behind(core, repo, base, head):
