@@ -20,7 +20,8 @@ MACHINE_BEARER = "fake-machine-user-token-0001"
 KEYCHAIN_TOKEN, KEYCHAIN_KEY = "factory-machine-token", "factory-app-key"
 APP_ID, INSTALLATION_ID = "424242", "99"
 MACHINE_USER = {"login": "factory-user", "id": 7001, "type": "User"}
-APP_BOT = {"login": "lab-factory[bot]", "id": 7002, "type": "Bot"}
+APP_SLUG = "lab-factory"
+APP_BOT = {"login": f"{APP_SLUG}[bot]", "id": 7002, "type": "Bot"}
 
 CFG = {
     "identity": "machine-user",
@@ -89,6 +90,7 @@ class FakeServer:
         hierarchy.install(self)
         files.install(self)
         self.route("GET", "/user", lambda srv, m, body, query, headers: srv.user(headers))
+        self.route("GET", rf"/users/{APP_SLUG}%5Bbot%5D", lambda srv, m, body, query, headers: (200, dict(APP_BOT)))
 
     def route(self, method, pattern, handler):
         self.routes.insert(0, (method, re.compile(pattern + "$"), handler))  # a test's own route comes before the area's
@@ -124,6 +126,8 @@ class FakeServer:
         installation = re.fullmatch(r"/app/installations/(\d+)/access_tokens", path)
         if installation:
             return self._mint(token, installation[1])
+        if path == "/app":  # the App itself answers only to its JWT
+            return (200, {}, {"id": int(APP_ID), "slug": APP_SLUG}) if self._jwt_ok(token) else (401, {}, {"message": "no JWT"})
         if token != MACHINE_BEARER and not (token in self.minted and self.clock.time() < self.minted[token]):
             return 401, {}, {"message": "Bad credentials"}
         if method != "GET":

@@ -35,6 +35,7 @@ from control.contracts import (  # fmt: skip
     key,
     limited_until,
     notes,
+    own_comments,
     quiet,
     read_claim,
     session_failed,
@@ -174,7 +175,7 @@ def _inbox(ctx, item, me):
 
 def _followed(ctx, item):
     """The number `_close` named before a kill, or None: a person closed it."""
-    said = [INTO.match(c["body"]) for c in issues.comments(ctx.core, *ctx.issue(item))]
+    said = [INTO.match(c["body"]) for c in own_comments(ctx, item)]
     return next((m[1] for m in said if m), None)
 
 
@@ -261,10 +262,10 @@ def _apply(ctx, item, me, result, shown, usage):
 
 
 def _follow(ctx, items, numbers):
-    """Fill in where merged items went, from the comment `_merge` or a person left on them."""
+    """Fill in where merged items went, from the comment `_close` left on them. Anybody else's says nothing."""
     for n in numbers:
         while n in items and items[n].status == STATE.MERGED and items[n].into is None:
-            said = [MERGED_INTO.match(c["body"]) for c in issues.comments(ctx.core, *ctx.issue(items[n].name))]
+            said = [MERGED_INTO.match(c["body"]) for c in own_comments(ctx, items[n].name)]
             into = [int(m[1]) for m in said if m]
             if not into:
                 break
@@ -335,8 +336,8 @@ def _close(ctx, item, text, into, why, usage):
 
 
 def _say(ctx, item, text):
-    """A comment, unless it is there already (a kill after it)."""
-    if text not in [c["body"] for c in issues.comments(ctx.core, *ctx.issue(item))]:
+    """A comment, unless the factory's is there already (a kill after it)."""
+    if text not in [c["body"] for c in own_comments(ctx, item)]:
         issues.comment(ctx.core, *ctx.issue(item), text)
 
 

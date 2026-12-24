@@ -7,7 +7,8 @@
   file_drop(ctx, name, data, written_at)     a drop file's Dump and Ideas
 
 `file_drop` can be cut short anywhere and called again. Each issue it opens carries a mark (the file's name and a place in it), and
-a second call looks for the marks on GitHub before it opens anything. Every Idea is written and linked before the first one
+a second call looks for the marks on GitHub before it opens anything. A mark counts only in an issue that the factory's own
+identity opened. Every Idea is written and linked before the first one
 enters Inbox, so none is triaged or reworded while its file is still being filed.
 """
 
@@ -95,9 +96,10 @@ def _check_parent(ctx, parent):
 def _check_room(ctx, parent, count, marks):
     """The parent's issue number. Raises ContractError when it cannot take `count` more Ideas; those with one of `marks` are part of them."""
     number = _check_parent(ctx, parent)
-    others = [c for c in hierarchy.sub_issues(ctx.core, ctx.issue(parent)[0], number) if _place(marks, c) is None]
-    if len(others) + count > MAX_CHILDREN:
-        raise ContractError(f"{parent} has {len(others)} sub-issues; with {count} more it is over GitHub's limit of {MAX_CHILDREN}")
+    children = hierarchy.sub_issues(ctx.core, ctx.issue(parent)[0], number)
+    others = len(children) - len(_own_marked(ctx, marks, children))
+    if others + count > MAX_CHILDREN:
+        raise ContractError(f"{parent} has {others} sub-issues; with {count} more it is over GitHub's limit of {MAX_CHILDREN}")
     return number
 
 
@@ -219,16 +221,18 @@ def read_drop(ctx, path, kind):
     return data
 
 
+def _own_marked(ctx, marks, rows):
+    """Those of these issues that the factory opened with one of `marks`. In anybody else's, a mark is only text."""
+    return ctx.core.opened([i for i in rows if _place(marks, i) is not None])
+
+
 def _filed(ctx, marks, since):
-    """{place: issue} of what an earlier, cut-short call opened: the issues that carry one of `marks`."""
+    """{place: issue} of what an earlier, cut-short call opened: the factory's issues that carry one of `marks`."""
     found, page = {}, 1
     while True:
         query = f"state=all&since={since:%Y-%m-%dT%H:%M:%SZ}&per_page={hierarchy.PER_PAGE}&page={page}"
         rows = ctx.core.rest("GET", f"/repos/{ctx.org}/{work_repo()}/issues?{query}")
-        for issue in rows:
-            place = _place(marks, issue)
-            if place is not None:
-                found[place] = issue
+        found.update({_place(marks, i): i for i in _own_marked(ctx, marks, rows)})
         if len(rows) < hierarchy.PER_PAGE:
             return found
         page += 1

@@ -38,6 +38,8 @@ def install(server):
             "html_url": f"https://github.com/{repo}/issues/{number}",
             "updated_at": stamp(srv),
             "closed_at": None,
+            "user": srv.writer(headers)["user"],
+            "performed_via_github_app": None,  # GitHub names the App on its comments, not on its issues
         }
         issue["node_id"] = f"I_{issue['id']}"  # what a real issue carries; projects take it as contentId
         srv.issues[(repo, number)] = issue
