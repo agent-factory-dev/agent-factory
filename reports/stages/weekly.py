@@ -165,7 +165,7 @@ def _merge(ctx, repo, pr, events):
         return
     changed = changes.files(ctx.core, repo, pr["base"]["ref"], sha)  # of the commit that is merged
     if changed not in ({PAGE: "100644"}, {PAGE: "100755"}):  # a plain file; a rename would also remove another one
-        log.warning("%s#%s changes more than %s, so a person must merge it", repo, number, PAGE)
+        log.warning("%s#%s is not a plain change of %s alone, so a person must merge it", repo, number, PAGE)
         return
     got = _checked(ctx, repo, pr, events)
     if got is None:

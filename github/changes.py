@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
-MAX_FILES = 3000  # GitHub lists no more files of a PR than this; a change that large is a person's  # lint: ok
+MAX_FILES = 3000  # a change of this many paths is a person's: GitHub's own list of a PR's files stops here  # lint: ok
 
 
 def files(core, repo, base, head):
