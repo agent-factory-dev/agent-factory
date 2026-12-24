@@ -27,6 +27,7 @@ SHAPE = "shape"  # the rethink verdict that keeps the item
 MAX_TITLE, MAX_BODY = 256, 65536  # GitHub's limits for an issue, in characters  # lint: ok
 MAX_CHILDREN = 100  # GitHub's limit of sub-issues per issue  # lint: ok
 GONE = (404, 410)  # lint: ok HTTP: no such issue, deleted issue
+FILED = "<!-- factory:filed "  # how the mark of a drop file starts
 
 
 def work_repo():
@@ -44,14 +45,18 @@ def by_hand(org, core):
 
 def _mark(name, place):
     data = json.dumps({"file": name, "place": place}, sort_keys=True)
-    return "<!-- factory:filed " + data.replace("<", "\\u003c").replace(">", "\\u003e") + " -->"
+    return FILED + data.replace("<", "\\u003c").replace(">", "\\u003e") + " -->"
 
 
 def _text(job, title, parts, mark=""):
-    """(title, body) of an issue of this job type: its required sections, in order. Raises when GitHub would refuse them."""
+    """(title, body) of an issue of this job type: its required sections, in order. Raises when GitHub would refuse them, and when
+    text without a mark of its own ends in one: the factory opens the issue, so the mark would count."""
     sections = ontology.default().jobtypes[job]["required-sections"]
     body = "\n\n".join(f"### {name}\n\n{part.strip()}" for name, part in zip(sections, parts, strict=True))
-    body += f"\n\n{mark}" if mark else ""
+    if mark:
+        body += f"\n\n{mark}"
+    elif body.rstrip().rpartition("\n")[2].startswith(FILED):
+        raise ContractError(f"{job} {title[:40]!r}: the last line is the factory's mark of a filed drop file; take it out")
     _check_length(f"{job} {title[:40]!r}: the title", title, MAX_TITLE)
     _check_length(f"{job} {title[:40]!r}: the text", body, MAX_BODY)
     return title, body

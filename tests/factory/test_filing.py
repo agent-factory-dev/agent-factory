@@ -304,6 +304,17 @@ def test_a_mark_in_somebody_elses_issue_does_not_stop_a_file():
             assert children(w, 1) == []
 
 
+def test_a_command_takes_no_text_that_ends_in_a_drop_files_mark():
+    """The factory would open that issue, and take the drop file's item for filed."""
+    with world() as w:
+        built(w)
+        mark = filing._mark("talk-1", 1)
+        code, _, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", f"Y\n{mark}")
+        assert code == 1 and "mark" in err, err
+        code, _, err = run(dump_cmd, w, "--title", "T", stdin=io.StringIO(f"text\n{mark}\n"))
+        assert code == 1 and "mark" in err and opened(w) == [], err
+
+
 def test_a_mark_in_somebody_elses_sub_issue_takes_up_room():
     with world() as w:
         ticket = w.put(STATE.BUILDING)
