@@ -42,7 +42,7 @@ named() { grep -rniE "eoin|/Users/" "$@" --exclude-dir=__pycache__ --exclude=tes
 ! named bin lib $SIX core agents skills templates bot docs archive README.md tests .claude-plugin; ok "no personal name or home path in plugin code or docs" $?
 printf 'https://github.com/eoin-james-factory-lab/x\n' > "$SCAN/org"; printf 'eoin-james-factory-lab by Eoin\n' > "$SCAN/person"
 ! named "$SCAN/org" >/dev/null && named "$SCAN/person" >/dev/null; ok "...the org's name passes, a person's name beside it does not" $?
-printf 'rest("GET", f"/users/{slug}")\n' > "$SCAN/route"; printf '/Users/x/{y}\n' > "$SCAN/home"
+printf 'rest("GET", f"/users/{slug}")\n' > "$SCAN/route"; printf '/%s/x/{y}\n' Users > "$SCAN/home"
 ! named "$SCAN/route" >/dev/null && named "$SCAN/home" >/dev/null; ok "...GitHub's route for a user passes, a home path does not" $?
 
 # ---- one parser for notify.json
