@@ -1,9 +1,11 @@
 """Filing: the drop folder, `factory idea file` and `factory dump file`, on the fake GitHub. Run: `tests/run-all.sh --noclaude v1_filing`."""
 
+import contextlib
 import io
 import json
 import os
 import sys
+import tempfile
 from contextlib import redirect_stderr
 from datetime import datetime
 from pathlib import Path
@@ -14,8 +16,9 @@ sys.path.insert(0, str(ROOT))
 import github
 from control import board_fields, cli, contracts, ontology, pipeline, site
 from control.contracts import CONFIDENCE, IMPACT, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO
+from delivery.cmd import ticket as ticket_cmd
 from github import fields, hierarchy, issues, projects
-from github.core import GHError
+from github.core import Core, GHError
 from ideas.cmd import dump as dump_cmd
 from ideas.cmd import idea as idea_cmd
 from ideas.stages import dropfolder
@@ -354,6 +357,66 @@ def test_the_commands_sign_in_as_the_factory():
                 assert code == 0 and asked.pop() == ORG
         finally:
             site.Site = real
+
+
+@contextlib.contextmanager
+def real_site(token, copy=None):
+    """The real `Site` and `Core` in an empty factory home, with a fake keychain and a fake `gh` read of the org's config.
+    Gives (what was read, from `gh` and the keychain; the home). `copy` is the local copy of ORG's config, when there is one."""
+    text = (ROOT / "templates" / "site-config.yaml").read_text().replace("https://api.github.com", "https://api.invalid")
+    reads = []
+
+    def seed(org):
+        reads.append(f"gh: {org}")
+        return text
+
+    def keychain(item):
+        reads.append(f"keychain: {item}")
+        return token
+
+    defaults, old = site.Site.__init__.__defaults__, os.environ.get("AGENT_FACTORY_HOME")
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AGENT_FACTORY_HOME"] = d
+        site.Site.__init__.__defaults__ = (lambda settings: Core(settings, keychain=keychain), seed, None)
+        try:
+            if copy:
+                site.Site(ORG).keep(text)
+            yield reads, Path(d)
+        finally:
+            site.Site.__init__.__defaults__ = defaults
+            os.environ.pop("AGENT_FACTORY_HOME")
+            if old is not None:
+                os.environ["AGENT_FACTORY_HOME"] = old
+
+
+def commands(org):
+    """(exit code, stderr) of each command that signs in as the factory, run for `org`."""
+    idea = ["--title", "T", "--what", "W", "--why", "Y"]
+    ticket = ["--title", "T", "--type", "Fix", "--priority", "p2", "--size", "S"]
+    for cmd, args in ((idea_cmd, idea), (dump_cmd, ["--title", "T"]), (ticket_cmd, ticket)):
+        kw = {} if cmd is idea_cmd else {"stdin": io.StringIO("text")}
+        with redirect_stderr(io.StringIO()) as err:
+            code = cmd.run(["file", org, *args], out=io.StringIO(), **kw)
+        yield code, err.getvalue()
+
+
+def test_the_commands_read_and_send_no_secret_for_an_org_without_a_site():
+    """The transport is the real one: api.invalid never resolves, so a request that was tried fails with a network error."""
+    with real_site("fake-secret-token") as (reads, home):
+        (home / "v1").mkdir()
+        (home / "v1" / "planted.yaml").write_text((ROOT / "templates" / "site-config.yaml").read_text())
+        for org in ("someone-else", "../planted"):  # the second is no org name, though `config/../planted.yaml` is a file
+            for code, err in commands(org):
+                assert code == 1 and f"no site for {org}" in err and f"bin/factory install {org}" in err, err
+        assert reads == [] and not (home / "v1" / "config").exists()
+
+
+def test_a_sign_in_error_never_holds_the_secret():
+    for token in ("fake-secret-first\nfake-secret-second", "fake-secret-first\r\nfake-secret-second", "fake-secret\u2026"):
+        with real_site(token, copy=True) as (reads, _):
+            for code, err in commands(ORG):
+                assert code == 1 and "does not hold a token" in err and "fake-secret" not in err and "\u2026" not in err, err
+            assert reads and all(r.startswith("keychain: ") for r in reads)
 
 
 def test_factory_lists_the_commands_and_the_stage_is_found():
