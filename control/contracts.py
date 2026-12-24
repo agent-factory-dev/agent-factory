@@ -4,7 +4,8 @@ docs/pipeline.md is the map (who owns which state, who writes what). In this fil
   names       STATE.READY, REASON.KEEPS_FAILING, ...: ontology names without quoting them (tools/lint_hardcoded.py)
   Ctx         one per tick: config, GitHub, board, clock, events, and the only ways to change an item
   validate    one checked shape per kind of data; returns a clean copy, raises ContractError
-  notes       data kept on GitHub as a comment on the issue: the claim, the checker's verdict, a send-back
+  notes       data kept on GitHub as a comment on the issue: the claim, the checker's verdict, a send-back. A comment
+              counts as one only when the factory's own GitHub identity wrote it (`own_comments`)
   words       what a person reads: the visible part of a comment, and an event's `why` without the code words
   moves       send_back, block, release: the steps several stages share, in the order that survives a crash
 Everything here is safe to repeat: the loop may be killed between any two lines and starts again from GitHub.
@@ -508,6 +509,7 @@ SHAPES = {
         cases=(_many(_shape(case=_text, command=_text, expected=_text, actual=_text, passed=_bool)), list),
         claims=(_many(_shape(claim=_text, holds=_bool, why=_text)), list),  # what the builder or the repo's texts say the change does
         reasons=(_many(_text), list),  # what else the builder must fix
+        commit=(_any, _none),  # the commit that was judged; code writes it over a session's. Null on an older comment
     ),
     "shaper-result": _shape(
         _shaper_rule,
@@ -535,6 +537,8 @@ SHAPES = {
         area=(_repo, _none),  # without `repo`: run with the login of this repo's area, but without its code
         model_of=(_text, _none),  # use this role's model
         branch=(_text, _none),  # work on this branch: continued when it exists, else made from the default branch
+        commit=(_text, _none),  # run only while the branch is at it (else "bad-result"); diff.patch is then made from it
+        base=(_text, _none),  # the branch `commit` is to be merged into, for diff.patch; null: the default branch
         seconds=(_number, _none),  # the runner ends the session after this long (error "timeout")
     ),
     "idea": _idea,
@@ -620,7 +624,8 @@ def render_note(kind, data, text):
 
 
 def parse_note(body):
-    """(kind, data) of a comment the factory wrote, or None. Only the first line counts, so quoting a note does not make one."""
+    """(kind, data) of a text in the form of a note, or None. Only the first line counts, so quoting a note does not make one.
+    The text does not say who wrote it: before a note is believed, take its comment from `own_comments`."""
     m = _NOTE.fullmatch((body or "").partition("\n")[0].strip())
     if not m or m[1] not in SHAPES:
         return None
@@ -631,10 +636,15 @@ def parse_note(body):
         return None
 
 
+def own_comments(ctx, item):
+    """The item's comments that the factory's own GitHub identity wrote, oldest first. In anybody else's, a mark is only text."""
+    return ctx.core.own(issues.comments(ctx.core, *ctx.issue(item)))
+
+
 def notes(ctx, item, kind):
     """[(comment id, data)] of the item's notes of one kind, oldest first."""
     found = []
-    for c in issues.comments(ctx.core, *ctx.issue(item)):
+    for c in own_comments(ctx, item):
         note = parse_note(c["body"])
         if note and note[0] == kind:
             found.append((c["id"], note[1]))
@@ -994,6 +1004,13 @@ def block(ctx, item, reason, why, fields=None, error=None, retry_at=None, **usag
     if error == CLAUDE_DOWN:
         why = f"{CLAUDE_DOWN}: {why}"
     end(ctx, item, f"blocked, {reason}", STATE.BLOCKED, f"{reason}: {why}", fields, error, retry_at, **usage)
+
+
+def stop_waiting(ctx, item):
+    """A person says a Blocked ticket is ready: the wait after its last failure is over. A usage limit's reset is not a person's to end."""
+    claim = read_claim(ctx, item)[1]
+    if claim and claim["retry_at"] and claim["error"] != USAGE_LIMIT:
+        update_claim(ctx, item, retry_at=None)
 
 
 def is_split_parent(ctx, item):

@@ -7,21 +7,39 @@ A site is one GitHub org: a private `work` repo that holds every idea and ticket
 bin/factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
 ```
 
-Run it, do the steps it lists, and run it again with the same options, until the only steps left are ones that are not wanted: the alarm and the Discord bot are optional, and each stays listed until it is done. Then start the work: `bin/factory start <org>`.
-
-## Two things to know first
-
-- **A private repository on GitHub's free plan never merges by itself.** GitHub cannot require a check there, so the factory opens the pull request and a person merges it. A public repository, or a paid plan, can require the tests.
-- **A Python project must list its build tool in its lock file.** A project that is itself a package names a build backend (for example `hatchling`) under `[build-system]` in `pyproject.toml`. That backend, and `editables` for hatchling, must also be in `uv.lock`, for example as a development dependency. Without it every build stops and the ticket ends in Blocked.
+Run it, do the steps it lists and run it again with the same options, until only the optional steps (the alarm, the Discord bot) are left.
+Then start the work: `bin/factory start <org>`, and file [a first ticket](#the-first-ticket).
 
 ## Before the first run
 
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) with a Claude login, git, Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/) for Python projects that use it.
-- macOS, the `gh` command signed in as an owner of the org, and a login that may do this: `gh auth refresh -s admin:org,project,workflow`.
-- A Claude login token of the factory's own in the keychain, as [step 1 of the set-up page](try-it.md#set-it-up) says. The factory's sessions do not use the normal login. The installer does not check for this token.
+- macOS with Python 3.11.4 or newer as `python3` (the one macOS ships is older, and `bin/factory` then stops with `ImportError`), `git`,
+  `gh`, `uv` and [Claude Code](https://claude.com/claude-code). The service looks for them in `~/.local/bin`, `/opt/homebrew/bin`,
+  `/usr/local/bin` and `/usr/bin`. `python3` and `git` must come from the system or Homebrew, not from a folder under the home folder.
+  Of these tools the installer reports a missing `gh`, a missing Claude Code, a `python3` or `git` under the home folder and, when an
+  enabled repo has a `uv.lock`, a missing `uv` ([Programs a build needs](#programs-a-build-needs)). It does not check the version of
+  `python3`.
+- A Claude token of the factory's own in the keychain: `claude setup-token`, then
+  `security add-generic-password -U -s agent-factory-claude-token -a claude -w`. The installer lists it while it is missing.
+- A repo in the org for the factory to work in: [what it needs](#a-repo-the-factory-can-work-in).
+- The `gh` command signed in as an owner of the org, and a login that may do this: `gh auth refresh -s admin:org,project,workflow`.
 - A git checkout of this repo. The service runs from its own copy of the commit checked out there, in `$AGENT_FACTORY_HOME/v1/service/`, so the checkout may change or go afterwards.
 - A Mac that stays on power with its lid open: the service holds off idle sleep, not the sleep of a closed lid.
-- A `work` repo that exists already must be private and have at least one commit.
+- A `work` repo that exists already must be private and have at least one commit. A config that is there already is used on a Mac without a
+  site for the org only when the `gh` login is an owner of the org and its `github.api_url` is the template's.
+
+## A repo the factory can work in
+
+Name it with `--repo <org>/<repo>`. It must be in the org.
+
+- **CI and a required check, for merging without a person.** A workflow in `.github/workflows/` runs on pull requests, and the default branch
+  requires its check (a ruleset or branch protection). Without both, each ticket ends in `Your merge`, where a person merges the pull request.
+  A private repo on a free GitHub plan cannot require a check. The installer and `factory readiness` report readiness 0 and say that a
+  person merges each change there. The installer lists no step for it.
+- **The build backend in `uv.lock`.** With a `uv.lock`, the factory runs `uv sync --frozen` before a session and builds the repo's own
+  package with a backend from that file. If the backend is not locked, every build stops at this step and the ticket ends in `Blocked`.
+  Some versions of `uv init` set up `uv_build` without locking it (0.14.0 does): run `uv add --dev uv_build`, or for hatchling
+  `uv add --dev hatchling editables`. Other packages need wheels, because the factory builds none from source.
+- **Its Python on the Mac.** The factory never downloads one: `uv python install <version>` for the version the repo asks for.
 
 ## What cannot be put back
 
@@ -57,7 +75,7 @@ Discord channels with the factory's names exist already, and the category of eac
 | 6. Loop service | `factory service install`, once the identity can read the config and the board | leaves a loaded one, also when it runs another commit. One that is not loaded, whose program is gone, or that runs from a checkout is installed again |
 | 7. Alerts | Checks the dead-man check and the Discord bot (below). Also when part 1 stopped the run | the same |
 
-The exit code is 0 when the site is complete and 1 when steps are left or something failed.
+The exit code is 0 when nothing but optional steps is left, and 1 when a required step is left or something failed.
 
 | Option | Meaning |
 |---|---|
@@ -71,19 +89,32 @@ The options fill in a new config. Afterwards the config is the place to change t
 ## The owner's steps
 
 The installer prints only the ones that are missing, with the names filled in. Secrets go into the macOS keychain; only factory code reads them.
-`<item>` is a keychain item name, made of a fixed part and the org's name: `agent-factory-app-key-<org>` for the App's key, `agent-factory-machine-user-<org>` for a machine user's token, `agent-factory-healthchecks-<org>` for the alarm's address. The installer prints each command with the name filled in, and the site config, which it writes once the identity works, holds the same names. The config is at `https://github.com/<org>/work/blob/HEAD/factory/config.yaml`.
+`<item>` is the keychain item named in the site config. A new config names them after the org: `agent-factory-app-key-<org>`,
+`agent-factory-machine-user-<org>` and `agent-factory-healthchecks-<org>`. The config is at
+`https://github.com/<org>/work/blob/HEAD/factory/config.yaml`.
+
+A ticket's records (who holds it, the check's verdict, its split, its scores) count only when the identity named in the config wrote them.
+After a change to another App, to another machine user or to the other kind of identity, the factory does not read what the one
+before wrote, and does not know the issues the one before opened from a drop file. Change it only while no
+ticket is between Taken and Done (Sent back and Blocked included), no split ticket waits for its children and no file waits in the drop
+folder. Ideas scored before the change keep their scores, but a later duplicate no longer raises their Confidence, a match with an Idea
+merged before the change is not followed to where it went, and a ticket made before it is reshaped from its own text.
 
 ### GitHub identity: an App (first choice)
 
-1. Make it at `https://github.com/organizations/<org>/settings/apps/new`. The form needs a name (any free one) and a homepage address (the organization's page will do). Set:
+1. Make it at `https://github.com/organizations/<org>/settings/apps/new` with:
+   - a name that no other App has, and any Homepage URL, such as the org's address;
    - webhook off;
    - repository permissions Contents, Issues and Pull requests: read and write, Checks and Commit statuses: read;
    - organization permission Projects: read and write;
    - installable only in this org.
+
+   This address fills the form in; add a name in place of `<name>`:
+   `https://github.com/organizations/<org>/settings/apps/new?name=<name>&url=https://github.com/<org>&public=false&webhook_active=false&contents=write&issues=write&pull_requests=write&checks=read&statuses=read&organization_projects=write`
 2. Install App, All repositories. Later changes, such as accepting new permissions: `https://github.com/organizations/<org>/settings/installations`
-3. Generate a private key on the App's settings page, store it and delete the file: `security add-generic-password -U -s <item> -a <org> -w "$(cat <file>.pem)"`
+3. Generate a private key on the App's settings page (Credentials, Key pairs, New key), store it and delete the file: `security add-generic-password -U -s <item> -a <org> -w "$(cat <file>.pem)"`
 4. Run the installer with both numbers: `--app-id <App ID> --installation-id <installation ID>`.
-   The App ID is on the App's settings page; the installation ID is the number that ends the installation page's address (in the list linked in step 2, Configure beside the App opens that page). When the config exists already, write them there as `app_id` and `installation_id`.
+   The App ID is on the App's settings page; the installation ID is the number that ends the installation page's address (in the list at the address in step 2, Configure beside the App opens that page). When the config exists already, write them there as `app_id` and `installation_id`.
 
 ### GitHub identity: a machine user (fallback)
 
@@ -91,7 +122,7 @@ The installer prints only the ones that are missing, with the names filled in. S
 2. Signed in as it, make a fine-grained token at https://github.com/settings/personal-access-tokens/new with the org as resource owner, all repositories,
    repository permissions Contents, Issues and Pull requests: read and write, and organization permission Projects: read and write.
 3. Store it; the command asks for it: `security add-generic-password -U -s <item> -a <org> -w`
-4. Give it the Write role in the work repo and in each enabled repo: `https://github.com/<repo>/settings/access`.
+4. Give it the Write role in the work repo, in each enabled repo and in the results repo, if one is named: `https://github.com/<repo>/settings/access`.
 5. Give it the Write role on the board: the project's Settings, Manage access (`<url>/settings/access`).
 
 The installer checks this account's role in the repos and on the board. It cannot check the token's own permissions.
@@ -102,6 +133,21 @@ Not tried on a live org: whether such a token may read the checks of a private r
 - **The sign-in is refused.** For an App, check `app_id`, `installation_id` and the stored key. For a machine user, make a new token and store it.
 - **The CI set-up of a repo is not shown.** Check the identity's repository permissions against the list above.
 
+### Programs a build needs
+
+The installer looks for them where the loop service looks: `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and
+`/bin`, except `git`, which `xcode-select` names (below). The shell's `PATH` does not count.
+
+- **`python3` outside the home folder**, always: the factory's sandbox does not read one that resolves under it (`uv python install`,
+  pyenv and asdf put theirs there). The installer names the path the service finds (`<found>`) and what it resolves to (`<real>`). Move `<found>`
+  out of the way and install Python with Homebrew (https://brew.sh): `brew install python`
+- **`git` outside the home folder**, always. The factory uses the git of the developer tools that `xcode-select` names, so a git from
+  Homebrew does not replace one under the home folder. Install Apple's Command Line Tools if they are not there,
+  `xcode-select --install`, then select them: `sudo xcode-select --switch /Library/Developer/CommandLineTools`
+- **Claude Code**, always. A wrapper script named `claude` does not count. Install: `curl -fsSL https://claude.ai/install.sh | bash`
+- **uv**, when an enabled repo has a `uv.lock`. Install it with Homebrew (https://brew.sh): `brew install uv`. A session's sandbox can
+  also find this one by name, which it cannot do for a `uv` under the home folder.
+
 ### Dead-man check
 
 It alerts when the loop stops. The installer does not ping it, so it stays "new" until the loop runs.
@@ -110,6 +156,9 @@ It alerts when the loop stops. The installer does not ping it, so it stays "new"
 2. Store its ping URL; the command asks for it: `security add-generic-password -U -s <item> -a <org> -w`
 
 To go without: `dead_man_keychain_item: null` in the config.
+
+For a second site, make its check in a healthchecks.io project of its own: a project's Discord connection covers all its checks, so the
+alarm would otherwise arrive in the first site's channel.
 
 To get this alarm in the Discord channel `needs-you`, which exists once the loop has run with the bot:
 
@@ -144,7 +193,23 @@ The bot makes the site's channels on its server, in one category. The site confi
 
 - **GitHub's own project workflows** and a few view settings cannot be changed through the API. The installer prints the address and the setting of each.
 - **Repos.** Name at least one under `enabled_repos` in the config.
-- **One service per Mac.** When the service is set up for another org, loaded or not, the installer leaves it. To switch it: `bin/factory service install <org>`
+- **One service per Mac.** When the service is set up for another org, loaded or not, the installer leaves it. To switch it: `bin/factory service install <org>`. The other site's loop then stops: its tickets wait, and its alarm, if it has one, goes off.
+  Sites that have run on one Mac also share its event log, which does not name the org. The week summary, the daily digest and the results page (which may be public) of one site then count the other's work too, two tickets with the same number are counted as one, and a site sends no digest on a day when another one already did.
+  `factory status <org>` reports the Mac's one service, also when it runs another org; its `loop` line is about `<org>` alone.
 - **Newer code.** The service keeps its commit until it is installed again: `bin/factory service install <org>`, or with `--commit <commit>` for a commit that is not checked out.
+
+## The first ticket
+
+After `factory start`, file an Idea. The factory scores it, turns it into a ticket with checks, and builds it:
+
+```sh
+bin/factory idea file <org> --title "<what changes>" --what "<the behaviour wanted>" --why "<who needs it>" \
+  --target-repo <org>/<repo> --impact 3 --confidence high --size S
+```
+
+With these scores the Idea goes straight on to be shaped. With lower ones it waits in Backlog, is parked, or is added to the repo's
+`Chores` ticket. A ticket that is already written in full can go to Ready instead, with `bin/factory ticket file`, which refuses a text
+that lacks what its type needs. `bin/factory status <org>` shows where the work is. A move can take up to `poll_seconds`, 5 minutes in a
+new config.
 
 Tests: `tests/run-all.sh --noclaude v1_install`.

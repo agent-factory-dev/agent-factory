@@ -1,13 +1,15 @@
 """Check stage: a second Claude session runs the PR's change in a clone of its own and judges it against the ticket; code acts on its verdict.
 
-PASS -> CI. FAIL -> Sent back, Rounds + 1 (past max_rounds: Blocked). The verdict is kept as a comment on the issue.
+PASS -> CI. FAIL -> Sent back, Rounds + 1 (past max_rounds: Blocked). The verdict is kept as a comment on the issue, with the
+commit that was judged: ci and merge send an item back here when its PR holds anything else.
 A session that was lost or gave no usable verdict is started once more in the same round; the workdir in the claim says which
 of the two it is, so a restarted loop knows it too.
 While the Claude login is at its usage limit, or Claude is down, nothing is started and the item waits. The Checking time limit and its one re-run belong to
 control/stages/timeouts.py: a checker it stopped is a lost one here, so the session gets no time limit of its own.
 Nothing the session writes is taken out of its clone but the verdict (delivery/session.py), and that counts only for the commit it was
-given (`_moved`). A PASS counts only when it names what was run for each line, enough cases of the checker's own (`checker-cases` of
-the job type), and the builder's claims it compared (`_missed`).
+given (`_moved`). That commit is read before the diff. The session does not run when the branch is on another one, and its diff.patch is made from it.
+A PASS counts only when it names what was run for each line, enough cases of the checker's own (`checker-cases` of the job type),
+and the builder's claims it compared (`_missed`).
 The checker's brief is agents/roles/checker.md, which the session runner loads by role. The prompt made here adds what differs per
 ticket: its Done-when lines and the criteria of its job type (core/ontology-v1/jobtypes.yaml).
 The ticket's text is not rewritten when a person answers a question on it, so the checker reads the comments too (`_comments`).
@@ -24,6 +26,7 @@ from control.contracts import (  # fmt: skip
     add_note,
     block,
     limited_until,
+    own_comments,
     parse_note,
     parse_ref,
     quiet,
@@ -35,6 +38,7 @@ from control.contracts import (  # fmt: skip
     update_claim,
 )
 from delivery.runner import SessionResult, poll_session, session_dir, session_of, start_session
+from delivery.stages import _pr
 from github import issues, pulls
 from github.core import GHError
 
@@ -62,7 +66,9 @@ def run(ctx, item):
         return  # another loop is checking it
     issue = issues.get(ctx.core, *ctx.issue(item))
     rounds = int(ctx.fields(item).get(ROUNDS) or 0)
-    first, second = (session_dir(ctx, claim["run_id"], ROLE, n) for n in (rounds, f"{rounds}-1"))
+    again = claim["counts"].get(_pr.CHECKED_AGAIN, 0)
+    n = f"{rounds}.{again}" if again else rounds  # a round that is checked again needs another session
+    first, second = (session_dir(ctx, claim["run_id"], ROLE, m) for m in (n, f"{n}-1"))
     retry = session_of(claim, second)
     handle = retry or session_of(claim, first)
     if handle is None:
@@ -81,7 +87,7 @@ def run(ctx, item):
         block(ctx, item, BLOCKS.get(got.error, REASON.KEEPS_FAILING), why, error=got.error, retry_at=got.retry_at, **got.usage)
     else:
         got.result = _tidy(got.result, handle["workdir"].rpartition("/")[2])
-        _keep(ctx, item, got.result, handle)
+        _keep(ctx, item, got.result | {"commit": got.commit}, handle)  # code says which commit, never the session
         if got.verdict == "PASS":
             ctx.move(item, STATE.CI, "checker PASS", **got.usage)
         else:
@@ -102,7 +108,8 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
         block(ctx, item, REASON.NEEDS_DECISION, type_missing(ctx, kind))
         return False
     try:
-        diff, pr = pulls.diff(ctx.core, *parse_ref(claim["pr"])), pulls.get(ctx.core, *parse_ref(claim["pr"]))
+        pr = pulls.get(ctx.core, *parse_ref(claim["pr"]))  # before the diff: a later push leaves the branch off this commit
+        diff = pulls.diff(ctx.core, *parse_ref(claim["pr"]))  # refused when too large; the runner writes diff.patch again
     except GHError as e:
         if e.status != TOO_LARGE:
             raise
@@ -122,6 +129,8 @@ def _start(ctx, item, claim, issue, workdir, retries=0):
         },
         "repo": parse_ref(claim["pr"])[0],
         "branch": claim["branch"],
+        "commit": pr["head"]["sha"],  # the only one a verdict can be about
+        "base": pr["base"]["ref"],
     }
     handle = start_session(ctx, ROLE, _prompt(kind, job, wanted), workdir, inputs)
     counts = {**claim["counts"], "checker-retries": claim["counts"].get("checker-retries", 0) + retries}
@@ -260,7 +269,8 @@ def _cut(value, name, longest):
         return [_cut(v, name, longest) for v in value]
     if not isinstance(value, str):
         return value
-    text = re.sub(rf"/[^\s:='\"]*/{re.escape(name)}(-files|-tmp)?/?", lambda m: "$TMPDIR/" if m[1] else "./", value)
+    text = re.sub(rf"/[^\s:='\"]*/{re.escape(name)}(-files)?/?", lambda m: "$TMPDIR/" if m[1] else "./", value)
+    text = re.sub(r"(?:/private)?/tmp/af-[0-9a-f]{8}(?:/claude-\d+)?/?", "$TMPDIR/", text)  # wall.session_temp
     return text if len(text) <= longest else f"{text[:longest]} (cut)"
 
 
@@ -286,7 +296,7 @@ def _judges(entry, number, line):
 def _keep(ctx, item, result, handle):
     """The verdict as a comment, once per session: a kill before the move brings the stage here again."""
     mark = f"Session: {handle['workdir'].rpartition('/')[2]}"  # hidden; older comments show it as their last line
-    for c in issues.comments(ctx.core, *ctx.issue(item)):
+    for c in own_comments(ctx, item):
         note = parse_note(c["body"])
         if note and note[0] == NOTE and c["body"].removesuffix(" -->").endswith(mark):
             return

@@ -644,16 +644,44 @@ def test_the_weekly_digest_lists_the_ideas_only_a_person_can_move_on():
 def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on():
     with Bot() as w:
         w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
-        for state in (STATE.PARKED, STATE.BACKLOG, STATE.DROPPED, STATE.BUILDING, STATE.DONE):
-            ticket, on = w.put(STATE.READY, title=f"Waits on {state}"), w.put(state)
+
+        def waits(title, on):
+            ticket = w.put(STATE.READY, title=title)
             hierarchy.add_blocked_by(w.core, WORK, contracts.key(ticket)[1], w.server.issues[(WORK, contracts.key(on)[1])]["id"])
+
+        states = (STATE.PARKED, STATE.BACKLOG, STATE.DROPPED, STATE.BUILDING, STATE.DONE, STATE.MERGED)
+        for state in states:
+            waits(f"Waits on {state}", w.put(state))
+        gone, finished = w.put(STATE.DROPPED), w.put(STATE.PARKED)
+        waits("Waits on a removed card", gone)
+        del w.gh.items[gone]
+        waits("Waits on a finished idea", finished)
+        issues.close(w.core, WORK, contracts.key(finished)[1], "completed")
+        aside, merged = w.put(STATE.READY), w.put(STATE.YOUR_MERGE)
+        w.gh.items[aside] |= {"Status": STATE.PARKED, "Code status": STATE.PARKED}
+        for item in (aside, merged):
+            issues.close(w.core, WORK, contracts.key(item)[1], "completed")
+        waits("Waits on a shelved ticket", aside)
+        waits("Waits on a change just merged", merged)  # its card is not Done yet
         w.put(STATE.READY, title="Waits on nothing")
         w.until("wednesday", 9)
         (text,) = w.said()
-        *rows, step = lines_under(text, "Ready, but needs another ticket that nobody works on: 3")
+        *rows, step = lines_under(text, "Ready, but needs another ticket that nobody works on: 6")
         assert step.startswith("To free one: drag what it needs to Shaping"), step
-        assert [r.split("[")[1].split("]")[0] for r in rows] == ["Waits on Parked", "Waits on Backlog", "Waits on Dropped"], text
-        assert rows[0].endswith(": needs #2 (Parked)") and rows[2].endswith(": needs #6 (Dropped)"), rows
+        assert "If that one is closed, Dropped or Merged" in step and 'remove the link "blocked by" on GitHub' in step, step
+        titles = [r.split("[")[1].split("]")[0] for r in rows]
+        assert titles == [f"Waits on {s}" for s in ("Parked", "Backlog", "Dropped", "Merged")] + [
+            "Waits on a removed card",
+            "Waits on a shelved ticket",
+        ], text
+        assert [r.rsplit(": needs ", 1)[1] for r in rows] == [
+            "#1 (Parked)",
+            "#3 (Backlog)",
+            "#5 (Dropped)",
+            "#11 (Merged)",
+            "#13 (closed, not done)",
+            "#17 (closed, not done)",
+        ], rows
 
 
 def test_the_usual_time_names_every_state_a_ticket_was_in():

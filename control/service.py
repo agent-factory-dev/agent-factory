@@ -128,13 +128,18 @@ def _python():
     return [sys.executable if sys.prefix == sys.base_prefix else sys._base_executable, "-I"]
 
 
+def search_path():
+    """The PATH of the loop service, and so of the sessions it starts."""
+    return os.pathsep.join(os.path.expanduser(p) for p in PATHS)
+
+
 def render_plist(org, code):
     command = [*_python(), str(code / PROGRAM), "run", org]
     values = {
         "LABEL": LABEL,
         "USER_HOME": str(Path.home()),
         "HOME_DIR": str(site.home().parent),
-        "PATH": os.pathsep.join(os.path.expanduser(p) for p in PATHS),
+        "PATH": search_path(),
         "LOG": str(log_path()),
     }
     text = TEMPLATE.read_text(encoding="utf-8")
@@ -163,7 +168,7 @@ def service_state():
 def install(org, load=True, commit=None):
     site_ = site.Site(org)
     try:
-        site_.fetch()  # makes the local copy when there is none
+        site_.fetch()  # stops here when this Mac has no site for the org
     except (core.GHError, core.ConfigError, config.ConfigError):
         site_.reseed()  # the copy's sign-in no longer works: read it again while a person's gh login is at hand
         site_.fetch()  # still broken: stop here, before a job that could never work is loaded

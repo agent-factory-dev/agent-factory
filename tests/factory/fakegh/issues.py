@@ -38,6 +38,8 @@ def install(server):
             "html_url": f"https://github.com/{repo}/issues/{number}",
             "updated_at": stamp(srv),
             "closed_at": None,
+            "user": srv.writer(headers)["user"],
+            "performed_via_github_app": None,  # GitHub names the App on its comments, not on its issues
         }
         issue["node_id"] = f"I_{issue['id']}"  # what a real issue carries; projects take it as contentId
         srv.issues[(repo, number)] = issue
@@ -72,7 +74,7 @@ def install(server):
         issue = find(srv, m)
         if not issue:
             return 404, {"message": "Not Found"}
-        c = {"id": new_id(), "body": body["body"], "issue": issue["number"], "repo": m[1]}
+        c = {"id": new_id(), "body": body["body"], "issue": issue["number"], "repo": m[1], **srv.writer(headers)}
         srv.comments[c["id"]] = c
         words.heard("ticket", c["body"])
         issue["updated_at"] = stamp(srv)

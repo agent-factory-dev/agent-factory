@@ -17,7 +17,7 @@ A ticket is a written request for one change to a GitHub repository, with a way 
   <img src="docs/images/left-to-right-light.svg" width="640" alt="Optional first part: a person's idea is scored and shaped into a ticket by Claude. The factory starts at the Ready gate, where the program lets only complete tickets through. Then: Ready, Build by Claude, Check by a second Claude session that runs the code, tests on GitHub, Merge by the program, Done. A failed check or test, or a clash with newer code, goes back to Build. A stuck ticket waits in Blocked.">
 </picture>
 
-The factory **begins at the Ready gate**, which tickets written by hand pass too. It **ends at Done**: the change is merged into the main branch of the ticket's repository and the ticket is closed. It does not release or deploy.
+The factory **begins at the Ready gate**, which hand-written tickets pass too. It **ends at Done**: the change is merged into the main branch of the ticket's repository and the ticket is closed. It does not release or deploy.
 
 ## One ticket's journey
 
@@ -44,7 +44,7 @@ Tickets live on one GitHub project board, and each column is a state of a ticket
 | Blocked | waits for access or a decision, or has failed more often than the settings allow |
 | Done | is merged and closed |
 
-Ideas have their own view of the board, where they wait to become tickets. The program moves the cards. A person can make a few moves, such as unblocking a ticket; any other move is put back with a comment.
+Ideas wait in their own view of the board to become tickets. The program moves the cards. A person can make a few moves, such as unblocking a ticket; any other move is put back with a comment.
 
 ## Who merges
 
@@ -54,7 +54,7 @@ Ideas have their own view of the board, where they wait to become tickets. The p
 
 ## Install
 
-First, try it without installing anything. On a Mac with Python 3.12 or newer and Xcode's command line tools, this needs no login:
+First, try it without installing. On a Mac with Python 3.12 or newer and Xcode's command line tools, this needs no login:
 
 ```sh
 git clone https://github.com/agent-factory-dev/agent-factory.git
@@ -62,9 +62,9 @@ cd agent-factory
 tests/run-all.sh --noclaude v1_research
 ```
 
-This runs a test that takes a research ticket (a question to answer in a report) through the factory's steps to Done, with small programs standing in for GitHub and Claude; `--noclaude` means that no Claude is used. The output is one `PASS` line and a total; `FAIL  0` means that nothing failed.
+This test takes a research ticket (a question to answer in a report) through the factory's steps to Done, with stand-ins for GitHub and Claude. It prints a `PASS` line and a total; `FAIL  0` means that nothing failed.
 
-To install it for real work, [set it up on a GitHub organization and file a first ticket](docs/try-it.md). That needs a Mac that stays on, and it uses the allowance of a Claude login.
+For real work, [set it up on a GitHub organization and file a first ticket](docs/try-it.md). That needs a Mac that stays on, and uses a Claude login's allowance.
 
 ## Proof
 
@@ -72,7 +72,7 @@ In the trial, on 22 and 23 December 2026, 20 test ideas were filed and 17 became
 
 ## Not proven yet
 
-Version 1 is not released; the tag `v1.0.0` belongs to an [earlier prototype](archive/README.md), which nothing here uses. `v1` in a folder or file name means this new version. The trial used one test project and ideas that Claude drafted. The factory has not yet been installed on a new organization, and it has run only one ticket at a time.
+Version 1 is not released; the tag `v1.0.0` belongs to an [earlier prototype](archive/README.md), which nothing here uses. `v1` in a name means this new version. The trial used one test project and Claude-drafted ideas. Installed once on a new, empty organization, it took one ticket from idea to Done after a program fault was fixed; a person merged it (private repository, free plan). The corrected guide has not been followed again. It has run only one ticket at a time.
 
 ## Read more
 

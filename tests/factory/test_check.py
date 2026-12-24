@@ -48,6 +48,15 @@ def test_pass_goes_to_ci():
         assert w.claim(item)["outcome"] is None  # still held: CI goes on under the same claim
 
 
+def test_the_verdict_names_the_commit_that_code_gave_the_session():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        head = w.server.pulls[contracts.parse_ref(w.claim(item)["pr"])]["head"]["sha"]
+        w.runner.script("checker", answer("checker", commit=""))  # it is not asked for one, and whatever it says is not read
+        ticks(w, 2)
+        assert [v["commit"] for v in verdicts(w, item)] == [head]
+
+
 def test_fail_is_sent_back_and_built_again():
     with World() as w:
         item = w.put(STATE.CHECKING)
@@ -104,7 +113,6 @@ def access(w, edited=None, **levels):
         return (200, {"permission": levels[m[1]]}) if m[1] in levels else (404, {"message": "Not Found"})
 
     w.server.route("GET", r"/repos/lab/work/collaborators/([\w-]+)/permission", level)
-    w.server.route("GET", "/user", lambda *a: (200, {"login": "factory-user"}))
     w.server.graphql_handlers.append(("IssueEdited", lambda srv, v: {"repository": {"issue": {"lastEditedAt": edited}}}))
 
 
@@ -180,7 +188,6 @@ def test_a_comment_cannot_pass_for_one_that_counts():
 def test_no_check_starts_while_github_does_not_say_who_may_answer():
     with World() as w:
         item = w.put(STATE.CHECKING)
-        w.server.route("GET", "/user", lambda *a: (200, {"login": "factory-user"}))
         w.server.route("GET", r"/repos/lab/work/collaborators/owner/permission", lambda *a: (403, {"message": "no"}))
         say(w, item, "Use JSON.", "owner")
         assert w.tick(CHECK).failed and started(w) == [] and w.status(item) == STATE.CHECKING
@@ -268,9 +275,37 @@ def test_a_verdict_on_a_branch_that_moved_does_not_count():
         assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"]
 
 
+def test_a_push_between_the_diff_and_the_clone_is_not_passed():
+    with World() as w:
+        item = w.put(STATE.CHECKING)
+        ref, pr = next(iter(w.server.pulls.items()))
+        real = pulls.diff
+
+        def push_after_the_read(*a):
+            got = real(*a)
+            pr["head"]["sha"], w.server.diffs[ref], pulls.diff = "another-commit", "+what was pushed", real
+            return got
+
+        pulls.diff = push_after_the_read
+        try:
+            ticks(w, 2)
+        finally:
+            pulls.diff = real
+        assert w.status(item) == STATE.CHECKING and verdicts(w, item) == [], (w.status(item), verdicts(w, item))
+        ticks(w, 1)  # the second session is given the new commit and its diff
+        assert w.status(item) == STATE.CI and started(w) == ["0", "0-1"]
+        assert [v["commit"] for v in verdicts(w, item)] == ["another-commit"]
+        assert w.runner.sessions[w.runner.started[-1][1]]["inputs"]["files"]["diff.patch"] == "+what was pushed"
+
+
 def test_a_verdict_fits_a_comment_and_names_no_folder_of_the_session():
     good, name = answer("checker", verdict="FAIL").result, "r7-1-checker-0"
-    case = {**good["cases"][0], "command": f"cat /x/work/{name}/a.md /x/work/{name}-tmp/b.md", "actual": "z" * 70_000, "passed": False}
+    case = {
+        **good["cases"][0],
+        "command": f"cat /x/work/{name}/a.md /private/tmp/af-0123abcd/claude-501/b.md",
+        "actual": "z" * 70_000,
+        "passed": False,
+    }
     got = CHECK["check"]._tidy({**good, "cases": [case]}, name)
     assert got["cases"][0]["command"] == "cat ./a.md $TMPDIR/b.md" and len(got["cases"][0]["actual"]) < 3000
     assert CHECK["check"]._cut(f"PATH=/usr/bin:/x/work/{name}/.venv/bin", name, 100) == "PATH=/usr/bin:./.venv/bin"

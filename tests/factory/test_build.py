@@ -381,6 +381,7 @@ def test_runner_stops_loses_and_times_out():
         while not (w.home / "left-0").exists():
             assert poll_session(ctx, handle) is None
             time.sleep(0.1)
+        assert not wall.session_temp(workdir).exists()  # a builder gets no temp folder of its own
         stop_session(ctx, handle)
         assert poll_session(ctx, handle).error == "lost" and gone(w.saw()["pid"]) and gone(int((w.home / "left-0").read_text()))
         assert start_session(ctx, "builder", "build", workdir, inputs) == handle and poll_session(ctx, handle).error == "lost"
@@ -422,6 +423,37 @@ def test_the_same_runner_serves_other_roles_with_and_without_a_repo():
                 assert args[args.index("--tools") + 1] == "Read,Grep,Glob" and "Bash" not in args[args.index("--allowedTools") + 1]
 
 
+def test_a_session_does_not_run_when_its_branch_left_the_commit_it_was_given():
+    with Site() as w:
+        w.commit("work.txt", "built", "factory/1")
+        given = git(w.bare, "rev-parse", "factory/1")
+        ctx, files = w.ctx(), {"ticket.md": "stub: check", "diff.patch": "+x"}
+        inputs = {"files": files, "repo": TARGET, "branch": "factory/1", "commit": given}
+        got = wait(ctx, start_session(ctx, "checker", "check it", session_dir(ctx, "r1", "checker", 0), inputs))
+        assert got.ok and got.commit == given, got
+        diff = w.saw()["files"]["diff.patch"]  # made from the commit itself, whatever the stage read from the PR
+        assert "+++ b/work.txt" in diff and "+built" in diff and "+x" not in diff.splitlines(), diff
+        w.commit("more.txt", "pushed after the diff was read", "factory/1")
+        got = wait(ctx, start_session(ctx, "checker", "check it", session_dir(ctx, "r1", "checker", 1), inputs))
+        assert got.error == "bad-result" and f"is no longer at {given[:10]}" in got.why, got
+        assert len(list(w.home.glob("saw-*"))) == 1  # Claude was not asked
+
+
+def test_the_diff_is_against_the_branch_the_change_goes_into():
+    with Site() as w:
+        git(w.src, "push", "-q", str(w.bare), "trunk:release")
+        w.commit("newer.txt", "on the default branch only")
+        w.commit("work.txt", "built", "factory/1")
+        given = git(w.bare, "rev-parse", "factory/1")
+        ctx, files = w.ctx(), {"ticket.md": "stub: check", "diff.patch": "+x"}
+        inputs = {"files": files, "repo": TARGET, "branch": "factory/1", "commit": given}
+        for n, (base, newer) in enumerate(((None, False), ("release", True))):
+            run = session_dir(ctx, "r1", "checker", n)
+            got = wait(ctx, start_session(ctx, "checker", "check it", run, {**inputs, "base": base}))
+            diff = w.saw(n)["files"]["diff.patch"]
+            assert got.ok and "+++ b/work.txt" in diff and ("+++ b/newer.txt" in diff) == newer, (base, got, diff)
+
+
 def check(w, mode):
     """One checker session on the branch factory/1; (its result, its folder, the settings it was given)."""
     ctx, workdir = w.ctx(), session_dir(w.ctx(), "r1", "checker", 0)
@@ -441,11 +473,35 @@ def test_a_checker_runs_code_in_the_builders_sandbox_and_leaves_nothing_behind()
             and "Bash(uv run *)" in args[args.index("--allowedTools") + 1]
         )
         work = w.home / "v1" / "areas" / TARGET.replace("/", "__") / ".factory" / "work"
-        clone, temp, fs = str(work / workdir.name), str(work / f"{workdir.name}-tmp"), own["sandbox"]["filesystem"]
+        clone, temp, fs = str(work / workdir.name), str(wall.session_temp(workdir)), own["sandbox"]["filesystem"]
         assert w.saw()["cwd"] == clone and w.saw()["remotes"] == "" and session.LOGIN not in w.saw()["env"]
         assert fs["allowWrite"] == [clone, temp] and set(fs["denyWrite"]) >= {str(work.parent / "shell" / "tmp"), *wall.tool_scratch()}
         assert own["env"]["TMPDIR"] == own["env"]["CLAUDE_CODE_TMPDIR"] == temp
-        assert not list(work.glob(f"{workdir.name}*"))  # the clone, its files and its temp folder are gone
+        assert not list(work.glob(f"{workdir.name}*")) and not Path(temp).exists()  # the clone, its files and its temp folder are gone
+
+
+def test_a_checker_sees_exit_statuses_and_writes_no_shared_folder():
+    with Site() as w:
+        w.commit("work.txt", "built", "factory/1")
+        got, _, args, own = check(w, "check")
+        assert got.ok, got
+        fs, temp = own["sandbox"]["filesystem"], w.saw()["env"].get("CLAUDE_CODE_TMPDIR")
+        # the Bash tool's files, and so each exit status: a folder named in the process env (a settings' env comes too late),
+        # short (a long path falls back to the shared folder) and writable
+        assert temp and len(temp) <= 24 and temp in fs["allowWrite"], temp
+        assert not [d for d in fs["denyWrite"] if Path(temp).is_relative_to(d)], temp
+        shared = [*wall.tool_scratch(), *wall.path_variants(args[args.index("--add-dir") + 1])]
+        assert set(shared) <= set(fs["denyWrite"]), fs["denyWrite"]
+        assert not [a for a in fs["allowWrite"] for d in shared if Path(a).is_relative_to(d)], fs["allowWrite"]
+        ctx, stopped = w.ctx(), session_dir(w.ctx(), "r1", "checker", 1)
+        inputs = {"files": {"ticket.md": "stub: hang"}, "repo": TARGET, "branch": "factory/1"}
+        handle = start_session(ctx, "checker", "check it", stopped, inputs)
+        while not (w.home / "left-1").exists():
+            assert poll_session(ctx, handle) is None
+            time.sleep(0.1)
+        assert wall.session_temp(stopped).is_dir()
+        stop_session(ctx, handle)
+        assert not wall.session_temp(stopped).exists()  # a stopped checker leaves no temp folder
 
 
 def test_nothing_a_checker_writes_reaches_the_pull_request():

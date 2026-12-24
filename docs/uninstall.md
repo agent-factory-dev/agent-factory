@@ -102,7 +102,7 @@ Use the item names noted from the config. The commands below have the names the 
 | `agent-factory-app-key-<org>` | `security delete-generic-password -s agent-factory-app-key-<org> -a <org>` | The App's private key stays on the Mac |
 | `agent-factory-machine-user-<org>` | `security delete-generic-password -s agent-factory-machine-user-<org> -a <org>` | The token stays on the Mac |
 | `agent-factory-healthchecks-<org>` | `security delete-generic-password -s agent-factory-healthchecks-<org> -a <org>` | The ping address stays on the Mac |
-| `agent-factory-claude-token`, the optional Claude token | `security delete-generic-password -s agent-factory-claude-token -a claude`, only when no other site and no [project tool](projects.md) uses it | A long-lived Claude token stays usable on this Mac |
+| `agent-factory-claude-token`, the Claude token | `security delete-generic-password -s agent-factory-claude-token -a claude`, only when no other site and no [project tool](projects.md) uses it | A long-lived Claude token stays usable on this Mac |
 
 ## 7. The Mac
 
@@ -115,6 +115,10 @@ is not listed: its folder stays, with the text it read. `events`, `logs`, `drop`
 
 | What | Take it out | If it is left |
 |---|---|---|
+| `Claude Code`, if installed for the factory | Only when nothing else uses it: https://code.claude.com/docs/en/setup#uninstall-claude-code . Sign areas out first (above) | The program stays on the Mac |
+| `Homebrew Python`, if installed for the factory | Only when nothing else uses it: `brew uninstall python`. Put back a `python3` that was moved out of the way for it | Python stays on the Mac |
+| `Command Line Tools`, if installed or selected for the factory | Select the developer tools used before: `sudo xcode-select --switch <folder>`, or `sudo xcode-select --reset` for the default | The Mac keeps using their git |
+| `uv`, if installed for the factory | Only when nothing else uses it: `brew uninstall uv` | The program and its cache stay on the Mac |
 | `v1/config`, a copy of each site's config | Move `<org>.yaml` | `factory` commands with no org named still take it into account |
 | `v1/service`, the copies of the code that the loop ran | Move the folder | Disk space |
 | `v1/areas`, one folder per repo with Claude's settings, clones and a package cache | For an area that `factory-login` signed in, first `CLAUDE_CONFIG_DIR=<area>/.factory/config claude auth logout`. Then move the folders | Copies of the repos, and any such sign-in, stay on the Mac |
@@ -128,6 +132,7 @@ is not listed: its folder stays, with the text it read. `events`, `logs`, `drop`
 | `plugin` in `<home>`, only after `factory-install` | Move it | Disk space |
 | `factory-login`, `factory-bot`, `factory-dashboard`, links in `~/.local/bin`, only after `factory-install` | `rm` the three links | Commands that lead nowhere once `plugin` is gone |
 | `factory-prepare-*` folders in the per-user temp folder | Removed after each use. macOS clears one that a crash left | Disk space |
+| `af-*` folders in `/private/tmp`, the temp folder of a checker session | Removed after each session. macOS clears one that a crash left | Disk space |
 | `admin:org`, `project`, `workflow`, scopes of the `gh` login | Last of all: `gh auth refresh --remove-scopes admin:org,project,workflow`, naming only those added for the factory | The login keeps these rights |
 
 The checkout of this repo is an ordinary folder and can be moved at any time after section 1.

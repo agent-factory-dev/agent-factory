@@ -1,9 +1,11 @@
 """Filing: the drop folder, `factory idea file` and `factory dump file`, on the fake GitHub. Run: `tests/run-all.sh --noclaude v1_filing`."""
 
+import contextlib
 import io
 import json
 import os
 import sys
+import tempfile
 from contextlib import redirect_stderr
 from datetime import datetime
 from pathlib import Path
@@ -14,8 +16,10 @@ sys.path.insert(0, str(ROOT))
 import github
 from control import board_fields, cli, contracts, ontology, pipeline, site
 from control.contracts import CONFIDENCE, IMPACT, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO
+from delivery.cmd import ticket as ticket_cmd
 from github import fields, hierarchy, issues, projects
-from github.core import GHError
+from github.core import Core, GHError
+from ideas import filing
 from ideas.cmd import dump as dump_cmd
 from ideas.cmd import idea as idea_cmd
 from ideas.stages import dropfolder
@@ -276,6 +280,53 @@ def test_only_issues_changed_since_the_file_was_written_are_read():
         assert w.lists == ["state=all&since=2026-12-20T12:00:00Z&per_page=100&page=1"]
 
 
+def plant(w, name, place):
+    """An issue that somebody else opened, with the mark of a drop file as its last line."""
+    number = issues.create(w.core, WORK, "planted", f"text\n\n{filing._mark(name, place)}")["number"]
+    w.server.issues[(WORK, number)]["user"] = {"login": "someone", "id": 9001, "type": "User"}
+    return number
+
+
+def test_a_mark_in_somebody_elses_issue_does_not_stop_a_file():
+    """And the factory still knows its own issues, which GitHub does not show as the App's, after a cut-short run."""
+    for identity in ("machine-user", "app"):
+        with world(identity=identity) as w:
+            for place in range(3):
+                plant(w, "talk-1", place)
+            contracts.drop(w.ctx().home, "talk-1", DROP)
+            w.gh.set_fields, real = None, w.gh.set_fields  # cut short: no move to Inbox
+            assert tick(w).failed
+            w.gh.set_fields = real
+            assert not tick(w).failed and names(w, "done") == ["talk-1.json"], identity
+            ours = opened(w)[3:]
+            assert [i["title"] for i in ours] == ["Braindump", IDEA["title"], SECOND["title"]], identity
+            assert children(w, 4) == [5, 6] and w.status("work.idea.5") == w.status("work.idea.6") == STATE.INBOX
+            assert children(w, 1) == []
+
+
+def test_a_command_takes_no_text_that_ends_in_a_drop_files_mark():
+    """The factory would open that issue, and take the drop file's item for filed."""
+    with world() as w:
+        built(w)
+        mark = filing._mark("talk-1", 1)
+        code, _, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", f"Y\n{mark}")
+        assert code == 1 and "mark" in err, err
+        code, _, err = run(dump_cmd, w, "--title", "T", stdin=io.StringIO(f"text\n{mark}\n"))
+        assert code == 1 and "mark" in err and opened(w) == [], err
+
+
+def test_a_mark_in_somebody_elses_sub_issue_takes_up_room():
+    with world() as w:
+        ticket = w.put(STATE.BUILDING)
+        for n in range(99):
+            child = issues.create(w.core, WORK, f"child {n}", "text")
+            hierarchy.add_sub_issue(w.core, WORK, 1, child["id"])
+        number = plant(w, "one", 1)
+        hierarchy.add_sub_issue(w.core, WORK, 1, w.server.issues[(WORK, number)]["id"])
+        contracts.drop(w.ctx().home, "one", {"kind": "ideas", "source": SOURCE.AGENT_IN_WORK, "parent": ticket, "ideas": [IDEA]})
+        assert not tick(w).failed and names(w, "bad") == ["one.json"] and len(opened(w)) == 101
+
+
 def test_the_folder_waits_while_paused():
     with world(paused=True) as w:
         contracts.drop(w.ctx().home, "talk-1", DROP)
@@ -354,6 +405,66 @@ def test_the_commands_sign_in_as_the_factory():
                 assert code == 0 and asked.pop() == ORG
         finally:
             site.Site = real
+
+
+@contextlib.contextmanager
+def real_site(token, copy=None):
+    """The real `Site` and `Core` in an empty factory home, with a fake keychain and a fake `gh` read of the org's config.
+    Gives (what was read, from `gh` and the keychain; the home). `copy` is the local copy of ORG's config, when there is one."""
+    text = (ROOT / "templates" / "site-config.yaml").read_text().replace("https://api.github.com", "https://api.invalid")
+    reads = []
+
+    def seed(org):
+        reads.append(f"gh: {org}")
+        return text
+
+    def keychain(item):
+        reads.append(f"keychain: {item}")
+        return token
+
+    defaults, old = site.Site.__init__.__defaults__, os.environ.get("AGENT_FACTORY_HOME")
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["AGENT_FACTORY_HOME"] = d
+        site.Site.__init__.__defaults__ = (lambda settings: Core(settings, keychain=keychain), seed, None)
+        try:
+            if copy:
+                site.Site(ORG).keep(text)
+            yield reads, Path(d)
+        finally:
+            site.Site.__init__.__defaults__ = defaults
+            os.environ.pop("AGENT_FACTORY_HOME")
+            if old is not None:
+                os.environ["AGENT_FACTORY_HOME"] = old
+
+
+def commands(org):
+    """(exit code, stderr) of each command that signs in as the factory, run for `org`."""
+    idea = ["--title", "T", "--what", "W", "--why", "Y"]
+    ticket = ["--title", "T", "--type", "Fix", "--priority", "p2", "--size", "S"]
+    for cmd, args in ((idea_cmd, idea), (dump_cmd, ["--title", "T"]), (ticket_cmd, ticket)):
+        kw = {} if cmd is idea_cmd else {"stdin": io.StringIO("text")}
+        with redirect_stderr(io.StringIO()) as err:
+            code = cmd.run(["file", org, *args], out=io.StringIO(), **kw)
+        yield code, err.getvalue()
+
+
+def test_the_commands_read_and_send_no_secret_for_an_org_without_a_site():
+    """The transport is the real one: api.invalid never resolves, so a request that was tried fails with a network error."""
+    with real_site("fake-secret-token") as (reads, home):
+        (home / "v1").mkdir()
+        (home / "v1" / "planted.yaml").write_text((ROOT / "templates" / "site-config.yaml").read_text())
+        for org in ("someone-else", "../planted"):  # the second is no org name, though `config/../planted.yaml` is a file
+            for code, err in commands(org):
+                assert code == 1 and f"no site for {org}" in err and f"bin/factory install {org}" in err, err
+        assert reads == [] and not (home / "v1" / "config").exists()
+
+
+def test_a_sign_in_error_never_holds_the_secret():
+    for token in ("fake-secret-first\nfake-secret-second", "fake-secret-first\r\nfake-secret-second", "fake-secret\u2026"):
+        with real_site(token, copy=True) as (reads, _):
+            for code, err in commands(ORG):
+                assert code == 1 and "does not hold a token" in err and "fake-secret" not in err and "\u2026" not in err, err
+            assert reads and all(r.startswith("keychain: ") for r in reads)
 
 
 def test_factory_lists_the_commands_and_the_stage_is_found():

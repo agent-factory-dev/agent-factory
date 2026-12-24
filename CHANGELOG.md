@@ -49,7 +49,7 @@ A new program with new commands. It replaces the prototype below: work now lives
 - The Mac must stay on power with its lid open.
 - The builder has no network access, so it cannot add a new package to a project.
 - A private repository on GitHub's free plan cannot require tests, so a person merges its pull requests.
-- The installer has not yet been run on a new, empty organization.
+- The installer has been run on one new, empty organization. The corrected install guide has not been followed again from the start.
 
 ## v1.0.0 (prototype)
 

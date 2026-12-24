@@ -69,6 +69,11 @@ class Role:
     edits: bool = False  # its commits come back as a bundle
     prepared: bool = False  # it runs the repo's tests, so the repo's packages are installed
 
+    @property
+    def own_temp(self):
+        """It runs commands and gives no commits back: its temp files go into a folder of its own (wall.session_temp)."""
+        return "Bash" in self.tools and not self.edits
+
 
 _READ, _EDIT = ("Read", "Grep", "Glob"), ("Read", "Write", "Edit", "Bash", "Grep", "Glob")
 ROLES = {
@@ -169,10 +174,8 @@ def _lost(ctx, workdir, why):
     out = _result(error="lost", why=why)
     if not workdir.is_dir():
         return out
-    made = [
-        w / n
-        for w in (ctx.home / "v1" / "areas").glob(f"*/{area.STATE}/work")
-        for n in (workdir.name, f"{workdir.name}-files", f"{workdir.name}-tmp")
+    made = [w / n for w in (ctx.home / "v1" / "areas").glob(f"*/{area.STATE}/work") for n in (workdir.name, f"{workdir.name}-files")] + [
+        wall.session_temp(workdir)
     ]
     if (workdir / "mark").exists():
         _sweep(workdir / "mark", made)
@@ -298,7 +301,7 @@ class Keeper:
         self.state = area.state(self.home / "v1" / "areas" / (self.login_of.replace("/", "__") if self.login_of else NO_REPO))
         self.files = self.state / "work" / f"{workdir.name}-files"
         self.clone = self.state / "work" / workdir.name if self.repo else self.files
-        self.scratch = self.state / "work" / f"{workdir.name}-tmp"  # the temp folder of a session that runs code but gives none back
+        self.scratch = wall.session_temp(workdir)  # made only for a role with its own_temp
         self.origin, self.tmp = workdir / "origin.git", workdir / "tmp"
         self.default = self.base = self.start_at = None  # the default branch, its commit, the commit the session starts from
         self.first = None  # start_at, once the clone is ready: from then on there may be commits to bring back
@@ -340,9 +343,12 @@ class Keeper:
             self.fetch()
         with self.area_lock():
             set_up_area(self.state)
-        for folder in (self.clone, self.files, self.scratch):
+        for folder in (self.clone, self.files):
             items.remove_tree(folder)
             folder.mkdir(parents=True, exist_ok=True)
+        if self.role.own_temp:
+            items.remove_tree(self.scratch)
+            self.scratch.mkdir(mode=0o700)  # lint: ok (in /private/tmp: this user's only, and never one that was there already)
         for name, text in self.inputs["files"].items():
             (self.files / name).write_text(text, encoding="utf-8")
         if self.repo:
@@ -365,11 +371,19 @@ class Keeper:
             raise Fault("bad-result", f"{self.repo} has no commits yet")
         self.default = head[1]
         kept = self.branch and f"\trefs/heads/{self.branch}\n" in listed
-        refs = [f"+refs/heads/{b}:refs/heads/{b}" for b in ([self.default, self.branch] if kept else [self.default])]
+        into = self.inputs["base"] or self.default  # the branch the change is to be merged into
+        refs = [f"+refs/heads/{b}:refs/heads/{b}" for b in sorted({self.default, into, self.branch if kept else into})]
         self.github("fetch", "-q", "--no-tags", self.job["url"], *refs)
         git(self.origin, "symbolic-ref", "HEAD", f"refs/heads/{self.default}")
         self.base = out(self.origin, "rev-parse", f"refs/heads/{self.default}")
         self.start_at = out(self.origin, "rev-parse", f"refs/heads/{self.branch}") if kept else self.base
+        if given := self.inputs["commit"]:
+            if self.start_at != given:
+                raise Fault("bad-result", f"{self.branch} is no longer at {given[:10]}, the commit it was to be checked at")
+            # made here from the commit itself: a diff read from the PR may be of another one that was pushed for a moment.
+            # In this bare repo no .gitattributes of the change can hide a file's lines.
+            diff = _text(git(self.origin, "diff", f"refs/heads/{into}...{given}").stdout).strip()
+            self.inputs["files"]["diff.patch"] = diff or "(this PR changes no file)"
 
     def github(self, *args):
         self.left()
@@ -440,7 +454,7 @@ class Keeper:
             rules += [r for r in wall.builder_allowed(self.clone).split(",") if r.startswith("Bash(")] + [MERGE_RULE, "Bash(uv run *)"]
         fs = {"allowRead": [str(self.clone), str(self.files)], "allowWrite": [str(self.clone)]}
         own = {"sandbox": {"filesystem": fs}}
-        if "Bash" in role.tools and not role.edits:  # its temp files go with the clone, not into the folder later sessions use
+        if role.own_temp:  # its temp files go with the clone, not into the folder later sessions use
             tmp = str(self.scratch)
             fs |= {
                 "allowRead": [*fs["allowRead"], tmp],
@@ -460,6 +474,8 @@ class Keeper:
             "--add-dir", str(self.files), *agent, "--tools", ",".join(role.tools), "--allowedTools", ",".join(rules), *self.job["model_args"],
         ]  # fmt: skip
         env = wall.session_env(self.state, binary) | {SCRUB: "1"}
+        if "env" in own:  # the Bash tool takes its own folder from the process env: a settings' env comes too late for it
+            env["CLAUDE_CODE_TMPDIR"] = own["env"]["CLAUDE_CODE_TMPDIR"]
         if login := claude_login(self.job["claude_item"]):
             env[LOGIN] = login
         return cmd, env

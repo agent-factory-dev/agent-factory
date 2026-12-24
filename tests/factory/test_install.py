@@ -15,14 +15,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from control import cli, config, service, site
+from delivery import session
 from github.core import ConfigError, Core
+from lib import sandbox
 from setup import install
 from tests.factory.fakegh import core as fake
 
 ORG, WORK, DEMO, PATH = "lab", "lab/work", "lab/demo", site.CONFIG_PATH
 DOC = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
+PROJECTS = (ROOT / "docs" / "projects.md").read_text(encoding="utf-8")  # says how to make the Claude token
 APP = ("--app-id", fake.APP_ID, "--installation-id", fake.INSTALLATION_ID, "--repo", DEMO)
 MACHINE = ("--identity", "machine-user", "--repo", DEMO)
+GET_UV = "`brew install uv`"
+GET_CLAUDE = "`curl -fsSL https://claude.ai/install.sh | bash`"
+GET_PYTHON = "`brew install python`"
+GET_GIT = "`sudo xcode-select --switch /Library/Developer/CommandLineTools`"
 
 
 class World:
@@ -35,16 +42,28 @@ class World:
             "agent-factory-app-key-lab": made[fake.KEYCHAIN_KEY],
             "agent-factory-machine-user-lab": "fake-machine-token-of-the-factory",
             "agent-factory-healthchecks-lab": "https://hc.test/x",
+            session.CLAUDE_ITEM: "fake-claude-token-never-to-be-shown",
         }
         self.server.minted[self.keychain["agent-factory-machine-user-lab"]] = self.clock.time() + 10**9
         self.discord(token="t", guild=1, owner=2)
         self.private, self.member, self.push, self.hidden = {DEMO: False}, True, True, set()
         self.permissions = {**dict.fromkeys(install.WRITE, "write"), **dict.fromkeys(install.READ, "read")}
         self.board_write = True
+        self.role = {"role": "admin", "state": "active"}  # the owner's login in the org
+        self.locked = True  # the demo repo has a uv.lock
+        self.bin = home / "programs"  # where the loop service of this Mac looks for a build's programs
+        self.bin.mkdir()
+        for name in ("uv", "claude"):
+            self.program(name)
         self.launchd = []  # the verbs that change something
         self.loaded = False
         del self.server.repos[WORK]
         self.routes()
+
+    def program(self, name, content=b"\0"):
+        """A program that is installed; a `content` that starts `#!` makes it a script."""
+        (self.bin / name).write_bytes(content)
+        (self.bin / name).chmod(0o755)
 
     def discord(self, **data):
         (self.home / "bot").mkdir(exist_ok=True)
@@ -78,8 +97,14 @@ class World:
             return missing if text is None else (200, {"content": base64.b64encode(text.encode()).decode(), "sha": "x"})
 
         checks = {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci"}]}}
+
+        def top(*_):
+            return 200, [{"type": "file", "name": n} for n in ["pyproject.toml", *(["uv.lock"] if self.locked else [])]]
+
         s.route("GET", r"/repos/([\w.-]+/[\w.-]+)", repo)
+        s.route("GET", f"/repos/{DEMO}/contents", top)
         s.route("GET", "/installation/repositories", installed)
+        s.route("GET", f"/user/memberships/orgs/{ORG}", lambda *_: missing if self.role is None else (200, self.role))
         app = {"id": int(fake.INSTALLATION_ID), "permissions": self.permissions}
         s.route("GET", f"/orgs/{ORG}/installations", lambda *_: (200, {"installations": [{"id": 5, "permissions": {}}, app]}))
         s.route("GET", r"/orgs/([Ll]ab)", lambda *_: (200, {"login": ORG}))
@@ -133,15 +158,16 @@ class World:
 def world():
     names = ("AGENT_FACTORY_HOME", "FACTORY_LAUNCHAGENTS_DIR")
     env, launchctl, defaults = {k: os.environ.get(k) for k in names}, service.launchctl, site.Site.__init__.__defaults__
+    paths = service.PATHS
     with tempfile.TemporaryDirectory() as d:
         os.environ.update({names[0]: d, names[1]: f"{d}/agents"})
         w = World(Path(d))
-        service.launchctl = w.launchctl
+        service.launchctl, service.PATHS = w.launchctl, (str(w.bin),)
         site.Site.__init__.__defaults__ = (w.sign_in, lambda org: w.server.repos[WORK][PATH], None)
         try:
             yield w
         finally:
-            service.launchctl, site.Site.__init__.__defaults__ = launchctl, defaults
+            service.launchctl, service.PATHS, site.Site.__init__.__defaults__ = launchctl, paths, defaults
             for k, v in env.items():
                 os.environ.pop(k) if v is None else os.environ.update({k: v})
 
@@ -180,7 +206,9 @@ def test_every_missing_owner_step_is_listed_and_without_an_identity_nothing_chan
         assert code == 1 and "no changes" in out and w.writes() == before and WORK not in w.private
         for says in ("settings/apps/new", "--app-id <App ID>", "-s agent-factory-app-key-lab", "healthchecks.io", "factory-bot setup"):
             assert says in out, says
-        assert "\n5. " not in out and "\n4. " in out
+        for says in ("`claude setup-token`", f"-s {session.CLAUDE_ITEM}", "`--repo <owner>/<name>`"):
+            assert says in out, says
+        assert "\n7. " not in out and "\n6. " in out
         code, out, _ = w.install("--identity", "machine-user")
         assert code == 1 and "personal-access-tokens/new" in out and "-s agent-factory-machine-user-lab" in out and w.writes() == before
 
@@ -215,6 +243,141 @@ def test_missing_alerts_are_listed_but_do_not_stop_the_setup():
         text = w.server.repos[WORK][PATH]
         w.server.repos[WORK][PATH] = re.sub(r"(dead_man_keychain_item: )\S+", r"\1null", text)
         assert "healthchecks.io" not in w.install()[1]  # null: the owner wants none
+
+
+def test_a_missing_claude_token_is_a_step_and_the_token_is_never_shown():
+    with world() as w:
+        # made here: the source, which the service's own copy of the code holds, must not contain it
+        token = w.keychain[session.CLAUDE_ITEM] = f"fake-claude-token-{os.urandom(8).hex()}"
+        code, out, err = w.install(*APP)
+        w.workflows_off()
+        assert "claude setup-token" not in out, out
+        shown = out + err + "".join(w.install()[1:]) + w.writes()
+        shown += "".join(f.read_text(errors="replace") for f in w.home.rglob("*") if f.is_file())
+        assert token not in shown, "the token was shown or written"
+        del w.keychain[session.CLAUDE_ITEM]
+        code, out, _ = w.install()
+        assert code == 1 and "run `claude setup-token`" in out
+        assert f"`security add-generic-password -U -s {session.CLAUDE_ITEM} -a claude -w`" in out
+        w.server._mint = lambda *_: (502, {}, {"message": "bad gateway"})  # the sign-in check fails with an error
+        code, out, err = w.install()
+        assert code == 1 and "502" in err and "claude setup-token" in out, out + err
+
+
+def test_a_mac_without_uv_is_a_step_for_a_repo_with_a_lock():
+    with world() as w:
+        (w.bin / "uv").unlink()
+        code, out, err = w.install(*APP)
+        assert code == 1 and not err and GET_UV in out and f"packages of {DEMO} with it" in out, out + err
+        w.workflows_off()
+        code, out, _ = w.install()
+        assert code == 1 and GET_UV in out and "\n2. " not in out and f"bin/factory start {ORG}" not in out, out
+        w.locked = False
+        code, out, err = w.install()
+        assert code == 0 and not err and "left to do by hand" not in out, out + err
+
+
+def test_a_mac_without_claude_code_is_a_step_with_or_without_the_token():
+    with world() as w:
+        w.install(*APP)
+        w.workflows_off()
+        (w.bin / "claude").unlink()
+        code, out, err = w.install()
+        assert code == 1 and not err and GET_CLAUDE in out and f"bin/factory start {ORG}" not in out, out + err
+        assert "\n2. " not in out and "claude setup-token" not in out, out
+        del w.keychain[session.CLAUDE_ITEM]
+        out = w.install()[1]
+        assert out.index(GET_CLAUDE) < out.index("`claude setup-token`"), out  # the program first: the token is made with it
+
+
+def test_only_a_claude_the_service_can_run_counts():
+    old = os.environ.get("FACTORY_CLAUDE")
+    with world() as w:
+        os.environ["FACTORY_CLAUDE"] = str(w.bin / "claude")  # this shell's: launchd does not pass it to the loop
+        try:
+            w.program("claude", b"#!/bin/sh\n")  # a wrapper, which the session runner refuses
+            code, out, _ = w.install(*APP)
+            assert code == 1 and GET_CLAUDE in out, out
+        finally:
+            os.environ.pop("FACTORY_CLAUDE") if old is None else os.environ.update(FACTORY_CLAUDE=old)
+
+
+@contextlib.contextmanager
+def own_home(w):
+    """A home folder of the test's own, with a python3 and a git under it, each reached through a link outside it."""
+    home, links = w.home / "user", w.home / "links"
+    (home / "versions").mkdir(parents=True)
+    links.mkdir()
+    for name in ("python3", "git"):
+        (home / "versions" / name).write_bytes(b"\0")
+        (home / "versions" / name).chmod(0o755)
+        (links / name).symlink_to(home / "versions" / name)
+    old, git_binary = os.environ.get("HOME"), sandbox.git_binary
+    os.environ["HOME"] = str(home)
+    try:
+        yield types.SimpleNamespace(links=links, real={n: str((links / n).resolve()) for n in ("python3", "git")})
+    finally:
+        sandbox.git_binary = git_binary  # a test stands in for Apple's choice of git, which no PATH changes
+        os.environ.pop("HOME") if old is None else os.environ.update(HOME=old)
+
+
+def test_a_python3_or_git_under_the_home_folder_is_a_step():
+    with world() as w, own_home(w) as h:
+        w.install(*APP)
+        w.workflows_off()
+        service.PATHS = (str(h.links), str(w.bin))
+        code, out, err = w.install()
+        assert code == 1 and not err and f"bin/factory start {ORG}" not in out, out + err
+        assert f"{h.links}/python3, which is {h.real['python3']}" in out and GET_PYTHON in out, out
+        assert "\n2. " not in out, out  # the git of this Mac is elsewhere
+        sandbox.git_binary = lambda: str(h.links / "git")
+        service.PATHS = (str(w.bin),)
+        code, out, err = w.install()
+        assert code == 1 and not err and f"bin/factory start {ORG}" not in out, out + err
+        assert f"git is {h.real['git']}" in out and GET_GIT in out and "\n2. " not in out, out
+
+
+def test_python3_is_looked_for_where_the_loop_service_looks():
+    path = os.environ.get("PATH", "")
+    with world() as w, own_home(w) as h:
+        w.install(*APP)
+        w.workflows_off()
+        try:
+            os.environ["PATH"] = f"{h.links}{os.pathsep}{path}"  # this shell's, not the service's
+            code, out, err = w.install()
+            assert code == 0 and not err and "left to do by hand" not in out, out + err
+            os.environ["PATH"] = path  # this shell finds another python3
+            service.PATHS = (str(h.links), str(w.bin))
+            code, out, _ = w.install()
+            assert code == 1 and h.real["python3"] in out, out
+        finally:
+            os.environ["PATH"] = path
+
+
+def test_the_alarm_step_names_the_config_only_once_it_exists():
+    with world() as w:
+        del w.keychain["agent-factory-healthchecks-lab"]
+        key = w.keychain.pop("agent-factory-app-key-lab")
+        out = w.install(*APP)[1]  # no identity: nothing is written
+        assert "healthchecks.io" in out and WORK not in w.private and "config" not in out, out
+        w.keychain["agent-factory-app-key-lab"] = key
+        out = w.install(*APP)[1]
+        assert PATH in w.server.repos[WORK]
+        assert f"`dead_man_keychain_item: null` in https://github.com/{WORK}/blob/HEAD/{PATH}" in out, out
+
+
+def test_with_only_optional_steps_left_it_says_how_to_start_and_exits_0():
+    with world() as w:
+        del w.keychain["agent-factory-healthchecks-lab"]
+        w.discord(token="t")
+        code, out, _ = w.install(*APP)  # GitHub's own workflows are still on: required steps
+        assert code == 1 and f"bin/factory start {ORG}" not in out, out
+        assert out.index("turn it off") < out.index("optional,") < out.index("healthchecks.io"), out
+        w.workflows_off()
+        code, out, err = w.install()
+        assert code == 0 and not err and "left to do by hand" not in out, out + err
+        assert out.index("optional,") < out.index("1. Make a check at https://healthchecks.io") < out.index("factory-bot setup"), out
+        assert f"To start the work: bin/factory start {ORG}" in out
 
 
 def test_what_the_identity_cannot_reach_is_a_step():
@@ -272,6 +435,14 @@ def test_one_refused_read_or_a_rate_limit():
         w.server.route("GET", "/user", lambda *_: (403, {"message": "API rate limit exceeded"}))
         code, out, err = w.install(*MACHINE)
         assert code == 1 and "rate limit" in err and "token" not in out
+
+
+def test_a_private_repo_on_a_free_plan_is_told_that_a_person_merges():
+    with world() as w:
+        refused = {"message": "Upgrade to GitHub Pro or make this repository public to enable this feature."}
+        w.server.route("GET", f"/repos/{DEMO}/rules/branches/main", lambda *_: (403, refused))
+        out = w.install(*APP)[1]
+        assert f"readiness of {DEMO}: 0, a person merges each change" in out and "require the check" not in out, out
 
 
 def test_a_typing_mistake_stops_before_any_change():
@@ -391,11 +562,61 @@ def test_the_service_of_another_org_or_commit_is_left_alone():
         assert "install the loop service" in w.install()[1] and w.loaded
 
 
+def test_a_config_that_is_there_already_is_used_only_from_an_org_the_owner_owns():
+    with world() as w:
+        w.install(*MACHINE)
+        copy = site.Site(ORG).copy
+        copy.unlink()  # a Mac without a site for this org
+        w.workflows_off()
+        read, w.read_key = [], lambda item, key=w.read_key: read.append(item) or key(item)
+        before = w.writes()
+        for role in ({"role": "member", "state": "active"}, {"role": "admin", "state": "pending"}, None):
+            w.role = role
+            code, _, err = w.install()
+            assert code == 1 and ORG in err and read == [] and w.writes() == before and not copy.exists(), (role, err)
+        w.role = {"role": "admin", "state": "active"}
+        good = w.server.repos[WORK][PATH]
+        w.server.repos[WORK][PATH] = good.replace("https://api.github.com", "https://api.invalid")
+        before = w.writes()
+        code, _, err = w.install()
+        assert code == 1 and "another address" in err and read == [] and w.writes() == before and not copy.exists(), err
+        w.server.repos[WORK][PATH] = good
+        assert w.install()[0] == 0 and copy.read_text() == good
+        w.role = None  # not asked again: this Mac has the site
+        assert w.install()[0] == 0
+
+
+def test_a_sign_in_that_cannot_read_the_work_repo_is_not_kept():
+    """It would replace the copy that works, and the loop could then not read the commit that repairs the config."""
+    with world() as w:
+        w.install(*MACHINE)
+        copy = site.Site(ORG).copy
+        good = copy.read_text()
+        w.server.repos[WORK][PATH] = good.replace("agent-factory-machine-user", "other-item")
+        w.keychain["other-item-lab"] = w.keychain["agent-factory-machine-user-lab"]
+        w.hidden = {WORK}  # the new sign-in gets in, and does not see the work repo
+        code, out, _ = w.install()
+        assert code == 1 and f"cannot write to {WORK}" in out and copy.read_text() == good, out
+        copy.unlink()
+        assert w.install()[0] == 1 and not copy.exists()
+
+
+def test_an_org_whose_service_step_is_left_has_a_site_all_the_same():
+    """`factory service install <org>`, which the step names, needs one."""
+    with world() as w:
+        w.install(*APP)
+        path = service.plist_path()
+        path.write_text(path.read_text().replace(f"<string>{ORG}</string>", "<string>other-org</string>"))
+        site.Site(ORG).copy.unlink()
+        assert "is set up for other-org" in w.install()[1] and site.Site(ORG).copy.is_file()
+
+
 def test_the_document_has_every_command_and_address_of_the_steps():
     text = " ".join(DOC.split())
     for name, step in install.STEPS.items():
+        doc = " ".join(PROJECTS.split()) if name == "claude" else text
         for part in re.findall(r"`[^`]+`|https://[^\s`]*[^\s`.,;:]", step):
-            assert re.sub(r"\{(\w+)\}", r"<\1>", part) in text, f"{name}: {part}"
+            assert re.sub(r"\{(\w+)\}", r"<\1>", part) in doc, f"{name}: {part}"
     assert install.PERMISSIONS in text
 
 

@@ -7,13 +7,14 @@ import re
 import signal
 import sys
 import types
+from datetime import timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 import github
 from control import board_fields, contracts, events, ontology, pipeline, status
-from control.contracts import BLOCK_REASON, PRIORITY, ROUNDS, STATE, WORKER
+from control.contracts import BLOCK_REASON, PRIORITY, REASON, ROUNDS, STATE, WORKER
 from delivery import runner
 from github import fields as gh_fields
 from github import issues, pulls
@@ -309,6 +310,37 @@ def test_a_kept_move_lets_go_of_the_session_that_was_running():
         tick(w)
         assert w.status(item) == STATE.PARKED and w.claim(item)["outcome"] and w.runner.stopped == [str(workdir)]
         assert not w.gh.items[item].get(WORKER)
+
+
+TAKING = FOUND | {"claim": pipeline.discover()["claim"]}
+
+
+def unblocked(w, error, retry_at=None):
+    """A ticket that was Blocked after a failed session, then moved to Ready by a person."""
+    item = w.put(STATE.BUILDING)
+    contracts.block(w.ctx(), item, REASON.NEEDS_DECISION, "which one?", error=error, retry_at=retry_at)
+    assert w.claim(item)["retry_at"]  # the claim says to wait
+    w.drag(item, STATE.READY)
+    return item
+
+
+def test_a_ticket_that_a_person_unblocks_is_taken_at_once():
+    with World() as w:
+        item = unblocked(w, "timeout")
+        tick(w, TAKING)
+        assert w.status(item) == STATE.TAKEN
+
+
+def test_a_usage_limit_in_force_still_holds_an_unblocked_ticket():
+    with World() as w:
+        reset = contracts.iso(w.ctx().now() + timedelta(hours=1))
+        w.ctx().event(contracts.LOGIN, contracts.USAGE_LIMIT, reset)
+        item = unblocked(w, contracts.USAGE_LIMIT, reset)
+        tick(w, TAKING)
+        assert w.status(item) == STATE.READY and w.claim(item)["retry_at"] == reset
+        w.advance(3601)
+        tick(w, TAKING)
+        assert w.status(item) == STATE.TAKEN
 
 
 def test_no_stage_acts_on_an_invalid_drag():

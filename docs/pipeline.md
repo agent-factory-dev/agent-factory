@@ -34,14 +34,14 @@ One module per state. "May set" is every Status that module's `run` (or, for Ret
 | Parked | triage | the scores, time in state | Value | Backlog, Dropped |
 | Shaping | shaping | the Idea, related items, shaper-result | body, issue type, Priority, Size, Target repo, blocked-by, children, split note, claim (its session) | Ready, Rethink |
 | Rethink | rethink | a rethink drop-file from the owner's `/rethink` session (an `on_tick` hook; nothing happens until the owner acts) | body or issue closed, a comment with the why | Shaping, Dropped |
-| Ready | claim | Priority, age, open blocked-by, `workers`, `is_split_parent`, `limited_until` | Worker, assignee, claim | Taken |
+| Ready | claim | Priority, age, blocked-by (`holds` in `delivery/claim.py`), `workers`, `is_split_parent`, `limited_until` | Worker, assignee, claim | Taken |
 | Taken | build | ticket, claim (branch) | claim.session | Building, Ready |
 | Building | build | claim.session, builder-result, bundle | branch, PR, claim.pr, drop-file (follow-ups) | Checking, Blocked, Rethink |
 | Sent back | build | `feedback(ctx, item)`, claim (branch) | claim.session | Building, Blocked |
 | Checking | check | the PR's diff and text, ticket, checker-verdict | claim.session, checker-verdict note, send-back note, Rounds | CI, Sent back, Blocked |
-| CI | ci | claim.pr, its checks, changed paths, `level(ctx, repo)` | send-back note, Rounds | Merging, Your merge, Sent back, Blocked |
-| Merging | merge | claim.pr, its checks, changed paths, `level(ctx, repo)`, whether the ticket is still open | rebase, squash-merge, issue closed, send-back note, Rounds | Done, Your merge, Sent back, Blocked |
-| Your merge | merge | claim.pr: did a human merge it? | issue closed | Done |
+| CI | ci | claim.pr, its checks, changed paths, `level(ctx, repo)`, checker-verdict | send-back note, Rounds, claim (session, counts) | Merging, Your merge, Checking, Sent back, Blocked |
+| Merging | merge | claim.pr, its checks, changed paths, `level(ctx, repo)`, whether the ticket is still open, checker-verdict | rebase, squash-merge, issue closed, send-back note, Rounds, claim (session, counts) | Done, Your merge, Checking, Sent back, Blocked |
+| Your merge | merge | claim.pr: did a human merge it, and does it hold a commit no checker passed? checker-verdict | issue closed, one comment per unchecked commit | Done |
 | Blocked | timeouts | claim (`error`, `retry_at`, `counts`), Block reason | counts, Block reason cleared | Ready |
 
 Done, Merged and Dropped are ends: no module owns them.
@@ -101,7 +101,13 @@ if handle is None:
         "checker",
         prompt,
         workdir,
-        {"files": {"ticket.md": ticket, "diff.patch": diff, "pull-request.md": text}, "repo": repo, "branch": claim["branch"]},
+        {
+            "files": {"ticket.md": ticket, "diff.patch": diff, "pull-request.md": text},
+            "repo": repo,
+            "branch": claim["branch"],
+            "commit": head,
+            "base": base,
+        },
     )
     update_claim(ctx, item, session=handle)
 result = poll_session(ctx, handle)
@@ -111,7 +117,8 @@ if result is None:
 
 - One workdir is one session. Starting again in the same workdir returns the session already there, so a crash between the start and `update_claim` starts nothing twice. For a retry use another `n`: `f"{rounds}-1"`, and keep the number of retries in the claim's `counts`.
 - A session never holds a token. It gets files and a clone; it gives back a result JSON and, for builder and researcher, a git bundle. `poll_session` has checked the JSON against the role's shape.
-- The checker runs the change. It gets the builder's sandbox and an installed clone of the branch, writes only there and in a temp folder of its own, and all of it is thrown away. Only its result JSON is read, and it counts only while the PR is still at the commit the session was given (`result.commit`); else the check is run once more.
+- The checker runs the change. It gets the builder's sandbox and an installed clone of the branch, writes only there and in a temp folder of its own, and all of it is thrown away. Only its result JSON is read, and it counts only while the PR is still at the commit the session was given (`result.commit`); else the check is run once more. Code reads that commit before the diff and passes it as `commit`: a session whose branch is on another one by then does not run, and counts as one that gave no usable verdict. The session runner writes `diff.patch` from that commit itself, against the branch the PR goes into (`base`); the diff the stage reads from the PR only shows that GitHub can show the change at all.
+- Code writes the judged commit into the verdict it keeps. `ci` and `merge` act only while the PR holds that commit, or the same commits on a newer base with every file exactly as git's three-way merge makes it, as after a rebase (`_pr.unchecked`, `changes.same_change`). Anything else, or a verdict without a commit, goes back to Checking with the reason on the ticket; Rounds stay, and the claim's `counts` give the new session its own folder. A rebase that git cannot reproduce that way for one file (both sides added or removed it, or changed a binary one) is checked again. In Your merge the card does not move: the ticket gets one comment per unchecked commit, and a merge of the base into the branch counts as unchanged when every file still matches. A commit pushed and merged before the factory looked again is said too, after the merge.
 - A checker's PASS counts only with a command and its result for each Done-when line, enough cases beyond the builder's tests (`checker-cases` of the job type), and the builder's claims compared with what happened (`_moved` and `_missed` in `delivery/stages/check.py`). After a FAIL the builder gets the reasons, each failed case (command, expected, actual) and each claim that does not hold.
 - The checker gets the ticket's comments as `comments.md`, without the factory's own. Code marks each one: it counts when a person with write access to the ticket's repository wrote it, and the ticket's text was not changed after it (`_comments` in `delivery/stages/check.py`). An answer that counts wins over the Done-when line it answers.
 - The builder's summary is the "What changed" part of the PR, which the checker tests. When a ticket was sent back, the new summary replaces it.
@@ -160,7 +167,9 @@ The event log is the only record: on a new machine the first session that fails 
 | PR body | build -> GitHub | `pr_body(...)`; `check_pr_body` returns the ticket it closes |
 | `level(ctx, repo)` | readiness -> ci, merge | 0 or 1 |
 
-A comment that carries data starts with `<!-- factory:<kind> {json} -->`, then one line for a person. Only the first line counts. The work repo is private, so the author is not checked.
+A comment that carries data starts with `<!-- factory:<kind> {json} -->`, then one line for a person. Only the first line counts.
+
+A comment counts only when the factory's own GitHub identity wrote it, also one without data that code finds by its mark (the text kept before shaping, a rethink verdict). Nothing is taken from the mark in anybody else's comment. The same holds for the text comments that say where a duplicate went, and for the mark of a drop file at the end of an issue's text, which counts only in an issue the factory opened. Code reads comments through `contracts.own_comments` and issues through `core.opened`; `core.own` in `github/core.py` says who the factory is: the bot user of the App in `app_id`, or the user of the machine user's token. `factory idea show` uses the owner's `gh` login and reads no token of the factory's, so it can tell an App's comments and no machine user's: on a machine-user site it shows the factory's records as ordinary comments, which hold the same words, and no `Last step`.
 
 ## Changing a contract
 

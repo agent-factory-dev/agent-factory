@@ -108,15 +108,25 @@ def reset_of(d, text, now):
     return got if got is not None else _clock(text, now)
 
 
-def tokens_of(d):
-    u = d.get("usage") if isinstance(d.get("usage"), dict) else {}
+def _count(u, keys):
+    u = u if isinstance(u, dict) else {}
     n = 0
-    for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
+    for k in keys:
         try:
             n += int(u.get(k) or 0)
         except (TypeError, ValueError, OverflowError):  # 1e999 is inf: int() overflows
             pass
     return n
+
+
+def tokens_of(d):
+    """The tokens of the whole session. `modelUsage` is the running total of every turn, helper session and model, as
+    total_cost_usd is; `usage` is only the last turn of the main session (a background task that ends starts another
+    turn), so it is read only when `modelUsage` gives no count. The two are never added."""
+    models = d.get("modelUsage") if isinstance(d.get("modelUsage"), dict) else {}
+    keys = ("inputTokens", "outputTokens", "cacheCreationInputTokens", "cacheReadInputTokens")
+    keys_of_usage = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    return sum(_count(m, keys) for m in models.values()) or _count(d.get("usage"), keys_of_usage)
 
 
 def parse(stdout, stderr, code, now=None):

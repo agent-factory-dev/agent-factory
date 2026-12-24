@@ -15,12 +15,12 @@ A ticket is a fix, a feature or a question to research, in a repository of a Git
 
 All commands run in the folder cloned in the README's first try. Needed:
 
-- a Mac that stays on power with its lid open (the factory stands still while the Mac sleeps), Python 3.12 or newer, git, the [`gh` command](https://cli.github.com), and uv for Python projects that use it;
+- a Mac that stays on power with its lid open (the factory stands still while the Mac sleeps), Python 3.11.4 or newer as `python3` (the one macOS ships is older), git, the [`gh` command](https://cli.github.com), and uv for Python projects that use it. `python3` and git must come from the system or Homebrew, not from a folder under the home folder;
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) with a Claude login. The factory's sessions count towards that login's usage;
 - a `gh` sign-in (`gh auth login`) with an account that owns the organization;
 - a repository in the organization. Whether the factory can merge there by itself depends on its tests: see [Who merges](../README.md#who-merges).
 
-1. Give the factory a Claude login of its own, because its sessions do not use the normal one. The first command prints a token; the second asks for it and stores it in the Mac's keychain:
+1. Give the factory a Claude login token of its own, because its sessions do not use the normal one. The installer requires it. The first command prints a token; the second asks for it and stores it in the Mac's keychain:
 
    ```sh
    claude setup-token
@@ -37,7 +37,7 @@ All commands run in the folder cloned in the README's first try. Needed:
    factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
    ```
 
-   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error, unless the output names one. After those steps, run it again until only steps that are not wanted are left. Two steps are optional, and each stays listed until it is done: an alarm at [healthchecks.io](https://healthchecks.io) for when the factory stops, and a Discord bot for messages. The factory can start without either. To stop the alarm step being listed, set `dead_man_keychain_item: null` in `factory/config.yaml` of the `work` repository.
+   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error, unless the output names one. After those steps, run it again until only the optional steps are left; the exit code is then 0. Two steps are optional, and each stays listed until it is done: an alarm at [healthchecks.io](https://healthchecks.io) for when the factory stops, and a Discord bot for messages. The factory can start without either. To stop the alarm step being listed, set `dead_man_keychain_item: null` in `factory/config.yaml` of the `work` repository.
 
 4. Write a ticket in a file. This example, `ticket.md`, is for a command-line tool called `mytool`:
 

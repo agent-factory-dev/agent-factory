@@ -7,6 +7,7 @@ settings-reference, memory, permissions, sandbox-reference, cli-reference) and t
 2.1.341 on 2026-12-16. See the commit message for the page of each.
 """
 
+import hashlib
 import importlib.util
 import os
 import re
@@ -123,6 +124,15 @@ def tool_scratch():
     The per-user temp folder (user_temp) is NOT re-opened: it is shared by every area and holds site-run's own run
     files; sessions get TMPDIR and CLAUDE_CODE_TMPDIR = the area's shell/tmp instead."""
     return [f"/private/tmp/claude-{os.getuid()}"]
+
+
+def session_temp(workdir):
+    """The temp folder of the session kept in `workdir`, for a role that must not write the shared scratch folder
+    (tool_scratch). Short, and its own: the Bash tool keeps its cwd file and output files under the CLAUDE_CODE_TMPDIR
+    of the claude process, and for a long path (one inside an area) falls back to the shared folder, so every command
+    of a session that may not write there ends as failed (seen on 2.1.356). One name per session, so that what a
+    killed session left can be removed."""
+    return Path("/private/tmp") / f"af-{hashlib.sha256(str(workdir).encode()).hexdigest()[:8]}"
 
 
 def user_temp():
@@ -779,10 +789,10 @@ def _is_script(path):
         return True
 
 
-def claude_binary(env_path=None):
+def claude_binary(env_path=None, pinned=None):
     """The real claude binary: FACTORY_CLAUDE, else the first `claude` on PATH that is not a
-    shell-script wrapper (e.g. a terminal's hook shim), resolved through symlinks."""
-    pinned = os.environ.get("FACTORY_CLAUDE")
+    shell-script wrapper (e.g. a terminal's hook shim), resolved through symlinks. `pinned` "" leaves FACTORY_CLAUDE out."""
+    pinned = os.environ.get("FACTORY_CLAUDE") if pinned is None else pinned
     if pinned:
         return str(Path(pinned).resolve())
     if env_path is None:

@@ -8,7 +8,7 @@ import json
 import re
 import subprocess
 
-from github.core import GHError
+from github.core import GHError, by_app
 
 
 def _gh(args, stdin):
@@ -20,8 +20,15 @@ def _gh(args, stdin):
 
 
 class OwnerCore:
+    app_id = None  # of the site's App, for `own`: the caller takes it from the site config
+
     def __init__(self, run=_gh):
         self.run = run
+
+    def own(self, comments):
+        """Core.own, as far as this login can tell: only an App's comments. A machine user is known only by its token, and a
+        command that a Claude session may run reads no token of the factory's."""
+        return by_app(comments, self.app_id) if self.app_id else []
 
     def _call(self, args, body, what):
         if body is not None:

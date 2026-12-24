@@ -10,7 +10,7 @@ When two verdicts wait for one item, the newest counts (`factory drop` puts the 
 A file about an item that is not in Rethink goes to `drop/bad/` with an event, and changes nothing.
 """
 
-from control.contracts import STATE, key
+from control.contracts import STATE, key, own_comments
 from github import issues
 from ideas import filing
 from ideas.stages import _drop
@@ -28,7 +28,7 @@ def _apply(ctx, path, data):
         raise RuntimeError(f"a person moved {card.name}, and that is not settled yet")
     item, (repo, number) = card.name, ctx.issue(card.name)
     text, why = filing.verdict_comment(path.stem, data), f"rethought: {data['why']}"
-    begun = text.partition("\n")[0] in [c["body"].partition("\n")[0] for c in issues.comments(ctx.core, repo, number)]
+    begun = text.partition("\n")[0] in [c["body"].partition("\n")[0] for c in own_comments(ctx, item)]
     if card.status != STATE.RETHINK and not begun:
         raise _drop.Refused(f"{item} is in {card.status}, not in {STATE.RETHINK}")
     if not begun:

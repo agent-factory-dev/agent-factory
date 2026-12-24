@@ -189,12 +189,25 @@ def page_repo(w, page=None, checks="success"):
             srv.check_runs[(TARGET, p["head"]["sha"])] = [{"name": "ci", "status": "completed", "conclusion": checks}]
         return 200, [p for p in rows if q["state"] in ("all", p["state"]) and branch in ("", p["head"]["ref"])]
 
+    def compare(srv, m, body, query, headers):  # a commit's diff (that of the PR which is on it), or where it left main
+        if "diff" not in headers["Accept"]:
+            return 200, {"merge_base_commit": {"sha": "m0"}}
+        return 200, next(srv.diffs[k] for k, p in srv.pulls.items() if k[0] == TARGET and p["head"]["sha"] == m[1]).encode()
+
+    def tree(srv, m, *_):  # "m0": where the branch left main. Any other commit changes what `state` says
+        paths = state["changed"]
+        was, now = {"added": ([], paths), "modified": (paths, paths), "renamed": (["OLD.md"], paths), "removed": (paths, [])}[state["how"]]
+        rows = [{"path": p, "mode": "100644", "type": "blob", "sha": f"{m[1]}-{p}"} for p in (was if m[1] == "m0" else now)]
+        return 200, {"truncated": False, "tree": rows}
+
     s.route("POST", f"/repos/{TARGET}/git/refs", ref)
     s.route("GET", rf"/repos/{TARGET}/git/ref/heads/(.+)", lambda srv, m, *_: (200, {"object": {"sha": state["branches"][m[1]]["sha"]}}))
     s.routes.insert(0, ("GET", re.compile(f"/repos/{TARGET}/pulls$"), listed))  # before the fake's own, which knows one branch only
     s.route(
         "GET", rf"/repos/{TARGET}/pulls/\d+/files", lambda *_: (200, [{"filename": f, "status": state["how"]} for f in state["changed"]])
     )
+    s.route("GET", rf"/repos/{TARGET}/compare/main\.\.\.([\w.-]+)", compare)
+    s.route("GET", rf"/repos/{TARGET}/git/trees/([\w.-]+)", tree)
     s.graphql_handlers.insert(0, ("CommitFiles", commit))
     return state
 
@@ -260,6 +273,23 @@ def test_the_weekly_pr_is_opened_once_and_merged_on_green():
         assert len(results_prs(w)) == 1 and not [r for r in w.server.requests[asked:] if "pulls" in r[1]]  # settled: not asked again
 
 
+def test_a_push_taken_back_before_the_merge_gives_the_checker_no_other_diff():
+    with World(results_repo=TARGET) as w:
+        page_repo(w)
+        one_week_later(w)
+        tick(w)
+        (pr,) = results_prs(w)
+        key, sha = (TARGET, pr["number"]), pr["head"]["sha"]  # the commit the PR is on when it is listed, and again at the merge
+        own = w.server.diffs[key]
+        w.server.diffs[key] = "+a line of the pushed commit only\n"  # between the two, the diff by PR number is another commit's
+        by_commit = lambda *a: (200, own.encode() if "diff" in a[-1]["Accept"] else {"merge_base_commit": {"sha": "m0"}})
+        w.server.routes.insert(0, ("GET", re.compile(rf"/repos/{TARGET}/compare/main\.\.\.{sha}$"), by_commit))
+        w.runner.script("checker", full_pass())
+        tick(w)
+        (given,) = (s["inputs"]["files"]["diff.patch"] for d, s in w.runner.sessions.items() if "results-" in d)
+        assert pr["merged"] and given == own, given
+
+
 def test_a_person_merges_when_code_may_not():
     for level, checks, changed in ((0, "success", None), (1, "failure", None), (1, "success", ["RESULTS.md", "src/x.py"])):
         with World(results_repo=TARGET) as w:
@@ -298,13 +328,31 @@ def test_no_merge_without_a_checkers_pass():
             assert results_prs(w)[0]["merged"] == merged, answers
             assert len([1 for _, d in w.runner.started if "results-" in d]) == started
             assert len([1 for x in w.events() if x["what"] == WEEKLY.CHECKED]) == started  # each told once, with its tokens
-    with World(results_repo=TARGET) as w:
-        state = page_repo(w)
-        one_week_later(w)
-        state["how"] = "renamed"  # another file became the page
-        for _ in range(3):
+    for how, merged in (("modified", True), ("renamed", False), ("removed", False)):  # renamed: another file became the page
+        with World(results_repo=TARGET) as w:
+            state = page_repo(w)
+            one_week_later(w)
+            state["how"] = how
+            w.runner.script("checker", full_pass())
+            for _ in range(3):
+                tick(w)
+            assert results_prs(w)[0]["merged"] == merged, how
+
+
+def test_a_push_taken_back_around_the_file_list_merges_no_other_file():
+    """GitHub lists a PR's files for what the branch holds when asked: here another commit, which changes the page only."""
+    for changed in (["RESULTS.md", "src/x.py"], ["src/x.py"]):
+        with World(results_repo=TARGET) as w:
+            state = page_repo(w)
+            one_week_later(w)
             tick(w)
-        assert not results_prs(w)[0]["merged"]
+            state["changed"] = changed  # what the PR's commit holds
+            listed = lambda *_: (200, [{"filename": "RESULTS.md", "status": "added"}])
+            w.server.routes.insert(0, ("GET", re.compile(rf"/repos/{TARGET}/pulls/\d+/files$"), listed))
+            w.runner.script("checker", full_pass())
+            for _ in range(3):
+                tick(w)
+            assert not results_prs(w)[0]["merged"], changed
 
 
 def test_the_usage_limit_starts_no_checker():

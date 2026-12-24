@@ -179,6 +179,8 @@ class StubRunner:
             for (repo, _), pr in self.pulls.items():
                 if result.ok and (repo, pr["head"]["ref"]) == (inputs["repo"], inputs["branch"]):
                     result.commit = pr["head"]["sha"]
+                    if inputs.get("commit") not in (None, result.commit):  # as delivery/session.py: it does not run on another commit
+                        result = failure("bad-result")
             s = self.sessions[str(workdir)] = {"handle": handle, "result": result, "prompt": prompt, "inputs": inputs}
         return s["handle"]
 
@@ -206,9 +208,9 @@ WITH_PR = (STATE.SENT_BACK, STATE.CHECKING, STATE.CI, STATE.YOUR_MERGE, STATE.ME
 class World:
     """A site in memory: org lab, its work repo, one target repo at readiness level 1. Values: the template config, plus `cfg`."""
 
-    def __init__(self, **cfg):
+    def __init__(self, identity="machine-user", **cfg):
         self.cfg = config.parse(TEMPLATE.read_text(encoding="utf-8")) | {"enabled_repos": [TARGET]} | cfg
-        self.core, self.server, *_ = make_core()
+        self.core, self.server, *_ = make_core(identity)
         self.gh, self.runner, self.levels, self.offset = FakeGH(), StubRunner(self.server.pulls), {TARGET: 1}, timedelta(0)
         self.slept = timedelta(0)
         for name, f in board_fields.spec()["issue-fields"].items():
@@ -267,6 +269,13 @@ class World:
         self.filed.append((idea, source, parent))
         return self.put(STATE.INBOX, title=idea["title"], **{SOURCE_FIELD: source})
 
+    def post(self, item, body, **author):
+        """A comment that somebody else wrote: `author` is what GitHub says of who (user=, performed_via_github_app=)."""
+        made = issues.comment(self.core, *self.ctx().issue(item), body)
+        self.server.comments[made["id"]] |= {"user": {"login": "someone", "id": 9001, "type": "User"}, "performed_via_github_app": None}
+        self.server.comments[made["id"]] |= author
+        return made["id"]
+
     def drag(self, item, state):
         """A human moves the card: the Status changes, the `Code status` marker does not."""
         self.gh.items[item]["Status"] = state
@@ -311,7 +320,8 @@ class World:
             claim["pr"] = f"{TARGET}#{pr['number']}"
         contracts.save_claim(ctx, item, claim)
         if state in (STATE.CI, STATE.MERGING, STATE.YOUR_MERGE, STATE.DONE):
-            contracts.add_note(ctx, item, "checker-verdict", GOOD["checker-verdict"], "PASS")
+            head = self.server.pulls[contracts.parse_ref(claim["pr"])]["head"]["sha"]
+            contracts.add_note(ctx, item, "checker-verdict", GOOD["checker-verdict"] | {"commit": head}, "PASS")
         if state in (STATE.MERGING, STATE.YOUR_MERGE, STATE.DONE):
             self.checks(item, "success")
         if state == STATE.SENT_BACK:
@@ -383,7 +393,7 @@ def _check(ctx, item):
     _, got = _session(ctx, item, "checker", int(ctx.fields(item).get(contracts.ROUNDS) or 0))
     if got is None or not got.ok:
         return
-    contracts.add_note(ctx, item, "checker-verdict", got.result, got.verdict)
+    contracts.add_note(ctx, item, "checker-verdict", got.result | {"commit": got.commit}, got.verdict)
     if got.verdict == "PASS":
         ctx.move(item, STATE.CI, "checker PASS", **got.usage)
     else:

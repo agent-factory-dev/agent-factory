@@ -1,8 +1,18 @@
 """What the ci and merge stages both ask about an item's PR. Not a stage itself (the name starts with `_`)."""
 
+from http import HTTPStatus
+from itertools import takewhile
+
 from control import config, contracts
 from delivery import readiness
-from github import changes, pulls
+from github import changes, issues, pulls
+from github.core import GHError
+
+# In the claim's counts: how often the item went back to Checking from here. check.py names the next session's folder with it.
+CHECKED_AGAIN = "checked-again"
+NO_RECORD = "There is no record of which commit passed the check"
+# GitHub's answers for a commit it cannot compare: gone, or a diff over its size limit
+NO_COMPARE = (HTTPStatus.NOT_FOUND, HTTPStatus.NOT_ACCEPTABLE, HTTPStatus.UNPROCESSABLE_ENTITY)
 
 
 def of(ctx, item):
@@ -16,7 +26,7 @@ def of(ctx, item):
 
 def required(ctx, repo, pr):
     """The names of the checks its base branch requires now."""
-    return readiness._required_checks(ctx.core, repo, pr["base"]["ref"])
+    return readiness._required_checks(ctx.core, repo, pr["base"]["ref"]) or []
 
 
 def ci(ctx, repo, pr, names):
@@ -33,6 +43,41 @@ def ci(ctx, repo, pr, names):
     return state, [f"The check `{r['name']}` ended in {r['conclusion']} on commit {sha[:7]}." for r in bad]
 
 
+def unchecked(ctx, item, repo, pr, merges=False):
+    """Why no checker has passed what the PR's branch holds now, or None. The last verdict counts: a PASS of this very commit,
+    or of one that differs from it only in the base under it, as after the factory's own rebase. `merges`: see `same_change`."""
+    found = contracts.notes(ctx, item, "checker-verdict")
+    last = found[-1][1] if found else {}
+    passed, head = last.get("commit") if last.get("verdict") == "PASS" else None, pr["head"]["sha"]
+    if not passed:
+        return NO_RECORD
+    if passed == head:
+        return None
+    try:
+        # once merged, the base branch holds the change itself, so the comparison is with where it was before
+        base = changes.parent(ctx.core, repo, pr["merge_commit_sha"]) if pr["merged"] else pr["base"]["ref"]
+        if changes.same_change(ctx.core, repo, base, passed, head, merges):
+            return None
+    except GHError as e:
+        if e.status not in NO_COMPARE:
+            raise  # the next tick asks again
+    return f"The pull request holds commit {head[:10]}, and what passed the check is commit {passed[:10]}"
+
+
+def check_again(ctx, item, pr, why):
+    """Back to Checking, with the reason on the ticket. The old session is let go, and the count gives the next one a folder of its
+    own. Rounds stay: nothing was found to fix."""
+    mark = f'<!-- factory:check-again {{"commit": "{pr["head"]["sha"]}"}} -->'
+    said = reversed(contracts.own_comments(ctx, item))
+    since = takewhile(lambda c: not c["body"].startswith("<!-- factory:checker-verdict "), said)
+    if not any(c["body"].startswith(mark) for c in since):  # once until the next verdict, also when a kill brings us here again
+        text = f"**The work is checked again before it can be merged.** {why}. {contracts.NOTHING}"
+        issues.comment(ctx.core, *ctx.issue(item), f"{mark}\n{text}")
+    counts = contracts.read_claim(ctx, item)[1]["counts"]
+    contracts.update_claim(ctx, item, session=None, counts={**counts, CHECKED_AGAIN: counts.get(CHECKED_AGAIN, 0) + 1})
+    ctx.move(item, contracts.STATE.CHECKING, why)
+
+
 def human_only(ctx, repo, pr, names):
     """Why code may not merge this PR, or None when it may."""
     base = pr["base"]["ref"]
@@ -40,9 +85,9 @@ def human_only(ctx, repo, pr, names):
         return f"{repo} is at readiness level 0"
     if not names:
         return f"{base} of {repo} requires no check any more"
-    paths = changes.files(ctx.core, repo, pr["number"])
+    paths = changes.files(ctx.core, repo, base, pr["head"]["sha"])  # of the commit that is merged
     if paths is None:
-        return "the PR changes more files than GitHub lists"
+        return "the change, or the repository, has too many files for code to check"
     guarded = [p for p in paths if config.is_protected(p, ctx.cfg)]
     return f"the PR changes a protected path: {guarded[0]}" if guarded else None
 

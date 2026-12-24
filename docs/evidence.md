@@ -25,15 +25,19 @@ Two weaknesses of the checker are known from the trial. In both it noted the lim
 - A change with a fault planted on purpose, which passed the project's own tests, was rejected by the present checker, repaired by the builder and merged as [pull request 14](https://github.com/agent-factory-dev/linkcheck/pull/14). The planting is a *(private record)*.
 - On the same setup, these were tried and behaved as intended *(private record)*: a build whose process was killed was taken up again; a card moved by hand to a place that is not allowed was put back; while Claude could not be reached no work started, and work went on afterwards; a stopped factory raised an alarm; and a second run of the installer changed nothing.
 
+## The first install on a new organization
+
+On 23 and 24 December 2026 the factory was installed on a new, empty organization on GitHub's free plan, with one private repository. One ticket went from idea to Done *(private record)*. A fault in the program stopped it on the way and was [fixed](https://github.com/agent-factory-dev/agent-factory/pull/130), another [delayed it](https://github.com/agent-factory-dev/agent-factory/pull/135), and a person made the merge. The install guide was corrected afterwards and has not been followed again from the start.
+
 ## What it does not do
 
 - It does not release, deploy or watch running software.
-- It works for one organization, on one Mac. It is set to one ticket at a time; more at once has not been tested. It does not run on Linux or Windows.
+- A site is one organization, and a Mac runs the background service for one site at a time. It is set to one ticket at a time; more at once has not been tested. It does not run on Linux or Windows.
 - One ticket is meant to be one change that a single Claude session can build. A bigger idea is split into several tickets when Claude shapes it. The session that builds a change cannot use the network, so it cannot add a new package. Only sessions that work on a Research ticket can open web pages, and they can open almost any.
-- Its checker can miss faults, as the results above show. A commit added after the check, or an update of the change to the newest main branch of its repository, is covered by the repository's tests alone and not checked again. Those tests matter as much as the checker.
+- Its checker can miss faults, as the results above show. The program merges only what the checker passed. The same change moved onto a newer main branch is not checked again when git reproduces every file exactly; the repository's tests alone cover that combination. Those tests matter as much as the checker.
 - The commands that the factory's Claude sessions run are held in the sandbox built into macOS, which limits the files and network they can reach. It is not a separate computer or user, and is meant to contain mistakes, not a determined attacker.
 
-Not shown yet: the installer on a new organization, the factory merging its own weekly page of results, and a button pressed in Discord while the factory is stopped.
+Not shown yet: the corrected install guide followed from the start on a new organization, the factory merging its own weekly page of results, and a button pressed in Discord while the factory is stopped.
 
 ## Claims and how to check them
 
