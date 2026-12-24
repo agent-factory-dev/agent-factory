@@ -395,7 +395,7 @@ def test_a_duplicate_closed_before_a_kill_still_names_the_other_one():
             assert w.status(item) == STATE.MERGED and w.events()[-1]["why"] == "merged into #1", text
 
 
-def test_another_accounts_duplicate_comment_on_a_closed_idea_is_not_the_factorys():
+def test_somebody_elses_duplicate_comment_on_a_closed_idea_is_not_the_factorys():
     with World() as w:
         w.put(STATE.DONE)
         item = w.put(STATE.INBOX)
@@ -405,7 +405,7 @@ def test_another_accounts_duplicate_comment_on_a_closed_idea_is_not_the_factorys
         assert w.status(item) == STATE.MERGED and w.events()[-1]["why"] == "a person closed it as duplicate"
 
 
-def test_another_accounts_comment_does_not_move_where_duplicates_go():
+def test_somebody_elses_comment_does_not_move_where_duplicates_go():
     with World() as w:
         triaged(w, says(BACKLOG | {"confidence": "low"}))
         w.runner.hold = True
@@ -420,7 +420,7 @@ def test_another_accounts_comment_does_not_move_where_duplicates_go():
         assert comments(w, third) == ["Duplicate of #2, which is covered by #1. This one is closed: follow #1 instead."]
 
 
-def test_the_factory_writes_its_mark_though_another_account_wrote_the_same_words():
+def test_the_factory_writes_its_mark_though_somebody_else_wrote_the_same_words():
     text = "Duplicate of #1. This one is closed: follow #1 instead."
     with World() as w:
         triaged(w, says(BACKLOG | {"confidence": "low"}))
