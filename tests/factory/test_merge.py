@@ -183,6 +183,22 @@ def test_more_files_than_github_lists_is_your_merge():
     with world(STATE.CI) as (w, item):
         w.server.pr.files = [{"filename": f"src/{i}.py"} for i in range(3000)]
         assert tick(w, item) == STATE.YOUR_MERGE
+    with world(STATE.CI) as (w, item):  # a repo too large for GitHub to list
+        w.server.routes.insert(0, ("GET", re.compile(r".*/git/trees/.*"), lambda *_: (200, {"truncated": True, "tree": []})))
+        assert tick(w, item) == STATE.YOUR_MERGE
+
+
+def test_a_push_taken_back_around_the_file_list_merges_no_protected_path():
+    """GitHub lists a PR's files for what the branch holds when asked: here another commit, which changes one plain file."""
+    for state in (STATE.CI, STATE.MERGING):
+        with world(state) as (w, item):
+            main = w.server.pr.trees["m0"]
+            own = edit(main, ".github/workflows/ci.yml", new=b"evil\n")
+            w.server.pr.holds[pull(w, item)["head"]["sha"]] = (["work"], "m0", own)
+            tick(w, item)
+            tick(w, item)
+            assert w.status(item) == STATE.YOUR_MERGE and w.server.merged == []
+            assert "protected path: .github/workflows/ci.yml" in w.events()[-1]["why"]
 
 
 # ---- Your merge ----

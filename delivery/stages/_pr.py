@@ -85,9 +85,9 @@ def human_only(ctx, repo, pr, names):
         return f"{repo} is at readiness level 0"
     if not names:
         return f"{base} of {repo} requires no check any more"
-    paths = changes.files(ctx.core, repo, pr["number"])
+    paths = changes.files(ctx.core, repo, base, pr["head"]["sha"])  # of the commit that is merged
     if paths is None:
-        return "the PR changes more files than GitHub lists"
+        return "GitHub does not list every file of this change"
     guarded = [p for p in paths if config.is_protected(p, ctx.cfg)]
     return f"the PR changes a protected path: {guarded[0]}" if guarded else None
 

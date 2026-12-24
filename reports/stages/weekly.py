@@ -29,7 +29,7 @@ from control.contracts import (
     when,
 )
 from delivery import runner
-from github import files, issues, pulls
+from github import changes, files, issues, pulls
 from github.core import GHError
 from reports import telemetry
 
@@ -163,8 +163,8 @@ def _merge(ctx, repo, pr, events):
     number, sha = pr["number"], pr["head"]["sha"]
     if pulls.checks_state(pulls.checks(ctx.core, repo, sha)) != "success":
         return
-    changed = [(f["filename"], f["status"]) for f in ctx.core.rest("GET", f"/repos/{repo}/pulls/{number}/files")]
-    if changed not in ([(PAGE, "added")], [(PAGE, "modified")]):  # a rename would also remove another file
+    changed = changes.files(ctx.core, repo, pr["base"]["ref"], sha)  # of the commit that is merged
+    if changed not in ({PAGE: "100644"}, {PAGE: "100755"}):  # a plain file; a rename would also remove another one
         log.warning("%s#%s changes more than %s, so a person must merge it", repo, number, PAGE)
         return
     got = _checked(ctx, repo, pr, events)
