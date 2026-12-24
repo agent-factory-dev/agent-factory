@@ -59,6 +59,8 @@ class Work:
         self.make_core_error = None
         self.seeds = 0
         self.site = self.new_site()
+        if not self.site.copy.is_file():  # this Mac is set up for the org, as `factory install` leaves it
+            self.site.keep(text)
 
     def new_site(self):
         def make(settings):
@@ -277,7 +279,7 @@ def test_change_while_the_loop_was_down_is_seen_at_the_next_start():
             subprocess.run([sys.executable, "-c", script, str(h), n], check=True, capture_output=True, text=True).stdout.split()
             for n in ("300", "300", "60")
         ]
-        assert got == [["0", "1"], ["0", "0"], ["1", "0"]], got  # events so far, gh reads: only the first start needs gh
+        assert got == [["0", "0"], ["0", "0"], ["1", "0"]], got  # events so far, gh reads: no start needs gh
 
 
 def test_bad_config_does_no_work_no_ping_and_the_loop_lives_on():
@@ -477,6 +479,7 @@ def test_service_install_writes_a_plist_that_keeps_the_loop_alive():
         fetch, site.Site.fetch = site.Site.fetch, lambda self: self.last_good() and (TEMPLATE, "sha")
         site.Site.__init__.__defaults__ = (origs[2][0], lambda org: TEMPLATE, None)
         try:
+            site.Site(ORG).keep(TEMPLATE)  # as `factory install` leaves it
             quiet(service.install, ORG)
             pl = plistlib.loads((h / "agents & co" / "com.agent-factory.loop.plist").read_bytes())
             assert pl["RunAtLoad"] is True and pl["KeepAlive"] is True
@@ -503,6 +506,27 @@ def test_service_install_writes_a_plist_that_keeps_the_loop_alive():
             service.launchctl, _, site.Site.__init__.__defaults__ = origs
             os.environ.pop("FACTORY_LAUNCHAGENTS_DIR")
             site.Site.fetch = fetch
+
+
+def test_no_command_signs_in_for_an_org_without_a_site():
+    with factory_home() as h:
+        w = Work(h)
+        w.site.copy.unlink()
+        site_ = w.new_site()
+        for act in (
+            site_.last_good,
+            site_.core,
+            site_.read,
+            lambda: service.set_paused(ORG, True, site_),
+            lambda: service.install(ORG),
+        ):
+            try:
+                act()
+                raise AssertionError(act)
+            except site.SiteError as e:
+                assert f"bin/factory install {ORG}" in str(e), e
+        assert "cannot be read: this Mac has no site" in "\n".join(service.status(ORG, site_))
+        assert w.seeds == 0 and w.signins == [] and not w.site.copy.exists()
 
 
 def test_the_service_runs_the_files_of_a_named_commit_and_no_worktree():

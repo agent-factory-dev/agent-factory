@@ -161,6 +161,12 @@ class Install:
                 raise site.SiteError(f"GitHub has no {what}, or your gh login cannot see it") from e
             raise
 
+    def _owned(self):
+        """A config that is there already names the secret to read and where it goes: it is used only from an org of the owner's."""
+        mine = self._exists(f"/user/memberships/orgs/{self.org}", f"membership of yours in {self.org}")
+        if (mine["role"], mine["state"]) != ("admin", "active"):
+            raise site.SiteError(f"your gh login is not an owner of {self.org}, so this Mac does not use the config there")
+
     def _repo_name(self, repo):
         """As GitHub writes it."""
         name = self._exists(f"/repos/{repo}", f"repo {repo}")["full_name"]
@@ -193,6 +199,8 @@ class Install:
             self.o.repo = [self._repo_name(r) for r in self.o.repo]
             self.o.results_repo = self.o.results_repo and self._repo_name(self.o.results_repo)
             text = new_config(self.org, self.o)
+        elif not self.site.copy.is_file():
+            self._owned()
         self.cfg = config.parse(text, site.CONFIG_PATH)
         self.app = self.cfg["identity"] == APP
         if not new:
@@ -215,6 +223,7 @@ class Install:
             files.commit(self.owner, self.work, branch, head, {site.CONFIG_PATH: text}, "Site config, from the factory's template")
             self.written = True
             self.done(f"write {site.CONFIG_PATH} in {self.work}")
+        self.site.keep(text)  # from here on this Mac has a site for the org
         self._board()
         if self._access():
             self._service()

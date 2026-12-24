@@ -24,7 +24,8 @@ Then start the work: `bin/factory start <org>`, and file [a first ticket](#the-f
 - The `gh` command signed in as an owner of the org, and a login that may do this: `gh auth refresh -s admin:org,project,workflow`.
 - A git checkout of this repo. The service runs from its own copy of the commit checked out there, in `$AGENT_FACTORY_HOME/v1/service/`, so the checkout may change or go afterwards.
 - A Mac that stays on power with its lid open: the service holds off idle sleep, not the sleep of a closed lid.
-- A `work` repo that exists already must be private and have at least one commit.
+- A `work` repo that exists already must be private and have at least one commit. A config that is there already is used on a Mac without a
+  site for the org only when the `gh` login is an owner of the org.
 
 ## A repo the factory can work in
 

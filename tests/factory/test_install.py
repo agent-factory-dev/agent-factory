@@ -49,6 +49,7 @@ class World:
         self.private, self.member, self.push, self.hidden = {DEMO: False}, True, True, set()
         self.permissions = {**dict.fromkeys(install.WRITE, "write"), **dict.fromkeys(install.READ, "read")}
         self.board_write = True
+        self.role = {"role": "admin", "state": "active"}  # the owner's login in the org
         self.locked = True  # the demo repo has a uv.lock
         self.bin = home / "programs"  # where the loop service of this Mac looks for a build's programs
         self.bin.mkdir()
@@ -103,6 +104,7 @@ class World:
         s.route("GET", r"/repos/([\w.-]+/[\w.-]+)", repo)
         s.route("GET", f"/repos/{DEMO}/contents", top)
         s.route("GET", "/installation/repositories", installed)
+        s.route("GET", f"/user/memberships/orgs/{ORG}", lambda *_: missing if self.role is None else (200, self.role))
         app = {"id": int(fake.INSTALLATION_ID), "permissions": self.permissions}
         s.route("GET", f"/orgs/{ORG}/installations", lambda *_: (200, {"installations": [{"id": 5, "permissions": {}}, app]}))
         s.route("GET", r"/orgs/([Ll]ab)", lambda *_: (200, {"login": ORG}))
@@ -558,6 +560,34 @@ def test_the_service_of_another_org_or_commit_is_left_alone():
         assert "install the loop service" in w.install()[1] and path.read_text() == mine
         w.loaded = False  # `factory service stop`
         assert "install the loop service" in w.install()[1] and w.loaded
+
+
+def test_a_config_that_is_there_already_is_used_only_from_an_org_the_owner_owns():
+    with world() as w:
+        w.install(*MACHINE)
+        copy = site.Site(ORG).copy
+        copy.unlink()  # a Mac without a site for this org
+        w.workflows_off()
+        read, w.read_key = [], lambda item, key=w.read_key: read.append(item) or key(item)
+        before = w.writes()
+        for role in ({"role": "member", "state": "active"}, {"role": "admin", "state": "pending"}, None):
+            w.role = role
+            code, _, err = w.install()
+            assert code == 1 and ORG in err and read == [] and w.writes() == before and not copy.exists(), (role, err)
+        w.role = {"role": "admin", "state": "active"}
+        assert w.install()[0] == 0 and copy.read_text() == w.server.repos[WORK][PATH]
+        w.role = None  # not asked again: this Mac has the site
+        assert w.install()[0] == 0
+
+
+def test_an_org_whose_service_step_is_left_has_a_site_all_the_same():
+    """`factory service install <org>`, which the step names, needs one."""
+    with world() as w:
+        w.install(*APP)
+        path = service.plist_path()
+        path.write_text(path.read_text().replace(f"<string>{ORG}</string>", "<string>other-org</string>"))
+        site.Site(ORG).copy.unlink()
+        assert "is set up for other-org" in w.install()[1] and site.Site(ORG).copy.is_file()
 
 
 def test_the_document_has_every_command_and_address_of_the_steps():

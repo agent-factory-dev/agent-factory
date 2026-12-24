@@ -2,7 +2,8 @@
 
 GitHub holds the truth. `<home>/v1/config/<org>.yaml` is only a copy of the last good config: the loop needs the
 sign-in settings before it can read the config that holds them, and a restarted loop can tell that the config changed.
-Without a copy the first read uses the `gh` login of whoever runs the command. Deleting the copy loses nothing.
+The copy is also what makes this Mac have a site for the org: the sign-in settings name a secret and the address it goes
+to, so without a copy nothing signs in there. `factory install` makes it.
 """
 
 import base64
@@ -42,7 +43,7 @@ def org_from(name=None):
 
 
 def gh_read(org):
-    """The config text, read with the `gh` login (only when there is no usable local copy)."""
+    """The config text, read with the `gh` login (only when the local copy is not usable)."""
     path = f"repos/{org}/{WORK_REPO}/contents/{CONFIG_PATH}"
     cmd = ["gh", "api", path, "-H", "Accept: application/vnd.github.raw+json"]
     try:
@@ -62,19 +63,22 @@ class Site:
         self._settings = self._core = None
 
     def last_good(self):
-        """The config from the local copy, made from a `gh` read when it is missing, not valid or without a usable sign-in."""
+        """The config from the local copy, made again from a `gh` read when it is not valid or without a usable sign-in."""
+        if not _ORG.fullmatch(self.org) or not self.copy.is_file():
+            raise SiteError(f"this Mac has no site for {self.org}. To set one up, as an owner of the org: bin/factory install {self.org}")
         try:
             cfg = self._load()
             self._sign_in(cfg)
             return cfg
-        except (FileNotFoundError, config.ConfigError):
+        except config.ConfigError:
             return self.reseed()
 
     def reseed(self):
         """Make the local copy again with the `gh` login (also the way out when the copy's sign-in no longer works)."""
-        return self._keep(self.seed(self.org))
+        return self.keep(self.seed(self.org))
 
-    def _keep(self, text):
+    def keep(self, text):
+        """Make `text` the local copy."""
         config.parse(text, self.url)  # a config that does not validate never replaces the last good copy
         self.copy.parent.mkdir(parents=True, exist_ok=True)
         old = self.copy.read_text(encoding="utf-8") if self.copy.is_file() else None
@@ -90,7 +94,7 @@ class Site:
         return self._load()
 
     def _load(self):
-        return config.load(self.copy, events_file=os.devnull)  # _keep has written the event
+        return config.load(self.copy, events_file=os.devnull)  # keep has written the event
 
     def _sign_in(self, cfg):
         settings = {**cfg["github"], **{k: cfg[k] for k in ("identity", "app_id", "installation_id")}}
@@ -118,7 +122,7 @@ class Site:
         if settings != self._sign_in(old):
             # a new sign-in must work once before it is kept, or the loop could never read the commit that repairs it
             self.make_core(settings).rest("GET", self.url)
-        return self._keep(text)
+        return self.keep(text)
 
     def set_paused(self, value):
         """Commit `paused: <value>` to the config on GitHub. False when it already says so."""

@@ -28,6 +28,7 @@ from pathlib import Path
 log = logging.getLogger("factory.gh")
 
 IDENTITIES = ("app", "machine-user")
+_TOKEN = re.compile(r"[!-~]+")  # visible ASCII on one line: http.client puts a header value that it refuses into its error
 
 
 class GHError(Exception):
@@ -131,7 +132,11 @@ class Core:
     def token(self):
         """The bearer token to use now."""
         if self.identity == "machine-user":
-            return self.keychain(self._need("keychain_token"))  # read at call time: a rotated token is picked up at once
+            item = self._need("keychain_token")
+            value = self.keychain(item)  # read at call time: a rotated token is picked up at once
+            if not _TOKEN.fullmatch(value):
+                raise ConfigError(f"keychain item {item!r} does not hold a token: one line, no spaces")
+            return value
         if self._token is None or self.clock() >= self._expires - self._need("token_refresh_margin_s"):
             self._mint()
         return self._token
