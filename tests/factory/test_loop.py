@@ -525,7 +525,11 @@ def test_no_command_signs_in_for_an_org_without_a_site():
                 raise AssertionError(act)
             except site.SiteError as e:
                 assert f"bin/factory install {ORG}" in str(e), e
-        assert "cannot be read: this Mac has no site" in "\n".join(service.status(ORG, site_))
+        orig, service.launchctl = service.launchctl, lambda *a: types.SimpleNamespace(returncode=1, stdout="", stderr="")
+        try:
+            assert "cannot be read: this Mac has no site" in "\n".join(service.status(ORG, site_))
+        finally:
+            service.launchctl = orig
         assert w.seeds == 0 and w.signins == [] and not w.site.copy.exists()
 
 
