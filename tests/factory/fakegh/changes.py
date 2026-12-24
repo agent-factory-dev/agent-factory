@@ -1,9 +1,10 @@
 """Fake routes for what the ci and merge stages ask about a PR: its files, how far it is behind, the required checks, a rebase.
 
 `install(server, repo)` for one target repo; a test then changes `server.pr`:
-  required (check names), files ([{filename, previous_filename}]), behind (commits), rebase_error (a GraphQL message),
+  required (check names), files ([{filename, previous_filename}]: the PR's list, which GitHub gives for what the branch holds when
+  asked; a commit not in `holds` changes the same), behind (commits), rebase_error (a GraphQL message),
   holds ({sha: (commit messages, fork, files)}, read with `holds_of`): each commit of a PR's branch, with the commit of main it
-  left from and its files ({path: (mode, bytes)}). A sha that is not in it holds something of its own. trees ({sha: files}): the
+  left from and its files ({path: (mode, bytes)}). trees ({sha: files}): the
   commits of main. A rebase puts a commit on `main` (a sha in `trees`); it changes a file both changed with `merge`."""
 
 import base64
@@ -25,9 +26,15 @@ def install(server, repo, required=("ci",)):
     )
 
     def holds_of(sha):
-        mode, data = MAIN["src/a.py"]
-        own = MAIN | {"src/a.py": (mode, data.replace(b"line 18\n", f"line 18 of {sha}\n".encode()))}
-        return pr.holds.setdefault(sha, (["Add line numbers"], "m0", own))
+        if sha not in pr.holds:
+            own = dict(MAIN)
+            for f in pr.files:
+                mode, data = MAIN.get(f["filename"], ("100644", b"line 18\n"))
+                own[f["filename"]] = (mode, data.replace(b"line 18\n", f"line 18 of {sha}\n".encode()))
+                if old := f.get("previous_filename"):
+                    pr.trees["m0"] = pr.trees["m0"] | {old: ("100644", b"old\n")}
+            pr.holds[sha] = (["Add line numbers"], "m0", own)
+        return pr.holds[sha]
 
     pr.holds_of = holds_of
 
