@@ -72,7 +72,7 @@ In the trial, on 22 and 23 December 2026, 20 test ideas were filed and 17 became
 
 ## Not proven yet
 
-Version 1 is not released; the tag `v1.0.0` belongs to an [earlier prototype](archive/README.md), which nothing here uses. `v1` in a name means this new version. The trial used one test project and Claude-drafted ideas. Installed once on a new, empty organization, it took one ticket from idea to Done after a program fault was fixed; a person merged it (private repository, free plan). The corrected guide has not been followed again. It has run only one ticket at a time.
+Version 1 is not released; the tag `v1.0.0` belongs to an [earlier prototype](archive/README.md), which is unused here. `v1` in a name means this new version. The trial used one test project and Claude-drafted ideas. Installed once on a new, empty organization, it took one ticket from idea to Done after a program fault was fixed; a person merged it (private repository, free plan). The corrected guide has not been followed again. It has run only one ticket at a time.
 
 ## Read more
 
