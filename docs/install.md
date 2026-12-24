@@ -194,6 +194,7 @@ The bot makes the site's channels on its server, in one category. The site confi
 - **GitHub's own project workflows** and a few view settings cannot be changed through the API. The installer prints the address and the setting of each.
 - **Repos.** Name at least one under `enabled_repos` in the config.
 - **One service per Mac.** When the service is set up for another org, loaded or not, the installer leaves it. To switch it: `bin/factory service install <org>`. The other site's loop then stops: its tickets wait, and its alarm, if it has one, goes off.
+  Sites that have run on one Mac also share its event log, which does not name the org. The week summary, the daily digest and the results page (which may be public) of one site then count the other's work too, and two tickets with the same number are counted as one.
 - **Newer code.** The service keeps its commit until it is installed again: `bin/factory service install <org>`, or with `--commit <commit>` for a commit that is not checked out.
 
 ## The first ticket
