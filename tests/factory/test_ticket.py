@@ -1,4 +1,4 @@
-"""`factory ticket file`: a hand-written ticket into Ready, on the fake GitHub. Run: `tests/run-all.sh --noclaude v1_ticket`."""
+"""`factory ticket file`: a hand-written ticket into Ready, on the fake GitHub. Run: `tests/run-all.sh --noclaude ticket`."""
 
 import base64
 import io

@@ -1,4 +1,4 @@
-"""v1 GitHub projects, fields, views, types, sub-issues and dependencies, all against the fake. Run: `tests/run-all.sh --noclaude v1_gh_projects`."""
+"""v1 GitHub projects, fields, views, types, sub-issues and dependencies, all against the fake. Run: `tests/run-all.sh --noclaude gh_projects`."""
 
 import sys
 from pathlib import Path

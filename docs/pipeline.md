@@ -25,7 +25,7 @@ finish cut-short endings -> on_tick hooks, in order -> read the board -> run(ctx
 
 ## Who owns which state
 
-One module per state. "May set" is every Status that module's `run` (or, for Rethink, its hook) may move the item to. `tests/factory/test_contracts.py` checks this table against `core/ontology-v1/transitions.yaml`.
+One module per state. "May set" is every Status that module's `run` (or, for Rethink, its hook) may move the item to. `tests/factory/test_contracts.py` checks this table against `core/ontology/transitions.yaml`.
 
 | State | Module | Reads | Writes | May set |
 |---|---|---|---|---|

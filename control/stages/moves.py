@@ -6,7 +6,7 @@ look like a person's (control/status.py), then settles each card a person touche
   Status changed, and human-moves.yaml has it   kept: the marker follows
   Status changed in any other way               put back, with a one-line comment saying why
 
-What a person may do is read from core/ontology-v1/human-moves.yaml. The Status writes and their events are in control/status.py.
+What a person may do is read from core/ontology/human-moves.yaml. The Status writes and their events are in control/status.py.
 """
 
 from control import contracts, events, status

@@ -1,4 +1,4 @@
-"""The contracts between v1's stages. Run: `tests/run-all.sh --noclaude v1_contracts` (tests/test_v1_contracts.sh runs this file)."""
+"""The contracts between v1's stages. Run: `tests/run-all.sh --noclaude contracts` (tests/test_contracts.sh runs this file)."""
 
 import ast
 import json

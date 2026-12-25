@@ -23,7 +23,7 @@ The code is in six folders at the top of the repository. The three on the left o
 | `setup/` | The installer, and the code that creates the board |
 | `bin/` | The commands. `factory` is the program; `factory-bot` sets up the Discord bot, and `factory-login` signs one repository's sessions in when there is no Claude token |
 | `lib/` | [Helpers](../lib/README.md) that the six parts share: the sandbox, the Discord messages, locks |
-| `core/` | The names the program works by, in `ontology-v1/`: states, allowed moves, ticket types. [core/README.md](../core/README.md) says which file is whose |
+| `core/` | The names the program works by, in `ontology/`: states, allowed moves, ticket types. [core/README.md](../core/README.md) says which file is whose |
 | `agents/` | The instructions each Claude session gets |
 | `skills/` | Two skills for the owner's own Claude sessions: hand over ideas, rethink a ticket |
 | `templates/` | Files the installer fills in |
@@ -34,7 +34,7 @@ The code is in six folders at the top of the repository. The three on the left o
 | `.github/` | The workflows of those tests |
 | `.claude-plugin/` | What makes the repository a Claude Code plugin |
 
-`v1` in a name, as in `core/ontology-v1/`, means the present program. It is not a release number.
+`v1` in a name, as in `core/ontology/`, means the present program. It is not a release number.
 
 ## How the parts fit
 
@@ -46,7 +46,7 @@ The code is in six folders at the top of the repository. The three on the left o
 | Stages | `<folder>/stages/<name>.py` | One file per stage: `handles = [<Status names>]` and `run(ctx, item)`, and hooks for work that belongs to no state (`on_tick`, `on_start`, `on_event`). Two stages may not handle one state. How they connect: [pipeline.md](pipeline.md). |
 | Contracts | `control/contracts.py`, `delivery/runner.py`, stubs in `tests/factory/stubs.py` | What a stage is called with, the data it leaves for the next, and how it runs a Claude session. |
 | GitHub areas | `github/<area>.py`, fake in `tests/factory/fakegh/<area>.py` | One module per area. Code reaches GitHub only through `github.client()`. |
-| Ontology | `core/ontology-v1/<topic>.yaml`, read by `control/ontology.py` | Names come from here. |
+| Ontology | `core/ontology/<topic>.yaml`, read by `control/ontology.py` | Names come from here. |
 | Status | `control/status.py` | `set_status(item, to, why)` is the only code that writes Status. It checks the move against the ontology, writes Status, `Code status` and Since, and writes one event. An illegal move raises. While it writes, a record of the move is in `$AGENT_FACTORY_HOME/events/v1.moving/<org>/`; the loop finishes a move that a kill cut short from it. |
 | Site | `control/site.py` | `Site(org)`: the config in `<org>/factory-site` at `factory/config.yaml`, and `core(cfg)`, the GitHub client signed in as it says. |
 | Loop | `control/loop.py`, `control/service.py` | See below. |
@@ -76,4 +76,4 @@ The code is in six folders at the top of the repository. The three on the left o
 - **Which cards.** Only issues of the site repo. The board may hold other repos' issues; the loop leaves them alone.
 - **When a tick fails.** A config that does not validate, a new sign-in that does not work, or a board that cannot be read: no item is worked and no ping is sent, so the dead-man check raises the alert. (With an unreadable board the `on_tick` hooks still run.) One failing item is logged and the others go on.
 
-Tests: `tests/run-all.sh --noclaude v1_skeleton` (also `v1_ontology`, `v1_contracts`, `v1_loop`).
+Tests: `tests/run-all.sh --noclaude skeleton` (also `ontology`, `contracts`, `loop`).

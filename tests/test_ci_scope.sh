@@ -29,7 +29,7 @@ def run(base, head):
     r = subprocess.run([sys.executable, "-I", tool, "scope", base, head], cwd=repo, check=False, capture_output=True, text=True)
     return r.returncode, r.stdout.strip()
 git("init", "-qb", "main")
-CLASSES = "# a comment\nlinux test_old.sh\nmac   test_wall.sh  # why\nlinux test_v1_x.sh\n"
+CLASSES = "# a comment\nlinux test_old.sh\nmac   test_wall.sh  # why\nlinux test_x.sh\n"
 write("tests/classes.txt", CLASSES)
 write("old/a.py", "a = 1\nb = 2\nc = 3\n"); write("control/a.py", "x\n"); write("lib/sandbox.py", "a = 1\nb = 2\nc = 3\n"); base = commit()
 def diff_of(*paths):
@@ -37,7 +37,7 @@ def diff_of(*paths):
     for p in paths: write(p, "new\n")
     return run("main", commit())
 
-LINUX = ["control/a.py", "delivery/a.py", "github/a.py", "ideas/a.py", "reports/a.py", "setup/a.py", "lib/a.py", "tests/factory/fakegh/x.py", "tests/test_v1_x.sh", "core/ontology-v1/x.yaml", "templates/x.yaml", "docs/x.md",
+LINUX = ["control/a.py", "delivery/a.py", "github/a.py", "ideas/a.py", "reports/a.py", "setup/a.py", "lib/a.py", "tests/factory/fakegh/x.py", "tests/test_x.sh", "core/ontology/x.yaml", "templates/x.yaml", "docs/x.md",
          "agents/roles/checker.md", "lib/lock.py", "bin/factory", "bot/bot.py", "tests/test_old.sh", "tests/tmpdir.sh", "tests/classes.txt",
          "tools/lint_hardcoded.py", "CLAUDE.md", "README.md", "docs/ci.md"]
 for p in LINUX: ok(f"linux: {p}", diff_of(p) == (0, "linux"))
@@ -87,8 +87,8 @@ def listed(name, text, *tests, cls="linux"):
     for n in tests: (d / "tests" / n).write_text("")
     r = subprocess.run([sys.executable, "-I", tool, "tests", cls], cwd=d, check=False, capture_output=True, text=True)
     return r.returncode, r.stdout.split(), r.stderr
-FILES = ("test_old.sh", "test_wall.sh", "test_v1_x.sh", "helper.sh", "run-all.sh")
-ok("tests linux", listed("c1", CLASSES, *FILES)[:2] == (0, ["test_old.sh", "test_v1_x.sh"]))
+FILES = ("test_old.sh", "test_wall.sh", "test_x.sh", "helper.sh", "run-all.sh")
+ok("tests linux", listed("c1", CLASSES, *FILES)[:2] == (0, ["test_old.sh", "test_x.sh"]))
 ok("tests mac", listed("c2", CLASSES, *FILES, cls="mac")[:2] == (0, ["test_wall.sh"]))
 r = listed("c3", CLASSES, *FILES, "test_new.py")
 ok("a new test file with no class is red, and the message says what to do", r[0] == 1 and "test_new.py has no class" in r[2] and "tests/classes.txt" in r[2])

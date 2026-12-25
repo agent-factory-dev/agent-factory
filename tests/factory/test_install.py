@@ -1,4 +1,4 @@
-"""`factory install` against the fake GitHub, launchd and keychain. Run: `tests/run-all.sh --noclaude v1_install`."""
+"""`factory install` against the fake GitHub, launchd and keychain. Run: `tests/run-all.sh --noclaude test_install`."""
 
 import base64
 import contextlib

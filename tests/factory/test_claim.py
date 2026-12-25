@@ -1,4 +1,4 @@
-"""Claim, lease and heartbeat. Run: `tests/run-all.sh --noclaude v1_claim` (tests/test_v1_claim.sh runs this file)."""
+"""Claim, lease and heartbeat. Run: `tests/run-all.sh --noclaude claim` (tests/test_claim.sh runs this file)."""
 
 import re
 import sys

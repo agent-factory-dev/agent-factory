@@ -1,5 +1,5 @@
 """Human card moves (control/stages/moves.py): allowed ones kept, the rest put back with a comment, a close mirrored as Dropped.
-Run: `tests/run-all.sh --noclaude v1_moves` (tests/test_v1_moves.sh runs this file)."""
+Run: `tests/run-all.sh --noclaude moves` (tests/test_moves.sh runs this file)."""
 
 import json
 import os

@@ -1,5 +1,5 @@
 """The Discord buttons, against a fake Discord: its HTTP API and its gateway, a real websocket on localhost.
-Run: `tests/run-all.sh --noclaude v1_bot`."""
+Run: `tests/run-all.sh --noclaude test_bot`."""
 
 import base64
 import contextlib

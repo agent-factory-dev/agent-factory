@@ -1,4 +1,4 @@
-"""The v1 site config: load, validate against core/ontology-v1/config-schema.yaml, re-read when the content changes.
+"""The v1 site config: load, validate against core/ontology/config-schema.yaml, re-read when the content changes.
 
 Every value the factory runs on (bars, limits, timeouts, intervals in seconds, models, digest time, enabled repos, ...)
 lives in the config file, never in code (tools/lint_hardcoded.py fails CI when it does).

@@ -1,4 +1,4 @@
-"""`factory board build` against the fake GitHub. Run: `tests/run-all.sh --noclaude v1_board_fields`."""
+"""`factory board build` against the fake GitHub. Run: `tests/run-all.sh --noclaude board_fields`."""
 
 import io
 import json

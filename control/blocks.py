@@ -1,4 +1,4 @@
-"""Why an item is Blocked, and when code may unblock it (core/ontology-v1/blocks.yaml). Only outside-down is cleared by code:
+"""Why an item is Blocked, and when code may unblock it (core/ontology/blocks.yaml). Only outside-down is cleared by code:
 
   usage limit      after the reset; never counted
   Claude is down   once it answers (`ask_claude`); counted only while the outage is not confirmed, for then the failure may be the

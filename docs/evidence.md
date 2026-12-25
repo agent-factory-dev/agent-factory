@@ -54,12 +54,12 @@ The commands run tests from the cloned folder on a Mac, against stand-ins for Gi
 | Claim | Evidence |
 | --- | --- |
 | It opens and merges pull requests by itself | Pull requests [3](https://github.com/agent-factory-dev/linkcheck/pull/3) to [31](https://github.com/agent-factory-dev/linkcheck/pull/31) of the test project; each shows the factory's GitHub App as the one that opened and merged it |
-| The conditions for a merge without a person are those in [Who merges](../README.md#who-merges) | `tests/run-all.sh --noclaude v1_merge` |
-| Only a change with a PASS goes on from the check, and a PASS counts only with a command and its result for each "Done when" line | `tests/run-all.sh --noclaude v1_check` |
-| A research ticket goes through every step, from Ready to Done | `tests/run-all.sh --noclaude v1_research` |
-| The factory does not hand its GitHub login to its Claude sessions, and files that the checker writes never reach the pull request | `tests/run-all.sh --noclaude v1_build` |
-| After a crash of the background service the next one goes on where it stopped. The commands `pause` and `start` work | `tests/run-all.sh --noclaude v1_loop` |
-| With refinement switched off, ideas stay where they are and Ready tickets still go on (with stand-ins for the steps after Ready) | `tests/run-all.sh --noclaude v1_shaping` |
-| An outage of Claude stops new work, and the work goes on afterwards | `tests/run-all.sh --noclaude v1_blocks` |
-| The installer sets up an organization that has nothing yet, and a second run changes nothing | `tests/run-all.sh --noclaude v1_install` |
+| The conditions for a merge without a person are those in [Who merges](../README.md#who-merges) | `tests/run-all.sh --noclaude merge` |
+| Only a change with a PASS goes on from the check, and a PASS counts only with a command and its result for each "Done when" line | `tests/run-all.sh --noclaude check` |
+| A research ticket goes through every step, from Ready to Done | `tests/run-all.sh --noclaude research` |
+| The factory does not hand its GitHub login to its Claude sessions, and files that the checker writes never reach the pull request | `tests/run-all.sh --noclaude build` |
+| After a crash of the background service the next one goes on where it stopped. The commands `pause` and `start` work | `tests/run-all.sh --noclaude loop` |
+| With refinement switched off, ideas stay where they are and Ready tickets still go on (with stand-ins for the steps after Ready) | `tests/run-all.sh --noclaude shaping` |
+| An outage of Claude stops new work, and the work goes on afterwards | `tests/run-all.sh --noclaude blocks` |
+| The installer sets up an organization that has nothing yet, and a second run changes nothing | `tests/run-all.sh --noclaude test_install` |
 | Test results of this repository's main branch | [on Linux, at every change, without the tests that need a Mac](https://github.com/agent-factory-dev/agent-factory/actions/workflows/tests.yml?query=branch%3Amain); [on a Mac, scheduled every night, without the tests that need Claude](https://github.com/agent-factory-dev/agent-factory/actions/workflows/nightly.yml) |

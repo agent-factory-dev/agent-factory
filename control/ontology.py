@@ -1,4 +1,4 @@
-"""Load and validate the v1 ontology (core/ontology-v1/*.yaml).
+"""Load and validate the v1 ontology (core/ontology/*.yaml).
 
 Standard library only. The YAML reader below is a small subset (the prototype's core/ontology.py handles only
 two levels, and the v1 files need lists of maps): nested maps by indentation, `- item` lists, lists of maps
@@ -11,7 +11,7 @@ An unknown name is an error that lists the known names, never a guess.
 import re
 from pathlib import Path
 
-DIR = Path(__file__).resolve().parent.parent / "core" / "ontology-v1"
+DIR = Path(__file__).resolve().parent.parent / "core" / "ontology"
 TOPICS = ("objects", "states", "transitions", "timeouts", "blocks", "jobtypes", "human-moves", "sources", "events")
 MOVERS = ("code", "human")
 USAGE_OUTCOMES = ("wait", "block")

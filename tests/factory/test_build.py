@@ -1,5 +1,5 @@
 """v1 build stage and session runner, with a stand-in for `claude` (stub_session.py). The runner, its sandboxed git and the pushes to a
-local folder that plays GitHub are real. macOS only. Run: `tests/run-all.sh --noclaude v1_build`."""
+local folder that plays GitHub are real. macOS only. Run: `tests/run-all.sh --noclaude build`."""
 
 import json
 import os

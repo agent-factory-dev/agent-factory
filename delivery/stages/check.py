@@ -11,7 +11,7 @@ given (`_moved`). That commit is read before the diff. The session does not run 
 A PASS counts only when it names what was run for each line, enough cases of the checker's own (`checker-cases` of the job type),
 and the builder's claims it compared (`_missed`).
 The checker's brief is agents/roles/checker.md, which the session runner loads by role. The prompt made here adds what differs per
-ticket: its Done-when lines and the criteria of its job type (core/ontology-v1/jobtypes.yaml).
+ticket: its Done-when lines and the criteria of its job type (core/ontology/jobtypes.yaml).
 The ticket's text is not rewritten when a person answers a question on it, so the checker reads the comments too (`_comments`).
 """
 

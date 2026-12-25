@@ -1,5 +1,5 @@
 """docs/uninstall.md against what the code of `factory install` and of the loop it starts makes, so that a new thing without a
-removal step fails. Run: `tests/run-all.sh --noclaude v1_uninstall`.
+removal step fails. Run: `tests/run-all.sh --noclaude uninstall`.
 
 A thing has a removal step when its name is code in the first cell of a table row that also says how to take it out and what
 happens if it is left. Where two things could share a name, the cell must also say which kind it is. The names come from a run of the installer on the fake GitHub, from the bot's channel code on a fake

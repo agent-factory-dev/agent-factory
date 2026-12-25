@@ -1,5 +1,5 @@
-"""v1 ontology tests. Run: `uv run --with pytest pytest tests/factory/test_ontology.py`, or `tests/run-all.sh --noclaude v1_ontology`
-(tests/test_v1_ontology.sh runs this file as a script and prints one `ok` line per test)."""
+"""v1 ontology tests. Run: `uv run --with pytest pytest tests/factory/test_ontology.py`, or `tests/run-all.sh --noclaude ontology`
+(tests/test_ontology.sh runs this file as a script and prints one `ok` line per test)."""
 
 import sys
 import tempfile
@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from control import ontology as ont
 
-FIXTURE = ROOT / "tests" / "factory" / "fixtures" / "diagram2-transitions.txt"
+FIXTURE = ROOT / "tests" / "factory" / "fixtures" / "transitions.txt"
 
 
 def fixture_rows():

@@ -1,4 +1,4 @@
-"""Views, issue forms, the form-check workflow and `factory board check`, against the fake GitHub. Run: `tests/run-all.sh --noclaude v1_board_views`."""
+"""Views, issue forms, the form-check workflow and `factory board check`, against the fake GitHub. Run: `tests/run-all.sh --noclaude board_views`."""
 
 import io
 import json

@@ -1,5 +1,5 @@
 """Status moves: the gate, human moves, closes, usage limits. Each `both` test runs twice: on the in-memory fake, and on the real
-client (github/client.py) over the fake GitHub server. Run: `tests/run-all.sh --noclaude v1_status`."""
+client (github/client.py) over the fake GitHub server. Run: `tests/run-all.sh --noclaude status`."""
 
 import contextlib
 import json

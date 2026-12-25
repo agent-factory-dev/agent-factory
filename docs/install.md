@@ -225,4 +225,4 @@ With these scores the Idea goes straight on to be shaped. With lower ones it wai
 that lacks what its type needs. `bin/factory status <org>` shows where the work is. A move can take up to `poll_seconds`, 5 minutes in a
 new config.
 
-Tests: `tests/run-all.sh --noclaude v1_install`.
+Tests: `tests/run-all.sh --noclaude test_install`.

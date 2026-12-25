@@ -1,7 +1,7 @@
 # Hand-written from design/projects/v1-real/diagrams/2-board-lifecycle.png, its table (46 rows).
 # Columns: # | from | to | mover. "New" is the entry (new Idea); "Gate" is the Ready gate (a code step, not a Status option).
 # Rows with a letter (5b, 22b) are not in the diagram's table; the end of this file says where each comes from.
-# The test requires exactly these transitions in core/ontology-v1/transitions.yaml: none missing, none extra.
+# The test requires exactly these transitions in core/ontology/transitions.yaml: none missing, none extra.
 1 | New | Inbox | code
 2 | Inbox | Merged | code
 3 | Inbox | Merged | code

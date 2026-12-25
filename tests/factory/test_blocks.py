@@ -1,4 +1,4 @@
-"""The factory's timers and Blocked items. Run: `tests/run-all.sh --noclaude v1_blocks` (tests/test_v1_blocks.sh runs this file)."""
+"""The factory's timers and Blocked items. Run: `tests/run-all.sh --noclaude blocks` (tests/test_blocks.sh runs this file)."""
 
 import json
 import sys

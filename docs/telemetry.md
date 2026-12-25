@@ -30,4 +30,4 @@ After `digest_weekday` at `digest_time` the stage reports the 7 days before that
 
 `stuck_seconds` and `results_repo` may be null: then nothing is reported as stuck, or no page is written.
 
-Tests: `tests/run-all.sh --noclaude v1_telemetry`.
+Tests: `tests/run-all.sh --noclaude telemetry`.

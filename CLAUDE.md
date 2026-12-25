@@ -3,7 +3,7 @@
 A program that moves tickets from Ready to merged code and starts Claude sessions for the parts that need judgement: `bin/factory`, code in the six folders `ideas/`, `delivery/`, `control/`, `reports/`, `setup/` and `github/`. It works in the repos of one GitHub organization, from a Mac.
 
 ## Names
-Never a bare "account". Say the full name: GitHub account, AWS account, Discord server, Claude login. The names of states, moves, fields and ticket types come from `core/ontology-v1/`.
+Never a bare "account". Say the full name: GitHub account, AWS account, Discord server, Claude login. The names of states, moves, fields and ticket types come from `core/ontology/`.
 
 ## Read first
 - `docs/README.md`: the folders of the code, the loop and its commands. `docs/pipeline.md`: the steps of a ticket. `docs/install.md`: setting it up.

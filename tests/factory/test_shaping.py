@@ -1,4 +1,4 @@
-"""Shaping and the Ready gate, with a stub shaper session. Run: `tests/run-all.sh --noclaude v1_shaping`."""
+"""Shaping and the Ready gate, with a stub shaper session. Run: `tests/run-all.sh --noclaude shaping`."""
 
 import copy
 import json

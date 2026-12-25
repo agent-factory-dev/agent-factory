@@ -67,7 +67,7 @@ IDEA_INVALID = _ont.data["blocks"]["rethink-reason"]
 # fields, as they are called on the board (Status, Since and Code status belong to control/status.py)
 ROUNDS, WORKER, TARGET_REPO, BLOCK_REASON = "Rounds", "Worker", "Target repo", "Block reason"
 PRIORITY, SIZE, IMPACT, CONFIDENCE, VALUE, SOURCE_FIELD = "Priority", "Size", "Impact", "Confidence", "Value", "Source"
-_issue_fields = board_fields.spec(_ont)["issue-fields"]  # core/ontology-v1/fields.yaml
+_issue_fields = board_fields.spec(_ont)["issue-fields"]  # core/ontology/fields.yaml
 ISSUE_FIELDS = tuple(_issue_fields)  # on the issue; the others are on the project
 STATUS_FIELDS = (status.STATUS, status.SINCE, status.CODE_STATUS)
 FIELD_WAITS = (2, 4, 8)  # lint: ok seconds; GitHub's list of a board's fields can lag behind the board

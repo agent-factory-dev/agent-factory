@@ -1,4 +1,4 @@
-"""Discord alerts and the daily digest, against a fake Discord server. Run: `tests/run-all.sh --noclaude v1_alerts`."""
+"""Discord alerts and the daily digest, against a fake Discord server. Run: `tests/run-all.sh --noclaude alerts`."""
 
 import json
 import os

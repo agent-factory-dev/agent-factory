@@ -27,4 +27,4 @@ It prints these steps, asks for the token (hidden) and ends with the invite link
 
 The settings are in `bot.json` (token, server, owner; mode 600) in the bot home: `FACTORY_BOT_HOME`, else `~/.agent-factory/bot/`. The loop as a service looks only in `~/.agent-factory/bot/`, which may be a link.
 
-Tests: `tests/run-all.sh --noclaude factory_bot` and `tests/run-all.sh --noclaude v1_bot`. Nothing in them touches Discord.
+Tests: `tests/run-all.sh --noclaude factory_bot` and `tests/run-all.sh --noclaude bot`. Nothing in them touches Discord.

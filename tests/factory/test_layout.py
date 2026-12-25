@@ -1,4 +1,4 @@
-"""The six folders of the factory's code, and what the core may import. Run: `tests/run-all.sh --noclaude v1_layout`."""
+"""The six folders of the factory's code, and what the core may import. Run: `tests/run-all.sh --noclaude layout`."""
 
 import ast
 import re
