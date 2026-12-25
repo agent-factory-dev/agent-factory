@@ -1,5 +1,5 @@
-# Where each timer sends an item (SPEC "Round: diagram gaps" item 3). `limit` names a config key (D08); the value is not here.
-# No numbers here. Where two timers apply to Building, the budget wins over the lease (project.md gap 58).
+# Where each timer sends an item. `limit` names a config key; the value is not here.
+# Where two timers apply to Building, the budget wins over the lease: a ticket out of time is not started again.
 timeouts:
   - state: Taken
     limit: taken

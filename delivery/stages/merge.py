@@ -80,7 +80,7 @@ def _rebase(ctx, item, repo, pr):
 
 
 def _close(ctx, item):
-    """The PR's "Closes" line makes GitHub close the ticket too. When both come at the same moment ours is refused (seen live, D49)."""
+    """The PR's "Closes" line makes GitHub close the ticket too. When both come at the same moment ours is refused (seen live)."""
     try:
         issues.close(ctx.core, *ctx.issue(item), "completed")
     except GHError as e:

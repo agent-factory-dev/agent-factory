@@ -23,7 +23,7 @@ The code is in six folders at the top of the repository. The three on the left o
 | `setup/` | The installer, and the code that creates the board |
 | `bin/` | The commands. `factory` is the program; `factory-bot` sets up the Discord bot, and `factory-login` signs one repository's sessions in when there is no Claude token |
 | `lib/` | [Helpers](../lib/README.md) that the six parts share: the sandbox, the Discord messages, locks |
-| `core/` | The names the program works by, in `ontology/`: states, allowed moves, ticket types. [core/README.md](../core/README.md) says which file is whose |
+| `core/` | The names the program works by, in `ontology/`: states, allowed moves, ticket types |
 | `agents/` | The instructions each Claude session gets |
 | `skills/` | Two skills for the owner's own Claude sessions: hand over ideas, rethink a ticket |
 | `templates/` | Files the installer fills in |
@@ -34,7 +34,7 @@ The code is in six folders at the top of the repository. The three on the left o
 | `.github/` | The workflows of those tests |
 | `.claude-plugin/` | What makes the repository a Claude Code plugin |
 
-`v1` in a name, as in `core/ontology/`, means the present program. It is not a release number.
+`v1` in a path under the factory's home, as in `~/.agent-factory/v1/` and `events/v1.jsonl`, is part of the name of the folder or file, not a release number.
 
 ## How the parts fit
 

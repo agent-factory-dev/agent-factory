@@ -1,4 +1,4 @@
-"""v1 readiness tests, all against the fake server. Run: `tests/run-all.sh --noclaude readiness`."""
+"""Readiness tests, all against the fake server. Run: `tests/run-all.sh --noclaude readiness`."""
 
 import base64
 import contextlib

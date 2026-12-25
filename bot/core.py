@@ -1,4 +1,4 @@
-"""What the Discord bot of the v1 loop needs besides its connection (gateway.py): its settings, its invite link and safe text.
+"""What the Discord bot of the loop needs besides its connection (gateway.py): its settings, its invite link and safe text.
 
 The bot home and the calls to Discord are in lib/notify.py. Standard library only.
 """

@@ -1,4 +1,4 @@
-"""v1 telemetry tests: the metrics on a written-out run, the stage against the fake GitHub. Run: `tests/run-all.sh --noclaude telemetry`."""
+"""Telemetry tests: the metrics on a written-out run, the stage against the fake GitHub. Run: `tests/run-all.sh --noclaude telemetry`."""
 
 import base64
 import io

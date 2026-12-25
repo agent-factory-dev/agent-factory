@@ -57,7 +57,7 @@ objects:
       checker-cases: how many cases of its own, beyond the builder's tests, the checker must try before a PASS
       allowed-actions: what the worker may do
   worker:
-    meaning: The process that claims a Ready ticket and drives it. v1 runs one.
+    meaning: The process that claims a Ready ticket and drives it. How many run is a setting (`workers`).
     where: Worker project field and the claim comment
     properties:
       name: worker name

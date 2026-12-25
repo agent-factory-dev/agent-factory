@@ -1,4 +1,4 @@
-"""What v1's stages agree on: the `ctx` a stage is called with, and the exact data one stage leaves for the next.
+"""What the stages agree on: the `ctx` a stage is called with, and the exact data one stage leaves for the next.
 
 docs/pipeline.md is the map (who owns which state, who writes what). In this file:
   names       STATE.READY, REASON.KEEPS_FAILING, ...: ontology names without quoting them (tools/lint_hardcoded.py)
@@ -162,9 +162,9 @@ class Ctx:
     home: Path = field(default_factory=factory_home)
     clock: Callable = utcnow
     uptime: Callable = uptime
-    sessions: object = None  # the session runner; None: delivery/session.py (D19). See delivery/runner.py
+    sessions: object = None  # the session runner; None: delivery/session.py. See delivery/runner.py
     filing: object = None  # what files an Idea; None: ideas/filing.py
-    levels: Callable = None  # (repo, cfg) -> readiness level; None: delivery/readiness.py (D14)
+    levels: Callable = None  # (repo, cfg) -> readiness level; None: delivery/readiness.py
     onto: ontology.Ontology = field(default_factory=ontology.default)
     _board: list = None
     _issue_fields: dict = None

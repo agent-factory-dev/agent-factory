@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Item 28: factory-login <area> (or no argument inside an area): `claude auth login` with the area's own CLAUDE_CONFIG_DIR and the
+# factory-login <area> (or no argument inside an area): `claude auth login` with the area's own CLAUDE_CONFIG_DIR and the
 # real HOME, USER and LOGNAME; then `claude auth status`. A stub claude stands in (no real login, no browser, no
 # network); it logs every call to $AGENT_FACTORY_HOME/calls, and the files login-fail / status-out beside it switch its answers.
 set -u

@@ -1,7 +1,6 @@
-"""Load and validate the v1 ontology (core/ontology/*.yaml).
+"""Load and validate the ontology (core/ontology/*.yaml).
 
-Standard library only. The YAML reader below is a small subset (the prototype's core/ontology.py handles only
-two levels, and the v1 files need lists of maps): nested maps by indentation, `- item` lists, lists of maps
+Standard library only. The YAML reader below is a small subset: nested maps by indentation, `- item` lists, lists of maps
 (`- key: value` and more keys indented under it), `[a, b]` flow lists of plain words, quoted strings, ints, true/false.
 No anchors, no multi-line strings, no `{...}` maps. A ` #` outside quotes starts a comment (quote a value that has one).
 

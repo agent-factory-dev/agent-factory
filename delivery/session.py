@@ -60,7 +60,7 @@ CLAUDE_ITEM = "agent-factory-claude-token"  # the keychain item with the long-li
 START_WAIT = 20  # seconds `start` waits for the keeper's handle  # lint: ok
 GIT_SECONDS = 600  # the longest one git command may take  # lint: ok
 NO_ACCESS = re.compile(r"not found|authentication failed|could not read username|error: 40[13]", re.IGNORECASE)  # git: GitHub said no
-MERGE_RULE = "Bash(git merge *)"  # a v1 builder merges the default branch into its own to settle a conflict; it cannot push
+MERGE_RULE = "Bash(git merge *)"  # a builder merges the default branch into its own to settle a conflict; it cannot push
 
 
 @dataclass(frozen=True)
@@ -618,7 +618,7 @@ def set_up_area(state):
 
 
 def pin_plugin(state):
-    """The area's plugin copy: the v1 agents of the code that runs, with a lock that names their hash. Another release replaces
+    """The area's plugin copy: the agents of the code that runs, with a lock that names their hash. Another release replaces
     it (the old copy is archived); a copy that was changed by hand is replaced too."""
     new = state / f".plugin-new-{os.getpid()}"
     items.remove_tree(new)
@@ -640,7 +640,7 @@ def pin_plugin(state):
 
 
 def _commit():
-    """The commit of the code that runs: in the installed folder's name (<version>-<commit>), else asked of git."""
+    """The commit of the code that runs: in the name of the service's folder (agent-factory-<commit>, control/service.py), else asked of git."""
     if m := re.search(r"-([0-9a-f]{7,40}(?:-dirty)?)$", ROOT.name):
         return m[1]
     return out(ROOT, "rev-parse", "HEAD")

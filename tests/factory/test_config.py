@@ -1,4 +1,4 @@
-"""v1 config tests. Run: `tests/run-all.sh --noclaude config` (tests/test_config.sh runs this file as a script)."""
+"""Config tests. Run: `tests/run-all.sh --noclaude config` (tests/test_config.sh runs this file as a script)."""
 
 import json
 import re

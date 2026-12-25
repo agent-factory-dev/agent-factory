@@ -1,4 +1,4 @@
-"""The contracts between v1's stages. Run: `tests/run-all.sh --noclaude contracts` (tests/test_contracts.sh runs this file)."""
+"""The contracts between the stages. Run: `tests/run-all.sh --noclaude contracts` (tests/test_contracts.sh runs this file)."""
 
 import ast
 import json
@@ -261,7 +261,7 @@ def test_notes_survive_the_trip_through_a_comment():
     assert contracts.parse_note('<!-- factory:claim {"worker": 1} -->') is None
 
 
-OLD = [  # the visible texts before D63, as they are on tickets
+OLD = [  # earlier wordings of the visible texts, as they are on older tickets
     (
         "claim",
         {"step": "at the Ready gate"},

@@ -1,4 +1,4 @@
-"""v1 GitHub core tests, all against the fake server. Run: `tests/run-all.sh --noclaude gh_core`."""
+"""GitHub core tests, all against the fake server. Run: `tests/run-all.sh --noclaude gh_core`."""
 
 import contextlib
 import io

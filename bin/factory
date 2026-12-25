@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The v1 factory command line. Commands are the modules in */cmd/ (see docs/README.md)."""
+"""The factory's command line. Commands are the modules in */cmd/ (see docs/README.md)."""
 
 import sys
 from pathlib import Path

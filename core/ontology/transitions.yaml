@@ -1,4 +1,4 @@
-# Every allowed Status change (diagram 2's table). Nothing else is allowed.
+# Every allowed Status change. Nothing else is allowed.
 # mover = who writes Status: code or human. Haiku, Claude sessions, CI and timers are triggers; only code (set_status) or a human drag writes it.
 # from/to are Status options (states.yaml) or the steps New and Gate. Gate is not a Status: the item stays in Shaping while the gate runs,
 # so code makes rows 15 and 16, 17 or 18 as one Status change through the gate (`set_status(..., via="Gate")`). Shaping to Ready any other way is refused.

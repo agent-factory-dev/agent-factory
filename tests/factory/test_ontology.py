@@ -1,4 +1,4 @@
-"""v1 ontology tests. Run: `uv run --with pytest pytest tests/factory/test_ontology.py`, or `tests/run-all.sh --noclaude ontology`
+"""Ontology tests. Run: `uv run --with pytest pytest tests/factory/test_ontology.py`, or `tests/run-all.sh --noclaude ontology`
 (tests/test_ontology.sh runs this file as a script and prints one `ok` line per test)."""
 
 import sys
@@ -47,14 +47,14 @@ def test_every_job_type_says_how_many_cases_the_checker_tries():
         assert "Fix.checker-cases" in str(raises(ont.OntologyError, ont.Ontology, data)), bad
 
 
-def test_diagram2_rows_all_allowed_and_no_others():
+def test_the_listed_moves_are_all_allowed_and_no_others():
     o = ont.load()
     rows = fixture_rows()
-    assert len([r for r in rows if r[0].isdigit()]) == 46  # the table's rows; the extras have a letter (22b)
+    assert len([r for r in rows if r[0].isdigit()]) == 46  # numbered rows; the others have a letter (22b)
     want = {(f, t, m) for _, f, t, m in rows}
     got = {(t["from"], t["to"], t["mover"]) for t in o.transitions}
-    assert want - got == set(), f"in the diagram, not the ontology: {sorted(want - got)}"
-    assert got - want == set(), f"in the ontology, not the diagram: {sorted(got - want)}"
+    assert want - got == set(), f"in the list, not the ontology: {sorted(want - got)}"
+    assert got - want == set(), f"in the ontology, not the list: {sorted(got - want)}"
     assert sorted(r[0] for r in rows) == sorted(t["id"] for t in o.transitions)  # same ids
     for _, f, t, m in rows:
         assert o.allowed(f, t, m), (f, t, m)

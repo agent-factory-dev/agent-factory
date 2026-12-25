@@ -1,5 +1,5 @@
 """Project fields (GraphQL) and issue fields (REST). Status, Since, Rounds, Worker are project fields; Priority, Size, Block reason,
-Source, Impact, Confidence, Value are issue fields (SPEC 'Board')."""
+Source, Impact, Confidence, Value are issue fields."""
 
 from github.hierarchy import paged
 

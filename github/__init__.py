@@ -1,4 +1,4 @@
-"""The GitHub layer. One module per area in this folder (D09 onward), each with a fake in tests/factory/fakegh/.
+"""The GitHub layer. One module per area in this folder, each with a fake in tests/factory/fakegh/.
 
 Code reaches an item's fields only through `client()`. A client has:
   get_fields(item) -> dict   the item's project fields (a missing Status means the item is new)

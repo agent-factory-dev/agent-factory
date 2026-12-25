@@ -81,10 +81,10 @@ assert bad([(L, "docs/x", "../alias/../secrets/key")]) == [("docs/x", "a link in
 assert bad([(L, "docs/x", "a"), (L, "docs/y", "./x"), (L, "z", "docs")]) == []  # links that stay out are fine
 assert bad([(L, "docs/x", "..")]) == [("docs/x", "a link into factory.md")]  # a folder holding a denied path
 assert bad([(L, "z", "docs"), ("100644", "docs/.gitattributes", "* -text\n")])[0] == ("docs/.gitattributes", "matches **/.gitattributes")
-# submodules: item 1 adds a .gitmodules with ignore = all (the floor denies it) ...
+# submodules: one change adds a .gitmodules with ignore = all (it is denied) ...
 GM = '[submodule "s"]\n\tpath = infra/sub\n\turl = ./x\n\tignore = all\n'
 assert bad([("100644", ".gitmodules", GM)]) == [(".gitmodules", "matches .gitmodules")]
-# ... had it reached main anyway (checked out, as an older factory may have let it), item 2's gitlink is still seen
+# ... had it reached main anyway (checked out), the next change's gitlink is still seen
 step1 = commit([("100644", ".gitmodules", GM)], MAIN)
 g("reset", "-q", "--hard", step1)
 assert bad([("160000", "infra/sub", MAIN)], step1) == [("infra/sub", "matches infra/**")]

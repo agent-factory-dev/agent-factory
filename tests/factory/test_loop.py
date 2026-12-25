@@ -1,4 +1,4 @@
-"""v1 loop tests. Run: `tests/run-all.sh --noclaude loop` (tests/test_loop.sh runs this file as a script)."""
+"""Loop tests. Run: `tests/run-all.sh --noclaude loop` (tests/test_loop.sh runs this file as a script)."""
 
 import base64
 import contextlib

@@ -93,7 +93,7 @@ def owner_home(home):
 
 def findings(git, tip, exclude=(), deny_words=(), home=None, extra=()):
     """List of findings ([] = clean) for the commits of `tip --not exclude` (exclude: commits origin already has).
-    git(*args, input=None) -> stdout bytes of git in the trusted repo (raises on failure). extra: (where, text) pairs,
+    git(*args, input=None) -> stdout bytes of git in the factory's bare repo (raises on failure). extra: (where, text) pairs,
     such as ("PR title", title). Raises ScanError if the commits cannot be read."""
     deny, home, out, seen = deny_patterns(deny_words), owner_home(home if home is not None else Path.home()), [], set()
     revs = "".join([f"{tip}\n", *(f"^{x}\n" for x in exclude)]).encode()

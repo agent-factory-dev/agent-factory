@@ -1,6 +1,6 @@
-"""The model flags of every Claude session v1 starts, by role, from the site config's `models` group.
+"""The model flags of every Claude session the factory starts, by role, from the site config's `models` group.
 
-The only v1 module that names these flags; model names and effort levels live in the config (tools/lint_hardcoded.py
+The only module that names these flags; model names and effort levels live in the config (tools/lint_hardcoded.py
 fails on one anywhere else). Pass the config fresh from `config.load()` so an edit counts from the next session on.
 """
 

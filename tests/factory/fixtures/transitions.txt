@@ -1,6 +1,6 @@
-# Hand-written from design/projects/v1-real/diagrams/2-board-lifecycle.png, its table (46 rows).
+# Every move a ticket may make, written by hand and apart from the ontology, so that the test compares two lists.
 # Columns: # | from | to | mover. "New" is the entry (new Idea); "Gate" is the Ready gate (a code step, not a Status option).
-# Rows with a letter (5b, 22b) are not in the diagram's table; the end of this file says where each comes from.
+# Rows with a letter (5b, 22b) are variants of the numbered row; the end of this file says why each is there.
 # The test requires exactly these transitions in core/ontology/transitions.yaml: none missing, none extra.
 1 | New | Inbox | code
 2 | Inbox | Merged | code
@@ -48,18 +48,18 @@
 44 | Blocked | Ready | code
 45 | Building | Rethink | code
 46 | Building | Ready | code
-# Row 22's note: "also Ready -> Parked, same route, not drawn separately". The one row added from a note:
+# A person may park a Ready ticket too, not only put it back in Backlog:
 22b | Ready | Parked | human
-# Human moves from project.md "Calls made for open diagram gaps" (gaps 40, 42), added in D51:
+# A person may route an Idea before triage, and take a parked one straight to Shaping:
 5b | Inbox | Backlog | human
 6b | Inbox | Parked | human
 14b | Parked | Shaping | human
-# SPEC "Round: last diagram calls": split children are shaped by the same session and go through the gate (gap 45), added in D51:
+# The parts of a split ticket are shaped by the same session and go through the gate:
 15b | New | Shaping | code
-# SPEC "Round: pre-release grill": the line starts at the Ready gate, so a hand-written ticket enters there, added in D60:
+# The line starts at the Ready gate, so a hand-written ticket enters there:
 15c | New | Gate | code
-# SPEC "Board" (Your merge: level 0, or a PR touching protected paths), found right before the merge instead of in CI, added in D21:
+# Your merge (readiness level 0, or a PR that touches protected paths) can also be found right before the merge instead of in CI:
 36b | Merging | Your merge | code
-# Only the commit the checker passed is merged, so a PR that holds another goes back to it, added in D82:
+# Only the commit the checker passed is merged, so a PR that holds another goes back to it:
 29b | CI | Checking | code
 29c | Merging | Checking | code

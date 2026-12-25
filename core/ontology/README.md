@@ -1,14 +1,14 @@
-# Ontology v1
+# The ontology
 
-One YAML file per topic. Together they are the single source of every v1 name and meaning (SPEC.md, "Stance").
+One YAML file per topic. Together they are the single source of every name the factory uses and of what it means.
 Load and validate them with `control/ontology.py`. An unknown name is an error that lists the known names, never a guess.
-Values (limits, bars, counts) are config, not ontology (D08): these files hold names and meanings; `limit:` keys name a config value.
+Values (limits, bars, counts) are config, not ontology, so that a site can change them: these files hold names and meanings; `limit:` keys name a config value.
 
 | File | Holds |
 |---|---|
 | objects.yaml | object types, their properties, links |
 | states.yaml | the one Status field's options |
-| transitions.yaml | every allowed Status change (diagram 2's table) |
+| transitions.yaml | every allowed Status change |
 | fields.yaml | the org project, its project fields and issue fields, with options |
 | views.yaml | the org project's saved views |
 | timeouts.yaml | where each timer sends an item |
