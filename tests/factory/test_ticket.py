@@ -14,6 +14,7 @@ from control import board_fields, pipeline, site
 from control.contracts import PRIORITY, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO
 from delivery.cmd import ticket as cmd
 from github import projects
+from github.core import GHError
 from tests.factory.stubs import ORG, STAGES, TARGET, TEMPLATE, WORK, World
 from tests.factory.test_filing import built
 
@@ -96,10 +97,23 @@ def test_the_target_repo_must_be_named_when_there_are_two():
 
 
 def test_a_failure_half_way_names_the_issue_and_leaves_no_status():
-    with World() as w:  # no board
+    with World() as w:  # no board: nothing is opened
         site_with(w, TARGET)
         code, _, err = run(w, *ARGS)
-        assert code == 1 and "no open project" in err and f"https://github.com/{WORK}/issues/1" in err and w.events() == []
+        assert code == 1 and "no open project" in err and "opened" not in err and w.events() == []
+    with World() as w:
+        built(w)
+        site_with(w, TARGET)
+        real = w.core.graphql
+
+        def graphql(query, variables=None):
+            if query.startswith("mutation"):
+                raise GHError(502, "down")
+            return real(query, variables)
+
+        w.core.graphql = graphql
+        code, _, err = run(w, *ARGS)
+        assert code == 1 and "down" in err and f"https://github.com/{WORK}/issues/1" in err and w.events() == []
 
 
 def test_it_signs_in_as_the_factory():

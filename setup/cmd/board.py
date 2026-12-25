@@ -3,10 +3,11 @@
 
 import argparse
 import sys
+import time
 
 from control import board_fields, ontology
 from github.core import GHError
-from github.owner import OwnerCore
+from github.owner import OwnerCore, steadily
 from setup.boardbuild import fields, forms, views
 
 help = "build <org> [--dry-run]: make the org's board match the ontology; check <org>: list what differs"
@@ -20,7 +21,7 @@ def _run(core, org, apply, say):
     return lines + view_lines + forms.build(core, f"{org}/{want['work-repo']}", apply, say), steps
 
 
-def run(args, core=None, out=None):
+def run(args, core=None, out=None, sleep=time.sleep):
     p = argparse.ArgumentParser(prog="factory board")
     actions = p.add_subparsers(dest="action", required=True)
     build = actions.add_parser("build", help="create or update the board, its views and the work repo's issue forms")
@@ -34,7 +35,16 @@ def run(args, core=None, out=None):
     dry = checking or a.dry_run
     verb = "differs, build would" if checking else "would" if dry else "done:"
     try:
-        lines, steps = _run(core or OwnerCore(), a.org, not dry, lambda line: print(verb, line, file=out, flush=True))
+        said = []  # over every try: a change made before GitHub failed is not found again
+
+        def say(line):
+            if line not in said:
+                said.append(line)
+                print(verb, line, file=out, flush=True)
+
+        core = core or OwnerCore()
+        lines, steps = steadily(lambda: _run(core, a.org, not dry, say), said, sleep)
+        lines = said or lines
     except (GHError, fields.BoardError, ontology.OntologyError) as e:
         print(f"factory board: {e}", file=sys.stderr)
         return 1

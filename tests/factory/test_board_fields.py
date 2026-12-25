@@ -183,6 +183,28 @@ def test_owner_core_goes_through_gh_and_reports_errors():
         raise AssertionError("a failed gh call did not raise")
 
 
+def test_owner_core_reads_again_after_a_fault_of_github_but_never_writes_again():
+    wrong = "gh: Something went wrong while executing your query on 2026-01-01T00:00:00Z. Please include `x` when reporting this issue."
+    for err in (wrong, "gh: HTTP 502", "gh: Bad Gateway (HTTP 502)"):
+        for do, tries in (
+            (lambda c: c.graphql("query X"), 2),
+            (lambda c: c.rest("GET", "/x"), 2),
+            (lambda c: c.graphql("mutation X"), 1),
+            (lambda c: c.rest("POST", "/x", {}), 1),
+        ):
+            calls, slept = [], []
+
+            def gh(args, stdin, calls=calls, err=err):
+                calls.append(args)
+                return (1, "", err) if len(calls) == 1 else (0, '{"data": {}}', "")
+
+            try:
+                do(OwnerCore(run=gh, sleep=slept.append))
+            except GHError:
+                assert tries == 1
+            assert (len(calls), len(slept)) == (tries, tries - 1), (err, tries, calls)
+
+
 if __name__ == "__main__":
     bad = 0
     for name, fn in sorted(globals().items()):

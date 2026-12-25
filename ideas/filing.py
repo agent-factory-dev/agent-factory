@@ -122,8 +122,8 @@ def _half_done(item, issue):
         raise
 
 
-def _describe(ctx, item, idea, source):
-    """The Idea's fields: its Source, and what its author gave of the scores and the target repo."""
+def _fields(idea, source):
+    """{field: value} of an Idea: its Source, and what its author gave of the scores and the target repo."""
     scores = idea["scores"]
     have = {
         SOURCE_FIELD: source,
@@ -132,7 +132,7 @@ def _describe(ctx, item, idea, source):
         SIZE: scores["size"],
         TARGET_REPO: idea["target_repo"],
     }
-    ctx.write_fields(item, {field: value for field, value in have.items() if value is not None})
+    return {field: value for field, value in have.items() if value is not None}
 
 
 def _enter(ctx, item, source, parent):
@@ -141,7 +141,9 @@ def _enter(ctx, item, source, parent):
 
 def file_dump(ctx, title, text, source):
     """File raw text as a Dump and return its full name. It gets no Status: a Dump is not on the board."""
-    dump = _open(ctx, JOB.DUMP, _dump_text({"title": title, "text": text}))
+    text = _dump_text({"title": title, "text": text})
+    ctx.need_issue_fields([SOURCE_FIELD])
+    dump = _open(ctx, JOB.DUMP, text)
     item = _name("dump", dump)
     with _half_done(item, dump):
         ctx.write_fields(item, {SOURCE_FIELD: source})
@@ -161,12 +163,14 @@ def file_idea(ctx, idea, source, parent=None):
 def _file_idea(ctx, idea, source, parent):
     text = _idea_text(idea)
     number = _check_room(ctx, parent, 1, {}) if parent else None
+    fields = _fields(idea, source)
+    ctx.need_issue_fields(fields)
     issue = _open(ctx, JOB.IDEA, text)
     item = _name("idea", issue)
     with _half_done(item, issue):
         if parent:
             hierarchy.add_sub_issue(ctx.core, ctx.issue(parent)[0], number, issue["id"])
-        _describe(ctx, item, idea, source)
+        ctx.write_fields(item, fields)
         _enter(ctx, item, source, parent)
     return item
 
@@ -262,7 +266,7 @@ def file_drop(ctx, name, data, written_at):
         item = _name("idea", issue)
         if ctx.gh.get_fields(item).get(status.CODE_STATUS) is None:
             status.revert(item, "its move to Inbox was cut short")  # Status without the marker; does nothing when there is no Status
-            _describe(ctx, item, idea, source)
+            ctx.write_fields(item, _fields(idea, source))
             waiting.append(item)
     for item in waiting:
         _enter(ctx, item, source, parent)

@@ -14,6 +14,10 @@ class BoardError(ValueError):
     pass
 
 
+class Unsettled(BoardError):
+    """The board reads back differently from what was just written: GitHub may still be catching up."""
+
+
 def _same_type(name, have, want):
     if have.lower() != want.lower():
         raise BoardError(f"field {name!r} is {have.lower()} on GitHub but {want} in the ontology; GitHub cannot change a field's type")

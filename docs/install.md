@@ -7,7 +7,7 @@ A site is one GitHub org: a private `work` repo that holds every idea and ticket
 bin/factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
 ```
 
-Run it, do the steps it lists and run it again with the same options, until only the optional steps (the alarm, the Discord bot) are left.
+Run it, do the steps it lists and run it again with the same options, until only the optional steps (the alarm, the Discord bot) are left. When GitHub fails on its side, the install waits and goes on by itself.
 Then start the work: `bin/factory start <org>`, and file [a first ticket](#the-first-ticket).
 
 ## Before the first run

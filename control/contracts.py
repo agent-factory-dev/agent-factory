@@ -70,6 +70,7 @@ PRIORITY, SIZE, IMPACT, CONFIDENCE, VALUE, SOURCE_FIELD = "Priority", "Size", "I
 _issue_fields = board_fields.spec(_ont)["issue-fields"]  # core/ontology-v1/fields.yaml
 ISSUE_FIELDS = tuple(_issue_fields)  # on the issue; the others are on the project
 STATUS_FIELDS = (status.STATUS, status.SINCE, status.CODE_STATUS)
+FIELD_WAITS = (2, 4, 8)  # lint: ok seconds; GitHub's list of a board's fields can lag behind the board
 
 
 ASLEEP = "asleep"  # the event of this machine's sleep, written when it is awake again; its duration is how long
@@ -201,6 +202,19 @@ class Ctx:
             self._issue_fields = {f["name"]: f for f in self.gh.issue_fields()}
         return self._issue_fields
 
+    def need_issue_fields(self, fields):
+        """issue_field_defs(), with every issue field of `fields` in it, else ContractError. Call it before opening an issue that
+        gets them. GitHub's list can lack fields for some minutes after they were added, so it is read again before giving up."""
+        need = [f for f in fields if f in ISSUE_FIELDS]
+        for wait in (*FIELD_WAITS, None):
+            missing = [f for f in need if f not in self.issue_field_defs()]
+            if not missing:
+                return self._issue_fields
+            self._issue_fields = None
+            if wait is not None:
+                self.core.sleep(wait)
+        raise ContractError(f"the board of {self.org} has no issue field {missing[0]!r} (`factory board build` makes it)")
+
     def issue(self, item):
         """("org/repo", number), what the functions in github/ take."""
         repo, number = key(item)
@@ -237,10 +251,7 @@ class Ctx:
             self._on_card(item, on_project)
 
     def _write_issue_fields(self, item, fields):
-        known, (repo, number) = self.issue_field_defs(), self.issue(item)
-        missing = [f for f in fields if f not in known]
-        if missing:
-            raise ContractError(f"the board of {self.org} has no issue field {missing[0]!r} (`factory board build` makes it)")
+        known, (repo, number) = self.need_issue_fields(fields), self.issue(item)
         values = {known[f]["id"]: v for f, v in fields.items() if v is not None}
         if values:
             gh_fields.set_issue_field_values(self.core, repo, number, values)

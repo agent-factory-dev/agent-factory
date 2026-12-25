@@ -21,7 +21,7 @@ from github import core, files, projects
 from github.core import GHError
 from github.owner import OwnerCore
 from lib import sandbox, wall
-from setup.boardbuild.fields import BoardError
+from setup.boardbuild.fields import Unsettled
 from setup.cmd import board
 
 TEMPLATE = service.ROOT / "templates" / "site-config.yaml"
@@ -143,14 +143,14 @@ def new_config(org, o):
 
 
 class Install:
-    def __init__(self, org, options, owner=None, keychain=core.keychain_read):
+    def __init__(self, org, options, owner=None, keychain=core.keychain_read, changes=None):
         self.o, self.owner, self.keychain = options, owner or OwnerCore(), keychain
         self.org = self._exists(f"/orgs/{org}", f"org {org}")["login"]  # as GitHub writes it: other code compares it letter by letter
         self.work = f"{self.org}/{site.WORK_REPO}"
         self.config_url = f"https://github.com/{self.work}/blob/HEAD/{site.CONFIG_PATH}"
         self.written = False  # is there a site config that a step may point at
         self.site = site.Site(self.org)
-        self.changes, self.steps, self.optional = [], [], []
+        self.changes, self.steps, self.optional = [] if changes is None else changes, [], []
 
     def _exists(self, path, what):
         """The owner's view of something that must be there before anything is written: a typing mistake must not reach the config."""
@@ -187,14 +187,7 @@ class Install:
         (self.optional if name in OPTIONAL else self.steps).append(text)
 
     def run(self):
-        """0 when nothing but optional steps is left, else 1. An error still shows the steps found before it."""
-        try:
-            return self._run()
-        except Exception:
-            self._list_steps()
-            raise
-
-    def _run(self):
+        """0 when nothing but optional steps is left, else 1. After an error, list_steps() still shows the steps found before it."""
         there = self._work_repo()
         text = files.read(self.owner, self.work, [site.CONFIG_PATH])[2][site.CONFIG_PATH] if there else None
         new = text is None
@@ -237,14 +230,14 @@ class Install:
     def _end(self):
         if not self.changes:
             print("no changes")
-        self._list_steps()
+        self.list_steps()
         if self.steps:
             return 1
         if self.cfg["paused"]:
             print(f"{self.org} is set up and paused. To start the work: bin/factory start {self.org}")
         return 0
 
-    def _list_steps(self):
+    def list_steps(self):
         if self.steps:
             print("left to do by hand, then run this again with the same options and any that a step names:")
         for i, step in enumerate(self.steps, 1):
@@ -360,7 +353,7 @@ class Install:
         board._run(self.owner, self.org, True, self.done)
         left, steps = board._run(self.owner, self.org, False, lambda line: None)
         if left:
-            raise BoardError(f"the board still differs after the build, run this again: {'; '.join(left)}")
+            raise Unsettled(f"the board still differs after the build, run this again: {'; '.join(left)}")
         self.steps += steps
 
     def _installed_on(self):
