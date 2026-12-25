@@ -666,6 +666,14 @@ def test_two_loops_race_for_an_item():
         assert contracts.take_claim(w.ctx(worker="two"), item, "claimed")["worker"] == "two"  # the lease ran out
 
 
+def test_claims_of_one_second_have_their_own_run_ids():
+    """The run id names the session's folder: with a shared one, the second try is given the first try's session and its result."""
+    with World() as w:
+        item, now = w.put(STATE.SHAPING), contracts.utcnow()
+        ctx, n = w.ctx(clock=lambda: now), 3000  # enough that ids with a short random part repeat
+        assert len({contracts.new_claim(ctx, item, "shaping")["run_id"] for _ in range(n)}) == n
+
+
 def test_a_failure_waits_before_the_next_try():
     with World() as w:
         item = w.put(STATE.SHAPING)

@@ -837,7 +837,7 @@ def new_claim(ctx, item, step, last=None):
     now = ctx.now()
     return {
         **{k: (last or {}).get(k) for k in ("branch", "pr", "counts")},
-        "run_id": f"r{key(item)[1]}-{now:%Y%m%d%H%M%S}-{secrets.token_hex(2)}",
+        "run_id": f"r{key(item)[1]}-{now:%Y%m%d%H%M%S}-{secrets.token_hex(8)}",  # lint: ok bytes, so that no two claims share an id
         "worker": ctx.worker,
         "host": ctx.host,
         "claimed_at": iso(now),
