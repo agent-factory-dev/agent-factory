@@ -22,6 +22,9 @@ VERIFY = ("test", "command", "file", "url", "review")  # how a Done-when line ca
 BY_RUNNING = VERIFY[:2]
 GONE = (HTTPStatus.NOT_FOUND, HTTPStatus.GONE)
 NO_ORIGIN = "the copy of the code that the factory works in has no `origin` remote. The check must name the default branch itself, as in `git diff main...HEAD`, and not fetch, pull or push"
+NO_VARIABLE = (
+    "a session may not run a command that sets an environment variable. Use a plain command, or a test that sets up the case itself"
+)
 _LINE = re.compile(r"- \[ \] \S.* \(verify: (\w+)(\W+\w.*)\)")
 _ORIGIN = re.compile(  # the remote or a branch of it, not a folder with that name or a text to search for
     r"""(?<!['"])\bgit\ (?!grep)(?:(?!\ --\ )[^`|;&,])*?(?:[\s'"^:]|\.\.|remotes/)origin(?=/|\.\.|\.?(?:[\s`'");&|,]|$))  # in a git command
@@ -30,6 +33,9 @@ _ORIGIN = re.compile(  # the remote or a branch of it, not a folder with that na
     """,
     re.VERBOSE,
 )
+_VARIABLE = re.compile(
+    r"(?:^\W*|[`|;&(]\s*)(?:(?:env|export)\s+)?[A-Z_][A-Z0-9_]*=(?:'[^']*'|\"[^\"]*\"|[^\s`'\"]*)(?:\s+[\w./-]|\s*[;&])"
+)  # NAME=value before a command
 
 
 def _one_line(text):
@@ -80,6 +86,9 @@ def _done_when(job, text):
         if kind not in VERIFY
     ]
     found += [f"'{line}' cannot be checked as written: {NO_ORIGIN}" for line, m in parts if m and _ORIGIN.search(m[2])]
+    found += [
+        f"'{line}' cannot be checked as written: {NO_VARIABLE}" for line, m in parts if m and m[1] in BY_RUNNING and _VARIABLE.search(m[2])
+    ]
     if job == JOB.FIX and not any(kind in BY_RUNNING for _, kind in kinds):
         found.append(
             f"a {job} needs a '{DONE_WHEN}' line verified by a {' or '.join(BY_RUNNING)}: it fails before the fix and passes after"
