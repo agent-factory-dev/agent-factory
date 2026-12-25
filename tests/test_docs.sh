@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # What the pages of this repository name exists: links to files, commands of bin/, `factory` commands, test patterns. Not checked:
-# links to other sites, and archive/ and CHANGELOG.md, which describe earlier versions. No Claude, no network.
+# links to other sites, and CHANGELOG.md, which also describes earlier versions. No Claude, no network.
 set -u
 cd "$(dirname "$0")/.."
 python3 -I - <<'PY'
 import pathlib, re, sys
 
 root = pathlib.Path.cwd()
-pages = [p for p in sorted(root.rglob("*.md")) if not {"archive", ".git", ".claude", ".test-areas", "fixtures", "agents"} & set(p.relative_to(root).parts[:-1])]
-pages = [p for p in pages if p.name != "CHANGELOG.md" and p != root / "docs/cuts.md"]  # both name what is gone
+pages = [p for p in sorted(root.rglob("*.md")) if not {".git", ".claude", ".test-areas", "fixtures", "agents"} & set(p.relative_to(root).parts[:-1])]
+pages = [p for p in pages if p.name != "CHANGELOG.md"]  # it names what is gone
 pages += sorted((root / "agents").glob("*.md"))
 text = {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in pages}
 bins = {p.name for p in (root / "bin").iterdir()}
@@ -86,6 +86,6 @@ for p in sorted((root / "docs").rglob("*.md")):
 ok(f"every <name> in an address of docs/ is in code marks ({n} addresses)", bad)
 
 ok("every command in bin/ is named on a page", [b for b in sorted(bins) if not any(re.search(rf"(?<![\w-]){b}(?![\w-])", t) for t in text.values())])
-ok("agents/, archive/, core/ and skills/ say what they are", [d for d in ("agents", "archive", "core", "skills") if not (root / d / "README.md").is_file()])
+ok("agents/, core/ and skills/ say what they are", [d for d in ("agents", "core", "skills") if not (root / d / "README.md").is_file()])
 sys.exit(fail)
 PY

@@ -54,7 +54,6 @@ MAC_FILES = {
 FOLDERS = (
     ".claude-plugin/",
     "agents/",
-    "archive/",
     "bin/",
     "bot/",
     "control/",

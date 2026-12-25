@@ -38,7 +38,7 @@ def diff_of(*paths):
     return run("main", commit())
 
 LINUX = ["control/a.py", "delivery/a.py", "github/a.py", "ideas/a.py", "reports/a.py", "setup/a.py", "lib/a.py", "tests/factory/fakegh/x.py", "tests/test_v1_x.sh", "core/ontology-v1/x.yaml", "templates/x.yaml", "docs/x.md",
-         "agents/roles/checker.md", "lib/projects.py", "bin/factory", "bot/bot.py", "tests/test_old.sh", "tests/tmpdir.sh", "archive/lib/x.py", "tests/classes.txt",
+         "agents/roles/checker.md", "lib/projects.py", "bin/factory", "bot/bot.py", "tests/test_old.sh", "tests/tmpdir.sh", "tests/classes.txt",
          "tools/lint_hardcoded.py", "CLAUDE.md", "README.md", "docs/ci.md"]
 for p in LINUX: ok(f"linux: {p}", diff_of(p) == (0, "linux"))
 ok("linux: all of them at once", diff_of(*[p for p in LINUX if p != "tests/classes.txt"]) == (0, "linux"))

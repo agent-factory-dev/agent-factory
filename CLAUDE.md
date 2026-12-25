@@ -8,7 +8,6 @@ Never a bare "account". Say the full name: GitHub account, AWS account, Discord 
 ## Read first
 - `docs/README.md`: the folders of the code, the loop and its commands. `docs/pipeline.md`: the steps of a ticket. `docs/install.md`: setting it up.
 - `docs/projects.md`: the project tool and the session starter (`factory-project`), which build this repository. They are not part of the loop.
-- `archive/` is the prototype. Nothing in it is used: don't read it for how things work, and don't change it.
 
 ## Run
 - Test: CI runs the whole suite. Locally, run the touched tests: `tests/run-all.sh --noclaude <pattern>` (outside Claude's sandbox). What runs where: `docs/ci.md`.

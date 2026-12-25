@@ -33,7 +33,6 @@ The code is in six folders at the top of the repository. The three on the left o
 | `tools/` | Scripts the automatic tests on GitHub use |
 | `.github/` | The workflows of those tests |
 | `.claude-plugin/` | What makes the repository a Claude Code plugin |
-| `archive/` | The earlier prototype. Nothing in it is used |
 
 `v1` in a name, as in `core/ontology-v1/`, means the present program. It is not a release number.
 

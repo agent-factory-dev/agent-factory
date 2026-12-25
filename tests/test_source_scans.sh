@@ -39,7 +39,7 @@ ok "no hard-coded stage list in bin/ or lib/" $?
 
 # ---- names out (nor is GitHub's /users/{name} a home path)
 named() { grep -rniE "eoin|/Users/" "$@" --exclude-dir=__pycache__ --exclude=test_source_scans.sh | sed -e 's|/users/{||g' | grep -iE "eoin|/Users/"; }
-! named bin lib $SIX core agents skills templates bot docs archive README.md tests .claude-plugin; ok "no personal name or home path in plugin code or docs" $?
+! named bin lib $SIX core agents skills templates bot docs README.md tests .claude-plugin; ok "no personal name or home path in plugin code or docs" $?
 printf 'https://github.com/agent-factory-dev/x\n' > "$SCAN/org"; printf 'agent-factory-dev by Eoin\n' > "$SCAN/person"
 ! named "$SCAN/org" >/dev/null && named "$SCAN/person" >/dev/null; ok "...a link to the org passes, a person's name beside it does not" $?
 printf 'rest("GET", f"/users/{slug}")\n' > "$SCAN/route"; printf '/%s/x/{y}\n' Users > "$SCAN/home"
@@ -51,16 +51,4 @@ grep -rIn "notify.json" bin lib $SIX | grep -v "^lib/notify.py\|^lib/area.py" | 
 
 # ---- no code reads sites/ under a factory home
 ! grep -rnIE '/ "sites"|"sites" /|sites_dir|/sites/' "$ROOT/bin" "$ROOT/lib" $(printf "$ROOT/%s " $SIX) | grep -v __pycache__; ok "grep: no code reads sites/ under a factory home" $?
-# ---- nothing in use loads a file that is not there, or anything of the archive
-python3 -I - "$ROOT" <<'PY'
-import re, sys, pathlib
-root = pathlib.Path(sys.argv[1])
-gone = "|".join(re.escape(p.stem) for d in ("bin", "lib") for p in (root / "archive" / d).iterdir() if not (root / d / p.name).exists())
-loads = re.compile(rf"""["'/](?:{gone})\.py["']|\b_?(?:lib|load)\(["'](?:{gone})["']|["']bin["'](?: /|,) ["'](?:{gone})["']|from lib import.*\b(?:{gone})\b|["']archive/(?:bin|lib)""")
-files = [f for d in ("bin", "bot", "lib", "tools", "control", "delivery", "github", "ideas", "reports", "setup") for f in (root / d).rglob("*") if f.is_file() and f.suffix in ("", ".py")]
-bad = [f"{f.relative_to(root)}:{n}: {x.strip()}" for f in files for n, x in enumerate(f.read_text(errors="replace").splitlines(), 1) if loads.search(x)]
-bad = [b for b in bad if not b.startswith("tools/ci_scope.py")]  # it only names the folder
-print("\n".join(bad)); sys.exit(1 if bad else 0)
-PY
-ok "nothing in bin/, bot/, tools/ or the code loads a file of archive/" $?
 exit $fail
