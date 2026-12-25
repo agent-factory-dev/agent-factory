@@ -44,7 +44,7 @@ if [ -z "$UVR" ]; then echo "note: no real uv installed: the real-uv checks are 
       printf '[project]\nname = "%s"\nversion = "0.1.0"\nrequires-python = ">=3.9"\n[build-system]\nrequires = ["hatchling==1.27.0"]\nbuild-backend = "hatchling.build"\n' "$m" > "$1/packages/$m/pyproject.toml"
       echo "NAME = '$m'" > "$1/packages/$m/src/$m/__init__.py"
     done
-    (cd "$1" && UV_CACHE_DIR="$H/lockcache" tmo 240 "$UVR" lock -q && git init -q) 2>/dev/null  # a git repo, as an item clone is
+    (cd "$1" && UV_CACHE_DIR="$H/lockcache" tmo 240 "$UVR" lock -q && git init -q) 2>/dev/null  # a git repo, as a session's clone is
   }
   WS=0; ws "$H/lockgen/p3" '"hatchling==1.27.0", "editables==0.5"' && ws "$H/lockgen/p4" '"editables==0.5"' && WS=1
   # p5: ONE hatchling project (no workspace root to stop uv's walk up to the area's pyproject.toml), with a build hook
@@ -259,21 +259,18 @@ try:
     rec = Rec(); why, clone, log = go("pm", rec, "pm-none", pydir="")
     assert why.startswith("exit") and "(none found)" in why and "uv python install " + ver in why, why
     assert all(str(mpy) not in r for _, _, r, _ in rec.calls)
-    # the preflight (factory-setup) agrees
-    assert "uv python install 3.99" in pr.python_missing("3.99", sb, pydir)
-    assert pr.python_missing(ver + "\n", sb, pydir) == "", pr.python_missing(ver, sb, pydir)
 finally:
     shutil.rmtree(mpy, ignore_errors=True)
 PY
-  ok "managed Python: a pin the system lacks is found in the owner's uv folder (saved once by the area's setup; read in steps 1 and 2, the venv's python links into it); broad, closed or odd folders are refused; the folder is read-only inside steps 1 and 2 (a write is EPERM); a session inside the wall can run .venv/bin/python only with the folder readable; no match: the error names the version and uv python install; no saved folder: as before; no download ever; the factory-setup preflight agrees" $?
+  ok "managed Python: a pin the system lacks is found in the owner's uv folder (saved once by the area's setup; read in steps 1 and 2, the venv's python links into it); broad, closed or odd folders are refused; the folder is read-only inside steps 1 and 2 (a write is EPERM); a session inside the wall can run .venv/bin/python only with the folder readable; no match: the error names the version and uv python install; no saved folder: as before; no download ever" $?
   # ---- uv inside the wall: a real area layout (the clone under .factory/work/<id>, the area root hidden as the wall hides it).
   # Without the stop file a session's area has (work/pyproject.toml) uv stops on the hidden area's pyproject.toml. With it (and
   # the stop file) `uv run --frozen --no-sync pytest|ruff|ty` and `.venv/bin/python -m pytest`
   # work in a workspace whose tests import a member, given a pytest config and a ruff config at the repo's root.
   # Needs PyPI (it locks pytest, ruff, ty), so it runs where the hatchling workspace above could be locked.
   if [ "$WS" = 1 ]; then
-  PR="$H/lockgen/pilot"; mkdir -p "$PR/packages/a/src/a" "$PR/packages/b/src/b" "$PR/tests"
-  printf '[project]\nname = "pilot"\nversion = "0.1.0"\nrequires-python = ">=3.9"\ndependencies = ["a", "b"]\n[dependency-groups]\nbuild = ["hatchling==1.27.0", "editables==0.5"]\ndev = ["pytest", "ruff", "ty"]\n[tool.uv]\ndefault-groups = ["build", "dev"]\n[tool.uv.sources]\na = { workspace = true }\nb = { workspace = true }\n[tool.uv.workspace]\nmembers = ["packages/*"]\n[build-system]\nrequires = ["hatchling==1.27.0"]\nbuild-backend = "hatchling.build"\n[tool.hatch.build.targets.wheel]\nbypass-selection = true\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n' > "$PR/pyproject.toml"
+  PR="$H/lockgen/suite"; mkdir -p "$PR/packages/a/src/a" "$PR/packages/b/src/b" "$PR/tests"
+  printf '[project]\nname = "suite"\nversion = "0.1.0"\nrequires-python = ">=3.9"\ndependencies = ["a", "b"]\n[dependency-groups]\nbuild = ["hatchling==1.27.0", "editables==0.5"]\ndev = ["pytest", "ruff", "ty"]\n[tool.uv]\ndefault-groups = ["build", "dev"]\n[tool.uv.sources]\na = { workspace = true }\nb = { workspace = true }\n[tool.uv.workspace]\nmembers = ["packages/*"]\n[build-system]\nrequires = ["hatchling==1.27.0"]\nbuild-backend = "hatchling.build"\n[tool.hatch.build.targets.wheel]\nbypass-selection = true\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n' > "$PR/pyproject.toml"
   printf 'line-length = 100\n' > "$PR/ruff.toml"; printf '[environment]\npython-version = "3.9"\n' > "$PR/ty.toml"
   for m in a b; do
     printf '[project]\nname = "%s"\nversion = "0.1.0"\nrequires-python = ">=3.9"\n[build-system]\nrequires = ["hatchling==1.27.0"]\nbuild-backend = "hatchling.build"\n' "$m" > "$PR/packages/$m/pyproject.toml"
@@ -285,7 +282,7 @@ PY
   cp "$PR/ruff.toml" "$PR/ty.toml" "$SO/"; echo "NAME = 'solo'" > "$SO/src/solo/__init__.py"
   printf 'import solo\n\n\ndef test_solo():\n    assert solo.NAME == "solo"\n' > "$SO/tests/test_solo.py"
   (cd "$PR" && UV_CACHE_DIR="$H/lockcache" tmo 240 "$UVR" lock -q && git init -q && cd "$SO" && UV_CACHE_DIR="$H/lockcache" tmo 240 "$UVR" lock -q && git init -q) 2>/dev/null || WS2=0
-  if [ "${WS2:-1}" = 0 ]; then echo "note: cannot lock the pilot-like workspace: the in-wall uv checks are not run"; [ "${CI:-}" != true ] || ok "CI: the pilot-like workspace locks" 1; else
+  if [ "${WS2:-1}" = 0 ]; then echo "note: cannot lock the test workspace: the in-wall uv checks are not run"; [ "${CI:-}" != true ] || ok "CI: the test workspace locks" 1; else
   say "real uv: in the wall"
   PATH="$(dirname "$UVR"):$PATH" python3 -I - "$ROOT" "$RA" "$H" "$UVR" <<'PY'
 import faulthandler, sys, time
@@ -326,14 +323,14 @@ def prepared(name):
         shutil.rmtree(st)
     assert why == "", (why, tail(h / f"{name}.log"))
     return clone
-say("pilot: prepare a workspace with pytest, ruff, ty"); pilot = prepared("pilot")
+say("suite: prepare a workspace with pytest, ruff, ty"); suite = prepared("suite")
 say("solo: prepare a single project"); solo = prepared("solo")
 tmp = site / "shell" / "tmp"; tmp.mkdir(parents=True)  # the sessions' TMPDIR
 senv = {k: v for k, v in wl.wall_settings(site, h / "fh")["env"].items() if k.startswith(("UV_", "TMPDIR"))}
 assert senv.get("UV_CACHE_DIR", "").startswith(str(tmp) + "/"), senv  # sessions' uv cache: in their own TMPDIR, never ~/.cache/uv
 def wall_run(clone, cmd):  # as a session's shell: the real HOME (hidden, as in a session) and the area root hidden, writes only in
-    # work/ and shell/tmp, no network; uv's env is exactly what the area's settings give a session (the pilot's -r3 run: uv opened
-    # ~/.cache/uv and stopped with "Operation not permitted" because the session env named no cache)
+    # work/ and shell/tmp, no network; uv's env is exactly what the area's settings give a session (without a
+    # cache folder in it, uv opens ~/.cache/uv and stops with "Operation not permitted")
     return sb.run(cmd, write=[work, tmp], read=[work, uvr], hidden=[ra, Path.home()], cwd=clone, timeout=120, env={
         "PATH": ":".join([*sb.tool_dirs(), *sb.SYSTEM_PATH]), "HOME": str(Path.home()), **senv})
 def cmds(clone):
@@ -348,18 +345,18 @@ try:
     assert r["uv run ruff check"][0] not in (0, None) and r["uv run ty check"][0] not in (0, None), r
     stop.write_text(wl.STOP_FILE)  # what a session's area has
     say("with the stop file")
-    for clone in (pilot, solo):  # a workspace whose tests import a member, and a single project
+    for clone in (suite, solo):  # a workspace whose tests import a member, and a single project
         r = results(clone)  # the stop file alone is enough (sessions get no UV_NO_CONFIG: the repo's own [tool.uv] applies)
         for k, (code, out) in r.items():
             assert code == 0, (clone.name, k, out.decode(errors="replace")[-600:])
         assert b"1 passed" in r["uv run pytest"][1] and b"1 passed" in r[".venv python -m pytest"][1], r
     # what the repo must hold: a pytest config and a ruff config at its root (else the tools look above the clone: the hidden area)
-    pp = pilot / "pyproject.toml"; text = pp.read_text()
+    pp = suite / "pyproject.toml"; text = pp.read_text()
     pp.write_text(text.replace('[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', ""))
-    code, out = wall_run(pilot, cmds(pilot)[".venv python -m pytest"]); no_pytest = (code, out.decode(errors="replace")[-200:])
-    pp.write_text(text); (pilot / "ruff.toml").rename(pilot / "ruff.off")
-    code, out = wall_run(pilot, cmds(pilot)["uv run ruff check"]); no_ruff = (code, out.decode(errors="replace")[-200:])
-    (pilot / "ruff.off").rename(pilot / "ruff.toml")
+    code, out = wall_run(suite, cmds(suite)[".venv python -m pytest"]); no_pytest = (code, out.decode(errors="replace")[-200:])
+    pp.write_text(text); (suite / "ruff.toml").rename(suite / "ruff.off")
+    code, out = wall_run(suite, cmds(suite)["uv run ruff check"]); no_ruff = (code, out.decode(errors="replace")[-200:])
+    (suite / "ruff.off").rename(suite / "ruff.toml")
     print("without a pytest config:", no_pytest, "| without a ruff config:", no_ruff, file=sys.stderr)
     assert no_pytest[0] not in (0, None) and no_ruff[0] not in (0, None), (no_pytest, no_ruff)
 finally:

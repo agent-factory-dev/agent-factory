@@ -1,4 +1,4 @@
-"""What the factory says to people while the v1 tests run: the fake GitHub hands over every comment, the fake Discords every message.
+"""What the factory says to people while the tests run: the fake GitHub hands over every comment, the fake Discords every message.
 At the end of each World (tests/factory/stubs.py) none of them may hold a word of the code's own. FACTORY_SAID=<file> also writes them there."""
 
 import json

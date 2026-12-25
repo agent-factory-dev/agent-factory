@@ -2,7 +2,7 @@
 
   0  no required CI: the factory opens the PR, a human merges
   1  CI exists and is required on the default branch: the factory may merge on green
-The site config's `readiness_overrides` may only lower a level. Level 2 (deploy watching) is not in v1.
+The site config's `readiness_overrides` may only lower a level. There is no higher level: the factory does not watch deploys.
 
 The loop calls `refresh` every tick through delivery/stages/readiness.py; callers that need a level ask `current`.
 Readings are held in memory only, so every loop start measures again.

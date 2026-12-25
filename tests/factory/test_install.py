@@ -1,4 +1,4 @@
-"""`factory install` against the fake GitHub, launchd and keychain. Run: `tests/run-all.sh --noclaude v1_install`."""
+"""`factory install` against the fake GitHub, launchd and keychain. Run: `tests/run-all.sh --noclaude test_install`."""
 
 import base64
 import contextlib
@@ -23,7 +23,6 @@ from tests.factory.fakegh import core as fake
 
 ORG, WORK, DEMO, PATH = "lab", "lab/factory-site", "lab/demo", site.CONFIG_PATH
 DOC = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
-PROJECTS = (ROOT / "docs" / "projects.md").read_text(encoding="utf-8")  # says how to make the Claude token
 APP = ("--app-id", fake.APP_ID, "--installation-id", fake.INSTALLATION_ID, "--repo", DEMO)
 MACHINE = ("--identity", "machine-user", "--repo", DEMO)
 GET_UV = "`brew install uv`"
@@ -695,9 +694,8 @@ def test_an_org_whose_service_step_is_left_has_a_site_all_the_same():
 def test_the_document_has_every_command_and_address_of_the_steps():
     text = " ".join(DOC.split())
     for name, step in install.STEPS.items():
-        doc = " ".join(PROJECTS.split()) if name == "claude" else text
         for part in re.findall(r"`[^`]+`|https://[^\s`]*[^\s`.,;:]", step):
-            assert re.sub(r"\{(\w+)\}", r"<\1>", part) in doc, f"{name}: {part}"
+            assert re.sub(r"\{(\w+)\}", r"<\1>", part) in text, f"{name}: {part}"
     assert install.PERMISSIONS in text
 
 

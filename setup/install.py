@@ -30,7 +30,7 @@ MISSING = 404  # lint: ok HTTP not found
 GRAPHQL, SERVER_ERROR, TOO_MANY = 200, 500, 429  # lint: ok HTTP
 PAGE = 100  # lint: ok GitHub's largest page
 
-# What only a person can do. docs/install.md holds the same commands and addresses, docs/projects.md those of the Claude token
+# What only a person can do. docs/install.md holds the same commands and addresses
 # (tests/factory/test_install.py compares them).
 PERMISSIONS = "Contents, Issues and Pull requests: read and write"
 WRITE = ("contents", "issues", "pull_requests", "organization_projects")  # GitHub's names of the App permissions in the first step

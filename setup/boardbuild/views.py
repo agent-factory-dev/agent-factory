@@ -1,4 +1,4 @@
-"""Make the org project's views match core/ontology-v1/views.yaml, and find what only a person can set.
+"""Make the org project's views match core/ontology/views.yaml, and find what only a person can set.
 
 `build(core, org, title, apply)` returns (changes, steps): one line per view made or updated, and one line per thing the API cannot
 do (the sort, group and columns of a view that exists, or its fields when one is Type; turning off a built-in workflow). Views it

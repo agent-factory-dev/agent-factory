@@ -7,7 +7,7 @@
         update_claim(ctx, item, session=handle)                # so a restarted loop finds it
     result = poll_session(ctx, handle)                         # None: still running, return and look again next tick
 
-The real runner is delivery/session.py (D19); tests use the one in tests/factory/stubs.py (`ctx.sessions`). A runner has:
+The real runner is delivery/session.py; tests use the one in tests/factory/stubs.py (`ctx.sessions`). A runner has:
   start(ctx, role, prompt, workdir, inputs) -> handle    starts a process that outlives the loop, and returns within seconds:
                                                          cloning and preparing the repo happen in that process
   poll(ctx, handle) -> SessionResult | None              reads what the process left in workdir; None while it runs

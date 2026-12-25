@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Set up the Discord bot that the v1 loop posts with. The code is bot/cli.py.
+"""Set up the Discord bot that the loop posts with. The code is bot/cli.py.
 
 usage: factory-bot setup --guild <server id> --owner <user id> [--replace]   token typed hidden; writes <bot home>/bot.json (mode 600)
        factory-bot invite                                                    print the link that adds the bot to your server

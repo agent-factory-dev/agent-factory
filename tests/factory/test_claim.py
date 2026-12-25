@@ -1,4 +1,4 @@
-"""Claim, lease and heartbeat. Run: `tests/run-all.sh --noclaude v1_claim` (tests/test_v1_claim.sh runs this file)."""
+"""Claim, lease and heartbeat. Run: `tests/run-all.sh --noclaude claim` (tests/test_claim.sh runs this file)."""
 
 import re
 import sys
@@ -150,7 +150,8 @@ def test_removing_the_link_lets_the_ticket_be_taken():
         item = blocked_on(w, blocker)
         tick(w)
         assert taken(w) == []
-        hierarchy.remove_blocked_by(w.core, *w.ctx().issue(item), w.server.issues[w.ctx().issue(blocker)]["id"])
+        repo, number = w.ctx().issue(item)
+        w.core.rest("DELETE", f"/repos/{repo}/issues/{number}/dependencies/blocked_by/{w.server.issues[w.ctx().issue(blocker)]['id']}")
         tick(w)
         assert taken(w) == [item]
 

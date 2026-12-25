@@ -1,4 +1,4 @@
-"""Triage: rules, stage and dry run, with a stub model. Run: `tests/run-all.sh --noclaude v1_triage` (tests/test_v1_triage.sh)."""
+"""Triage: rules, stage and dry run, with a stub model. Run: `tests/run-all.sh --noclaude triage` (tests/test_triage.sh)."""
 
 import contextlib
 import io

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when a v1 module holds a value that belongs in the site config.
+"""Fail when a module of the factory holds a value that belongs in the site config.
 
 Scans the six folders of the factory's code (control.FOLDERS) and bin/factory only. Three things are flagged:
   - a number other than 0, 1, 2 (a limit, bar, count or interval), except inside a subscript or slice;

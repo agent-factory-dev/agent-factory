@@ -1,4 +1,4 @@
-"""Shaping and the Ready gate, with a stub shaper session. Run: `tests/run-all.sh --noclaude v1_shaping`."""
+"""Shaping and the Ready gate, with a stub shaper session. Run: `tests/run-all.sh --noclaude shaping`."""
 
 import copy
 import json
@@ -627,7 +627,7 @@ def test_what_the_gate_refuses():
         "git diff --stat prints nothing, and the origin header is kept",
         "pytest -q origin/tests tests/origin/test_a.py ./origin/b.py",
         "cat origin/main.txt",
-        "grep -c 'origin/main' docs/projects.md",
+        "grep -c 'origin/main' docs/pages.md",
         "grep -q 'git push origin main' README.md",
         "git grep 'origin/main' docs",
         "curl -H 'origin: a' example.com/origin/main?ref=origin/main",

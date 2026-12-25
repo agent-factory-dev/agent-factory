@@ -1,6 +1,6 @@
 """`factory ticket file <org> --title T --type Fix --priority p2 --size S [<path>]`: a hand-written ticket, straight into Ready.
 
-The text (a file, or standard input) has a `### <section>` heading for each section of its job type (core/ontology-v1/jobtypes.yaml).
+The text (a file, or standard input) has a `### <section>` heading for each section of its job type (core/ontology/jobtypes.yaml).
 Under `### Done when`, each line reads `- [ ] <what is true> (verify: <test|command|file|url|review>: <how>)`. The builder's PR carries
 the text, and that PR may be public.
 The Ready gate (delivery/gate.py) runs first: a ticket it refuses is not filed, and every reason is printed. So the line from Ready to

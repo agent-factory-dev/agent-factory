@@ -1,4 +1,4 @@
-"""The ci and merge stages against the fake GitHub. Run: `tests/run-all.sh --noclaude v1_merge`."""
+"""The ci and merge stages against the fake GitHub. Run: `tests/run-all.sh --noclaude merge`."""
 
 import contextlib
 import re

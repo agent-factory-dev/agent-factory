@@ -1,4 +1,4 @@
-"""A fake GitHub client for tests: items and their project fields in memory. One module per area joins it (D09 onward)."""
+"""A fake GitHub client for tests: items and their project fields in memory. One module per area joins it."""
 
 
 class FakeGH:

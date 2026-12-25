@@ -59,7 +59,7 @@ First, try it without installing. On a Mac with Python 3.12 or newer and Xcode's
 ```sh
 git clone https://github.com/agent-factory-dev/agent-factory.git
 cd agent-factory
-tests/run-all.sh --noclaude v1_research
+tests/run-all.sh --noclaude research
 ```
 
 This test takes a research ticket (a question to answer in a report) through the factory's steps to Done, with stand-ins for GitHub and Claude. It prints a `PASS` line and a total; `FAIL  0` means that nothing failed.

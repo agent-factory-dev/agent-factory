@@ -5,7 +5,7 @@ import re
 from tests.factory.fakegh.hierarchy import page
 
 TYPES = ("TEXT", "NUMBER", "DATE", "SINGLE_SELECT")
-RESERVED = ("repo", "repository", "title", "assignees", "labels", "milestone", "reviewers")  # "repo" seen live (D12); the rest built in
+RESERVED = ("repo", "repository", "title", "assignees", "labels", "milestone", "reviewers")  # "repo" seen live; the rest built in
 
 
 def install(server):
@@ -111,7 +111,7 @@ def install(server):
     REPO = r"/repos/([\w.-]+/[\w.-]+)"
 
     def list_issue_fields(srv, m, body, query, headers):
-        if srv.as_app:  # seen live (D49)
+        if srv.as_app:  # seen live
             return 403, {"message": "Resource not accessible by integration"}
         return 200, page(srv.issue_fields.get(m[1], []), query)
 

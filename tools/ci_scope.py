@@ -31,11 +31,10 @@ MAC_FILES = {
     "lib/egress.py",
     "lib/prepare.py",
     "lib/sandbox.py",
-    "lib/starter.py",
     "lib/wall.py",
     "tests/run-all.sh",
     "tools/ci_scope.py",
-    # the v1 session runner
+    # the session runner
     "agents/roles/builder.md",
     "control/contracts.py",
     "control/service.py",  # installs the launchd job
@@ -54,7 +53,6 @@ MAC_FILES = {
 FOLDERS = (
     ".claude-plugin/",
     "agents/",
-    "archive/",
     "bin/",
     "bot/",
     "control/",

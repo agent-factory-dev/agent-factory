@@ -159,7 +159,7 @@ class Bot:
     def pressed(self, interaction):
         found = buttons.parse(self.ctx.org, (interaction.get("data") or {}).get("custom_id") or "")
         if not found or interaction.get("guild_id") != str(self.cfg.guild):
-            return  # another site's button, or one of the prototype's
+            return  # another site's button, or one that this program did not make
         answer = f"/interactions/{interaction['id']}/{interaction['token']}/callback"
         if interaction["member"]["user"]["id"] != str(self.cfg.owner):
             try:

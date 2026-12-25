@@ -1,4 +1,4 @@
-"""The six folders of the factory's code, and what the core may import. Run: `tests/run-all.sh --noclaude v1_layout`."""
+"""The six folders of the factory's code, and what the core may import. Run: `tests/run-all.sh --noclaude layout`."""
 
 import ast
 import re
@@ -83,12 +83,6 @@ def test_the_six_folders_are_packages_with_a_readme():
         assert (ROOT / name / "__init__.py").is_file(), name  # a package, so that none installed on the Mac takes its place
         lines = (ROOT / name / "README.md").read_text(encoding="utf-8").splitlines()
         assert lines[0].startswith("# ") and len([line for line in lines[1:] if line]) == 2, name
-
-
-def test_the_installer_copies_the_six_folders():
-    tree = ast.parse((ROOT / "bin" / "factory-install").read_text(encoding="utf-8"))
-    extra = next(n.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "EXTRA")
-    assert set(FOLDERS) <= set(ast.literal_eval(extra))
 
 
 def test_no_two_folders_have_a_command_or_a_stage_of_the_same_name():

@@ -1,4 +1,4 @@
-"""`factory board build` against the fake GitHub. Run: `tests/run-all.sh --noclaude v1_board_fields`."""
+"""`factory board build` against the fake GitHub. Run: `tests/run-all.sh --noclaude board_fields`."""
 
 import io
 import json
@@ -33,7 +33,7 @@ def factory(c, *args):
 
 def live(c):
     """What the board looks like now: (Status options, project field types, issue fields {name: options in order}, type names)."""
-    pid = projects.find(c, "lab", board_fields.spec()["title"])["id"]
+    pid = next(p["id"] for p in projects.list_projects(c, "lab") if p["title"] == board_fields.spec()["title"])
     pf = {f["name"]: f for f in fields.list_project_fields(c, pid)}
     ifs = {f["name"]: [o["name"] for o in fields.ordered(f["options"])] for f in fields.list_issue_fields(c, "lab")}
     return pid, pf, ifs, [t["name"] for t in hierarchy.list_types(c, "lab")]
@@ -113,7 +113,8 @@ def test_a_status_option_that_holds_items_is_not_removed():
     c, _ = setup()
     factory(c)
     pid, pf, _, _ = live(c)
-    status = fields.add_options(c, pid, pf["Status"]["id"], ["Someday", "Unused"])
+    names = [o["name"] for o in pf["Status"]["options"]]
+    status = fields.set_options(c, pid, pf["Status"]["id"], [*names, "Someday", "Unused"])
     item = projects.add_item(c, pid, issues.create(c, REPO, "t", "b")["node_id"])
     fields.set_item_value(c, pid, item, status, "Someday")
     code, _, err = factory(c)

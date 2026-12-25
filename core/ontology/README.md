@@ -1,0 +1,19 @@
+# The ontology
+
+One YAML file per topic. Together they are the single source of every name the factory uses and of what it means.
+Load and validate them with `control/ontology.py`. An unknown name is an error that lists the known names, never a guess.
+Values (limits, bars, counts) are config, not ontology, so that a site can change them: these files hold names and meanings; `limit:` keys name a config value.
+
+| File | Holds |
+|---|---|
+| objects.yaml | object types, their properties, links |
+| states.yaml | the one Status field's options |
+| transitions.yaml | every allowed Status change |
+| fields.yaml | the org project, its project fields and issue fields, with options |
+| views.yaml | the org project's saved views |
+| timeouts.yaml | where each timer sends an item |
+| blocks.yaml | the 4 block reasons and the owner's one step each; what a usage limit does, by state |
+| jobtypes.yaml | Dump, Idea, Research, Fix, Feature |
+| human-moves.yaml | what a human may do on the board, and how code answers any other move |
+| sources.yaml | where an Idea comes from |
+| events.yaml | the fields of an event |

@@ -1,6 +1,6 @@
 """Run a command under macOS sandbox-exec: the only way the factory touches code a builder could
 have written (a work clone, a checkout of its commits). Used by delivery/session.py and lib/prepare.py
-(standard library only). site-run, named in this file, is the prototype's, in archive/bin/. Never falls back to running unsandboxed: no sandbox = RuntimeError.
+(standard library only). Never falls back to running unsandboxed: no sandbox = RuntimeError.
 
 The profile starts from allow-default (a full deny-default profile breaks git's xcrun shim) and
 then takes away what matters:
@@ -21,8 +21,8 @@ then takes away what matters:
   signal                  only to processes of the same sandbox (a command cannot kill anything else)
 After every command, anything still running that was seen below it, or holds the run's marker file (MARK, kept open
 in every child through INHERIT), is killed and listed (sweep). One found only by its cwd, executable or an open file
-under the run's folders is never killed: started during the command, it is a problem (RuntimeError: the item is held
-stuck); older, it is listed as "not ours".
+under the run's folders is never killed: started during the command, it is a problem
+(RuntimeError); older, it is listed as "not ours".
 """
 
 import contextlib
@@ -130,7 +130,7 @@ def home_tool_paths(path=None):
 def home_tools():
     """Tools (python3, git) that resolve to a place under the installer's HOME, as 'name -> path'. The
     profile never widens reads to such a folder (HOME holds the user's data), so a command needing one
-    could not run: the caller holds the item with the message in HOME_TOOL_MSG instead."""
+    could not run: the caller stops with the message in HOME_TOOL_MSG instead."""
     return [f"{name} -> {real}" for name, _, real in home_tool_paths()]
 
 
@@ -303,10 +303,10 @@ def _lsof_under(dirs):
 def leftovers(marker, dirs):
     """Kill every process holding the run's marker file (every child of a run inherits it, through setsid and
     sandbox-exec; a child killed before it was recorded is still stopped and holds it). Never this process. A
-    process found only by its cwd or a file under dirs (the item's work clone) may be a person's shell or editor:
+    process found only by its cwd or a file under dirs (a session's clone) may be a person's shell or editor:
     it is never killed, only named. Returns (what was killed, problem): problem is '' only when no such process is
     left; otherwise why the work folder cannot be used (ps or lsof unreadable, a process found by cwd, with its pid
-    and command, or one that will not die): the caller holds the item stuck (site-drop refuses)."""
+    and command, or one that will not die): the caller stops."""
     killed, mark = [], str(Path(marker).resolve()).encode()
     for _ in range(5):
         rows, held = _ps_table(), _lsof_under([marker, *dirs])
@@ -330,14 +330,14 @@ def leftovers(marker, dirs):
     return killed, "processes left by an earlier run would not die: stop them by pid (ps -ef), then run the same command again"
 
 
-MARK = None  # the run's marker file (site-run: locks/<item>.mark); INHERIT keeps it open in every child
-INHERIT = ()  # fds every child keeps (site-run: the run's marker file, so leftovers() can find what a run started)
+MARK = None  # the run's marker file (delivery/session.py: `mark` in the session's folder); INHERIT keeps it open in every child
+INHERIT = ()  # fds every child keeps (the run's marker file, so leftovers() can find what a run started)
 STOPPED = ["/bin/sh", "-c", 'kill -STOP $$; exec "$@"', "sh"]  # a fixed factory script, never builder code
 
 
 def spawn(cmd, on_start=None, **popen):
     """Popen cmd in a new session keeping INHERIT. With on_start: the child starts stopped, on_start(pid) records
-    it (the item's journal), then it continues, so no child runs unrecorded (killed in between: it stays stopped
+    it for the caller, then it continues, so no child runs unrecorded (killed in between: it stays stopped
     and holds the marker, so the next run's leftovers() kills it)."""
     if on_start is None:
         return subprocess.Popen(cmd, start_new_session=True, pass_fds=INHERIT, **popen)
@@ -375,10 +375,10 @@ def sweep(seen, dirs, since=0.0, left=None):
     """Kill what a command left running: a process the watch saw below it that is still the same
     process, or one holding the run's marker file MARK (marker only: never by cwd). A process with files under
     dirs and no marker that STARTED after the command did (since, epoch seconds; ps has whole seconds) is not
-    killed but returned as unmarked (the caller holds the item); one that was already running (a person's shell
+    killed but returned as unmarked (the caller stops); one that was already running (a person's shell
     or editor) is not ours: left alone and listed in left. Returns (what was killed, as text; whether the process
     table could be read; unmarked, as text). If it could not be read, only what the watch saw is killed (by pid)
-    and the caller must hold the item."""
+    and the caller must stop."""
     killed, floor, readable, unmarked = [], int(since), True, []
     mark = str(Path(MARK).resolve()).encode() if MARK else None
     for n in range(3):
@@ -422,7 +422,7 @@ def run(cmd, *, write, read, hidden, cwd, env, timeout=300, work=None, swept=Non
     the last 64 KB of stdout+stderr as bytes). Everything it started is killed when it ends: its process
     group, then anything left over (see sweep), which is appended to the list swept if one is given;
     processes it did not start that hold files under the run's folders are left alone and listed in left.
-    on_start(pid) is called once it runs (site-run records the group in the item's journal).
+    on_start(pid) is called once it runs.
     RuntimeError if the sandbox cannot start (never runs bare)."""
     own = work is None
     work = Path(tempfile.mkdtemp(prefix="sbx-")) if own else Path(work)
@@ -489,7 +489,7 @@ BUNDLE_HEADS = (b"# v2 git bundle\n", b"# v3 git bundle\n")
 
 def safe_copy(src, dest):
     """Copy src (must be a regular file, not a link, at most BUNDLE_MAX bytes, a git bundle by its first
-    line) to dest. RuntimeError (held stuck) otherwise."""
+    line) to dest. RuntimeError otherwise."""
     try:
         fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as e:

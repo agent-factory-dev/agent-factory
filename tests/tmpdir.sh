@@ -6,11 +6,10 @@
 # sets later), with git's search for a repo stopped at .test-areas (a plain-folder area must not find this worktree's
 # repo). The run folder's `pid` file holds the test's own pid: only that process removes the folder (never a subshell
 # of it), and verify.sh leaves the folder of a live test alone.
-# TEST_SCRATCH_TMP keeps the old TMPDIR when it was the scratch folder (test_27a makes a refused area in it).
 _tt="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)"
 _tu="$(cd "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)" 2>/dev/null && pwd -P)"
 case "$_tt/" in
-  /private/tmp/claude-*/*) TEST_SCRATCH_TMP="$_tt"; export TEST_SCRATCH_TMP; _tm=1 ;;
+  /private/tmp/claude-*/*) _tm=1 ;;
   "${_tu:-/nonexistent}"/*) _tm=1 ;;
   *) _tm= ;;
 esac

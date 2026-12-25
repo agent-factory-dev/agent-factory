@@ -1,4 +1,4 @@
-"""The timers of core/ontology-v1/timeouts.yaml for the factory's states, and the Blocked state (control/blocks.py).
+"""The timers of core/ontology/timeouts.yaml for the factory's states, and the Blocked state (control/blocks.py).
 
 Each tick, an item over the limit of its state has its session stopped and goes where its row says. The lease belongs to
 delivery/stages/claim.py, Shaping to ideas/stages/shaping.py, Parked to ideas/stages/triage.py. This hook runs before claim's, so the Building budget

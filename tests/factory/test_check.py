@@ -1,4 +1,4 @@
-"""The check stage. Run: `tests/run-all.sh --noclaude v1_check` (tests/test_v1_check.sh runs this file)."""
+"""The check stage. Run: `tests/run-all.sh --noclaude check` (tests/test_check.sh runs this file)."""
 
 import json
 import sys

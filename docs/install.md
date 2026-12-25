@@ -18,8 +18,7 @@ Then start the work: `bin/factory start <org>`, and file [a first ticket](#the-f
   Of these tools the installer reports a missing `gh`, a missing Claude Code, a `python3` or `git` under the home folder and, when an
   enabled repo has a `uv.lock`, a missing `uv` ([Programs a build needs](#programs-a-build-needs)). It does not check the version of
   `python3`.
-- A Claude token of the factory's own in the keychain: `claude setup-token`, then
-  `security add-generic-password -U -s agent-factory-claude-token -a claude -w`. The installer lists it while it is missing.
+- A Claude token of the factory's own in the keychain ([how to make it](#the-claude-token)). The installer lists it while it is missing.
 - A repo in the org for the factory to work in: [what it needs](#a-repo-the-factory-can-work-in).
 - The `gh` command signed in as an owner of the org, and a login that may do this: `gh auth refresh -s admin:org,project,workflow`.
 - A git checkout of this repo. The service runs from its own copy of the commit checked out there, in `$AGENT_FACTORY_HOME/v1/service/`, so the checkout may change or go afterwards.
@@ -131,6 +130,17 @@ merged before the change is not followed to where it went, and a ticket made bef
 The installer checks this account's role in the repos and on the board. It cannot check the token's own permissions.
 Not tried on a live org: whether such a token may read the checks of a private repo. An App may.
 
+### The Claude token
+
+The login of an ordinary Claude Code session expires (`claude auth status` shows `loginExpiresAt`), and sessions started on it then
+stop. The factory's sessions therefore use a long-lived token of their own:
+
+1. Run `claude setup-token` in a terminal and sign in. It prints the token.
+2. Store it; the command asks for it: `security add-generic-password -U -s agent-factory-claude-token -a claude -w`. Never put it in a file or a chat.
+
+At the start of each session the factory reads the token from the keychain and passes it on as `CLAUDE_CODE_OAUTH_TOKEN`. It never logs
+the token or writes it to a file. All sites on this Mac use the same one.
+
 ### When GitHub refuses the identity
 
 - **The sign-in is refused.** For an App, check `app_id`, `installation_id` and the stored key. For a machine user, make a new token and store it.
@@ -215,4 +225,4 @@ With these scores the Idea goes straight on to be shaped. With lower ones it wai
 that lacks what its type needs. `bin/factory status <org>` shows where the work is. A move can take up to `poll_seconds`, 5 minutes in a
 new config.
 
-Tests: `tests/run-all.sh --noclaude v1_install`.
+Tests: `tests/run-all.sh --noclaude test_install`.

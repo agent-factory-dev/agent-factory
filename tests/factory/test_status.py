@@ -1,5 +1,5 @@
 """Status moves: the gate, human moves, closes, usage limits. Each `both` test runs twice: on the in-memory fake, and on the real
-client (github/client.py) over the fake GitHub server. Run: `tests/run-all.sh --noclaude v1_status`."""
+client (github/client.py) over the fake GitHub server. Run: `tests/run-all.sh --noclaude status`."""
 
 import contextlib
 import json
@@ -30,7 +30,7 @@ def raises(exc, fn, *a, **k):
 
 
 def real(start):
-    """The real client on a fake server: a board built as D12 builds it, holding one issue with the fields `start`."""
+    """The real client on a fake server: a board as the board build makes it, holding one issue with the fields `start`."""
     core, server, _, _ = fake.make_core(min_mutation_spacing_s=0)
     pid = projects.create(core, "lab", "Factory Site")["id"]
     st = next(f for f in fields.list_project_fields(core, pid) if f["name"] == "Status")

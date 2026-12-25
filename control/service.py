@@ -1,4 +1,4 @@
-"""What `factory pause|start|status|service` do. The Discord buttons (D28) call the same functions."""
+"""What `factory pause|start|status|service` do. The Discord buttons call the same functions."""
 
 import argparse
 import io

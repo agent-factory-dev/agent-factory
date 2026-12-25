@@ -1,10 +1,9 @@
 # Telemetry: what the factory measures
 
-Every metric comes from the event log on this machine (`$AGENT_FACTORY_HOME/events/v1.jsonl`), so all three readers count the same way and none needs GitHub to do it.
+Every metric comes from the event log on this machine (`$AGENT_FACTORY_HOME/events/v1.jsonl`), so both readers count the same way and none needs GitHub to do it.
 
 | Reader | Shows |
 |---|---|
-| The dashboard (`bin/factory-dashboard`) | the items being worked now, and the last 7 days |
 | `factory summary --week` | the last 7 days, as text |
 | `RESULTS.md` in the config's `results_repo` | one section per reporting week (see below), newest first |
 
@@ -31,4 +30,4 @@ After `digest_weekday` at `digest_time` the stage reports the 7 days before that
 
 `stuck_seconds` and `results_repo` may be null: then nothing is reported as stuck, or no page is written.
 
-Tests: `tests/run-all.sh --noclaude v1_telemetry` and `tests/run-all.sh --noclaude 01`.
+Tests: `tests/run-all.sh --noclaude telemetry`.

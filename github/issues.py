@@ -36,10 +36,6 @@ def body_edited_at(core, repo, number):
     return core.graphql(q, {"owner": owner, "name": name, "number": number})["repository"]["issue"]["lastEditedAt"]
 
 
-def set_type(core, repo, number, issue_type):
-    return core.rest("PATCH", f"/repos/{repo}/issues/{number}", {"type": issue_type})
-
-
 def comment(core, repo, number, body):
     """Add a comment; returns it (its `id` is what edit_comment needs)."""
     return core.rest("POST", f"/repos/{repo}/issues/{number}/comments", {"body": body})

@@ -1,7 +1,6 @@
-"""v1 ontology tests. Run: `uv run --with pytest pytest tests/factory/test_ontology.py`, or `tests/run-all.sh --noclaude v1_ontology`
-(tests/test_v1_ontology.sh runs this file as a script and prints one `ok` line per test)."""
+"""Ontology tests. Run: `uv run --with pytest pytest tests/factory/test_ontology.py`, or `tests/run-all.sh --noclaude ontology`
+(tests/test_ontology.sh runs this file as a script and prints one `ok` line per test)."""
 
-import hashlib
 import sys
 import tempfile
 from pathlib import Path
@@ -10,7 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from control import ontology as ont
 
-FIXTURE = ROOT / "tests" / "factory" / "fixtures" / "diagram2-transitions.txt"
+FIXTURE = ROOT / "tests" / "factory" / "fixtures" / "transitions.txt"
 
 
 def fixture_rows():
@@ -48,14 +47,14 @@ def test_every_job_type_says_how_many_cases_the_checker_tries():
         assert "Fix.checker-cases" in str(raises(ont.OntologyError, ont.Ontology, data)), bad
 
 
-def test_diagram2_rows_all_allowed_and_no_others():
+def test_the_listed_moves_are_all_allowed_and_no_others():
     o = ont.load()
     rows = fixture_rows()
-    assert len([r for r in rows if r[0].isdigit()]) == 46  # the table's rows; the extras have a letter (22b)
+    assert len([r for r in rows if r[0].isdigit()]) == 46  # numbered rows; the others have a letter (22b)
     want = {(f, t, m) for _, f, t, m in rows}
     got = {(t["from"], t["to"], t["mover"]) for t in o.transitions}
-    assert want - got == set(), f"in the diagram, not the ontology: {sorted(want - got)}"
-    assert got - want == set(), f"in the ontology, not the diagram: {sorted(got - want)}"
+    assert want - got == set(), f"in the list, not the ontology: {sorted(want - got)}"
+    assert got - want == set(), f"in the ontology, not the list: {sorted(got - want)}"
     assert sorted(r[0] for r in rows) == sorted(t["id"] for t in o.transitions)  # same ids
     for _, f, t, m in rows:
         assert o.allowed(f, t, m), (f, t, m)
@@ -70,7 +69,6 @@ def test_unknown_names_raise_with_the_known_list():
     o = ont.load()
     for fn, bad, known in [
         (o.state, "Nowhere", "Inbox"),
-        (o.jobtype, "Chore", "Feature"),
         (o.block_reason, "idea-invalid", "needs-access"),
         (o.source, "stranger", "agent-in-work"),
         (o.object_type, "widget", "ticket"),
@@ -121,13 +119,6 @@ def test_yaml_subset_reader():
     assert got == {"a": [{"x": 1, "y": ["p", "q"]}, "z: w"], "b": "c # d", "c": {"k": True}}, got
     for bad in ("a: 1\na: 2\n", "a: {b: 1}\n", "a:\n\t- b\n"):
         raises(ont.OntologyError, ont.parse, bad)
-
-
-def test_prototype_ontology_untouched():
-    # sha256 of core/ontology.yaml at commit 33bdbea, the prototype's release. Pinned, not read from git: CI clones have no tags or main.
-    want = "2cce9ca7b8b0521737fd6ff351446acc11fa830c98b73d2a1a171f1f85eba70b"
-    got = hashlib.sha256((ROOT / "core" / "ontology.yaml").read_bytes()).hexdigest()
-    assert got == want, f"core/ontology.yaml is not the prototype's (commit 33bdbea): sha256 {got}, want {want}"
 
 
 if __name__ == "__main__":

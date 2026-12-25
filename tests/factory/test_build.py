@@ -1,5 +1,5 @@
-"""v1 build stage and session runner, with a stand-in for `claude` (stub_session.py). The runner, its sandboxed git and the pushes to a
-local folder that plays GitHub are real. macOS only. Run: `tests/run-all.sh --noclaude v1_build`."""
+"""Build stage and session runner, with a stand-in for `claude` (stub_session.py). The runner, its sandboxed git and the pushes to a
+local folder that plays GitHub are real. macOS only. Run: `tests/run-all.sh --noclaude build`."""
 
 import json
 import os
@@ -149,7 +149,7 @@ def test_session_gets_an_allowlisted_env_and_no_token():
         r = subprocess.run(["zsh", "-c", "git config --global user.name"], env=shell, capture_output=True, text=True, check=False)
         assert r.stdout.strip() == "Agent Factory", r.stderr
         opened = json.loads((area / "config" / "settings.json").read_text())["sandbox"]["filesystem"]
-        assert str(area / "work" / "pyproject.toml") in opened["allowRead"], "uv run in a clone stops at a file it may not read (D49)"
+        assert str(area / "work" / "pyproject.toml") in opened["allowRead"], "uv run in a clone stops at a file it may not read"
         assert str(area / "work") not in opened["allowRead"] + opened["allowWrite"], "a session reads no other session's clone"
         for secret in (MACHINE_BEARER, *SECRETS.values()):
             assert secret not in json.dumps(saw), secret

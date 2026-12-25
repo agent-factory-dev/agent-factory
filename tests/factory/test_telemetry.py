@@ -1,4 +1,4 @@
-"""v1 telemetry tests: the metrics on a written-out run, the stage against the fake GitHub. Run: `tests/run-all.sh --noclaude v1_telemetry`."""
+"""Telemetry tests: the metrics on a written-out run, the stage against the fake GitHub. Run: `tests/run-all.sh --noclaude telemetry`."""
 
 import base64
 import io
@@ -113,13 +113,14 @@ def test_a_period_has_only_its_own_events():
     assert empty["done"] == [] and empty["job_types"] == [] and empty["states"] == []
 
 
-def test_working_now_and_stuck():
-    now = T0 + timedelta(minutes=571)
-    assert telemetry.working(RUN, now) == [{"item": D, "job_type": telemetry.UNKNOWN, "state": "Building", "seconds": 3600, "stuck": False}]
+def test_an_item_is_stuck_until_it_moves():
+    def item(log):
+        return telemetry.replay(log)[contracts.key(D)]
+
+    assert (item(RUN).state, item(RUN).stuck) == ("Building", None)
     stuck = [*RUN, e(570, D, what="stuck", why="59 min in Building")]
-    assert telemetry.working(stuck, now)[0]["stuck"]
-    moved = [*stuck, e(571, D, "Building", "Checking")]
-    assert not telemetry.working(moved, now)[0]["stuck"]
+    assert item(stuck).stuck
+    assert not item([*stuck, e(571, D, "Building", "Checking")]).stuck
 
 
 def test_a_spoiled_event_does_no_harm():
@@ -128,7 +129,7 @@ def test_a_spoiled_event_does_no_harm():
         odd = {**RUN[5], "tokens": "many", "cost": None}
         bare = {k: RUN[4][k] for k in ("ts", "item", "from", "to")}
         events.path().write_text("\n".join(["not json", json.dumps(odd), json.dumps(bare)]) + "\n")
-        assert telemetry.last_week(T0 + timedelta(days=1))["results"]["done"] == []
+        assert telemetry.results(telemetry.read(), T0, T0 + timedelta(days=1))["done"] == []
 
 
 # ---- the words ----

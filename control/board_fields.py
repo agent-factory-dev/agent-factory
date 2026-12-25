@@ -1,4 +1,4 @@
-"""What core/ontology-v1/fields.yaml says the board has. setup/boardbuild/fields.py makes it so."""
+"""What core/ontology/fields.yaml says the board has. setup/boardbuild/fields.py makes it so."""
 
 from control import ontology
 

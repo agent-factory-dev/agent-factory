@@ -1,5 +1,5 @@
 """/braindump and /rethink on the fake GitHub, with a script in place of the model: it runs the skills' own commands and writes the
-drop file as the skills say; then the real loop code runs. Run: `tests/run-all.sh --noclaude v1_skills`."""
+drop file as the skills say; then the real loop code runs. Run: `tests/run-all.sh --noclaude skills`."""
 
 import base64
 import io

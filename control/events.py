@@ -1,6 +1,6 @@
-"""Append-only events, one per call, in the ontology's event schema (core/ontology-v1/events.yaml).
+"""Append-only events, one per call, in the ontology's event schema (core/ontology/events.yaml).
 
-The file is $AGENT_FACTORY_HOME/events/v1.jsonl (default ~/.agent-factory). Events stay local in v1.
+The file is $AGENT_FACTORY_HOME/events/v1.jsonl (default ~/.agent-factory). Events never leave this machine.
 """
 
 import json

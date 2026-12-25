@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lib/lock.py, one holder at a time: the lock of the loop, of the session starter and of the project tool.
+# lib/lock.py, one holder at a time: the lock of the loop and of each Status write.
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -P)"

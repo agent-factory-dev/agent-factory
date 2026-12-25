@@ -10,7 +10,7 @@ Steps, one short line each:
   2. `claude auth status` in the same env: its exit status says whether the area is logged in (its text is never shown).
 
 The loop makes an area for each repo it works in, under $AGENT_FACTORY_HOME/v1/areas/. A login of its own is needed only when the
-keychain holds no long-lived Claude token (docs/projects.md).
+keychain holds no long-lived Claude token (docs/install.md).
 
 Exit status: 0 logged in, 1 the login failed or the status says not logged in, 2 bad use (not an area, no real claude binary, or an
 area with no settings).

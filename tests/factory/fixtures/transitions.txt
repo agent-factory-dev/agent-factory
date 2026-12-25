@@ -1,0 +1,65 @@
+# Every move a ticket may make, written by hand and apart from the ontology, so that the test compares two lists.
+# Columns: # | from | to | mover. "New" is the entry (new Idea); "Gate" is the Ready gate (a code step, not a Status option).
+# Rows with a letter (5b, 22b) are variants of the numbered row; the end of this file says why each is there.
+# The test requires exactly these transitions in core/ontology/transitions.yaml: none missing, none extra.
+1 | New | Inbox | code
+2 | Inbox | Merged | code
+3 | Inbox | Merged | code
+4 | Inbox | Shaping | code
+5 | Inbox | Backlog | code
+6 | Inbox | Parked | code
+7 | Inbox | Dropped | code
+8 | Backlog | Parked | human
+9 | Backlog | Parked | code
+10 | Parked | Backlog | human
+11 | Parked | Backlog | code
+12 | Parked | Dropped | code
+13 | Backlog | Shaping | code
+14 | Backlog | Shaping | human
+15 | Shaping | Gate | code
+16 | Gate | Ready | code
+17 | Gate | Shaping | code
+18 | Gate | Rethink | code
+19 | Shaping | Rethink | code
+20 | Shaping | Rethink | code
+21 | Ready | Done | code
+22 | Ready | Backlog | human
+23 | Rethink | Shaping | code
+24 | Rethink | Dropped | code
+25 | Ready | Taken | code
+26 | Taken | Ready | code
+27 | Taken | Building | code
+28 | Building | Checking | code
+29 | Checking | CI | code
+30 | CI | Merging | code
+31 | Merging | Sent back | code
+32 | Merging | Done | code
+33 | Checking | Sent back | code
+34 | CI | Sent back | code
+35 | Sent back | Building | code
+36 | CI | Your merge | code
+37 | Your merge | Done | code
+38 | Building | Blocked | code
+39 | Checking | Blocked | code
+40 | CI | Blocked | code
+41 | Merging | Blocked | code
+42 | Sent back | Blocked | code
+43 | Blocked | Ready | human
+44 | Blocked | Ready | code
+45 | Building | Rethink | code
+46 | Building | Ready | code
+# A person may park a Ready ticket too, not only put it back in Backlog:
+22b | Ready | Parked | human
+# A person may route an Idea before triage, and take a parked one straight to Shaping:
+5b | Inbox | Backlog | human
+6b | Inbox | Parked | human
+14b | Parked | Shaping | human
+# The parts of a split ticket are shaped by the same session and go through the gate:
+15b | New | Shaping | code
+# The line starts at the Ready gate, so a hand-written ticket enters there:
+15c | New | Gate | code
+# Your merge (readiness level 0, or a PR that touches protected paths) can also be found right before the merge instead of in CI:
+36b | Merging | Your merge | code
+# Only the commit the checker passed is merged, so a PR that holds another goes back to it:
+29b | CI | Checking | code
+29c | Merging | Checking | code

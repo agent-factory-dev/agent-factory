@@ -1,5 +1,5 @@
 """A Research ticket through the real stages, with a stand-in for its session. Git is real: a local folder plays GitHub's code.
-Run: `tests/run-all.sh --noclaude v1_research`."""
+Run: `tests/run-all.sh --noclaude research`."""
 
 import os
 import subprocess

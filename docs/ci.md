@@ -17,7 +17,7 @@ The one required check is `tests`. It is green when every Linux job passed, and 
 
 `tools/ci_scope.py` compares the changed files with its list (`MAC_FOLDERS`, `MAC_FILES`). The Mac shards run when a change touches:
 
-- the sandbox and wall code, the starter, or the v1 session runner (other code that calls Claude is tested on a Mac at night)
+- the sandbox and wall code, or the session runner (other code that calls Claude is tested on a Mac at night)
 - the launchd templates
 - the workflows, `tools/ci_scope.py` or `tests/run-all.sh`
 - a Mac-only test, or a helper only those tests use

@@ -32,7 +32,7 @@ def install(server):
             # as on a real new project: the workflows GitHub turns on by itself
             "workflows": [{"name": n, "enabled": on} for n, on in (("Auto-add sub-issues to project", True), ("Item added to project", False), ("Item closed", True), ("Pull request merged", True))],
         }  # fmt: skip
-        # a new project already has a Status field, as on GitHub; D12 reshapes it
+        # a new project already has a Status field, as on GitHub; the board build reshapes it
         status = {"id": nid("PVTF"), "name": "Status", "dataType": "SINGLE_SELECT", "options": []}
         for name in ("Todo", "In Progress", "Done"):
             status["options"].append({"id": nid("OPT"), "name": name, "color": "GRAY", "description": ""})
@@ -108,7 +108,7 @@ def install(server):
     BUILT_IN = ("Title", "Type", "Assignees", "Linked pull requests", "Parent issue")
 
     def field_rows(p):
-        """Every field with a made-up database id: the built-in ones, then the project's own. GraphQL never reports Type (seen live, D13)."""
+        """Every field with a made-up database id: the built-in ones, then the project's own. GraphQL never reports Type (seen live)."""
         rows = [(f"PVTF_{n}", n) for n in BUILT_IN] + [(f["id"], f["name"]) for f in p["fields"].values()]
         return [{"id": fid, "databaseId": 9000 + i, "name": n} for i, (fid, n) in enumerate(rows)]
 

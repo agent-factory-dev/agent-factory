@@ -1,4 +1,4 @@
-"""v1 models tests. Run: `tests/run-all.sh --noclaude v1_models` (tests/test_v1_models.sh runs this file as a script)."""
+"""Models tests. Run: `tests/run-all.sh --noclaude models` (tests/test_models.sh runs this file as a script)."""
 
 import subprocess
 import sys

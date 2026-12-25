@@ -1,4 +1,4 @@
-"""What v1's stages agree on: the `ctx` a stage is called with, and the exact data one stage leaves for the next.
+"""What the stages agree on: the `ctx` a stage is called with, and the exact data one stage leaves for the next.
 
 docs/pipeline.md is the map (who owns which state, who writes what). In this file:
   names       STATE.READY, REASON.KEEPS_FAILING, ...: ontology names without quoting them (tools/lint_hardcoded.py)
@@ -67,7 +67,7 @@ IDEA_INVALID = _ont.data["blocks"]["rethink-reason"]
 # fields, as they are called on the board (Status, Since and Code status belong to control/status.py)
 ROUNDS, WORKER, TARGET_REPO, BLOCK_REASON = "Rounds", "Worker", "Target repo", "Block reason"
 PRIORITY, SIZE, IMPACT, CONFIDENCE, VALUE, SOURCE_FIELD = "Priority", "Size", "Impact", "Confidence", "Value", "Source"
-_issue_fields = board_fields.spec(_ont)["issue-fields"]  # core/ontology-v1/fields.yaml
+_issue_fields = board_fields.spec(_ont)["issue-fields"]  # core/ontology/fields.yaml
 ISSUE_FIELDS = tuple(_issue_fields)  # on the issue; the others are on the project
 STATUS_FIELDS = (status.STATUS, status.SINCE, status.CODE_STATUS)
 FIELD_WAITS = (2, 4, 8)  # lint: ok seconds; GitHub's list of a board's fields can lag behind the board
@@ -162,9 +162,9 @@ class Ctx:
     home: Path = field(default_factory=factory_home)
     clock: Callable = utcnow
     uptime: Callable = uptime
-    sessions: object = None  # the session runner; None: delivery/session.py (D19). See delivery/runner.py
+    sessions: object = None  # the session runner; None: delivery/session.py. See delivery/runner.py
     filing: object = None  # what files an Idea; None: ideas/filing.py
-    levels: Callable = None  # (repo, cfg) -> readiness level; None: delivery/readiness.py (D14)
+    levels: Callable = None  # (repo, cfg) -> readiness level; None: delivery/readiness.py
     onto: ontology.Ontology = field(default_factory=ontology.default)
     _board: list = None
     _issue_fields: dict = None

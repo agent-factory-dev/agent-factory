@@ -1,4 +1,4 @@
-"""Filing: the drop folder, `factory idea file` and `factory dump file`, on the fake GitHub. Run: `tests/run-all.sh --noclaude v1_filing`."""
+"""Filing: the drop folder, `factory idea file` and `factory dump file`, on the fake GitHub. Run: `tests/run-all.sh --noclaude filing`."""
 
 import contextlib
 import io

@@ -1,4 +1,4 @@
-"""v1 skeleton tests. Run: `tests/run-all.sh --noclaude v1_skeleton` (tests/test_v1_skeleton.sh runs this file as a script)."""
+"""Skeleton tests. Run: `tests/run-all.sh --noclaude skeleton` (tests/test_skeleton.sh runs this file as a script)."""
 
 import ast
 import io
