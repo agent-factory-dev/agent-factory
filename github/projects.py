@@ -30,11 +30,6 @@ def list_projects(core, org):
         after = page["pageInfo"]["endCursor"]
 
 
-def find(core, org, title):
-    """The org's project with this title, or None (lets the board build be idempotent)."""
-    return next((p for p in list_projects(core, org) if p["title"] == title), None)
-
-
 def add_item(core, project_id, content_node_id):
     """Put an issue (its `node_id`) on the project. Returns the project item id; adding twice returns the same item."""
     q = "mutation AddItem($input: AddProjectV2ItemByIdInput!) { addProjectV2ItemById(input: $input) { item { id } } }"

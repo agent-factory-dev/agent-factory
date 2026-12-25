@@ -1,28 +1,25 @@
-"""The one reader of what `claude -p --output-format json` printed (item 22). Loaded by path; stdlib only.
+"""The one reader of what `claude -p --output-format json` printed. Standard library only.
 
-Fails closed (docs/research: usage-limit-shape): the LAST line whose JSON has "type": "result" is the result
+Fails closed: the LAST line whose JSON has "type": "result" is the result
 (a usage limit comes back as subtype "success" with is_error true, so is_error decides the error kinds).
 
-  no result line, or it cannot be read        -> "unknown"     (the caller holds the item)
+  no result line, or it cannot be read        -> "unknown"     (never a pass)
   is_error not exactly false                  -> "usage-limit" | "needs-login" | "api-error"
-    (api-error: any other failed turn, e.g. an outage (529 Overloaded) or a missing is_error: the caller stops the
-    run and leaves the item for the next run, never holds or passes it; three starts of one stage end in a stuck hold)
+    (api-error: any other failed turn, e.g. an outage (529 Overloaded) or a missing is_error: Claude counts
+    as not available, and the work waits)
   is_error false, but a subtype other than "success" (or none), an empty result or a non-zero exit -> "unknown"
   is_error false, subtype success, a non-empty result, exit 0  -> "ok"
 
-The usage-limit and login patterns only choose WHICH hold: nothing here ever turns a failed turn into a pass.
+The usage-limit and login patterns only choose WHICH failure: nothing here ever turns a failed turn into a pass.
 A reset time is read from a fixed epoch field, then `|<epoch>` or `resets 3:45pm` in the text; it counts only if it
-is after now and at most eight days ahead (a past one would release the item at once); else none (the caller waits
-BACKOFF_MINUTES).
+is after now and at most eight days ahead (a past one would end the wait at once); else none.
 """
 
-import calendar
 import json
 import re
 import time
 from dataclasses import dataclass, field
 
-BACKOFF_MINUTES = 60  # a usage limit with no readable reset time: the item may run again this long after
 USAGE_TEXT = re.compile(r"hit your .*limit|usage limit|rate limit", re.IGNORECASE)
 LOGIN_TEXT = re.compile(r"not logged in|invalid api key|please run /login", re.IGNORECASE)
 USAGE_ERRORS = ("usage_limit_reached", "rate_limit_error", "rate_limit")
@@ -39,13 +36,6 @@ class Result:
     reset: float | None = None  # epoch seconds, usage-limit only, when it could be read
     why: str = ""  # one line for a person: what was wrong (fixed fields only, plus a short tail of the output)
     raw: dict = field(default_factory=dict)
-    denials: list = field(default_factory=list)  # permission_denials ([] if missing or not a list): data for item 25
-
-
-def denials_of(d):
-    """Claude Code's permission_denials list from a result object; [] when it is missing or not a list."""
-    v = d.get("permission_denials") if isinstance(d, dict) else None
-    return v if isinstance(v, list) else []
 
 
 def last_result(stdout):
@@ -136,9 +126,7 @@ def parse(stdout, stderr, code, now=None):
     d = last_result(stdout)
     if d is None:
         return Result("unknown", why=f"no result line in the output (exit {code}): {tail}")
-    res = _classify(d, stdout, stderr, code, now, tail)
-    res.denials = denials_of(d)
-    return res
+    return _classify(d, stdout, stderr, code, now, tail)
 
 
 def _classify(d, stdout, stderr, code, now, tail):
@@ -150,7 +138,7 @@ def _classify(d, stdout, stderr, code, now, tail):
             return Result("usage-limit", result, tokens_of(d), reset_of(d, text, now), f"usage limit (exit {code})", d)
         if err in LOGIN_ERRORS or status in (401, 403) or LOGIN_TEXT.search(text):
             return Result("needs-login", result, tokens_of(d), None, f"not logged in (exit {code})", d)
-        if str(d.get("subtype") or "success") != "success":  # error_max_turns etc.: the agent's own run, held, not retried
+        if str(d.get("subtype") or "success") != "success":  # error_max_turns etc.: the session's own end, not Claude's failure
             why = f"the session ended with subtype {str(d.get('subtype'))[:40]!r} (exit {code}): {tail}"
             return Result("unknown", result, tokens_of(d), None, why, d)
         why = f"the session ended with an API error (exit {code}, is_error {str(d.get('is_error'))[:20]!r}, status {str(status)[:10]}): {tail}"
@@ -161,16 +149,3 @@ def _classify(d, stdout, stderr, code, now, tail):
     if not result.strip() or code != 0:
         return Result("unknown", result, tokens_of(d), None, f"no answer (exit {code}, empty result: {not result.strip()}): {tail}", d)
     return Result("ok", result, tokens_of(d), None, "", d)
-
-
-def stamp(epoch):
-    """An epoch as the factory's UTC time (2026-12-17T15:45:00Z), for the journal, records and messages."""
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
-
-
-def unstamp(text):
-    """The inverse of stamp(); None if the text is not one."""
-    try:
-        return float(calendar.timegm(time.strptime(str(text), "%Y-%m-%dT%H:%M:%SZ"))) if text else None
-    except (ValueError, OverflowError):
-        return None

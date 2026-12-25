@@ -1,4 +1,5 @@
-"""One run (or drop) of an item at a time: an OS file lock on <site>/locks/<item>.lock. Loaded by path.
+"""One process at a time on a thing: an OS file lock on <folder>/locks/<name>.lock. Standard library only. The loop holds one per org,
+and control/status.py one for each Status write.
 
 fcntl.flock, exclusive and non-blocking. The OS frees it when the holder exits or is killed, so a
 crash never leaves a stale lock and nobody has to guess from which folders exist. Hold the returned
@@ -13,7 +14,7 @@ ITEM_ID = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 def valid(item):
-    """The one item-id rule: letters, digits, - _ . only, and a valid git ref component (refs/factory/<id>): not
+    """The one rule for a name: letters, digits, - _ . only, and a valid git ref component: not
     starting or ending with a dot, no "..", not ending in ".lock". Check before building any path or ref."""
     return bool(ITEM_ID.fullmatch(item)) and not (item.startswith(".") or item.endswith((".", ".lock")) or ".." in item)
 

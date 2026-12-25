@@ -28,7 +28,7 @@ def setup():
 def test_projects_create_find_and_unknown_org():
     c, server, p = setup()
     assert p["title"] == "Factory" and p["number"] == 1 and p["id"] in server.projects
-    assert projects.find(c, "lab", "Factory")["id"] == p["id"] and projects.find(c, "lab", "Nope") is None
+    assert [(x["title"], x["id"]) for x in projects.list_projects(c, "lab")] == [("Factory", p["id"])]
     assert projects.create(c, "lab", "Second")["number"] == 2
     e = raises(ghcore.GHError, projects.create, c, "ghost", "x")
     assert "ghost" in str(e)
@@ -72,20 +72,20 @@ def test_project_fields_keep_values_of_every_type():
     raises(ValueError, fields.create_project_field, c, p["id"], "X", "TEXT", ["a"])
 
 
-def test_add_options_keeps_existing_options_and_item_values():
+def test_set_options_keeps_existing_options_and_item_values():
     c, server, p = setup()
     status = fields.create_project_field(c, p["id"], "Stage", "SINGLE_SELECT", ["Inbox"])
     item = projects.add_item(c, p["id"], issues.create(c, REPO, "t", "b")["node_id"])
     fields.set_item_value(c, p["id"], item, status, "Inbox")
-    after = fields.add_options(c, p["id"], status["id"], ["Ready", "Inbox", "Ready", "Done"])
+    after = fields.set_options(c, p["id"], status["id"], ["Inbox", "Ready", "Inbox", "Done"])
     assert [o["name"] for o in after["options"]] == ["Inbox", "Ready", "Done"]
     assert after["options"][0]["id"] == status["options"][0]["id"]
     assert projects.items(c, p["id"])[0]["values"]["Stage"] == "Inbox"
     n = len(server.requests)
-    fields.add_options(c, p["id"], status["id"], ["Done"])  # nothing new: no write
-    assert len(server.requests) == n + 2  # two reads (one per call into the field list), no update
+    fields.set_options(c, p["id"], status["id"], ["Inbox", "Ready", "Done"])  # nothing new: no write
+    assert len(server.requests) == n + 1  # one read of the field list, no update
     text = fields.create_project_field(c, p["id"], "Worker", "TEXT")
-    raises(ValueError, fields.add_options, c, p["id"], text["id"], ["x"])
+    raises(ValueError, fields.set_options, c, p["id"], text["id"], ["x"])
 
 
 def test_set_options_replaces_the_list_and_paging_covers_lists():
@@ -152,12 +152,12 @@ def test_issue_types_ensure_is_idempotent_and_capped_at_25():
     assert hierarchy.ensure_type(c, "lab", "Bug")["id"] == bug["id"] and len(hierarchy.list_types(c, "lab")) == 1
     for i in range(24):
         hierarchy.ensure_type(c, "lab", f"Type{i}")
-    assert len(hierarchy.list_types(c, "lab")) == hierarchy.MAX_ISSUE_TYPES
+    assert len(hierarchy.list_types(c, "lab")) == 25
     assert raises(ghcore.GHError, hierarchy.ensure_type, c, "lab", "One too many").status == 422
     assert hierarchy.list_types(c, "other") == []
 
 
-def test_sub_issues_link_list_and_unlink():
+def test_sub_issues_link_and_list():
     c, _, _ = setup()
     parent, a, b = (issues.create(c, REPO, t, "b") for t in "pab")
     hierarchy.add_sub_issue(c, REPO, parent["number"], a["id"])
@@ -167,23 +167,16 @@ def test_sub_issues_link_list_and_unlink():
     other = issues.create(c, REPO, "o", "b")
     assert raises(ghcore.GHError, hierarchy.add_sub_issue, c, REPO, other["number"], a["id"]).status == 422  # one parent only
     assert raises(ghcore.GHError, hierarchy.add_sub_issue, c, REPO, parent["number"], 424242).status == 404
-    hierarchy.remove_sub_issue(c, REPO, parent["number"], a["id"])
-    assert [i["number"] for i in hierarchy.sub_issues(c, REPO, parent["number"])] == [3]
-    assert raises(ghcore.GHError, hierarchy.remove_sub_issue, c, REPO, parent["number"], a["id"]).status == 404
 
 
-def test_blocked_by_dependencies_both_directions():
+def test_blocked_by_dependencies():
     c, _, _ = setup()
     a, b, d = (issues.create(c, REPO, t, "b") for t in "abd")
     hierarchy.add_blocked_by(c, REPO, a["number"], b["id"])
     hierarchy.add_blocked_by(c, REPO, a["number"], d["id"])
     assert [i["number"] for i in hierarchy.blocked_by(c, REPO, a["number"])] == [2, 3]
-    assert [i["number"] for i in hierarchy.blocking(c, REPO, b["number"])] == [1] and hierarchy.blocking(c, REPO, a["number"]) == []
     assert raises(ghcore.GHError, hierarchy.add_blocked_by, c, REPO, a["number"], b["id"]).status == 422
     assert raises(ghcore.GHError, hierarchy.add_blocked_by, c, REPO, a["number"], a["id"]).status == 422
-    hierarchy.remove_blocked_by(c, REPO, a["number"], b["id"])
-    assert [i["number"] for i in hierarchy.blocked_by(c, REPO, a["number"])] == [3]
-    assert raises(ghcore.GHError, hierarchy.remove_blocked_by, c, REPO, a["number"], b["id"]).status == 404
 
 
 def test_limits_doc_exists_and_names_each_gap():

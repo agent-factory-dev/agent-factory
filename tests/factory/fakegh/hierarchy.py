@@ -68,13 +68,6 @@ def install(server):
             return 404, {"message": "Not Found"}
         return 200, page([by_id(srv, c) for r, n, c in srv.sub_links if r == m[1] and n == int(m[2])], query)
 
-    def rm_sub(srv, m, body, query, headers):
-        link = next((x for x in srv.sub_links if x[0] == m[1] and x[1] == int(m[2]) and x[2] == body["sub_issue_id"]), None)
-        if not link:
-            return 404, {"message": "Not Found"}
-        srv.sub_links.remove(link)
-        return 200, issue(srv, m[1], m[2])
-
     def add_dep(srv, m, body, query, headers):
         me, blocker = issue(srv, m[1], m[2]), by_id(srv, body["issue_id"])
         if not me or not blocker:
@@ -89,12 +82,6 @@ def install(server):
             return 404, {"message": "Not Found"}
         return 200, page([by_id(srv, b) for r, n, b in srv.dependencies if r == m[1] and n == int(m[2])], query)
 
-    def blocking(srv, m, body, query, headers):
-        me = issue(srv, m[1], m[2])
-        if not me:
-            return 404, {"message": "Not Found"}
-        return 200, page([srv.issues[(r, n)] for (r, n, b) in srv.dependencies if b == me["id"]], query)
-
     def rm_dep(srv, m, body, query, headers):
         dep = (m[1], int(m[2]), int(m[3]))
         if dep not in srv.dependencies:
@@ -107,8 +94,6 @@ def install(server):
     server.route("PUT", ORG + r"/issue-types/(\w+)", put_type)
     server.route("POST", REPO + r"/issues/(\d+)/sub_issues", add_sub)
     server.route("GET", REPO + r"/issues/(\d+)/sub_issues", list_sub)
-    server.route("DELETE", REPO + r"/issues/(\d+)/sub_issue", rm_sub)
     server.route("POST", REPO + r"/issues/(\d+)/dependencies/blocked_by", add_dep)
     server.route("GET", REPO + r"/issues/(\d+)/dependencies/blocked_by", blocked_by)
-    server.route("GET", REPO + r"/issues/(\d+)/dependencies/blocking", blocking)
     server.route("DELETE", REPO + r"/issues/(\d+)/dependencies/blocked_by/(\d+)", rm_dep)

@@ -1,6 +1,5 @@
 """Org issue types, sub-issues and blocked-by dependencies (REST). Sub-issue and dependency calls take an issue's database `id`, not its number."""
 
-MAX_ISSUE_TYPES = 25  # GitHub's limit per org  # lint: ok
 PER_PAGE = 100  # lint: ok
 
 
@@ -42,10 +41,6 @@ def sub_issues(core, repo, parent_number):
     return paged(core, f"/repos/{repo}/issues/{parent_number}/sub_issues")
 
 
-def remove_sub_issue(core, repo, parent_number, child_id):
-    return core.rest("DELETE", f"/repos/{repo}/issues/{parent_number}/sub_issue", {"sub_issue_id": child_id})
-
-
 def add_blocked_by(core, repo, number, blocker_id):
     """Mark issue `number` as blocked by the issue whose database id is `blocker_id`."""
     return core.rest("POST", f"/repos/{repo}/issues/{number}/dependencies/blocked_by", {"issue_id": blocker_id})
@@ -53,11 +48,3 @@ def add_blocked_by(core, repo, number, blocker_id):
 
 def blocked_by(core, repo, number):
     return paged(core, f"/repos/{repo}/issues/{number}/dependencies/blocked_by")
-
-
-def blocking(core, repo, number):
-    return paged(core, f"/repos/{repo}/issues/{number}/dependencies/blocking")
-
-
-def remove_blocked_by(core, repo, number, blocker_id):
-    return core.rest("DELETE", f"/repos/{repo}/issues/{number}/dependencies/blocked_by/{blocker_id}")

@@ -44,7 +44,7 @@ if [ -z "$UVR" ]; then echo "note: no real uv installed: the real-uv checks are 
       printf '[project]\nname = "%s"\nversion = "0.1.0"\nrequires-python = ">=3.9"\n[build-system]\nrequires = ["hatchling==1.27.0"]\nbuild-backend = "hatchling.build"\n' "$m" > "$1/packages/$m/pyproject.toml"
       echo "NAME = '$m'" > "$1/packages/$m/src/$m/__init__.py"
     done
-    (cd "$1" && UV_CACHE_DIR="$H/lockcache" tmo 240 "$UVR" lock -q && git init -q) 2>/dev/null  # a git repo, as an item clone is
+    (cd "$1" && UV_CACHE_DIR="$H/lockcache" tmo 240 "$UVR" lock -q && git init -q) 2>/dev/null  # a git repo, as a session's clone is
   }
   WS=0; ws "$H/lockgen/p3" '"hatchling==1.27.0", "editables==0.5"' && ws "$H/lockgen/p4" '"editables==0.5"' && WS=1
   # p5: ONE hatchling project (no workspace root to stop uv's walk up to the area's pyproject.toml), with a build hook
@@ -259,13 +259,10 @@ try:
     rec = Rec(); why, clone, log = go("pm", rec, "pm-none", pydir="")
     assert why.startswith("exit") and "(none found)" in why and "uv python install " + ver in why, why
     assert all(str(mpy) not in r for _, _, r, _ in rec.calls)
-    # the preflight (factory-setup) agrees
-    assert "uv python install 3.99" in pr.python_missing("3.99", sb, pydir)
-    assert pr.python_missing(ver + "\n", sb, pydir) == "", pr.python_missing(ver, sb, pydir)
 finally:
     shutil.rmtree(mpy, ignore_errors=True)
 PY
-  ok "managed Python: a pin the system lacks is found in the owner's uv folder (saved once by the area's setup; read in steps 1 and 2, the venv's python links into it); broad, closed or odd folders are refused; the folder is read-only inside steps 1 and 2 (a write is EPERM); a session inside the wall can run .venv/bin/python only with the folder readable; no match: the error names the version and uv python install; no saved folder: as before; no download ever; the factory-setup preflight agrees" $?
+  ok "managed Python: a pin the system lacks is found in the owner's uv folder (saved once by the area's setup; read in steps 1 and 2, the venv's python links into it); broad, closed or odd folders are refused; the folder is read-only inside steps 1 and 2 (a write is EPERM); a session inside the wall can run .venv/bin/python only with the folder readable; no match: the error names the version and uv python install; no saved folder: as before; no download ever" $?
   # ---- uv inside the wall: a real area layout (the clone under .factory/work/<id>, the area root hidden as the wall hides it).
   # Without the stop file a session's area has (work/pyproject.toml) uv stops on the hidden area's pyproject.toml. With it (and
   # the stop file) `uv run --frozen --no-sync pytest|ruff|ty` and `.venv/bin/python -m pytest`

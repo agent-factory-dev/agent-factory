@@ -1,18 +1,19 @@
-"""Shared wall rules: what a site's settings must hold, the env a session starts from,
-and which `claude` binary runs. Used by delivery/session.py and bin/factory-login (standard library only).
-The site-* commands and item-check named in this file are the prototype's, in archive/bin/.
+"""The wall around a session: the settings its area gives it, the env it starts from, and which `claude` binary runs. Used by
+delivery/session.py, setup/install.py and bin/factory-login (standard library only). `site_dir` is the area's state folder,
+<area>/.factory (lib/area.py); "the installer" is the person whose Mac account the factory runs in.
+
+The settings are wall_settings(). The functions that judge settings (reach(), foreign_grants(), tool_rule_problems(),
+ntfy_problems(), discord_problems()) are what tests/test_lib_wall.sh checks them with.
 
 Every Claude Code setting named here was checked against code.claude.com/docs (settings,
 settings-reference, memory, permissions, sandbox-reference, cli-reference) and the installed
-2.1.341 on 2026-12-16. See the commit message for the page of each.
+2.1.341 on 2026-12-16.
 """
 
 import hashlib
 import importlib.util
 import os
 import re
-import subprocess
-import tempfile
 from pathlib import Path
 
 # env a session may inherit from the caller: nothing else (no tokens, no SSH agent, no AWS_*)
@@ -22,7 +23,7 @@ FACTORY_ENV = ("AGENT_FACTORY_HOME",)
 
 
 # every git call the factory makes outside a sandbox: no hooks, no fsmonitor, no pager, no attributes file,
-# no gc, objects checked on the way in. Only ever run in the trusted repo (see repo_problems).
+# no gc, objects checked on the way in. Only ever run in a bare repo of the factory's own, which no session can reach.
 GIT_SAFE = [
     "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.pager=cat",
     "-c", "core.attributesFile=/dev/null", "-c", "gc.auto=0", "-c", "transfer.fsckObjects=true",
@@ -31,7 +32,7 @@ GIT_SAFE = [
 
 
 def git_env(site_dir, caller=None):
-    """Env for those git calls: no GIT_* from the caller, no system config, the site's own gitconfig."""
+    """Env for those git calls: no GIT_* from the caller, no system config, the area's own gitconfig."""
     caller = os.environ if caller is None else caller
     env = {k: v for k, v in caller.items() if not k.startswith("GIT_")}
     env.update(
@@ -48,40 +49,12 @@ class NoClaude(Exception):
 
 
 def home_of(site_dir):
-    """The factory home (the installed plugin and, until item 27e, the events). It holds no area's state:
-    an area's state is <area>/.factory (lib/area.py)."""
+    """The factory home. An area's state is not directly in it: that is <area>/.factory (lib/area.py)."""
     return Path(os.environ.get("AGENT_FACTORY_HOME") or Path.home() / ".agent-factory")
 
 
-def outer_sandbox(home):
-    """site-run's refusal text when it runs inside another sandbox (a Claude session's Bash), else '': there it cannot list its
-    processes or write the events, and an item gets stuck part way (the pilot's #299 run). Nothing is made: a test file in
-    home/events, or its nearest existing parent, removed at once."""
-    why = []
-    try:
-        r = subprocess.run(["/bin/ps", "-p", str(os.getpid()), "-o", "pid="], capture_output=True, timeout=10, check=False,
-                           stdin=subprocess.DEVNULL)  # fmt: skip
-        seen = r.returncode == 0 and r.stdout.strip() == str(os.getpid()).encode()
-    except (OSError, subprocess.TimeoutExpired):
-        seen = False
-    if not seen:
-        why.append("it cannot list processes (ps)")
-    events = Path(home) / "events"
-    try:
-        with tempfile.NamedTemporaryFile(dir=next((d for d in (events, *events.parents) if d.is_dir()), None), prefix=".write-check-"):
-            pass
-    except OSError:
-        why.append(f"it cannot write {events}")
-    return why and ("run site-run in a plain terminal, not inside a sandbox such as a Claude session's Bash: " + "; ".join(why)
-                    + ". Nothing was run; every item is as it was.")  # fmt: skip
-
-
-# names the wall check proves are absent from a session's env
-SECRET_NAMES = ("GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK")
-SECRET_PREFIXES = ("AWS_",)
-CLAUDE_MD_NAMES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
 GIT_DENY = ["Bash(git push *)", "Bash(gh *)", "Bash(git merge *)"]
-# a session never reaches the owner's phone channel (item 20): no fetch of, and no network command naming, ntfy.sh
+# a session never posts to a message service: no fetch of, and no network command naming, Discord or ntfy.sh
 DISCORD_DENY = [
     "WebFetch(domain:discord.com)",
     "WebFetch(domain:discordapp.com)",
@@ -90,7 +63,6 @@ DISCORD_DENY = [
     "Bash(python3 *discord*)",
 ]
 NTFY_DENY = ["WebFetch(domain:ntfy.sh)", "Bash(curl *ntfy.sh*)", "Bash(wget *ntfy.sh*)", "Bash(python3 *ntfy.sh*)"]
-BARE_TOOLS = ("Read", "Write", "Edit", "Bash")
 
 
 # every factory session: only MCP servers from this (empty) config, none from ~/.claude.json, .mcp.json or
@@ -98,19 +70,13 @@ BARE_TOOLS = ("Read", "Write", "Edit", "Bash")
 MCP_ARGS = ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
 
 
-def plugin_root(home):
-    """Where factory-install puts the machine-wide plugin: <home>/plugin/<version>-<sha>/, `current` -> newest. Since
-    item 27d it is only the source of each area's copy (factory-install --area); no session loads or reads it."""
-    return Path(home) / "plugin"
-
-
 def area_plugin(site_dir):
-    """The area's own pinned plugin copy, <area>/.factory/plugin (item 27d, lib/plugincopy.py): what its sessions load
+    """The area's own pinned plugin copy, <area>/.factory/plugin (lib/plugincopy.py): what its sessions load
     (--plugin-dir), read-only to them (denyWrite and an Edit deny rule; re-opened for reading)."""
     return Path(site_dir) / "plugin"
 
 
-# The wall without a list (item 27a, from spike 27s): a session's sandbox denies every root an area or a person's
+# The wall names no other area: a session's sandbox denies every root an area or a person's
 # files can be under, then re-opens only its own area's folders and what plain tools need. No other area is ever
 # named, so a sibling area (anywhere under these roots) or an outer area holding this one is unreadable. Not "/tmp":
 # denying that link breaks the Bash tool's own files (it is /private/tmp, denied anyway).
@@ -121,7 +87,7 @@ TOOL_READ = ("/opt/homebrew", "/private/etc", "/private/var/select")  # re-opene
 def tool_scratch():
     """The Bash tool's own scratch folder (its cwd file and output files; one per Mac user, shared by every area's
     sessions: it holds paths and tool output, never an area's files). Re-opened for reading and writing.
-    The per-user temp folder (user_temp) is NOT re-opened: it is shared by every area and holds site-run's own run
+    The per-user temp folder (user_temp) is NOT re-opened: it is shared by every area and holds the factory's own
     files; sessions get TMPDIR and CLAUDE_CODE_TMPDIR = the area's shell/tmp instead."""
     return [f"/private/tmp/claude-{os.getuid()}"]
 
@@ -152,11 +118,11 @@ def user_temp():
     return path_variants(t)
 
 
-# work/pyproject.toml, written by site-new: uv looks for a workspace root in every folder above a project, and above
+# work/pyproject.toml, written with the area: uv looks for a workspace root in every folder above a project, and above
 # work/<id> is the area, which the wall hides (uv would stop with "Operation not permitted"). This file is the root it
 # finds first: an empty workspace that excludes every folder, so each clone stands alone. Sessions cannot write it.
-STOP_FILE = '# Written by the factory (site-new): stops uv looking for a workspace above a clone. Do not edit.\n[tool.uv.workspace]\nmembers = []\nexclude = ["*"]\n'
-PYTHON_DIR_FILE = "python-dir"  # <area>/.factory/config/python-dir: uv's managed-Python folder, looked up once by site-new
+STOP_FILE = '# Written by the factory: stops uv looking for a workspace above a clone. Do not edit.\n[tool.uv.workspace]\nmembers = []\nexclude = ["*"]\n'
+PYTHON_DIR_FILE = "python-dir"  # <area>/.factory/config/python-dir: uv's managed-Python folder, looked up when the area is set up
 PYTHON_ENTRY = re.compile(r"(cpython|pypy|graalpy)-.+|\.(lock|temp|cache|gitignore)")  # what a uv Python folder holds
 
 
@@ -193,7 +159,7 @@ def python_dir_problem(path, site_dir, installer=None):
 
 
 def python_dir(site_dir):
-    """The managed-Python folder saved by site-new (config/python-dir), if it still passes python_dir_problem, else ''.
+    """The managed-Python folder saved by save_python_dir (config/python-dir), if it still passes python_dir_problem, else ''.
     No uv is run here: allow_read and the prepare step both read this saved value."""
     try:
         saved = (Path(site_dir) / "config" / PYTHON_DIR_FILE).read_text(encoding="utf-8").strip()
@@ -205,7 +171,7 @@ def python_dir(site_dir):
 
 
 def save_python_dir(site_dir, installer=None):
-    """site-new: look up uv's managed-Python folder ONCE (outside every sandbox), check it, save it in the area's config/
+    """Look up uv's managed-Python folder (outside every sandbox), check it, save it in the area's config/
     (an empty file when there is none or it fails the checks). Returns (old saved value, new value, why not or '')."""
     f = Path(site_dir) / "config" / PYTHON_DIR_FILE
     try:
@@ -228,8 +194,8 @@ def allow_read(site_dir):
     clones sessions run in) and shell/ (with shell/tmp), its gitconfig file (git in the builder's shell fails
     without it: GIT_CONFIG_GLOBAL points there), the area's plugin copy, the Bash tool's scratch folder and
     the system folders plain tools read, and uv's managed-Python folder (read-only: the prepared .venv's python
-    links into it; only that folder, never ~/.local/share/uv or the uv cache; never in allow_write). Never the
-    trusted repo/, config/ (the login) or the alert hook."""
+    links into it; only that folder, never ~/.local/share/uv or the uv cache; never in allow_write). Never
+    config/ (the login) or a repo/."""
     site_dir = Path(site_dir)
     managed = python_dir(site_dir)
     return [
@@ -250,7 +216,7 @@ def allow_write(site_dir):
     return [str(Path(site_dir) / "work"), str(Path(site_dir) / "shell" / "tmp"), *tool_scratch()]
 
 
-# the area's zsh start files (ZDOTDIR = shell/): written by site-new, read-only, never writable by a session
+# the area's zsh start files (ZDOTDIR = shell/): read-only, never writable by a session
 SHELL_RC = (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout")
 
 
@@ -259,11 +225,11 @@ def stop_file(site_dir):
 
 
 def deny_write(site_dir):
-    """sandbox.filesystem.denyWrite (item 27c): the area's plugin copy (27d; every path spelling), each of the area's
+    """sandbox.filesystem.denyWrite: the area's plugin copy (every path spelling), each of the area's
     zsh start files, with the compiled .zwc copy zsh prefers when it is newer, and the per-user temp folder (a
     default write location shared by every area; sessions use shell/tmp). Not shell/ as a whole: denyWrite wins
-    over an allowWrite folder inside it, so it would also close shell/tmp, the sessions' TMPDIR. site-new and
-    site-run refuse an area inside the per-user temp folder (uncovered). Each path is written as given and as its real
+    over an allowWrite folder inside it, so it would also close shell/tmp, the sessions' TMPDIR. The set-up
+    refuses an area inside the per-user temp folder (uncovered). Each path is written as given and as its real
     path (path_variants): the sandbox matches a deny only as spelled, never through a link or the /private alias, and
     reach() judges a deny the same way (_denied)."""
     rc = [Path(site_dir) / "shell" / f"{f}{z}" for f in SHELL_RC for z in ("", ".zwc")]
@@ -275,7 +241,7 @@ _PRIVATE = ("/tmp", "/var", "/etc")  # macOS: links to /private/tmp, /private/va
 
 
 def _keys(path):
-    """Every spelling of `path` the sandbox treats as the same place, for comparing (item 27c): as given, with
+    """Every spelling of `path` the sandbox treats as the same place, for comparing: as given, with
     '..' and '//' folded (normpath) and with links resolved (realpath), each with and without the /private alias,
     case-folded (APFS here is case-insensitive). More spellings only ever widen a match."""
     p = os.fspath(path)
@@ -316,11 +282,11 @@ def _case_insensitive(path):
 
 
 def _denied(path, denies):
-    """True if `path` is surely under one of `denies` (folders from _deny_root), judged narrowly (item 27c): the
+    """True if `path` is surely under one of `denies` (folders from _deny_root), judged narrowly: the
     sandbox honours a deny only as it is spelled, not through a link or the /tmp, /var, /etc -> /private alias (a
     deny on /tmp/x leaves /private/tmp/x writable). So only the path's real path counts, against each deny entry with
     '..' and '//' folded but no link resolved and no alias added. A deny that matches only when case is folded counts
-    only on a volume that surely ignores case (_case_insensitive; item 27d): unsure = no match, the path stays open.
+    only on a volume that surely ignores case (_case_insensitive): unsure = no match, the path stays open.
     Narrower than the sandbox, never wider: a deny never looks stronger than it is."""
     rp = os.path.realpath(os.fspath(path))
     folded = None
@@ -457,9 +423,9 @@ _WRITE_TOOL = re.compile(r"(Edit|Write|NotebookEdit)(?![A-Za-z0-9_])")
 
 
 def tool_rule_problems(site_dir, allowed):
-    """Write grants a session gets on its command line (item 27c): the Edit(...), Write(...) and NotebookEdit(...)
-    rules of each role's --allowedTools (`allowed`: {role: comma-joined rules}, as site-run builds them, e.g.
-    builder_allowed), split outside parentheses (split_rules; 27d). Each must stay inside what the wall lets a session
+    """Write grants a session gets on its command line: the Edit(...), Write(...) and NotebookEdit(...)
+    rules of each role's --allowedTools (`allowed`: {role: comma-joined rules}, as builder_allowed
+    makes them), split outside parentheses (split_rules). Each must stay inside what the wall lets a session
     write (allow_write); a bare one, a relative one or one beyond is a problem, and so is a fragment that starts like
     one of these tools but does not parse as a whole rule (fail closed)."""
     mine = allow_write(site_dir)
@@ -473,7 +439,7 @@ def tool_rule_problems(site_dir, allowed):
 
 
 def reach(settings, path):
-    """(readable, writable) of `path` for a session, by the settings' own lists (one write model, item 27c).
+    """(readable, writable) of `path` for a session, by the settings' own lists (one write model).
 
     Writable: under a write grant and under no denyWrite entry. The grants are sandbox.filesystem.allowWrite,
     permissions.additionalDirectories (settings-reference sandbox.filesystem.allowWrite: sandboxed commands write
@@ -512,13 +478,13 @@ def uncovered(area):
     """Why the wall would not cover an area at this path ('' = covered): it must be under a denied root and not
     inside a folder open to every area (the Bash tool's scratch folder, the system folders tools read, the
     sandbox's default write folders /tmp/claude and ~/.npm/_logs, and the per-user temp folder: denyWrite closes it
-    to writes, but every area's sessions may read it, a default write location), nor in the folder above it (27d),
-    nor inside (or at) a folder named .factory (another area's state, 27d)."""
+    to writes, but every area's sessions may read it, a default write location), nor in the folder above it,
+    nor inside (or at) a folder named .factory (another area's state)."""
     if not _under(area, DENY_ROOTS):
         return f"{area} is not under any folder the wall denies ({', '.join(DENY_ROOTS)}): put the area under one"
     if _under(area, user_temp()):
         return f"{area} is inside the per-user temp folder ({user_temp()[0]}), which every area's sessions may read: put the area elsewhere"
-    up = [os.path.dirname(t) for t in user_temp()]  # /var/folders/xx/yyy: T/ and the per-user cache C/ (item 27d)
+    up = [os.path.dirname(t) for t in user_temp()]  # /var/folders/xx/yyy: T/ and the per-user cache C/
     if up and _under(area, up):
         return f"{area} is inside the per-user folder that holds the temp folder ({up[0]}): put the area elsewhere"
     for spelling in dict.fromkeys([os.fspath(area), os.path.realpath(os.fspath(area))]):
@@ -528,110 +494,6 @@ def uncovered(area):
     if _under(area, shared):
         return f"{area} is inside a folder every area's sessions may read or write ({', '.join(shared)}): put the area elsewhere"
     return ""
-
-
-def repo_exposed(settings, site_dir):
-    """Entries of the settings' allow lists that cover the trusted repo (<site>/repo): the repo itself,
-    the site folder, the factory home, / ... Anything but a plain list of strings counts as exposed."""
-    repo = (Path(site_dir) / "repo").resolve()
-    bad = []
-    fs = settings.get("sandbox", {}).get("filesystem", {}) if isinstance(settings.get("sandbox"), dict) else {}
-    perms = settings.get("permissions", {}) if isinstance(settings.get("permissions"), dict) else {}
-    for name, entries in (
-        ("sandbox.filesystem.allowRead", fs.get("allowRead", [])),
-        ("sandbox.filesystem.allowWrite", fs.get("allowWrite", [])),
-        ("permissions.additionalDirectories", perms.get("additionalDirectories", [])),
-    ):
-        if not isinstance(entries, list) or not all(isinstance(x, str) for x in entries):
-            bad.append(f"{name} is not a list of paths")
-            continue
-        for x in entries:
-            try:
-                covers = repo.is_relative_to(Path(x).expanduser().resolve())
-            except (OSError, ValueError):
-                covers = True
-            if covers:
-                bad.append(f"{name} covers the trusted repo: {x}")
-    return bad
-
-
-# what the trusted repo's .git/config may say; anything else (filter, merge/diff driver, hooksPath,
-# fsmonitor, attributesFile, include, alias ...) is refused
-CONFIG_OK = {
-    "core": {"repositoryformatversion", "filemode", "bare", "logallrefupdates", "ignorecase",
-             "precomposeunicode", "symlinks"},
-    "user": {"name", "email"}, "init": {"defaultbranch"}, "commit": {"gpgsign"}, "branch": None,
-}  # fmt: skip
-_HEADER = re.compile(rb'\[([A-Za-z0-9.-]+)(?: "([^"\\\n]*)")?\][ \t]*')
-_KEYLINE = re.compile(rb"([A-Za-z][A-Za-z0-9-]*)[ \t]*=[ \t]*([^\\\n]*)")
-
-
-def repo_problems(repo):
-    """Why the trusted repo (<site>/repo, a BARE repository: no working tree) must not be used, as a list of
-    sentences ([] = fine). Checks what only the factory should ever have written: the folder is plain
-    and bare (no .git inside it, no commondir, worktrees, alternates), config holds only plain settings
-    including bare = true, hooks holds only *.sample files, info holds only plain exclude and refs files
-    (git itself writes refs). Anything unreadable or unexpected is a problem (fails closed)."""
-    gd = Path(repo)
-    out = []
-    try:
-        if gd.is_symlink() or not gd.is_dir():
-            return [f"{gd} is not a plain folder"]
-        if os.path.lexists(gd / ".git"):
-            return [f"{gd} is not a bare repository (it has a working tree): run site-new to upgrade it"]
-        if not (gd / "HEAD").is_file() or (gd / "HEAD").is_symlink():
-            return [f"{gd} is not a repository (no plain HEAD file)"]
-        for name in (
-            "commondir",
-            "worktrees",
-            "gitdir",
-            "config.worktree",
-            "objects/info/alternates",
-            "objects/info/http-alternates",
-            "info/attributes",
-            "info/grafts",
-            "shallow",
-        ):
-            if os.path.lexists(gd / name):
-                out.append(f"repo/{name} exists")
-        for f in sorted((gd / "hooks").iterdir()) if (gd / "hooks").is_dir() else []:
-            if not (f.name.endswith(".sample") and f.is_file() and not f.is_symlink()):
-                out.append(f"hooks/{f.name} is not a .sample file")
-        if (gd / "hooks").is_symlink():
-            out.append("hooks is a link")
-        info = gd / "info"
-        if info.is_symlink():
-            out.append("info is a link")
-        for f in sorted(info.iterdir()) if info.is_dir() else []:
-            if f.name not in ("exclude", "refs") or f.is_symlink() or not f.is_file():
-                out.append(f"info/{f.name} is not allowed")
-        cfg = gd / "config"
-        if cfg.is_symlink() or not cfg.is_file():
-            return [*out, "config is not a plain file"]
-        section, bare = None, False
-        for n, line in enumerate(cfg.read_bytes().splitlines(), 1):
-            s = line.strip()
-            if not s or s[:1] in (b"#", b";"):
-                continue
-            h = _HEADER.fullmatch(s)
-            if h:
-                section = h.group(1).decode().lower()
-                if section not in CONFIG_OK or (h.group(2) is not None and section != "branch"):
-                    out.append(f"config line {n}: [{section}] is not allowed")
-                    section = None
-                continue
-            k = _KEYLINE.fullmatch(s)
-            if not k or section is None:
-                out.append(f"config line {n} is not a plain setting")
-            elif section == "core" and k.group(1).lower() == b"bare" and k.group(2).strip().lower() == b"true":
-                bare = True
-            elif CONFIG_OK[section] is not None and k.group(1).decode().lower() not in CONFIG_OK[section]:
-                out.append(f"config line {n}: {section}.{k.group(1).decode()} is not allowed")
-        if not bare:
-            out.append("config does not say core.bare = true")
-    except (OSError, ValueError) as e:
-        out.append(f"cannot read the repo's git settings: {e}")
-    return out
 
 
 def abs_rule(path):
@@ -645,7 +507,7 @@ def path_variants(path):
 
 
 def above(site_dir):
-    """Folders strictly above the site's working directory (site_dir/repo), nearest first."""
+    """Folders strictly above site_dir/repo, nearest first."""
     cwd = Path(site_dir) / "repo"
     out = []
     for base in (cwd, cwd.resolve()):
@@ -656,7 +518,7 @@ def above(site_dir):
 
 
 def md_excludes(site_dir, installer):
-    """claudeMdExcludes: the installer's own files, then any CLAUDE.md / rules above the site."""
+    """claudeMdExcludes: the installer's own files, then any CLAUDE.md / rules above the area."""
     home = str(Path.home())
     ex = [
         f"{installer}/CLAUDE.md",
@@ -676,13 +538,13 @@ def md_excludes(site_dir, installer):
 
 
 class SourceError(Exception):
-    """An area with a `source` file. Only the prototype made one, and only it could read it: the wall cannot be built."""
+    """An area with a `source` file, which this version cannot read: the wall cannot be built."""
 
 
 def site_sources(site_dir):
     """Fail closed: a `source` file names a folder the wall would have to deny, and nothing here can read it."""
     if os.path.lexists(Path(site_dir) / "source"):
-        raise SourceError(f"{Path(site_dir) / 'source'} is there: an area made by the prototype (archive/) cannot be used")
+        raise SourceError(f"{Path(site_dir) / 'source'} is there: an area of an earlier version cannot be used")
     return []
 
 
@@ -696,12 +558,12 @@ def deny_read(site_dir, installer):
 
 
 def wall_settings(site_dir, installer):
-    """The settings every site needs (site-new writes them; check-wall tests them)."""
+    """The settings of an area's sessions; set_up_area in delivery/session.py writes them."""
     site_dir = Path(site_dir)
     deny = ["SendMessage", "ListAgents", *GIT_DENY, *NTFY_DENY, *DISCORD_DENY]
     for p in [*path_variants(installer), *path_variants(site_dir / "repo")]:
         deny += [f"Read({abs_rule(p)})", f"Edit({abs_rule(p)})"]
-    for p in path_variants(area_plugin(site_dir)):  # the area's plugin copy: read, never written (27c, 27d)
+    for p in path_variants(area_plugin(site_dir)):  # the area's plugin copy: read, never written
         deny.append(f"Edit({abs_rule(p)})")
     deny += [
         f"Edit(/{p})" for p in path_variants(stop_file(site_dir))
@@ -711,9 +573,9 @@ def wall_settings(site_dir, installer):
             "deny": list(dict.fromkeys(deny)),
             "blockReadsOutsideWorkingDirectories": True,
             "blockWritesOutsideWorkingDirectories": True,
-            # the file tools may also use the area's shell/tmp (spike 27s); never the rest of shell/ (its zsh
+            # the file tools may also use the area's shell/tmp; never the rest of shell/ (its zsh
             # start files run in every later session) and never the plugin copy: an additional directory is
-            # also a sandbox write grant (item 27c). Claude Code loads the plugin itself (--plugin-dir), and a
+            # also a sandbox write grant. Claude Code loads the plugin itself (--plugin-dir), and a
             # session's shell still reads it through allowRead.
             "additionalDirectories": [str(site_dir / "shell" / "tmp")],
         },
@@ -723,8 +585,8 @@ def wall_settings(site_dir, installer):
             "allowUnsandboxedCommands": False,
             "autoAllowBashIfSandboxed": True,
             # sandboxed commands (cat, grep, python3 ...) read nothing of the other areas:
-            # other sites and the factory home, ~/Projects, credentials, and this site's trusted repo/.
-            # Only this site's work/ and shell/ and the installed plugin are re-opened.
+            # their folders, the factory home, ~/Projects, credentials, and any repo/ beside work/.
+            # Only this area's work/ and shell/ and its plugin copy are re-opened.
             "filesystem": {
                 "denyRead": deny_read(site_dir, installer),
                 "allowRead": allow_read(site_dir),
@@ -733,7 +595,7 @@ def wall_settings(site_dir, installer):
             },
         },
         "claudeMdExcludes": md_excludes(site_dir, installer),
-        # never load or download what is on the installer's claude.ai account (every site shares the
+        # never load or download what is on the installer's claude.ai account (every area shares the
         # account): settings-reference syncClaudeAiPlugins / syncClaudeAiSkills (user settings)
         "syncClaudeAiPlugins": False,
         "syncClaudeAiSkills": False,
@@ -754,28 +616,6 @@ def wall_settings(site_dir, installer):
             "UV_CACHE_DIR": str(site_dir / "shell" / "tmp" / "uv-cache"),
         },
     }
-
-
-def extra_allow_read(settings, site_dir):
-    """allowRead entries the wall does not want (e.g. the whole site folder from an old site)."""
-    have = settings.get("sandbox", {}).get("filesystem", {}).get("allowRead", [])
-    return [x for x in have if x not in allow_read(site_dir)] if isinstance(have, list) else []
-
-
-def missing_from(settings, want, prefix=""):
-    """Names of wanted settings that the site's settings lack or hold the wrong value for."""
-    out = []
-    for k, v in want.items():
-        have = settings.get(k) if isinstance(settings, dict) else None
-        if isinstance(v, dict):
-            out += missing_from(have or {}, v, f"{prefix}{k}.")
-        elif isinstance(v, list):
-            gone = [x for x in v if not isinstance(have, list) or x not in have]
-            if gone:
-                out.append(f"{prefix}{k} lacks {gone[0]!r}" + (f" (+{len(gone) - 1} more)" if len(gone) > 1 else ""))
-        elif have != v:
-            out.append(f"{prefix}{k} is not {v!r}")
-    return out
 
 
 # ---------------------------------------------------------------- the session
@@ -821,7 +661,7 @@ def clean_path(path, binary):
 
 def real_login_names():
     """The installer's real HOME, USER and LOGNAME: Claude Code's macOS keychain lookup needs them
-    (a session with the site's HOME, or no USER, says "Not logged in"). USER comes from the
+    (a session with another HOME, or no USER, says "Not logged in"). USER comes from the
     account database when the caller's env lacks it."""
     home = str(Path.home())
     user = os.environ.get("USER") or ""
@@ -837,9 +677,9 @@ def real_login_names():
 
 
 def session_env(site_dir, binary, caller=None):
-    """The env a site session starts from: an allowlist, never the caller's whole env.
+    """The env a session starts from: an allowlist, never the caller's whole env.
     HOME, USER and LOGNAME are the installer's real ones (for the login); the wall does not rest
-    on HOME. git, zsh and gh keep the site's files through the site settings' env, which wins."""
+    on HOME. git, zsh and gh keep the area's files through the env in the area's settings, which wins."""
     caller = os.environ if caller is None else caller
     env = {k: caller[k] for k in ENV_ALLOW if k in caller}
     env["PATH"] = clean_path(env.get("PATH", "/usr/bin:/bin"), binary)
@@ -866,14 +706,6 @@ def _sandbox():
     return mod
 
 
-def leaked_names(env):
-    return sorted(k for k in env if k in SECRET_NAMES or k.startswith(SECRET_PREFIXES))
-
-
-# only the factory plugin's own skill (permissions docs: Skill(name) rule); no other skill, no bare Skill
-SKILL_RULE = "Skill(agent-factory:work-item)"
-
-
 def scoped_rules(tool, folder):
     return [f"{tool}({abs_rule(p)})" for p in path_variants(folder)]
 
@@ -889,23 +721,7 @@ def builder_allowed(repo):
         "Bash(git log *)", "Bash(git checkout *)", "Bash(git branch *)",
         "Bash(python3 *)", "Bash(bash tests/*)", "Bash(ls *)", "Bash(grep *)", "Bash(cat *)",
     ]  # fmt: skip
-    rules.append(SKILL_RULE)
     return ",".join(rules)
-
-
-def checker_allowed(repo):
-    return ",".join([*scoped_rules("Read", repo), "Grep", "Glob", SKILL_RULE])
-
-
-def notify_config_problems(settings, config_file, site_dir):
-    """Why a session's shell could read the notify config (the topic), or []: it must sit under a denyRead
-    entry and under no allowRead entry of the site's settings."""
-    fs = (settings.get("sandbox") or {}).get("filesystem") or {}
-    deny, allow = fs.get("denyRead") or [], fs.get("allowRead") or []
-    mine = [Path(x) for x in path_variants(config_file)]
-    under = lambda p, d: p == Path(d) or Path(d) in p.parents
-    out = [f"{p} is under no sandbox.filesystem.denyRead entry" for p in mine if not any(under(p, d) for d in deny)]
-    return out + [f"sandbox.filesystem.allowRead re-opens {d}" for d in allow for p in mine if under(p, d)]
 
 
 def ntfy_problems(settings, builder_rules, checker_rules, rules=None):
@@ -932,7 +748,3 @@ def ntfy_problems(settings, builder_rules, checker_rules, rules=None):
 def discord_problems(settings, builder_rules, checker_rules):
     """Why a session could reach discord.com (the same sandbox checks as ntfy, plus the Discord string rules)."""
     return ntfy_problems(settings, builder_rules, checker_rules, DISCORD_DENY)
-
-
-def bare_tools_in(allowed):
-    return [t for t in allowed.replace(" ", "").split(",") if t in BARE_TOOLS]

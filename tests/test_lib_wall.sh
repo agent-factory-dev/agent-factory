@@ -118,12 +118,12 @@ s = json.loads(json.dumps(st)); s["permissions"]["allow"] = ["NotebookEdit(//opt
 assert w.foreign_grants(s, site) == ["NotebookEdit(//opt/homebrew/**) (permissions.allow)"] and w.reach(s, "/opt/homebrew/bin/git") == (True, True)
 PY
 
-python3 -I - "$ROOT" "$A2" <<'PY'; ok "tool_rule_problems: the builder's and checker's --allowedTools are inside the area; a Write/Edit rule beyond it is a problem" $?
+python3 -I - "$ROOT" "$A2" <<'PY'; ok "tool_rule_problems: the --allowedTools of a session that edits are inside the area; a Write/Edit rule beyond it is a problem" $?
 import importlib.util, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
 site = Path(sys.argv[2]) / ".factory"
-ok = {"builder": w.builder_allowed(site / "work" / "run1"), "checker": w.checker_allowed(site / "work" / "run1")}
+ok = {"builder": w.builder_allowed(site / "work" / "run1")}
 assert w.tool_rule_problems(site, ok) == [], w.tool_rule_problems(site, ok)
 for r in ("Write(//opt/homebrew/**)", "Edit", "NotebookEdit(src/**)", f"Edit(/{site}/shell/**)"):
     assert w.tool_rule_problems(site, {"builder": ok["builder"] + "," + r}) == [f"builder --allowedTools {r} writes beyond this area's own folders"], r
@@ -236,7 +236,7 @@ import importlib.util, json, sys
 from pathlib import Path
 s = importlib.util.spec_from_file_location("wall", sys.argv[1] + "/lib/wall.py"); w = importlib.util.module_from_spec(s); s.loader.exec_module(w)
 site = Path(sys.argv[2]); st = json.loads((site / "config/settings.json").read_text())
-rules = w.builder_allowed(site / "work" / "x"), w.checker_allowed(site / "work" / "x")
+rules = (w.builder_allowed(site / "work" / "x"),) * 2  # the checker gets the same Bash rules (delivery/session.py)
 assert w.ntfy_problems(st, *rules) == [] and w.discord_problems(st, *rules) == []
 assert w.ntfy_problems(st, "Read,WebFetch", "Bash(curl *)")
 st["sandbox"]["network"] = {"allowedDomains": ["discord.com"]}

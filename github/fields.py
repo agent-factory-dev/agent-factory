@@ -52,13 +52,6 @@ def set_options(core, project_id, field_id, names):
     return core.graphql(q, {"input": {"fieldId": field_id, "singleSelectOptions": want}})["updateProjectV2Field"]["projectV2Field"]
 
 
-def add_options(core, project_id, field_id, names):
-    """Add options, keeping the existing ones and their order. Names already there are skipped."""
-    field = next((f for f in list_project_fields(core, project_id) if f["id"] == field_id), None)
-    have = [o["name"] for o in field["options"]] if field and field.get("dataType") == "SINGLE_SELECT" else []
-    return set_options(core, project_id, field_id, have + list(names))
-
-
 def set_item_value(core, project_id, item_id, field, value):
     """Write one project field value. `field` is a dict from list_project_fields; `value` is an option NAME for single-select, else text/number/date string."""
     kind = field["dataType"]

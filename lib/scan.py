@@ -1,21 +1,18 @@
-"""The public-repo scan (finish step push-pr): what an item would make public, checked before anything is pushed.
-Loaded by path; stdlib only.
+"""The public-repo scan: what a session's commits would make public, checked before anything is pushed. Standard library only.
 
-findings() reads exactly what a push of the item's commit would send, from the trusted repo (git, never a working
+findings() reads exactly what a push of a commit would send, from the factory's own bare repo (never a working
 tree): every commit of `tip --not <what origin already has>` (git rev-list), one by one, each part read by its own git call
 (metadata split on NUL, names from -z lists, so no byte in a message or a file can hide what follows) (a secret added and removed again in the
 branch still counts): each added line of its patch (as text, no textconv or external diff; a merge against its first
 parent), each file name it touches (an empty new file too), its message, author and committer; and any extra text
 (the PR title and body). It looks for absolute home paths (a name under /Users or
 /home, the owner's own home as ~ expands), secret-shaped strings (tokens, keys, webhook URLs, private key
-blocks, a password in a URL) and the area's own `scan_deny:` words (factory.md front matter, whole words, any
-case). A finding is "<kind>: <where>:<line>"; the matched text is never printed or stored (it may be the secret).
+blocks, a password in a URL) and any extra words the caller gives (deny_words: whole words, any case; none by default). A finding is "<kind>: <where>:<line>"; the matched text is never printed or stored (it may be the secret).
 """
 
 import re
 from pathlib import Path
 
-CAP = 200  # findings listed at most (the count is still exact)
 HOME_PATH = re.compile(r"(?<![A-Za-z0-9_.~-])/(?:Users|home)/(?!Shared(?![A-Za-z0-9._-]))[A-Za-z0-9._-]+")
 SECRETS = (
     ("private key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY"),
@@ -39,11 +36,11 @@ HUNK = re.compile(r"^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@")
 
 
 class ScanError(Exception):
-    """The change could not be read: the scan cannot say it is clean (the item is held, nothing pushed)."""
+    """The change could not be read: the scan cannot say it is clean, so nothing is pushed."""
 
 
 def deny_patterns(words):
-    """One compiled pattern per scan_deny word: the word whole (not inside a longer word), any case."""
+    """One compiled pattern per word of deny_words: the word whole (not inside a longer word), any case."""
     return [re.compile(r"(?<![A-Za-z0-9])" + re.escape(w) + r"(?![A-Za-z0-9])", re.IGNORECASE) for w in words]
 
 

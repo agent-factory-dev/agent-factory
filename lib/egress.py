@@ -1,12 +1,11 @@
-"""The prepare step's only way to the network (decision 2026-12-18-prepare-step, amended 2026-12-19): a CONNECT proxy the
-factory runs itself, outside the sandbox, on 127.0.0.1 at a free port, for as long as step 1 (`uv sync`) runs. Loaded by
-path; stdlib only.
+"""The prepare step's only way to the network: a CONNECT proxy the factory runs itself, outside the sandbox, on 127.0.0.1 at a
+free port, for as long as step 1 (`uv sync`) of lib/prepare.py runs. Standard library only.
 
 Why: on macOS 26 sandbox-exec's "localhost" filter does not match TCP loopback, so no profile that names localhost can
-keep a sandboxed `uv` from a local service on port 443. The sandbox now allows outbound TCP only to the proxy's port; the
+keep a sandboxed `uv` from a local service on port 443. The sandbox allows outbound TCP only to the proxy's port; the
 proxy decides where each tunnel goes:
-- only `CONNECT <host>:443`, and only for a host named in the approved uv.lock (lock_hosts: the host of every https URL
-  in it; uv.lock is in the prepare set, so the owner approved it). An IP literal is refused unless the lock names it.
+- only `CONNECT <host>:443`, and only for a host named in uv.lock (lock_hosts: the host of every https URL
+  in it), read from the repo's default branch. An IP literal is refused unless the lock names it.
 - the name is resolved once, here; every address it gives must be public (public(): not loopback, private, link-local,
   unspecified, multicast, reserved or shared, also inside an IPv4-mapped or 6to4 IPv6 address, and not one of this
   machine's own addresses), else refused. The tunnel goes to one of those checked addresses (tried in order): never a second lookup, so a
