@@ -261,6 +261,53 @@ def test_an_install_goes_on_by_itself_after_github_fails():
         assert code == 0 and "no changes" in out and w.writes() == before, out + err
 
 
+def test_lists_that_lag_behind_make_an_install_wait_and_create_nothing_twice():
+    """GitHub's lists show a new project, view or field only after some reads; the project's create fails although it was done."""
+    with world() as w:
+        real, rest, hidden, failed = w.owner.graphql, w.owner.rest, {}, []
+
+        def lags(name, there):
+            """Is `name` still missing from the list on this read? Each new name is, for two reads."""
+            if there:
+                hidden[name] = hidden.get(name, 0) + 1
+            return hidden.get(name, 0) <= 2
+
+        def graphql(query, variables=None):
+            got = real(query, variables)
+            if query.startswith("mutation CreateProject(") and not failed:
+                failed.append(1)
+                raise install.GHError(502, "bad gateway")
+            if query.startswith("query OrgProjects"):
+                page = got["organization"]["projectsV2"]
+                page["nodes"] = [p for p in page["nodes"] if not lags(p["title"], True)]
+            return got
+
+        def listing(method, path, body=None):
+            got = rest(method, path, body)
+            if method == "GET" and "/projectsV2/" in path and "/fields" in path:
+                return [f for f in got if not (f["name"] == "Value" and lags("field Value", True))]
+            return got
+
+        views, seen = install.board.views.projects.views, []
+
+        def lagging_views(core, project):
+            got = views(core, project)
+            seen.append(len(got))
+            return got if len([n for n in seen if n]) > 3 else []
+
+        w.owner.graphql, w.owner.rest, install.board.views.projects.views = graphql, listing, lagging_views
+        try:
+            code, out, err = w.install(*APP)
+        finally:
+            install.board.views.projects.views = views
+        assert failed and not err and code == 1 and out.count("left to do by hand") == 1, out + err
+        assert [p["title"] for p in w.server.projects.values()] == ["Work"], out
+        names = [v["name"] for p in w.server.projects.values() for v in p["views"]]
+        assert len(names) == len(set(names)) and "Funnel" in names, names
+        done = [line for line in out.splitlines() if line.startswith(("done:", "readiness"))]
+        assert len(done) == len(set(done)), done
+
+
 def test_github_being_down_is_an_error_not_a_step():
     with world() as w:
         w.server._mint = lambda *_: (502, {}, {"message": "bad gateway"})

@@ -444,6 +444,11 @@ def test_status_shows_the_config_on_github_and_changes_nothing():
             service.launchctl = orig
         assert "paused: true" in text and "not running" in text and "Ready 2, Inbox 1" in text and "not loaded" in text, text
         assert w.site.copy.read_text() == before and w.events() == []  # the loop's to notice, not status's
+        assert "drop " not in text
+        (h / "drop").mkdir(exist_ok=True)
+        for name, org in (("a", "elsewhere"), ("b", "elsewhere"), ("c", ORG.upper()), ("d", None)):
+            (h / "drop" / f"{name}.json").write_text(json.dumps({"org": org}))
+        assert service._left_for_others(ORG) == "elsewhere 2"
 
 
 def test_org_comes_from_the_arguments_or_the_only_known_one():

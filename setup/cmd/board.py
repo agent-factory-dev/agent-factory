@@ -13,11 +13,11 @@ from setup.boardbuild import fields, forms, views
 help = "build <org> [--dry-run]: make the org's board match the ontology; check <org>: list what differs"
 
 
-def _run(core, org, apply, say):
+def _run(core, org, apply, say, creates=None):
     """(changes, steps by hand) of the whole build."""
     want, want_views = board_fields.spec(), views.spec()  # both read first: a mistake in them stops the build before it writes anything
-    lines = fields.build(core, org, apply, want, say)
-    view_lines, steps = views.build(core, org, want["title"], apply, want_views, say)
+    lines = fields.build(core, org, apply, want, say, creates)
+    view_lines, steps = views.build(core, org, want["title"], apply, want_views, say, creates)
     return lines + view_lines + forms.build(core, f"{org}/{want['work-repo']}", apply, say), steps
 
 
@@ -43,7 +43,8 @@ def run(args, core=None, out=None, sleep=time.sleep):
                 print(verb, line, file=out, flush=True)
 
         core = core or OwnerCore()
-        lines, steps = steadily(lambda: _run(core, a.org, not dry, say), said, sleep)
+        creates = fields.Creates(said)
+        lines, steps = steadily(lambda: _run(core, a.org, not dry, say, creates), said, sleep, (fields.Unsettled,))
         lines = said or lines
     except (GHError, fields.BoardError, ontology.OntologyError) as e:
         print(f"factory board: {e}", file=sys.stderr)

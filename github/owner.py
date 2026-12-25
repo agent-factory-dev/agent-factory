@@ -12,12 +12,13 @@ import time
 from github.core import GHError, by_app, is_mutation, passing
 
 READ_WAITS = (2, 4, 8)  # lint: ok seconds before a failed read is tried again; there is no site config yet
-STEP_WAITS = (5, 10, 20, 40, 60)  # lint: ok seconds before a failed setup is run again
+STEP_WAITS = (5, 10, 20, 30, 60, 60, 60)  # lint: ok seconds before a failed setup is run again
 
 
 def steadily(do, done, sleep=time.sleep, also=()):
     """do() again while GitHub fails on its side or it raises one of `also`. `do` must look at what is there before it changes
-    anything: a write that GitHub answers with an error may still have been done, so no single write is repeated. `done` is the
+    anything: a write that GitHub answers with an error may still have been done, so no single write is repeated here (see
+    setup/boardbuild/fields.py, Creates). `done` is the
     list of changes made so far: the waits start over when a try added to it, so a long setup may meet many such errors."""
     tries, seen = 0, len(set(done))
     while True:

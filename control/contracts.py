@@ -202,11 +202,11 @@ class Ctx:
             self._issue_fields = {f["name"]: f for f in self.gh.issue_fields()}
         return self._issue_fields
 
-    def need_issue_fields(self, fields):
+    def need_issue_fields(self, fields, waits=FIELD_WAITS):
         """issue_field_defs(), with every issue field of `fields` in it, else ContractError. Call it before opening an issue that
         gets them. GitHub's list can lack fields for some minutes after they were added, so it is read again before giving up."""
         need = [f for f in fields if f in ISSUE_FIELDS]
-        for wait in (*FIELD_WAITS, None):
+        for wait in (*waits, None):
             missing = [f for f in need if f not in self.issue_field_defs()]
             if not missing:
                 return self._issue_fields
@@ -251,7 +251,7 @@ class Ctx:
             self._on_card(item, on_project)
 
     def _write_issue_fields(self, item, fields):
-        known, (repo, number) = self.need_issue_fields(fields), self.issue(item)
+        known, (repo, number) = self.need_issue_fields(fields, ()), self.issue(item)  # no wait: it would hold up the loop
         values = {known[f]["id"]: v for f, v in fields.items() if v is not None}
         if values:
             gh_fields.set_issue_field_values(self.core, repo, number, values)

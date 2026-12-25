@@ -165,7 +165,19 @@ def test_a_draft_names_the_org_it_is_for():
         before = names(w)
         code, _, err = run(drop_cmd, handed)
         assert code == 1 and "one-org, two-org" in err and "--org" in err and names(w) == before
-        assert org("--org", "two-org") == "two-org"
+        assert org("--org", "two-org") == org("--org", "TWO-org") == "two-org"
+        code, _, err = run(drop_cmd, handed, "--org", "tow-org")
+        assert code == 1 and "no site for 'tow-org'" in err
+
+
+def test_a_draft_handed_in_twice_gets_one_file_however_its_org_is_written():
+    with World() as w:
+        config = site.home() / "config"
+        config.mkdir(parents=True, exist_ok=True)
+        (config / "My-Org.yaml").write_text("")
+        for org in (None, "my-org", "MY-ORG"):
+            assert hand_over({**example("braindump"), **({"org": org} if org else {})}, "text")[0] == 0
+        assert len(names(w)) == 1
 
 
 def test_a_refused_draft_may_be_handed_in_again():

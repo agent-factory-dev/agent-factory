@@ -21,7 +21,7 @@ from github import core, files, projects
 from github.core import GHError
 from github.owner import OwnerCore
 from lib import sandbox, wall
-from setup.boardbuild.fields import Unsettled
+from setup.boardbuild.fields import Creates, Unsettled
 from setup.cmd import board
 
 TEMPLATE = service.ROOT / "templates" / "site-config.yaml"
@@ -143,7 +143,7 @@ def new_config(org, o):
 
 
 class Install:
-    def __init__(self, org, options, owner=None, keychain=core.keychain_read, changes=None):
+    def __init__(self, org, options, owner=None, keychain=core.keychain_read, changes=None, creates=None, told=None):
         self.o, self.owner, self.keychain = options, owner or OwnerCore(), keychain
         self.org = self._exists(f"/orgs/{org}", f"org {org}")["login"]  # as GitHub writes it: other code compares it letter by letter
         self.work = f"{self.org}/{site.WORK_REPO}"
@@ -151,6 +151,10 @@ class Install:
         self.written = False  # is there a site config that a step may point at
         self.site = site.Site(self.org)
         self.changes, self.steps, self.optional = [] if changes is None else changes, [], []
+        self.creates, self.told = (
+            creates or Creates(self.changes),
+            set() if told is None else told,
+        )  # both are kept over the tries of one run
 
     def _exists(self, path, what):
         """The owner's view of something that must be there before anything is written: a typing mistake must not reach the config."""
@@ -212,6 +216,7 @@ class Install:
             print("stopped before any change: the factory has no working GitHub identity yet")
             return self._end()
         if not there:
+            self.creates.before(f"create private repo {self.work}")
             body = {"name": site.WORK_REPO, "private": True, "auto_init": True, "description": "Ideas and tickets of the agent factory"}
             self.owner.rest("POST", f"/orgs/{self.org}/repos", body)
             self.done(f"create private repo {self.work}")
@@ -350,7 +355,7 @@ class Install:
             self.step("app-permissions", missing=", ".join(missing))
 
     def _board(self):
-        board._run(self.owner, self.org, True, self.done)
+        board._run(self.owner, self.org, True, self.done, self.creates)
         left, steps = board._run(self.owner, self.org, False, lambda line: None)
         if left:
             raise Unsettled(f"the board still differs after the build, run this again: {'; '.join(left)}")
@@ -412,7 +417,10 @@ class Install:
                 raise
             self.step("readiness", repo=repo, why=e)
         else:
-            print(f"readiness of {repo}: {level.level}, {level.why}")
+            line = f"readiness of {repo}: {level.level}, {level.why}"
+            if line not in self.told:
+                self.told.add(line)
+                print(line)
 
     def _service(self):
         """A job of another org stays as it is, loaded or not. So does this org's while it is loaded and its files are there, also when

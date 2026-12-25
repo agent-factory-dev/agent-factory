@@ -22,7 +22,8 @@ def _name(folder, data):
     if data["kind"] == filing.RETHINK:
         repo, number = contracts.key(data["item"])
         return f"{data['kind']}-{repo}-{number}-{contracts.utcnow():%Y%m%dT%H%M%S%f}"
-    digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    named = {k: v for k, v in data.items() if k != "org" or v}  # as before there was an org
+    digest = hashlib.sha256(json.dumps(named, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     first = name = f"{data['kind']}-{digest}"
     n = 0
     while (folder / "bad" / f"{name}.json").exists():
@@ -33,7 +34,12 @@ def _name(folder, data):
 
 def _org(name):
     """Whose site files the draft. A Mac with one site needs no name; without a site the draft waits for the first one."""
-    if not name and not any((site.home() / "config").glob("*.yaml")):
+    known = {p.stem.lower(): p.stem for p in (site.home() / "config").glob("*.yaml")}
+    if known and name:
+        if name.lower() not in known:
+            raise ValueError(f"this Mac has no site for {name!r} (known: {', '.join(sorted(known.values()))})")
+        return known[name.lower()]
+    if not known and not name:
         return None
     try:
         return site.org_from(name)
