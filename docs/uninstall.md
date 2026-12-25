@@ -132,7 +132,7 @@ On a Mac that keeps another site, move only `v1/config/<org>.yaml`, `v1/discord/
 `v1/areas/<org>__*` and the session folders that `grep -l '<org>/' <home>/v1/sessions/*/job.json` lists, each with the file
 `<folder>.shown.json` beside it, if there is one. If another org's name ends in this one's, check that each folder listed is this site's.
 A session whose text names no repo of the org is not listed, which can happen to the scoring of an Idea: its folder stays, with the text
-it read. `events`, `logs`, `drop` and `v1/service` are shared by the sites and stay.
+it read. `events`, `logs`, `drop` and `v1/service` are shared by the sites and stay. A file in `drop` names its org.
 
 | What | Take it out | If it is left |
 |---|---|---|

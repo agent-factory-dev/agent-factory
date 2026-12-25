@@ -98,6 +98,15 @@ def test_a_drop_file_becomes_a_dump_with_its_ideas():
         assert not tick(w).failed and len(opened(w)) == 3
 
 
+def test_a_file_for_another_org_is_left_for_its_own_site():
+    with world() as w:
+        contracts.drop(w.ctx().home, "theirs", {**DROP, "org": "another-org"})
+        contracts.drop(w.ctx().home, "ours", {**DROP, "org": w.ctx().org.upper()})
+        assert not tick(w).failed
+        check_drop_filed(w)
+        assert names(w) == ["theirs.json"] and names(w, "done") == ["ours.json"] and names(w, "bad") == []
+
+
 def test_follow_ups_go_under_their_ticket_without_the_agents_scores():
     with world() as w:
         ticket = w.put(STATE.BUILDING)
@@ -385,10 +394,44 @@ def test_the_commands_refuse_before_they_open_anything():
         assert opened(w) == []
 
 
-def test_a_command_that_fails_half_way_names_the_issue():
+def test_a_command_opens_nothing_when_the_board_cannot_take_it():
     with world() as w:  # no board
         code, _, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", "Y")
-        assert code == 1 and "no open project" in err and f"https://github.com/{WORK}/issues/1" in err
+        assert code == 1 and "no open project" in err and opened(w) == []
+    with world() as w:
+        built(w)
+        real, lists = w.core.rest, []
+
+        def rest(method, path, *args, **kw):
+            rows = real(method, path, *args, **kw)
+            if method == "GET" and "/projectsV2/" in path:
+                lists.append(path)
+                if len(lists) in short:  # GitHub's list lacks a field that the board has
+                    return [f for f in rows if f["name"] != "Source"]
+            return rows
+
+        w.core.rest, short = rest, range(100)
+        code, _, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", "Y")
+        assert code == 1 and "no issue field 'Source'" in err and opened(w) == []
+        lists.clear()
+        short = (1, 2)
+        code, out, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", "Y")
+        assert code == 0 and len(lists) == 3 and out.strip() == "work.idea.1", out + err
+
+
+def test_a_command_that_fails_half_way_names_the_issue():
+    with world() as w:
+        built(w)
+        real = w.core.graphql
+
+        def graphql(query, variables=None):
+            if query.startswith("mutation"):
+                raise GHError(502, "down")
+            return real(query, variables)
+
+        w.core.graphql = graphql
+        code, _, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", "Y")
+        assert code == 1 and "down" in err and f"https://github.com/{WORK}/issues/1" in err
 
 
 def test_the_commands_sign_in_as_the_factory():

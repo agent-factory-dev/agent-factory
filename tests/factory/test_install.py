@@ -137,7 +137,7 @@ class World:
         """(exit code, output, errors) of one `factory install lab`."""
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.discover()["install"].run([org, *args], owner=self.owner, keychain=self.read_key)
+            code = cli.discover()["install"].run([org, *args], owner=self.owner, keychain=self.read_key, sleep=self.clock.sleep)
         return code, out.getvalue(), err.getvalue()
 
     def writes(self):
@@ -225,6 +225,87 @@ def test_a_sign_in_github_refuses_is_a_step():
         w.member = False
         code, out, _ = w.install(*MACHINE)
         assert code == 1 and "Invite factory-user" in out and w.writes() == before
+
+
+def test_an_install_goes_on_by_itself_after_github_fails():
+    """Each write of the first install fails once, as a 502 or as GraphQL's error in a 200, before or after GitHub has done it."""
+    with world() as w:
+        real, failed, left = w.owner.graphql, set(), [2]
+
+        def graphql(query, variables=None):
+            name = query.split("(")[0]
+            if name.startswith("mutation") and name not in failed:
+                failed.add(name)
+                if len(failed) % 2:
+                    real(query, variables)
+                raise install.GHError(0, "gh: Something went wrong while executing your query on 2026-01-01. Please include `x`", "graphql")
+            return real(query, variables)
+
+        rest = w.owner.rest
+
+        def down(method, path, body=None):
+            if method == "POST" and path.endswith("/repos") and left[0]:
+                left[0] -= 1
+                raise install.GHError(502, "bad gateway")
+            return rest(method, path, body)
+
+        w.owner.graphql, w.owner.rest = graphql, down
+        code, out, err = w.install(*APP)
+        assert left == [0] and "mutation CreateProject" in failed, failed
+        assert not err and out.count("trying again in") >= 3 and "no changes" not in out, out + err
+        assert out.count("left to do by hand") == 1 and [p["title"] for p in w.server.projects.values()] == ["Work"], out
+        w.owner.graphql, w.owner.rest = real, rest
+        w.workflows_off()
+        before = w.writes()
+        code, out, err = w.install(*APP)
+        assert code == 0 and "no changes" in out and w.writes() == before, out + err
+
+
+def test_lists_that_lag_behind_make_an_install_wait_and_create_nothing_twice():
+    """GitHub's lists show a new project, view or field only after some reads; the project's create fails although it was done."""
+    with world() as w:
+        real, rest, hidden, failed = w.owner.graphql, w.owner.rest, {}, []
+
+        def lags(name, there):
+            """Is `name` still missing from the list on this read? Each new name is, for two reads."""
+            if there:
+                hidden[name] = hidden.get(name, 0) + 1
+            return hidden.get(name, 0) <= 2
+
+        def graphql(query, variables=None):
+            got = real(query, variables)
+            if query.startswith("mutation CreateProject(") and not failed:
+                failed.append(1)
+                raise install.GHError(502, "bad gateway")
+            if query.startswith("query OrgProjects"):
+                page = got["organization"]["projectsV2"]
+                page["nodes"] = [p for p in page["nodes"] if not lags(p["title"], True)]
+            return got
+
+        def listing(method, path, body=None):
+            got = rest(method, path, body)
+            if method == "GET" and "/projectsV2/" in path and "/fields" in path:
+                return [f for f in got if not (f["name"] == "Value" and lags("field Value", True))]
+            return got
+
+        views, seen = install.board.views.projects.views, []
+
+        def lagging_views(core, project):
+            got = views(core, project)
+            seen.append(len(got))
+            return got if len([n for n in seen if n]) > 3 else []
+
+        w.owner.graphql, w.owner.rest, install.board.views.projects.views = graphql, listing, lagging_views
+        try:
+            code, out, err = w.install(*APP)
+        finally:
+            install.board.views.projects.views = views
+        assert failed and not err and code == 1 and out.count("left to do by hand") == 1, out + err
+        assert [p["title"] for p in w.server.projects.values()] == ["Work"], out
+        names = [v["name"] for p in w.server.projects.values() for v in p["views"]]
+        assert len(names) == len(set(names)) and "Funnel" in names, names
+        done = [line for line in out.splitlines() if line.startswith(("done:", "readiness"))]
+        assert len(done) == len(set(done)), done
 
 
 def test_github_being_down_is_an_error_not_a_step():

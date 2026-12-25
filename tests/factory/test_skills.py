@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 import github
-from control import board_fields, contracts, pipeline
+from control import board_fields, contracts, pipeline, site
 from control.contracts import IMPACT, SOURCE, SOURCE_FIELD, STATE
 from github import issues
 from github.core import GHError
@@ -144,6 +144,40 @@ def test_a_draft_that_is_wrong_leaves_nothing_in_the_folder():
             code, out, err = hand_over(draft, text)
             assert code == 1 and out == "" and err.startswith("factory drop: ") and says in err, (err, says)
         assert run(drop_cmd, "/no/such/file.json")[0] == 1 and names(w) == []
+
+
+def test_a_draft_names_the_org_it_is_for():
+    draft = json.dumps(example("rethink"))
+    with World() as w, tempfile.TemporaryDirectory() as d:
+        (Path(d) / "drop.json").write_text(draft)
+        config, handed = site.home() / "config", f"{d}/drop.json"
+
+        def org(*args):
+            code, out, err = run(drop_cmd, handed, *args)
+            assert code == 0, err
+            return json.loads(Path(out.partition(": ")[2]).read_text())["org"]
+
+        assert org() is None  # no site on this Mac yet
+        config.mkdir(parents=True, exist_ok=True)
+        (config / "one-org.yaml").write_text("")
+        assert org() == "one-org"
+        (config / "two-org.yaml").write_text("")
+        before = names(w)
+        code, _, err = run(drop_cmd, handed)
+        assert code == 1 and "one-org, two-org" in err and "--org" in err and names(w) == before
+        assert org("--org", "two-org") == org("--org", "TWO-org") == "two-org"
+        code, _, err = run(drop_cmd, handed, "--org", "tow-org")
+        assert code == 1 and "no site for 'tow-org'" in err
+
+
+def test_a_draft_handed_in_twice_gets_one_file_however_its_org_is_written():
+    with World() as w:
+        config = site.home() / "config"
+        config.mkdir(parents=True, exist_ok=True)
+        (config / "My-Org.yaml").write_text("")
+        for org in (None, "my-org", "MY-ORG"):
+            assert hand_over({**example("braindump"), **({"org": org} if org else {})}, "text")[0] == 0
+        assert len(names(w)) == 1
 
 
 def test_a_refused_draft_may_be_handed_in_again():

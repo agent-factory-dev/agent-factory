@@ -43,7 +43,7 @@ The item: `$ARGUMENTS` (`work#7` is issue 7 of the org's work repo). If it is em
 6. **Hand it over.**
 
    ```bash
-   factory drop /tmp/example/drop.json
+   factory drop /tmp/example/drop.json --org example-org
    ```
 
    If it is refused, fix what it names and run it again. Then tell the owner that the factory applies it at its next round. If they change their mind before that, hand in a new verdict: the newest one that waits counts.

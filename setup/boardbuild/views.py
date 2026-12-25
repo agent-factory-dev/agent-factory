@@ -7,7 +7,7 @@ does not know stay. GitHub never reports the field Type in a view, so its presen
 
 from control import board_fields, ontology
 from github import projects
-from setup.boardbuild.fields import BoardError
+from setup.boardbuild.fields import BoardError, Unsettled
 
 FILE = ontology.DIR / "views.yaml"
 DIRECTIONS = ("asc", "desc")
@@ -71,7 +71,7 @@ def _differs(live, want, readable):
     return out
 
 
-def build(core, org, title, apply, want=None, say=lambda line: None):
+def build(core, org, title, apply, want=None, say=lambda line: None, creates=None):
     want = want or spec()
     lines, steps = [], []
     project = next((p for p in projects.list_projects(core, org) if p["title"] == title and not p["closed"]), None)
@@ -85,10 +85,12 @@ def build(core, org, title, apply, want=None, say=lambda line: None):
     for name, w in want.items():
         unknown = [f for f in [*w["fields"], *(f for f, _ in w["sort"]), w["group"], w["columns"]] if f and project and f not in ids]
         if unknown and apply:
-            raise BoardError(f"view {name}: the project has no field {', '.join(dict.fromkeys(unknown))}")
+            raise Unsettled(f"view {name}: the project has no field {', '.join(dict.fromkeys(unknown))}")
         v = have.get(name)
         if not v:
             if apply:
+                if creates:
+                    creates.before(f"create view {name}")
                 projects.create_view(core, org, project, name, w, ids)
             note(f"create view {name}")
             continue

@@ -50,7 +50,7 @@ The input may be a file: `$ARGUMENTS`. When it is, read it and start at step 2.
 7. **Hand it over**, with the raw text beside it:
 
    ```bash
-   factory drop /tmp/example/drop.json --text /tmp/example/text.txt
+   factory drop /tmp/example/drop.json --text /tmp/example/text.txt --org example-org
    ```
 
    If it is refused, fix what it names and run it again. Never shorten the raw text: when it is too long for one issue, cut it in two at a paragraph and hand in two drafts, each with the Ideas of its part. Then tell the owner how many Ideas went in, and that they show up on the board in Inbox at the factory's next round.
