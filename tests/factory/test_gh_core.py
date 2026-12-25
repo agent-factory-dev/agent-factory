@@ -13,7 +13,7 @@ from github import core as ghcore
 from github import fields, issues, pulls
 from tests.factory.fakegh import core as fake
 
-REPO = "lab/work"
+REPO = "lab/factory-site"
 
 
 def raises(exc, fn, *a, **k):

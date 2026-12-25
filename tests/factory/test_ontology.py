@@ -83,7 +83,7 @@ def test_unknown_names_raise_with_the_known_list():
 
 
 def test_full_name():
-    assert ont.full_name("work", "ticket", 12) == "work.ticket.12"
+    assert ont.full_name("factory-site", "ticket", 12) == "factory-site.ticket.12"
     assert ont.full_name("demo", "pr", "7") == "demo.pr.7"
     raises(ont.UnknownName, ont.full_name, "work", "ticketz", 1)
     raises(ont.OntologyError, ont.full_name, "", "ticket", 1)

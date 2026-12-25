@@ -1,6 +1,6 @@
-"""`factory dump file <org> --title ... [<path>]` files raw text (a file, or standard input) as a Dump in the org's work repo.
+"""`factory dump file <org> --title ... [<path>]` files raw text (a file, or standard input) as a Dump in the org's site repo.
 
-Run by hand; it signs in as the factory, as the site config says. File its Ideas with `factory idea file --parent work.dump.<number>`."""
+Run by hand; it signs in as the factory, as the site config says. File its Ideas with `factory idea file --parent factory-site.dump.<number>`."""
 
 import argparse
 import sys

@@ -8,7 +8,7 @@ The first failure since the item came into Shaping gets one more try, the second
 `outcome`, which the next session reads. A Claude limit or outage is not a try: the item waits in Shaping. A write that GitHub refuses
 is a failed try; one that fails for another reason is made again each tick, for at most one Shaping limit.
 
-The title and text an issue had before are kept in a comment, not in the body: the body goes into a public PR, the work repo is private.
+The title and text an issue had before are kept in a comment, not in the body: the body goes into a public PR, the site repo is private.
 
 A split: the same session shapes the children. Code files all of them as sub-issues, then runs the gate on each; one the gate refuses
 stays in Shaping and is shaped again by itself. The parent waits in Ready, blocked by its children (the "split" note), and

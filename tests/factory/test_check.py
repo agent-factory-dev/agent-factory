@@ -106,13 +106,13 @@ def say(w, item, text, login, kind="User", at="2026-12-23T10:00:00Z"):
 
 
 def access(w, edited=None, **levels):
-    """What GitHub says each user may do in the work repo; 404 for anybody else. The factory acts as `factory-user`. `edited`: when the
+    """What GitHub says each user may do in the site repo; 404 for anybody else. The factory acts as `factory-user`. `edited`: when the
     ticket's text was last changed."""
 
     def level(srv, m, body, query, headers):
         return (200, {"permission": levels[m[1]]}) if m[1] in levels else (404, {"message": "Not Found"})
 
-    w.server.route("GET", r"/repos/lab/work/collaborators/([\w-]+)/permission", level)
+    w.server.route("GET", r"/repos/lab/factory-site/collaborators/([\w-]+)/permission", level)
     w.server.graphql_handlers.append(("IssueEdited", lambda srv, v: {"repository": {"issue": {"lastEditedAt": edited}}}))
 
 
@@ -127,7 +127,7 @@ def test_the_checker_is_given_the_line_and_the_owners_later_answer():
     with World() as w:
         item = w.put(STATE.CHECKING)
         access(w, owner="admin")
-        issue = w.server.issues[("lab/work", 1)]
+        issue = w.server.issues[("lab/factory-site", 1)]
         issue["body"] = issue["body"].replace("The output names the line", "The output is XML")
         say(w, item, "Use JSON, not XML.", "owner")
         pr = contracts.parse_ref(w.claim(item)["pr"])
@@ -188,7 +188,7 @@ def test_a_comment_cannot_pass_for_one_that_counts():
 def test_no_check_starts_while_github_does_not_say_who_may_answer():
     with World() as w:
         item = w.put(STATE.CHECKING)
-        w.server.route("GET", r"/repos/lab/work/collaborators/owner/permission", lambda *a: (403, {"message": "no"}))
+        w.server.route("GET", r"/repos/lab/factory-site/collaborators/owner/permission", lambda *a: (403, {"message": "no"}))
         say(w, item, "Use JSON.", "owner")
         assert w.tick(CHECK).failed and started(w) == [] and w.status(item) == STATE.CHECKING
 
@@ -225,7 +225,7 @@ def test_a_running_session_is_left_alone():
 def test_a_pass_that_skips_a_line_does_not_count():
     with World() as w:
         item = w.put(STATE.CHECKING)
-        issue = w.server.issues[("lab/work", 1)]
+        issue = w.server.issues[("lab/factory-site", 1)]
         issue["body"] += "\r\n* [ ] It works on Windows\r\n3. And on Linux\r\n\r\n### Notes\r\n\r\n- not a Done-when line"
         ticks(w, 3)
         assert blocked(w, item) == (STATE.BLOCKED, REASON.KEEPS_FAILING, None) and started(w) == ["0", "0-1"]
@@ -235,7 +235,7 @@ def test_a_pass_that_skips_a_line_does_not_count():
 def test_a_pass_that_judges_one_line_twice_does_not_count():
     with World() as w:
         item = w.put(STATE.CHECKING)
-        w.server.issues[("lab/work", 1)]["body"] += "\n- [ ] It works on Windows"
+        w.server.issues[("lab/factory-site", 1)]["body"] += "\n- [ ] It works on Windows"
         line = answer("checker").result["lines"][0]
         again = {**line, "line": "1. Said in other words"}
         w.runner.script("checker", answer("checker", lines=[line, again]), answer("checker", lines=[line, {**line, "line": "2. Windows"}]))
@@ -355,12 +355,12 @@ def test_done_when_lines_are_found_however_they_are_written():
 def test_what_nobody_can_judge_is_blocked_with_the_reason():
     with World() as w:
         item = w.put(STATE.CHECKING)
-        w.server.issues[("lab/work", 1)]["body"] = "### Problem\n\nNo line number."
+        w.server.issues[("lab/factory-site", 1)]["body"] = "### Problem\n\nNo line number."
         ticks(w, 1)
         assert blocked(w, item) == (STATE.BLOCKED, REASON.NEEDS_DECISION, None) and started(w) == []
     with World() as w:
         item = w.put(STATE.CHECKING)
-        w.server.issues[("lab/work", 1)]["type"] = None
+        w.server.issues[("lab/factory-site", 1)]["type"] = None
         ticks(w, 1)
         assert blocked(w, item) == (STATE.BLOCKED, REASON.NEEDS_DECISION, None) and "cannot build an issue" in w.events()[-1]["why"]
     for status, want in ((406, (STATE.BLOCKED, REASON.KEEPS_FAILING, None)), (502, STATE.CHECKING)):

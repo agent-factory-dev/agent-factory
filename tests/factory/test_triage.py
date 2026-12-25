@@ -252,7 +252,7 @@ def test_a_chores_ticket_cut_short_is_finished_by_its_own_nitpick():
         agents, owners = w.put(STATE.INBOX, title="Typo", **{TARGET_REPO: TARGET, **AGENT}), w.put(STATE.INBOX, **{TARGET_REPO: TARGET})
         line = triage.chores_line(item(number(agents), "Typo"), 0.5)
         half = issues.create(w.core, WORK, CHORES, line, "Idea")["number"]  # killed before it got a Source and a Status
-        w.gh.items[f"work.idea.{half}"] = {}
+        w.gh.items[f"factory-site.idea.{half}"] = {}
         w.runner.script("triager", says(NITPICK), says(NITPICK))
         for i in (owners, agents):  # the owner's is done first
             STAGE["triage"].run(w.ctx(), i)
@@ -598,7 +598,7 @@ def test_a_kill_at_any_write_is_put_right():
         return w.put(STATE.INBOX, **AGENT)
 
     def is_merged(w, item, n):
-        old = "work.idea.1"
+        old = "factory-site.idea.1"
         assert w.status(item) == STATE.MERGED and issue(w, item)["state_reason"] == "duplicate", n
         assert w.fields(old)[CONFIDENCE] == "medium" and notes(w, old)[-1]["duplicates"] == [2], n  # one step, once
         assert comments(w, item) == ["Duplicate of #1. This one is closed: follow #1 instead."], n

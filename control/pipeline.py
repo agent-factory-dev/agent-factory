@@ -7,7 +7,7 @@ A stage module has any of these (docs/pipeline.md says which module has which):
   on_tick(ctx)                                 every tick, before any `run`: work that belongs to no state
   on_event(ctx, event)                         once per event about an item in the event log, after the `run` calls
   when_paused = True                           its hooks also run while the factory is paused
-`ctx` is a `Ctx` (control/contracts.py), `item` a full name (work.ticket.7). No call may wait: start a session, return, and look again next
+`ctx` is a `Ctx` (control/contracts.py), `item` a full name (factory-site.ticket.7). No call may wait: start a session, return, and look again next
 tick (delivery/runner.py). A call that raises is reported and the rest of the tick goes on; the next tick tries again.
 """
 

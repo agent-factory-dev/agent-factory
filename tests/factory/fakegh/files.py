@@ -4,7 +4,7 @@ import base64
 
 
 def install(server):
-    server.repos = {"lab/work": {}}  # repo -> {path: text}
+    server.repos = {"lab/factory-site": {}}  # repo -> {path: text}
     server.commits = []  # (repo, message, [paths]), in order; the head commit is their count
 
     def head(srv):

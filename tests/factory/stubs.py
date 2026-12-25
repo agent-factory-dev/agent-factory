@@ -43,7 +43,7 @@ from tests.factory.fakegh import FakeGH
 from tests.factory.fakegh.core import make_core
 
 TEMPLATE = Path(__file__).resolve().parent.parent.parent / "templates" / "site-config.yaml"
-ORG, WORK, TARGET = "lab", "lab/work", "lab/linkcheck"
+ORG, WORK, TARGET = "lab", "lab/factory-site", "lab/linkcheck"
 T0, T1 = "2026-12-21T12:00:00+00:00", "2026-12-21T12:15:00+00:00"
 
 # ---- samples: one good and at least one bad per shape ----
@@ -131,9 +131,9 @@ BAD = {
     "idea": [_but("idea", why=" ")],
     "drop-file": [
         _but("drop-file", dump=None),
-        _but("drop-file", parent="work.ticket.7"),
+        _but("drop-file", parent="factory-site.ticket.7"),
         _but("drop-file", source=None),
-        {"kind": "rethink", "item": "work.idea.7", "verdict": "shape", "why": "clearer now"},  # no body
+        {"kind": "rethink", "item": "factory-site.idea.7", "verdict": "shape", "why": "clearer now"},  # no body
     ],
 }
 
@@ -206,7 +206,7 @@ WITH_PR = (STATE.SENT_BACK, STATE.CHECKING, STATE.CI, STATE.YOUR_MERGE, STATE.ME
 
 
 class World:
-    """A site in memory: org lab, its work repo, one target repo at readiness level 1. Values: the template config, plus `cfg`."""
+    """A site in memory: org lab, its site repo, one target repo at readiness level 1. Values: the template config, plus `cfg`."""
 
     def __init__(self, identity="machine-user", **cfg):
         self.cfg = config.parse(TEMPLATE.read_text(encoding="utf-8")) | {"enabled_repos": [TARGET]} | cfg
@@ -289,7 +289,7 @@ class World:
         if not funnel:
             body += "\n\n### Done when\n\n- [ ] The output names the line (verify: test tests/test_lines.py)"
         number = issues.create(self.core, WORK, title, body, ontology.default().jobtypes[kind]["github-type"])["number"]
-        item = ontology.full_name("work", "idea" if funnel else "ticket", number)
+        item = ontology.full_name("factory-site", "idea" if funnel else "ticket", number)
 
         have = {"Status": state, "Code status": state, "Since": contracts.iso(ctx.now()), SOURCE_FIELD: SOURCE.YOU}
         if state != STATE.INBOX:

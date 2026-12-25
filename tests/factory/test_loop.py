@@ -46,13 +46,13 @@ def factory_home():
 
 
 class Work:
-    """The work repo's config file on a FakeServer, plus a Site that reads it."""
+    """The site repo's config file on a FakeServer, plus a Site that reads it."""
 
     def __init__(self, home, text=TEMPLATE):
         self.core, self.server, _, _ = make_core()
         self.text, self.commits, self.signins = text, [], []
         self.events_file = home / "events" / "v1.jsonl"
-        path = f"/repos/{ORG}/work/contents/factory/config.yaml"
+        path = f"/repos/{ORG}/factory-site/contents/factory/config.yaml"
         self.server.route("GET", path, lambda srv, m, body, q, h: (200, self.blob()))
         self.server.route("PUT", path, self.put)
         self.conflicts = 0
@@ -101,7 +101,7 @@ class Work:
         f = fields.set_options(self.core, pid, f["id"], list(ontology.default().states))
         marker = fields.create_project_field(self.core, pid, "Code status", "TEXT")
         for kind, status in cards:
-            issue = issues.create(self.core, f"{ORG}/work", "x", "", issue_type=kind)
+            issue = issues.create(self.core, f"{ORG}/factory-site", "x", "", issue_type=kind)
             item = projects.add_item(self.core, pid, issue["node_id"])
             if status:
                 fields.set_item_value(self.core, pid, item, f, status)
@@ -126,7 +126,7 @@ def test_tick_calls_the_stage_of_each_items_status_and_pings():
         w.make_board(("Fix", "Ready"), ("Idea", "Inbox"), ("Fix", None), ("Research", "Building"))
         seen, pings = [], []
         did = loop.tick(w.site, stage("Ready", "Inbox", run=seen.append), ping=pings.append)
-        assert seen == ["work.ticket.1", "work.idea.2"], seen
+        assert seen == ["factory-site.ticket.1", "factory-site.idea.2"], seen
         assert did == "4 items on the board, 2 stage calls, 0 failed" and len(pings) == 1, did
 
 
@@ -165,9 +165,11 @@ def test_ctx_and_hooks_at_start_every_tick_and_while_paused():
 
         with contextlib.suppress(KeyboardInterrupt):
             quiet(loop.run, ORG, site_=w.site, found=found, ping=lambda cfg: None, sleep=sleep)
-        work = ["beat", (w.core, ORG, 1), "work.ticket.1"]
+        work = ["beat", (w.core, ORG, 1), "factory-site.ticket.1"]
         assert seen == ["start", *work, *work, *work, "beat"], seen
-        assert github.client().core is w.core and github.client().get_fields("work.ticket.1")["Status"] == "Ready"  # the real client
+        assert (
+            github.client().core is w.core and github.client().get_fields("factory-site.ticket.1")["Status"] == "Ready"
+        )  # the real client
 
 
 def test_on_start_runs_once_even_when_the_first_ticks_fail_and_every_error_is_logged():
@@ -191,9 +193,9 @@ def test_cards_of_other_repos_are_left_alone():
     with factory_home() as h:
         w = Work(h)
         pid = w.make_board(("Fix", "Ready"))
-        for repo in (f"{ORG}/linkcheck", "someone-else/work"):
+        for repo in (f"{ORG}/linkcheck", "someone-else/factory-site"):
             projects.add_item(w.core, pid, issues.create(w.core, repo, "x", "")["node_id"])
-        assert [c.name for c in loop.board(w.site, w.site.read())] == ["work.ticket.1"]
+        assert [c.name for c in loop.board(w.site, w.site.read())] == ["factory-site.ticket.1"]
 
 
 def test_a_kill_while_the_config_is_kept_never_loses_the_event():
@@ -644,7 +646,7 @@ def test_a_closed_board_with_the_same_title_is_not_the_board():
         w = Work(h)
         w.server.project(w.make_board())["closed"] = True
         w.make_board(("Fix", "Ready"))
-        assert [(c.name, c.status) for c in loop.board(w.site, w.site.read())] == [("work.ticket.1", "Ready")]
+        assert [(c.name, c.status) for c in loop.board(w.site, w.site.read())] == [("factory-site.ticket.1", "Ready")]
 
 
 def test_a_copy_without_a_usable_sign_in_is_read_again():

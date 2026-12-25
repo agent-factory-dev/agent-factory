@@ -471,7 +471,7 @@ def after_a_kill(steps, start, act, closed=False, then=lambda w, item: None, fou
     with w:
         built(w)
         client = github.connect(w.core, ORG, board_fields.spec()["title"])
-        item = f"work.ticket.{issues.create(w.core, WORK, 'Lines', 'text', 'Bug')['number']}"
+        item = f"factory-site.ticket.{issues.create(w.core, WORK, 'Lines', 'text', 'Bug')['number']}"
         client.set_fields(item, {"Since": "2026-12-01", **start})
         w.board = lambda: [contracts.BoardItem(item, client.get_fields(item))]
         if closed:

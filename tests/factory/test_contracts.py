@@ -321,7 +321,7 @@ def test_a_claim_comment_says_what_happens_and_what_to_do():
 
     def text(outcome=None, frm=None, to=None, why="", fields=None, **changes):
         ending = {"from": frm, "to": to, "why": why, "fields": fields or {}, "via": None} if outcome else None
-        return contracts.claim_text("work.ticket.7", {**claim, "outcome": outcome, "ending": ending, **changes})
+        return contracts.claim_text("factory-site.ticket.7", {**claim, "outcome": outcome, "ending": ending, **changes})
 
     for step in contracts.STEPS:
         assert "**The factory is working on this.** Now: " in text(step=step) and not words.JARGON.search(text(step=step))
@@ -329,7 +329,7 @@ def test_a_claim_comment_says_what_happens_and_what_to_do():
     assert "it needs a decision from you.**\n\nWhy: A or B?\n\nYour step: " in blocked and "to Ready on the board" in blocked, blocked
     assert "Why: too big\n" in text("x", STATE.BUILDING, STATE.BLOCKED, "outside-down: claude-down: too big")
     rethink = text("x", STATE.SHAPING, STATE.RETHINK, "idea-invalid: it exists already")
-    assert "it exists already" in rethink and "idea-invalid" not in rethink and "`/rethink work#7`" in rethink
+    assert "it exists already" in rethink and "idea-invalid" not in rethink and "`/rethink factory-site#7`" in rethink
     assert "ready to build" in text("passed the Ready gate", STATE.SHAPING, STATE.READY, "passed the Ready gate")
     assert "is split into #8, #9.**" in text("split into #8, #9", STATE.SHAPING, STATE.READY)
     assert "tries again" in text("the lease ran out", STATE.BUILDING, STATE.READY, "no heartbeat") and "Done" in text("done", to=STATE.DONE)
@@ -409,10 +409,16 @@ def test_every_session_error_and_send_back_has_words():
 def test_pr_body_closes_only_its_ticket():
     with World() as w:
         ctx = w.ctx()
-        body = contracts.pr_body(ctx, "work.ticket.7", "Fix #3 again", "It fixes #4 and closes: lab/other#5.", "Resolved #6.")
-        assert contracts.check_pr_body(body) == "lab/work#7" and "fixes issue #4" in body
-        contracts.pr_body(ctx, "work.ticket.7", "x", "fixes GH-4", "closes:#5")
-        for bad in ("", "Fixes it\n", body.replace("Closes lab/work#7", "See lab/work#7"), body + "\nfixes #9\n", "Closes lab/work#7\n"):
+        body = contracts.pr_body(ctx, "factory-site.ticket.7", "Fix #3 again", "It fixes #4 and closes: lab/other#5.", "Resolved #6.")
+        assert contracts.check_pr_body(body) == "lab/factory-site#7" and "fixes issue #4" in body
+        contracts.pr_body(ctx, "factory-site.ticket.7", "x", "fixes GH-4", "closes:#5")
+        for bad in (
+            "",
+            "Fixes it\n",
+            body.replace("Closes lab/factory-site#7", "See lab/factory-site#7"),
+            body + "\nfixes #9\n",
+            "Closes lab/factory-site#7\n",
+        ):
             raises(ContractError, contracts.check_pr_body, bad)
 
 
@@ -426,8 +432,8 @@ def test_level_is_0_or_1():
 def test_file_idea_and_the_drop_folder():
     with World() as w:
         ctx = w.ctx()
-        item = filing.file_idea(ctx, GOOD["idea"], SOURCE.AGENT_IN_WORK, "work.ticket.7")
-        assert w.status(item) == STATE.INBOX and w.filed[0][1:] == (SOURCE.AGENT_IN_WORK, "work.ticket.7")
+        item = filing.file_idea(ctx, GOOD["idea"], SOURCE.AGENT_IN_WORK, "factory-site.ticket.7")
+        assert w.status(item) == STATE.INBOX and w.filed[0][1:] == (SOURCE.AGENT_IN_WORK, "factory-site.ticket.7")
         raises(ContractError, filing.file_idea, ctx, {"title": "x"}, SOURCE.YOU)
         raises(ontology.UnknownName, filing.file_idea, ctx, GOOD["idea"], "stranger")
         path = contracts.drop(ctx.home, "r7-1", GOOD["drop-file"])
@@ -678,9 +684,11 @@ def test_a_failure_waits_before_the_next_try():
     with World() as w:
         item = w.put(STATE.SHAPING)
         contracts.take_claim(w.ctx(), item, "shaping", assignee="factory-bot")
-        assert w.server.issues[("lab/work", 1)]["assignees"]
+        assert w.server.issues[("lab/factory-site", 1)]["assignees"]
         contracts.end(w.ctx(), item, "the login has ended", error="needs-login")
-        assert w.status(item) == STATE.SHAPING and WORKER not in w.fields(item) and not w.server.issues[("lab/work", 1)]["assignees"]
+        assert (
+            w.status(item) == STATE.SHAPING and WORKER not in w.fields(item) and not w.server.issues[("lab/factory-site", 1)]["assignees"]
+        )
         assert contracts.take_claim(w.ctx(), item, "shaping") is None
         w.advance(1000)
         assert contracts.take_claim(w.ctx(), item, "shaping")
@@ -815,7 +823,11 @@ def test_walk_from_ready_to_done():
                 w.checks(item, "success")
         want = "Ready Taken Building Checking Sent-back Building Checking CI Merging Done"
         assert [s.replace(" ", "-") for s in path] == want.split(), path
-        assert w.server.issues[("lab/work", 1)]["state_reason"] == "completed" and len(w.server.merged) == 1 and len(w.server.pulls) == 1
+        assert (
+            w.server.issues[("lab/factory-site", 1)]["state_reason"] == "completed"
+            and len(w.server.merged) == 1
+            and len(w.server.pulls) == 1
+        )
         assert [e["to"] for e in w.events()] == path[1:]  # one event per move
         assert w.gh.items[item][ROUNDS] == 1 and w.claim(item)["outcome"] == "done"
 

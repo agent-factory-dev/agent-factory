@@ -9,7 +9,7 @@ from github import core, owner
 from setup import install
 from setup.boardbuild.fields import BoardError, Creates, Unsettled
 
-help = "<org> [options]: set up a site (work repo, config, board, loop service) and list what only a person can do; safe to repeat"
+help = "<org> [options]: set up a site (site repo, config, board, loop service) and list what only a person can do; safe to repeat"
 KNOWN = (site.SiteError, config.ConfigError, core.GHError, core.ConfigError, BoardError, ontology.OntologyError, OSError)
 
 

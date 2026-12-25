@@ -62,8 +62,8 @@ def _file(ctx, a, text):
     if found:
         raise ValueError("\n- ".join(["the Ready gate refuses it, so nothing was filed:", *found]))
     ctx.need_issue_fields(fields)
-    issue = issues.create(ctx.core, f"{ctx.org}/{site.WORK_REPO}", a.title, text, kind)
-    item = ontology.full_name(site.WORK_REPO, "ticket", issue["number"])
+    issue = issues.create(ctx.core, f"{ctx.org}/{site.SITE_REPO}", a.title, text, kind)
+    item = ontology.full_name(site.SITE_REPO, "ticket", issue["number"])
     try:
         ctx.write_fields(item, fields)
         ctx.move(item, STATE.READY, "written by hand, passed the Ready gate", via=gate.STEP)

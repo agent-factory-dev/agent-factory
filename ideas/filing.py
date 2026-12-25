@@ -1,4 +1,4 @@
-"""Files Dumps and Ideas as issues in the org's work repo. Code only: a Claude session writes a drop file instead (contracts.drop).
+"""Files Dumps and Ideas as issues in the org's site repo. Code only: a Claude session writes a drop file instead (contracts.drop).
 
   file_dump(ctx, title, text, source)        a Dump: raw text, off the board
   file_idea(ctx, idea, source, parent)       an Idea: under its Dump or ticket, in Inbox
@@ -31,7 +31,7 @@ FILED = "<!-- factory:filed "  # how the mark of a drop file starts
 
 
 def work_repo():
-    return board_fields.spec()["work-repo"]
+    return board_fields.spec()["site-repo"]
 
 
 def by_hand(org, core):
@@ -80,7 +80,7 @@ def _open(ctx, job, text):
 
 
 def _check_parent(ctx, parent):
-    """The parent's issue number. Raises ContractError when it is not an issue of the work repo."""
+    """The parent's issue number. Raises ContractError when it is not an issue of the site repo."""
     try:
         (repo, number), kind = contracts.key(parent), parent.rsplit(".", 2)[1]
     except ValueError:

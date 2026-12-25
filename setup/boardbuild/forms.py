@@ -1,6 +1,6 @@
-"""The work repo's issue forms, one per job type, and the Actions workflow that checks an issue against its form.
+"""The site repo's issue forms, one per job type, and the Actions workflow that checks an issue against its form.
 
-Both are made from the ontology's job types and the templates in templates/, and written to the work repo in one commit.
+Both are made from the ontology's job types and the templates in templates/, and written to the site repo in one commit.
 A form whose job type is gone stays; remove it by hand.
 """
 
@@ -22,7 +22,7 @@ def _fill(template, **values):
 
 
 def render(onto=None):
-    """{path in the work repo: text}."""
+    """{path in the site repo: text}."""
     jobtypes = (onto or ontology.default()).jobtypes
     out = {}
     for name, jt in jobtypes.items():

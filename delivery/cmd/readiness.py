@@ -8,13 +8,13 @@ import re
 import subprocess
 import sys
 
-from control import config
+from control import config, site
 from delivery import readiness
 from github.core import GHError
 
 help = "measure a repo's readiness level (0 or 1) and say what is missing"
 
-SITE_CONFIG = "work/contents/factory/config.yaml"  # where every org keeps its site config (SPEC); it cannot be in the config itself
+SITE_CONFIG = f"{site.SITE_REPO}/contents/{site.CONFIG_PATH}"  # where every org keeps its site config; it cannot be in the config itself
 
 
 class GhCli:

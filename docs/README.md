@@ -21,7 +21,7 @@ The code is in six folders at the top of the repository. The names it works by a
 | GitHub areas | `github/<area>.py`, fake in `tests/factory/fakegh/<area>.py` | One module per area. Code reaches GitHub only through `github.client()`. |
 | Ontology | `core/ontology-v1/<topic>.yaml`, read by `control/ontology.py` | Names come from here. |
 | Status | `control/status.py` | `set_status(item, to, why)` is the only code that writes Status. It checks the move against the ontology, writes Status, `Code status` and Since, and writes one event. An illegal move raises. While it writes, a record of the move is in `$AGENT_FACTORY_HOME/events/v1.moving/<org>/`; the loop finishes a move that a kill cut short from it. |
-| Site | `control/site.py` | `Site(org)`: the config in `<org>/work` at `factory/config.yaml`, and `core(cfg)`, the GitHub client signed in as it says. |
+| Site | `control/site.py` | `Site(org)`: the config in `<org>/factory-site` at `factory/config.yaml`, and `core(cfg)`, the GitHub client signed in as it says. |
 | Loop | `control/loop.py`, `control/service.py` | See below. |
 | Triage | rules in `ideas/triage.py`, stage in `ideas/stages/triage.py`, prompt in `agents/roles/triager.md` | The model judges and scores; code computes Value and routes. `factory triage --dry-run --from-file ideas.jsonl` shows where the ideas of a file would go and writes nothing; use it to tune the `triage` group of the site config. `refinement: off` in the site config switches triage and shaping off. |
 | Tickets by hand | `delivery/cmd/ticket.py` | `factory ticket file <org> --title T --type Fix --priority p2 --size S [<path>]` puts a hand-written ticket through the Ready gate and into Ready. The gate runs first: a refused ticket is not filed. It works with refinement off. |
@@ -35,7 +35,7 @@ The code is in six folders at the top of the repository. The names it works by a
 
 | Command | What it does |
 |---|---|
-| `factory run [<org>] [--once]` | The loop. Each tick (`poll_seconds`): read the config from the work repo, run one tick of the pipeline ([pipeline.md](pipeline.md)), ping the dead-man URL. One per org; a second one exits 1. |
+| `factory run [<org>] [--once]` | The loop. Each tick (`poll_seconds`): read the config from the site repo, run one tick of the pipeline ([pipeline.md](pipeline.md)), ping the dead-man URL. One per org; a second one exits 1. |
 | `factory pause` / `factory start` | Commit `paused: true` / `false` to the config. The next tick obeys. A paused loop still pings, and only hooks marked `when_paused` run. |
 | `factory status` | `paused` as it is on GitHub, the loop's last tick on this Mac, the launchd job, the board's counts. |
 | `factory service install [<org>] [--commit <commit>]`, `status`, `stop` | The launchd job `com.agent-factory.loop` that keeps `factory run` alive. It runs from `$AGENT_FACTORY_HOME/v1/service/agent-factory-<commit>`, a copy of the files of that commit (default: the one checked out) that `install` makes once, so changes in a checkout never reach it. To move to newer code, install again. Older copies are kept. After `stop` it stays off, also at the next login, until `install`. Log: `$AGENT_FACTORY_HOME/logs/loop-service.log`. |
@@ -46,7 +46,7 @@ The code is in six folders at the top of the repository. The names it works by a
 - **Claude login.** Sessions use the long-lived Claude token in the keychain ([projects.md](projects.md) says how to store it). `factory install` lists a step while it is missing. Without one, each repo's area needs a login of its own: `bin/factory-login ~/.agent-factory/v1/areas/<owner>__<repo>`; the ticket that stops for it names the folder.
 - **Awake.** While the loop runs and is not paused it holds off the Mac's idle sleep (`caffeinate -i`). A closed lid or an empty battery still puts the Mac to sleep; that time counts towards no time limit ([pipeline.md](pipeline.md)).
 - **A kill anywhere is safe if stages are.** The next loop reads the board again and calls the stage again, so a stage must be safe to call twice on one item.
-- **Which cards.** Only issues of the work repo. The board may hold other repos' issues; the loop leaves them alone.
+- **Which cards.** Only issues of the site repo. The board may hold other repos' issues; the loop leaves them alone.
 - **When a tick fails.** A config that does not validate, a new sign-in that does not work, or a board that cannot be read: no item is worked and no ping is sent, so the dead-man check raises the alert. (With an unreadable board the `on_tick` hooks still run.) One failing item is logged and the others go on.
 
 Tests: `tests/run-all.sh --noclaude v1_skeleton` (also `v1_ontology`, `v1_contracts`, `v1_loop`).
