@@ -224,7 +224,7 @@ def _follow_ups(ctx, item, claim, workdir, said):
     if claim["session"]["role"] == _research.ROLE:
         ideas, source = _research.new_ideas(ctx, item, workdir.name, ideas), SOURCE.RESEARCH_FACTORY
     if ideas:
-        ideas = {"kind": "ideas", "source": source, "parent": item, "ideas": ideas}
+        ideas = {"kind": "ideas", "org": ctx.org, "source": source, "parent": item, "ideas": ideas}
         drop(ctx.home, workdir.name, ideas)
 
 

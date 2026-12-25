@@ -214,7 +214,7 @@ def check_drop(name, data):
 
 
 def read_drop(ctx, path, kind):
-    """The checked contents of a drop file, or None when it is of another kind. ContractError: it can never be used. Any other
+    """The checked contents of a drop file, or None when it is of another kind or for another org. ContractError: it can never be used. Any other
     error: try again later."""
     text = path.read_bytes()
     try:
@@ -223,7 +223,7 @@ def read_drop(ctx, path, kind):
         raise
     except (ValueError, RecursionError) as e:
         raise ContractError(f"not JSON that can be read: {type(e).__name__}: {e}") from None
-    if data["kind"] != kind:
+    if data["kind"] != kind or (data["org"] or ctx.org).lower() != ctx.org.lower():
         return None
     if data["parent"]:
         _check_room(ctx, data["parent"], len(data["ideas"]), _marks(path.stem, data))

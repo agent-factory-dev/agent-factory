@@ -98,6 +98,15 @@ def test_a_drop_file_becomes_a_dump_with_its_ideas():
         assert not tick(w).failed and len(opened(w)) == 3
 
 
+def test_a_file_for_another_org_is_left_for_its_own_site():
+    with world() as w:
+        contracts.drop(w.ctx().home, "theirs", {**DROP, "org": "another-org"})
+        contracts.drop(w.ctx().home, "ours", {**DROP, "org": w.ctx().org.upper()})
+        assert not tick(w).failed
+        check_drop_filed(w)
+        assert names(w) == ["theirs.json"] and names(w, "done") == ["ours.json"] and names(w, "bad") == []
+
+
 def test_follow_ups_go_under_their_ticket_without_the_agents_scores():
     with world() as w:
         ticket = w.put(STATE.BUILDING)

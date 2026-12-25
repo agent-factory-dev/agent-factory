@@ -556,6 +556,7 @@ SHAPES = {
     "drop-file": _shape(
         _drop_rule,
         kind=_one_of("ideas", "rethink"),
+        org=(_text, _none),  # whose site files it: the folder is shared by the sites of a Mac; null: the one that runs
         source=(_one_of(*_ont.sources), _none),
         dump=(_shape(title=_text, text=_text), _none),  # a braindump: becomes the Ideas' parent
         parent=(_item, _none),  # follow-ups: the ticket they came from
