@@ -1,4 +1,4 @@
-# The v1 pipeline: how the stages connect
+# The pipeline: how the stages connect
 
 A stage is one module in the `stages/` folder of `ideas/`, `delivery/`, `control/` or `reports/`. The loop calls it; it reads GitHub, does one step, writes GitHub, and returns. Stages never call each other: what one leaves on the issue is what the next one reads.
 

@@ -1,6 +1,6 @@
 {
   "name": "agent-factory",
-  "version": "1.0.0",
+  "version": "0.2.0",
   "description": "A fixed process that moves clear tickets to merged code and uses Claude to build and check them. The plugin holds the owner's two skills and the instructions of the factory's own sessions.",
   "agents": ["./agents/roles/builder.md", "./agents/roles/checker.md", "./agents/roles/researcher.md"],
   "skills": ["./skills/braindump", "./skills/rethink"]

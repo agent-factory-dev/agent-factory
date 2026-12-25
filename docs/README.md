@@ -1,15 +1,43 @@
 # Layout
 
-The code is in six folders at the top of the repository. The names it works by are in `core/ontology-v1/`, its tests in `tests/factory/`. `lib/` holds [helpers](../lib/README.md) that the six folders share with the project tool ([projects.md](projects.md)): the sandbox, the Discord messages, locks. The prototype is in `archive/` and is not used.
+## The six parts
+
+The code is in six folders at the top of the repository. The three on the left of the picture do the work from the Ready gate to Done; the three on the right feed it, report on it and set it up. The colours only tell the two groups apart.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/parts-dark.svg">
+  <img src="images/parts-light.svg" width="640" alt="Six parts. The factory itself: delivery, the Ready gate and then claim, build, check and merge; control, with the loop, time limits, pause and blocked tickets; github, everything that talks to GitHub. Around it: ideas, from raw idea to a ticket for the Ready gate; reports, with Discord messages and daily and weekly results; setup, with the installer and the project board.">
+</picture>
+
+"The loop" is the background service, which looks at the board every few minutes and does the next step for each ticket that has one. Discord is optional: without it, messages are only in the factory's log. The weekly results are a page that the factory adds by pull request to a repository of the owner's choice; it is off until one is chosen. The limits and rules are settings in `factory/config.yaml` in the `factory-site` repository, and a change to them takes effect without a restart.
+
+## Folder map
 
 | Folder | What is in it |
 |---|---|
-| `ideas/` | Raw idea to clear ticket: filing, triage, shaping |
-| `delivery/` | Ticket to merged code: claim, build, check, tests, merge |
+| `delivery/` | Ticket to merged code: the Ready gate, claim, build, check, tests, merge |
 | `control/` | The loop, pause, time limits, blocked tickets, people's moves, history, settings |
+| `github/` | Everything that talks to GitHub |
+| `ideas/` | Raw idea to clear ticket: filing, triage, shaping |
 | `reports/` | Discord, the daily summary, measurements |
 | `setup/` | The installer, and the code that creates the board |
-| `github/` | Everything that talks to GitHub |
+| `bin/` | The commands. `factory` is the program; `factory-project` runs the projects that build this repository ([projects.md](projects.md)) |
+| `lib/` | [Helpers](../lib/README.md) that the six parts share with the project tool: the sandbox, the Discord messages, locks |
+| `core/` | The names the program works by, in `ontology-v1/`: states, allowed moves, ticket types. [core/README.md](../core/README.md) says which file is whose |
+| `agents/` | The instructions each Claude session gets |
+| `skills/` | Two skills for the owner's own Claude sessions: hand over ideas, rethink a ticket |
+| `templates/` | Files the installer fills in |
+| `bot/` | The connection to Discord, for messages and buttons |
+| `docs/` | This documentation |
+| `tests/` | The tests, those of the six parts in `tests/factory/`. `tests/run-all.sh` runs them; [ci.md](ci.md) says what runs where |
+| `tools/` | Scripts the automatic tests on GitHub use |
+| `.github/` | The workflows of those tests |
+| `.claude-plugin/` | What makes the repository a Claude Code plugin |
+| `archive/` | The earlier prototype. Nothing in it is used |
+
+`v1` in a name, as in `core/ontology-v1/`, means the present program. It is not a release number.
+
+## How the parts fit
 
 `control/` and `delivery/` are the core. They load without `ideas/`, `reports/` and `setup/`, and `tests/factory/test_layout.py` fails when they (or `github/`, which they build on) import from one of those. The loop and the command line find stages and commands by looking in the `stages/` and `cmd/` folders of the six (listed once, in `control/__init__.py`), so no stage or command has to be listed. One job of the core still hangs on `reports/`: the alerts stage calls `end_outage` (`control/blocks.py`), which ends a Claude outage that no session ends. What the core and another folder both need goes in the core: `config.refinement_on`, `contracts.span`, `control/board_fields.py`.
 
@@ -43,7 +71,7 @@ The code is in six folders at the top of the repository. The names it works by a
 `<org>` may be left out once this Mac knows one org.
 
 - **State.** All of it is on GitHub. `$AGENT_FACTORY_HOME/v1/config/<org>.yaml` is a copy of the last good config, needed because the sign-in settings are in the config itself. It is also what gives this Mac a site for the org: without it, no command signs in there, and each says to run `factory install <org>`. If the copy's sign-in stops working, `factory service install <org>` makes it again. The event log, and the record of a Status move while it is being written, are on this Mac only.
-- **Claude login.** Sessions use the long-lived Claude token in the keychain ([projects.md](projects.md) says how to store it). `factory install` lists a step while it is missing. Without one, each repo's area needs a login of its own: `bin/factory-login ~/.agent-factory/v1/areas/<owner>__<repo>`; the ticket that stops for it names the folder.
+- **Claude login.** Sessions use the long-lived Claude token in the keychain ([projects.md](projects.md) says how to store it). `factory install` requires the token: while it is missing, the step stays listed and the exit code is 1. Without one, each repo's area needs a login of its own: `bin/factory-login ~/.agent-factory/v1/areas/<owner>__<repo>`; the ticket that stops for it names the folder.
 - **Awake.** While the loop runs and is not paused it holds off the Mac's idle sleep (`caffeinate -i`). A closed lid or an empty battery still puts the Mac to sleep; that time counts towards no time limit ([pipeline.md](pipeline.md)).
 - **A kill anywhere is safe if stages are.** The next loop reads the board again and calls the stage again, so a stage must be safe to call twice on one item.
 - **Which cards.** Only issues of the site repo. The board may hold other repos' issues; the loop leaves them alone.
