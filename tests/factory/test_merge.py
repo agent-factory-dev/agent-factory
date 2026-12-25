@@ -238,7 +238,7 @@ def test_the_merge_commit_closes_only_the_ticket():
     with world(STATE.MERGING) as (w, item):
         pull(w, item)["title"] = "Fix #3 in the parser"
         title, message = _pr.merge_message(w.ctx(), item, pull(w, item))
-        assert (title, message) == ("Fix issue #3 in the parser (#1)", "Closes lab/work#1")
+        assert (title, message) == ("Fix issue #3 in the parser (#1)", "Closes lab/factory-site#1")
 
 
 def test_red_after_the_rebase_is_sent_back():

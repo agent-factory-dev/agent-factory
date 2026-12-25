@@ -111,9 +111,9 @@ def test_a_scripted_braindump_becomes_a_dump_with_the_kept_ideas():
         assert dump["type"]["name"] == "Dump" and said in dump["body"], "the whole text, word for word"
         assert [i["title"] for i in ideas] == [i["title"] for i in kept] and children(w, dump["number"]) == [2, 3, 4]
         for i in ideas:
-            got = w.fields(f"work.idea.{i['number']}")
+            got = w.fields(f"factory-site.idea.{i['number']}")
             assert i["type"]["name"] == "Idea" and got["Status"] == STATE.INBOX and got[SOURCE_FIELD] == SOURCE.YOU
-        assert w.fields("work.idea.4")[IMPACT] == 4 and IMPACT not in w.fields("work.idea.2")
+        assert w.fields("factory-site.idea.4")[IMPACT] == 4 and IMPACT not in w.fields("factory-site.idea.2")
         assert names(w) == names(w, "bad") == [] and len(names(w, "done")) == 1
         assert not tick(w).failed and len(opened(w)) == 4
 
@@ -135,7 +135,7 @@ def test_a_draft_that_is_wrong_leaves_nothing_in_the_folder():
             (good, " ", "dump.text"),
             (good, "x" * 65536, "GitHub takes 65536"),
             ({**good, "ideas": [{"title": "T"}]}, "text", "ideas[0].what"),
-            ({**good, "dump": None, "parent": "work.ticket.7"}, None, "parent"),
+            ({**good, "dump": None, "parent": "factory-site.ticket.7"}, None, "parent"),
             (think, "text", "--text"),
             ({**think, "body": None}, None, "body"),
             ({**think, "body": "x" * 65537}, None, "GitHub takes 65536"),
@@ -214,7 +214,7 @@ def test_search_shows_what_is_like_an_idea_and_only_reads():
             text = "Night colours, since white hurts. Late work." if title == "Dark theme" else "text"
             n = issues.create(w.core, WORK, title, text, kind)["number"]
             if state:
-                client.set_fields(f"work.idea.{n}", {"Status": state})
+                client.set_fields(f"factory-site.idea.{n}", {"Status": state})
         read_only(w)
         lines = {"title": "Report the line number of a broken link", "what": "Name the line.", "why": "Long files."}
         same_text = {"title": "Zzz", "what": "Night colours, since white hurts.", "why": "Late work."}
@@ -245,7 +245,7 @@ def test_show_gives_the_text_and_why_it_is_in_rethink():
         issues.comment(w.core, WORK, 1, f"{contracts.FORM_CHECK}\nThe form asks for more.")
         read_only(w)
         code, out, _ = show(w, 1)
-        head = ["work.idea.1  Rethink", "Target repo: not set", "Last step: idea-invalid: the tool does this already"]
+        head = ["factory-site.idea.1  Rethink", "Target repo: not set", "Last step: idea-invalid: the tool does this already"]
         assert code == 0 and out.startswith("\n\n".join([*head, "# Report the line number"])), out
         assert "What text." in out and out.endswith("--- comment ---\nA title may hold <!-- too.\n<!-- todo -->\nIt also hits images. -->")
         assert "before shaping" not in out and "run_id" not in out
@@ -365,9 +365,9 @@ def test_a_verdict_for_an_item_that_is_not_in_rethink_is_refused():
     with World() as w:
         ready, dump = w.put(STATE.READY), issues.create(w.core, WORK, "talk", "text", "Dump")["number"]
         body = issue(w, ready)["body"]
-        for item in (ready, f"work.dump.{dump}", "work.idea.99", "other.idea.1"):
+        for item in (ready, f"factory-site.dump.{dump}", "factory-site.idea.99", "other.idea.1"):
             rethink(w, "shape", item)
-        (w.ctx().home / "drop" / "half.json").write_text('{"kind": "rethink", "item": "work.idea.1"}')
+        (w.ctx().home / "drop" / "half.json").write_text('{"kind": "rethink", "item": "factory-site.idea.1"}')
         assert not tick(w).failed
         why = [e["why"] for e in w.events() if e["what"] == "drop-file-refused"]
         assert len(why) == len(names(w, "bad")) == 5 and names(w) == names(w, "done") == []
@@ -438,7 +438,7 @@ def test_a_kill_after_any_write_applies_a_verdict_once():
             n += 1
             with World() as w:
                 client = on_github(w)
-                item = f"work.idea.{issues.create(w.core, WORK, 'Lines', 'old text', 'Idea')['number']}"
+                item = f"factory-site.idea.{issues.create(w.core, WORK, 'Lines', 'old text', 'Idea')['number']}"
                 client.set_fields(item, {"Status": STATE.RETHINK, "Code status": STATE.RETHINK})
                 w.board = lambda _c=client, _i=item: [contracts.BoardItem(_i, _c.get_fields(_i))]
                 said = rethink(w, verdict, item)

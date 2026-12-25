@@ -25,10 +25,10 @@ def e(minutes, item, frm="", to="", what="move", why="", tokens=0, cost=0):
 
 
 # One run. Ticket 1 (Fix) is done after one send-back; ticket 2 (Feature) is dropped; Idea 3 is being shaped; ticket 4 is being built.
-A, B, C, D = "work.ticket.1", "work.ticket.2", "work.idea.3", "work.ticket.4"
+A, B, C, D = "factory-site.ticket.1", "factory-site.ticket.2", "factory-site.idea.3", "factory-site.ticket.4"
 RUN = [
-    e(0, "work.idea.1", "Inbox", "Shaping"),
-    e(30, "work.idea.1", "Shaping", "Ready", tokens=100, cost=0.5),
+    e(0, "factory-site.idea.1", "Inbox", "Shaping"),
+    e(30, "factory-site.idea.1", "Shaping", "Ready", tokens=100, cost=0.5),
     e(31, A, what="job-type", why="Fix"),
     e(40, A, "Ready", "Taken"),
     e(41, A, "Taken", "Building"),
@@ -84,7 +84,7 @@ def test_rounds():
 def test_merge_rate():
     assert res()["merge_rate"] == 0.5 and res()["dropped"] == 1
     assert res(RUN[:14])["merge_rate"] == 1 and res(RUN[:5])["merge_rate"] is None
-    parent = [e(600, "work.ticket.9", "Ready", "Done", why="its children are done")]  # split: never claimed, so not a merge
+    parent = [e(600, "factory-site.ticket.9", "Ready", "Done", why="its children are done")]  # split: never claimed, so not a merge
     assert res(RUN + parent)["merge_rate"] == 0.5 and len(res(RUN + parent)["done"]) == 1
 
 
@@ -153,7 +153,7 @@ def test_a_public_page_names_no_pr_of_another_repo():
     text = telemetry.markdown(res(), only_repo="lab/public")
     assert "linkcheck" not in text and "Report" not in text and "1 more without a PR to show here" in text
     assert "linkcheck#5" in telemetry.markdown(res(), only_repo="Lab/LinkCheck")  # GitHub names ignore case
-    assert "work.ticket" not in telemetry.markdown(res())  # the work repo is private
+    assert "factory-site.ticket" not in telemetry.markdown(res())  # the site repo is private
 
 
 # ---- the stage ----
@@ -399,7 +399,7 @@ def test_a_fact_github_never_gives_holds_the_page_for_a_day_only():
         page_repo(w)
         item = one_week_later(w)
         w.server.routes.insert(
-            0, ("GET", re.compile(rf"/repos/lab/work/issues/{contracts.key(item)[1]}$"), lambda *_: (403, {"message": "Forbidden"}))
+            0, ("GET", re.compile(rf"/repos/lab/factory-site/issues/{contracts.key(item)[1]}$"), lambda *_: (403, {"message": "Forbidden"}))
         )
         now = datetime.now()
         w.advance(-(now - now.replace(hour=0, minute=0, second=0)).total_seconds() + 3600)  # one hour after the cut-off
@@ -439,7 +439,7 @@ def test_no_page_without_work_without_a_repo_or_with_the_last_one_open():
         page_repo(w)
         WEEKLY._settled.clear()
         ctx = w.ctx()
-        ctx.event("work.ticket.77", telemetry.STUCK, "3 h 0 min in Building")
+        ctx.event("factory-site.ticket.77", telemetry.STUCK, "3 h 0 min in Building")
         w.advance(7 * 86400)
         tick(w)
         assert results_prs(w) == []  # nothing moved that week

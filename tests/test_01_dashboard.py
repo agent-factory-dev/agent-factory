@@ -293,13 +293,13 @@ try:
     (h4 / "events" / "v1.jsonl").write_text(
         "\n".join(
             [
-                v1ev(9, "work.ticket.1", "Ready", "Taken"),
-                v1ev(9, "work.ticket.1", "", "", "job-type", "Fix"),
-                v1ev(8, "work.ticket.1", "Taken", "Building"),
-                v1ev(6, "work.ticket.1", "Building", "Checking", tokens=1200),
-                v1ev(5, "work.ticket.1", "Merging", "Done"),
-                v1ev(4, "work.ticket.2", "Taken", "Building"),
-                v1ev(1, "work.ticket.2", "", "", "stuck", "3 h 0 min in Building"),
+                v1ev(9, "factory-site.ticket.1", "Ready", "Taken"),
+                v1ev(9, "factory-site.ticket.1", "", "", "job-type", "Fix"),
+                v1ev(8, "factory-site.ticket.1", "Taken", "Building"),
+                v1ev(6, "factory-site.ticket.1", "Building", "Checking", tokens=1200),
+                v1ev(5, "factory-site.ticket.1", "Merging", "Done"),
+                v1ev(4, "factory-site.ticket.2", "Taken", "Building"),
+                v1ev(1, "factory-site.ticket.2", "", "", "stuck", "3 h 0 min in Building"),
                 "not json",
             ]
         )
@@ -333,7 +333,7 @@ try:
         )
         check(
             "v1: the item being worked, marked stuck",
-            [(w["item"], w["state"], w["stuck"]) for w in v1["working"]] == [("work.ticket.2", "Building", True)],
+            [(w["item"], w["state"], w["stuck"]) for w in v1["working"]] == [("factory-site.ticket.2", "Building", True)],
             str(v1["working"]),
         )
         page4 = urllib.request.urlopen(f"http://127.0.0.1:{port4}/", timeout=5).read().decode()

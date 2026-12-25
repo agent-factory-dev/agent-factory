@@ -103,7 +103,7 @@ class Site(World):
     def ideas(self, item):
         """The Ideas filed under the item: [(title, Status, Source)]."""
         rows = hierarchy.sub_issues(self.core, WORK, contracts.key(item)[1])
-        have = [(r["title"], self.fields(f"work.idea.{r['number']}")) for r in rows]
+        have = [(r["title"], self.fields(f"factory-site.idea.{r['number']}")) for r in rows]
         return [(title, f["Status"], f[SOURCE_FIELD]) for title, f in have]
 
 

@@ -88,7 +88,7 @@ They run in this order: `pipeline.HOOK_ORDER` first, then the rest by name. `on_
 | file an Idea | code: `filing.file_idea(ctx, idea, source, parent)` (`ideas/filing.py`); for a session's follow-ups: `drop(ctx.home, <the session's workdir name>, drop_file)` |
 | know if code may merge | `level(ctx, repo) == 1`, and no protected path in the PR (`config.is_protected`) |
 
-An Idea that is shaped keeps its issue but its name changes from `work.idea.7` to `work.ticket.7`. Compare items by `contracts.key(item)`.
+An Idea that is shaped keeps its issue but its name changes from `factory-site.idea.7` to `factory-site.ticket.7`. Compare items by `contracts.key(item)`.
 
 ## Sessions
 

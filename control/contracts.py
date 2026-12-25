@@ -101,7 +101,7 @@ def when(text):
 
 
 def about_item(event):
-    """Is this event about an item (work.ticket.7), not about the site (site.config..., site.login...)?"""
+    """Is this event about an item (factory-site.ticket.7), not about the site (site.config..., site.login...)?"""
     parts = str(event["item"]).rsplit(".", 2)
     return len(parts) == 3 and parts[1] in _ont.objects and parts[2].isdigit()  # lint: ok repo.type.number
 

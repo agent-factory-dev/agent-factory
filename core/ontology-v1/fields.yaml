@@ -2,10 +2,10 @@
 # Status is in states.yaml; issue types are in jobtypes.yaml. `options` is a list of names, or `options-from` names the topic that holds them.
 # `was` maps an option name to the GitHub default it replaces: the option is renamed in place, so issues keep their value.
 project:
-  title: Work
+  title: Factory Site
   meaning: The org's one project, for all project management. Found by this title. To rename it, change it on GitHub first and then here, or the next build makes a second project.
-work-repo:
-  name: work
+site-repo:
+  name: factory-site
   meaning: The org's one central repo, which holds every Dump, Idea and ticket. The issue forms and their check are written there.
 project-fields:
   Since:

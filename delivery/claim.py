@@ -103,7 +103,7 @@ def holds(ctx, item, blocker):
 def _code_state(ctx, item, url, number, kind):
     """The last Status code wrote for the issue, or None. It is the `Code status` of its card as GitHub has it now (a close may have
     been mirrored in this tick; an archived card still has its fields), and for a card without one (taken off the board, say), what
-    the event log of this machine says. Only an issue of the ticket's own repo, the work repo, has one."""
+    the event log of this machine says. Only an issue of the ticket's own repo, the site repo, has one."""
     if url != f"https://github.com/{ctx.issue(item)[0]}/issues/{number}":
         return None
     name = ontology.full_name(key(item)[0], kind, number)

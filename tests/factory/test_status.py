@@ -17,7 +17,7 @@ from github import fields, issues, projects
 from tests.factory.fakegh import FakeGH
 from tests.factory.fakegh import core as fake
 
-ITEM = "work.ticket.1"
+ITEM = "factory-site.ticket.1"
 ONTO = ontology.default()
 
 
@@ -32,13 +32,13 @@ def raises(exc, fn, *a, **k):
 def real(start):
     """The real client on a fake server: a board built as D12 builds it, holding one issue with the fields `start`."""
     core, server, _, _ = fake.make_core(min_mutation_spacing_s=0)
-    pid = projects.create(core, "lab", "Work")["id"]
+    pid = projects.create(core, "lab", "Factory Site")["id"]
     st = next(f for f in fields.list_project_fields(core, pid) if f["name"] == "Status")
     fields.set_options(core, pid, st["id"], list(ONTO.states))
     for name, kind in (("Since", "DATE"), ("Code status", "TEXT"), ("Rounds", "NUMBER")):
         fields.create_project_field(core, pid, name, kind)
-    issues.create(core, "lab/work", "t", "b")
-    client = github.connect(core, "lab", "Work")
+    issues.create(core, "lab/factory-site", "t", "b")
+    client = github.connect(core, "lab", "Factory Site")
     client.server, client.pid = server, pid
     if start:
         client.set_fields(ITEM, start)
@@ -259,7 +259,7 @@ def test_real_client_reads_writes_and_clears_every_kind_of_field():
     assert len(c.server.projects[c.pid]["items"]) == 1
     raises(ValueError, c.set_fields, ITEM, {"Status": "Ready", "Nope": 1})
     raises(ValueError, c.set_fields, ITEM, {"Rounds": 1, "Status": "Nowhere"})
-    raises(ghcore.GHError, c.get_fields, "work.ticket.99")
+    raises(ghcore.GHError, c.get_fields, "factory-site.ticket.99")
     assert c.get_fields(ITEM) == {"Status": "Taken", "Code status": "Ready"}  # refused before the first write
     raises(LookupError, github.connect(c.core, "lab", "Nope").get_fields, ITEM)
 
@@ -267,7 +267,7 @@ def test_real_client_reads_writes_and_clears_every_kind_of_field():
 def test_real_client_finds_the_item_among_several_projects():
     c = real(at("Ready"))
     c.server.page_size = 1
-    node = c.server.issues[("lab/work", 1)]["node_id"]
+    node = c.server.issues[("lab/factory-site", 1)]["node_id"]
     for i in range(2):  # the same issue on other projects: other items, other fields
         projects.add_item(c.core, projects.create(c.core, "lab", f"P{i}")["id"], node)
     late = github.connect(c.core, "lab", "P1")
@@ -280,9 +280,9 @@ def test_real_client_finds_the_item_among_several_projects():
 def test_real_client_skips_a_closed_project_with_the_same_title():
     c = real(at("Ready"))
     c.server.projects[c.pid]["closed"] = True
-    raises(LookupError, github.connect(c.core, "lab", "Work").get_fields, ITEM)
-    new = projects.create(c.core, "lab", "Work")["id"]
-    again = github.connect(c.core, "lab", "Work")
+    raises(LookupError, github.connect(c.core, "lab", "Factory Site").get_fields, ITEM)
+    new = projects.create(c.core, "lab", "Factory Site")["id"]
+    again = github.connect(c.core, "lab", "Factory Site")
     assert again.get_fields(ITEM) == {} and again._project()["id"] == new
 
 

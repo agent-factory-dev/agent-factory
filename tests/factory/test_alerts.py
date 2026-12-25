@@ -114,7 +114,9 @@ def test_blocked_alert_has_the_reason_the_link_and_the_step():
             contracts.block(w.ctx(), item, reason, "ask @everyone")
             (text,) = w.said()
             first, why, step, pr = text.split("\n")
-            assert f"**Blocked** [Report \\[the\\] line](<https://github.com/lab/work/issues/{contracts.key(item)[1]}>)" in first, first
+            assert f"**Blocked** [Report \\[the\\] line](<https://github.com/lab/factory-site/issues/{contracts.key(item)[1]}>)" in first, (
+                first
+            )
             assert f": {contracts.reason_words(reason)}." in first and why.startswith("Why: ask @") and "@everyone" not in why, why
             assert step.startswith("Your step: " + w.ctx().onto.block_reasons[reason]["owner-step"]), step
             assert ("press Retry" in step) == (reason != REASON.OUTSIDE_DOWN), step
@@ -145,7 +147,7 @@ def test_keeps_failing_links_the_last_failure():
         contracts.send_back(w.ctx(), item, "checker", ["still no test"])
         (text,) = w.said()
         last = contracts.notes(w.ctx(), item, "send-back")[-1][0]
-        assert f"Last failure: <https://github.com/lab/work/issues/{contracts.key(item)[1]}#issuecomment-{last}>" in text, text
+        assert f"Last failure: <https://github.com/lab/factory-site/issues/{contracts.key(item)[1]}#issuecomment-{last}>" in text, text
 
 
 def test_a_time_limit_links_no_older_failure():
@@ -163,7 +165,7 @@ def test_rethink_alert_from_shaping_and_from_building():
             w.ctx().move(item, STATE.RETHINK, "idea-invalid: it exists already")
             (text,) = w.said()
             assert text.startswith(f"<@{OWNER}> **Rethink** [") and "it exists already" in text
-            assert f"`/rethink work#{contracts.key(item)[1]}`" in text, text
+            assert f"`/rethink factory-site#{contracts.key(item)[1]}`" in text, text
 
 
 def test_cleared_only_when_code_clears_outside_down():
@@ -439,7 +441,7 @@ def test_every_outage_is_told_also_when_nothing_tried_again_after_the_last():
                 w.advance(30 * 24 * 3600)
 
 
-def answered(w, role, item="work.ticket.999"):
+def answered(w, role, item="factory-site.ticket.999"):
     """A confirmed outage that this item's session of `role` met, told to the owner; Claude has answered since."""
     run = f"r{contracts.key(item)[1]}-s"
     for what, to in ((contracts.CLAUDE_DOWN, f"{role}:{run}"), (contracts.CLAUDE_DOWN, ""), (contracts.CLAUDE_ANSWERS, "")):
@@ -622,7 +624,7 @@ def test_the_weekly_digest_lists_the_ideas_only_a_person_can_move_on():
     agents, research = {SOURCE_FIELD: SOURCE.AGENT_IN_WORK}, {SOURCE_FIELD: SOURCE.RESEARCH_FACTORY}
     heading = digest.TO_PICK
     with Bot() as w:
-        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        w.ctx().event("factory-site.ticket.1", telemetry.STUCK, "a first event")
         w.put(STATE.BACKLOG, title="Low one", **agents, **{VALUE: 1})
         w.put(STATE.BACKLOG, title="High one", **research, **{VALUE: 2.4})
         w.put(STATE.BACKLOG, title="Too big", **{VALUE: 1.25, IMPACT: 5, CONFIDENCE: "high", SIZE: "L"})
@@ -643,7 +645,7 @@ def test_the_weekly_digest_lists_the_ideas_only_a_person_can_move_on():
 
 def test_the_digest_lists_ready_tickets_that_wait_on_something_nobody_works_on():
     with Bot() as w:
-        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        w.ctx().event("factory-site.ticket.1", telemetry.STUCK, "a first event")
 
         def waits(title, on):
             ticket = w.put(STATE.READY, title=title)
@@ -693,7 +695,7 @@ def test_the_usual_time_names_every_state_a_ticket_was_in():
 def test_a_failed_digest_comes_again():
     with Bot() as w:
         w.put(STATE.READY)
-        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        w.ctx().event("factory-site.ticket.1", telemetry.STUCK, "a first event")
         w.until("wednesday", 9)
         w.discord.down = True
         assert [what for what, _ in w.tick(ALERTS).failed] == ["alerts.on_tick"]
@@ -703,7 +705,7 @@ def test_a_failed_digest_comes_again():
 
 def test_a_missed_day_is_in_the_next_digest():
     with Bot() as w:
-        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
+        w.ctx().event("factory-site.ticket.1", telemetry.STUCK, "a first event")
         w.until("tuesday", 9)
         assert len(w.said()) == 1
         ticket = w.put(STATE.READY, title="Done on Tuesday")
@@ -725,8 +727,8 @@ def test_no_digest_before_the_factory_has_done_anything():
 
 def test_a_long_digest_is_cut_to_one_message():
     with Bot() as w:
-        w.ctx().event("work.ticket.1", telemetry.STUCK, "a first event")
-        for _ in range(12):
+        w.ctx().event("factory-site.ticket.1", telemetry.STUCK, "a first event")
+        for _ in range(10):
             contracts.block(w.ctx(), w.put(STATE.CHECKING), REASON.NEEDS_DECISION, "A or B?")
         w.said()
         for n in range(30):
@@ -734,15 +736,15 @@ def test_a_long_digest_is_cut_to_one_message():
         w.until("monday", 9)
         (text,) = w.said()
         assert len(text) <= digest.MAX and "**Set aside (Parked): 30**" in text, text
-        assert text.count(": it needs a decision") == 12, text  # Parked is cut first
-        listed = text.count("](<") - 12
+        assert text.count(": it needs a decision") == 10, text  # Parked is cut first
+        listed = text.count("](<") - 10
         assert listed > 0 and f"- and {30 - listed} more on the board" in text and "**Claude:**" in text, text
         for n in range(25):
             w.put(STATE.BACKLOG, title=f"{n} an agent's own Idea", **{SOURCE_FIELD: SOURCE.AGENT_IN_WORK})
         w.until("monday", 9)
         (text,) = w.said()
         picks = lines_under(text, f"{digest.TO_PICK}: 25")
-        assert len(text) <= digest.MAX and text.count(": it needs a decision") == 12 and 0 < len(picks) < 21, text  # these are cut next
+        assert len(text) <= digest.MAX and text.count(": it needs a decision") == 10 and 0 < len(picks) < 21, text  # these are cut next
 
 
 if __name__ == "__main__":

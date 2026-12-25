@@ -1,4 +1,4 @@
-"""The site: one GitHub org, its config in `<org>/work` at factory/config.yaml, and the sign-in that config describes.
+"""The site: one GitHub org, its config in `<org>/factory-site` at factory/config.yaml, and the sign-in that config describes.
 
 GitHub holds the truth. `<home>/v1/config/<org>.yaml` is only a copy of the last good config: the loop needs the
 sign-in settings before it can read the config that holds them, and a restarted loop can tell that the config changed.
@@ -16,7 +16,7 @@ from pathlib import Path
 from control import config, events, ontology
 from github.core import Core, GHError
 
-WORK_REPO = ontology.parse((ontology.DIR / "fields.yaml").read_text(encoding="utf-8"))["work-repo"]["name"]
+SITE_REPO = ontology.parse((ontology.DIR / "fields.yaml").read_text(encoding="utf-8"))["site-repo"]["name"]
 CONFIG_PATH = "factory/config.yaml"
 _ORG = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
 _PAUSED = re.compile(r"^(paused:[ \t]+)(true|false)\b", re.MULTILINE)
@@ -44,7 +44,7 @@ def org_from(name=None):
 
 def gh_read(org):
     """The config text, read with the `gh` login (only when the local copy is not usable)."""
-    path = f"repos/{org}/{WORK_REPO}/contents/{CONFIG_PATH}"
+    path = f"repos/{org}/{SITE_REPO}/contents/{CONFIG_PATH}"
     cmd = ["gh", "api", path, "-H", "Accept: application/vnd.github.raw+json"]
     try:
         r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=60)  # lint: ok a hung gh
@@ -59,7 +59,7 @@ class Site:
     def __init__(self, org, make_core=Core, seed=gh_read, events_file=None):
         self.org, self.make_core, self.seed, self.events_file = org, make_core, seed, events_file
         self.copy = home() / "config" / f"{org}.yaml"
-        self.url = f"/repos/{org}/{WORK_REPO}/contents/{CONFIG_PATH}"
+        self.url = f"/repos/{org}/{SITE_REPO}/contents/{CONFIG_PATH}"
         self._settings = self._core = None
 
     def last_good(self):
@@ -132,7 +132,7 @@ class Site:
             text, sha = self.fetch()
             found = _PAUSED.search(text)
             if not found:
-                raise SiteError(f"{self.org}/{WORK_REPO}/{CONFIG_PATH} has no `paused: true|false` line")
+                raise SiteError(f"{self.org}/{SITE_REPO}/{CONFIG_PATH} has no `paused: true|false` line")
             if found[2] == want:
                 return False
             new = _PAUSED.sub(rf"\g<1>{want}", text, count=1)

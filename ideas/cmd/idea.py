@@ -28,7 +28,7 @@ def _parser():
     file.add_argument("org")
     for name in ("title", "what", "why"):
         file.add_argument(f"--{name}", required=True)
-    file.add_argument("--parent", help="the Dump or ticket it came from, e.g. work.dump.12")
+    file.add_argument("--parent", help="the Dump or ticket it came from, e.g. factory-site.dump.12")
     file.add_argument("--target-repo", help="org/name")
     file.add_argument("--source", default=SOURCE.YOU, choices=list(ontology.default().sources))
     file.add_argument("--impact", type=int, help="1 (cosmetic) to 5 (critical); scores are kept only with source `you`")
@@ -41,7 +41,7 @@ def _parser():
     search.set_defaults(do=_search)
     show = actions.add_parser("show", help="one item: its Status, why it is there, its text and comments; reads only")
     show.add_argument("org")
-    show.add_argument("number", type=int, help="the issue's number in the work repo")
+    show.add_argument("number", type=int, help="the issue's number in the site repo")
     show.set_defaults(do=_show)
     return p
 
@@ -85,7 +85,7 @@ def _search(ctx, a):
 
 
 def _items(ctx):
-    """{number: Item} of the work repo's issues that have a Status: the ones triage compares with."""
+    """{number: Item} of the site repo's issues that have a Status: the ones triage compares with."""
     repo, title = f"{ctx.org}/{filing.work_repo()}", board_fields.spec()["title"]
     board = next((p for p in projects.list_projects(ctx.core, ctx.org) if p["title"] == title and not p["closed"]), None)
     if board is None:

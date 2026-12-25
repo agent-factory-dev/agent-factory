@@ -371,10 +371,10 @@ def test_status_says_in_words_what_is_going_on():
         assert w.press("status").startswith("**Paused.** When you press Start, work goes on where it stopped.\n")
     with Buttons() as w:
         w.work.make_board(("Fix", STATE.BLOCKED), ("Idea", STATE.RETHINK), ("Fix", STATE.YOUR_MERGE))
-        text = re.sub(r"\[(work#\d+)\]\(<https://github.com/lab/work/issues/\d+>\)", r"\1", w.press("status"))
+        text = re.sub(r"\[(factory-site#\d+)\]\(<https://github.com/lab/factory-site/issues/\d+>\)", r"\1", w.press("status"))
         assert text.endswith(
-            "**Running.**\nWaiting for you: 1 to rethink (work#2), 1 with a pull request to merge (work#3).\n"
-            "Blocked: 1 (work#1).\nThe comments on each ticket say what to do."
+            "**Running.**\nWaiting for you: 1 to rethink (factory-site#2), 1 with a pull request to merge (factory-site#3).\n"
+            "Blocked: 1 (factory-site#1).\nThe comments on each ticket say what to do."
         ), text
 
 
@@ -453,7 +453,7 @@ def test_a_retry_the_loop_died_before_is_answered_and_not_done():
         w.kill()
         w.up()
         (text,) = until(w.said, "a reply")
-        assert "did not answer **Retry** on work#" in text and w.status(item) == STATE.BLOCKED
+        assert "did not answer **Retry** on factory-site#" in text and w.status(item) == STATE.BLOCKED
 
 
 def test_drop_closes_the_issue_and_the_next_tick_drops_the_card():
@@ -660,7 +660,7 @@ def test_a_press_while_the_loop_is_down_is_answered_at_the_next_start_and_not_do
         w.up()
         until(lambda: len(w.said()) == 2, "two replies")
         assert w.discord.hellos == ["identify", "resume"]
-        for text, what in zip(w.said(), ("**Pause**", f"**Retry** on work#{contracts.key(item)[1]}"), strict=True):
+        for text, what in zip(w.said(), ("**Pause**", f"**Retry** on factory-site#{contracts.key(item)[1]}"), strict=True):
             assert text.startswith(f"The factory did not answer {what}, which you pressed <t:") and "press it again" in text
         assert "paused: false" in w.work.text and w.status(item) == STATE.BLOCKED
         assert abs(int(w.said()[0].split("<t:")[1].split(":")[0]) - (time.time() - 20)) < 5

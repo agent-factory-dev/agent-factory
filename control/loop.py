@@ -1,6 +1,6 @@
 """The loop: `factory run`. Code, not a Claude session.
 
-Each tick re-reads the site config from the work repo, makes a fresh `ctx`, runs one pass of the stages
+Each tick re-reads the site config from the site repo, makes a fresh `ctx`, runs one pass of the stages
 (control/pipeline.py) and pings the dead-man URL. While `paused: true` only hooks marked `when_paused` run, but the
 ping goes on: a paused factory is not a dead one.
 The loop keeps nothing between ticks, so killing it anywhere and starting it again just reads the board again; a stage
@@ -46,14 +46,14 @@ def item_name(issue):
 
 
 def board(site_, cfg):
-    """The issues of the org's work repo on its board, with their project fields. The board may hold other repos' issues; the
-    factory's items all live in the work repo, and a name (work.ticket.7) could not tell two repos apart."""
+    """The issues of the org's site repo on its board, with their project fields. The board may hold other repos' issues; the
+    factory's items all live in the site repo, and a name (factory-site.ticket.7) could not tell two repos apart."""
     core, title = site_.core(cfg), board_fields.spec()["title"]
     found = next((p for p in projects.list_projects(core, site_.org) if p["title"] == title and not p["closed"]), None)
     if not found:
         raise site.SiteError(f"{site_.org} has no open project titled {title!r} (make it with `factory board build {site_.org}`)")
     rows = projects.items(core, found["id"])
-    return [BoardItem(item_name(r["issue"]), r["values"]) for r in rows if r["issue"]["repo"] == f"{site_.org}/{site.WORK_REPO}"]
+    return [BoardItem(item_name(r["issue"]), r["values"]) for r in rows if r["issue"]["repo"] == f"{site_.org}/{site.SITE_REPO}"]
 
 
 def ping(cfg, keychain=keychain_read, transport=urllib_transport):

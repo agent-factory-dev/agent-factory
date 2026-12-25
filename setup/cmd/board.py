@@ -1,4 +1,4 @@
-"""`factory board build <org> [--dry-run]` makes the org's board and the work repo's issue forms match the ontology;
+"""`factory board build <org> [--dry-run]` makes the org's board and the site repo's issue forms match the ontology;
 `factory board check <org>` only compares. Both run as the org owner, with their own gh login."""
 
 import argparse
@@ -18,13 +18,13 @@ def _run(core, org, apply, say, creates=None):
     want, want_views = board_fields.spec(), views.spec()  # both read first: a mistake in them stops the build before it writes anything
     lines = fields.build(core, org, apply, want, say, creates)
     view_lines, steps = views.build(core, org, want["title"], apply, want_views, say, creates)
-    return lines + view_lines + forms.build(core, f"{org}/{want['work-repo']}", apply, say), steps
+    return lines + view_lines + forms.build(core, f"{org}/{want['site-repo']}", apply, say), steps
 
 
 def run(args, core=None, out=None, sleep=time.sleep):
     p = argparse.ArgumentParser(prog="factory board")
     actions = p.add_subparsers(dest="action", required=True)
-    build = actions.add_parser("build", help="create or update the board, its views and the work repo's issue forms")
+    build = actions.add_parser("build", help="create or update the board, its views and the site repo's issue forms")
     build.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
     check = actions.add_parser("check", help="change nothing; exit 0 when the live board matches, else 1 and each difference")
     for action in (build, check):

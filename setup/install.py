@@ -1,6 +1,6 @@
 """Set up a site: `factory install <org>` (docs/install.md). Runs as the org's owner, with their own `gh` login.
 
-Order: owner steps, work repo, site config, board, access and readiness, loop service. Each part looks first and changes only what
+Order: owner steps, site repo, site config, board, access and readiness, loop service. Each part looks first and changes only what
 is missing, so a run that was cut short or left steps by hand is simply run again. Without a working GitHub identity nothing is
 changed. The Discord bot and the dead-man check are optional: the loop runs without them, but tells nobody, so they do not fail a run.
 A new config is `paused: true`, so nothing is worked before `factory start`. An existing config is never edited.
@@ -146,7 +146,7 @@ class Install:
     def __init__(self, org, options, owner=None, keychain=core.keychain_read, changes=None, creates=None, told=None):
         self.o, self.owner, self.keychain = options, owner or OwnerCore(), keychain
         self.org = self._exists(f"/orgs/{org}", f"org {org}")["login"]  # as GitHub writes it: other code compares it letter by letter
-        self.work = f"{self.org}/{site.WORK_REPO}"
+        self.work = f"{self.org}/{site.SITE_REPO}"
         self.config_url = f"https://github.com/{self.work}/blob/HEAD/{site.CONFIG_PATH}"
         self.written = False  # is there a site config that a step may point at
         self.site = site.Site(self.org)
@@ -217,7 +217,7 @@ class Install:
             return self._end()
         if not there:
             self.creates.before(f"create private repo {self.work}")
-            body = {"name": site.WORK_REPO, "private": True, "auto_init": True, "description": "Ideas and tickets of the agent factory"}
+            body = {"name": site.SITE_REPO, "private": True, "auto_init": True, "description": "Tickets and settings for Agent Factory"}
             self.owner.rest("POST", f"/orgs/{self.org}/repos", body)
             self.done(f"create private repo {self.work}")
         if new:
@@ -227,7 +227,7 @@ class Install:
             self.done(f"write {site.CONFIG_PATH} in {self.work}")
         self._board()
         if self._access():
-            self.site.keep(text)  # this Mac's site for the org: kept only once the sign-in reaches the work repo and its board
+            self.site.keep(text)  # this Mac's site for the org: kept only once the sign-in reaches the site repo and its board
             self._service()
         self._alerts()
         return self._end()

@@ -21,7 +21,7 @@ from lib import sandbox
 from setup import install
 from tests.factory.fakegh import core as fake
 
-ORG, WORK, DEMO, PATH = "lab", "lab/work", "lab/demo", site.CONFIG_PATH
+ORG, WORK, DEMO, PATH = "lab", "lab/factory-site", "lab/demo", site.CONFIG_PATH
 DOC = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
 PROJECTS = (ROOT / "docs" / "projects.md").read_text(encoding="utf-8")  # says how to make the Claude token
 APP = ("--app-id", fake.APP_ID, "--installation-id", fake.INSTALLATION_ID, "--repo", DEMO)
@@ -181,9 +181,9 @@ def test_a_bare_org_gets_the_full_setup_and_a_rerun_changes_nothing():
             cfg = config.parse(w.server.repos[WORK][PATH])
             assert (cfg["paused"], cfg["identity"], cfg["enabled_repos"], cfg["results_repo"]) == (True, identity, [DEMO], None)
             assert cfg["app_id"] == (int(fake.APP_ID) if identity == "app" else None)
-            assert [p["title"] for p in w.server.projects.values()] == ["Work"] and ".github/ISSUE_TEMPLATE/idea.yml" in w.server.repos[
-                WORK
-            ]
+            assert [p["title"] for p in w.server.projects.values()] == [
+                "Factory Site"
+            ] and ".github/ISSUE_TEMPLATE/idea.yml" in w.server.repos[WORK]
             assert f"readiness of {DEMO}: 1, CI is required on main: ci" in out
             args = plistlib.loads(service.plist_path().read_bytes())["ProgramArguments"]
             assert args[-2:] == ["run", ORG] and w.launchd == ["enable", "bootout", "bootstrap"]
@@ -253,7 +253,7 @@ def test_an_install_goes_on_by_itself_after_github_fails():
         code, out, err = w.install(*APP)
         assert left == [0] and "mutation CreateProject" in failed, failed
         assert not err and out.count("trying again in") >= 3 and "no changes" not in out, out + err
-        assert out.count("left to do by hand") == 1 and [p["title"] for p in w.server.projects.values()] == ["Work"], out
+        assert out.count("left to do by hand") == 1 and [p["title"] for p in w.server.projects.values()] == ["Factory Site"], out
         w.owner.graphql, w.owner.rest = real, rest
         w.workflows_off()
         before = w.writes()
@@ -301,7 +301,7 @@ def test_lists_that_lag_behind_make_an_install_wait_and_create_nothing_twice():
         finally:
             install.board.views.projects.views = views
         assert failed and not err and code == 1 and out.count("left to do by hand") == 1, out + err
-        assert [p["title"] for p in w.server.projects.values()] == ["Work"], out
+        assert [p["title"] for p in w.server.projects.values()] == ["Factory Site"], out
         names = [v["name"] for p in w.server.projects.values() for v in p["views"]]
         assert len(names) == len(set(names)) and "Funnel" in names, names
         done = [line for line in out.splitlines() if line.startswith(("done:", "readiness"))]
@@ -675,7 +675,7 @@ def test_a_sign_in_that_cannot_read_the_work_repo_is_not_kept():
         good = copy.read_text()
         w.server.repos[WORK][PATH] = good.replace("agent-factory-machine-user", "other-item")
         w.keychain["other-item-lab"] = w.keychain["agent-factory-machine-user-lab"]
-        w.hidden = {WORK}  # the new sign-in gets in, and does not see the work repo
+        w.hidden = {WORK}  # the new sign-in gets in, and does not see the site repo
         code, out, _ = w.install()
         assert code == 1 and f"cannot write to {WORK}" in out and copy.read_text() == good, out
         copy.unlink()

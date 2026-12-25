@@ -90,7 +90,7 @@ class Site(World):
 
     def ticket(self, state, mode=""):
         item = self.put(state)
-        self.server.issues[("lab/work", contracts.key(item)[1])]["body"] += f"\n\nstub: {mode}\n"
+        self.server.issues[("lab/factory-site", contracts.key(item)[1])]["body"] += f"\n\nstub: {mode}\n"
         return item
 
     def once(self):
@@ -124,7 +124,7 @@ def test_ready_ticket_becomes_a_pr():
         assert w.events()[-1]["tokens"] == 100
         (key, pr), claim = next(iter(w.server.pulls.items())), w.claim(item)
         assert key[0] == TARGET and claim["pr"] == f"{TARGET}#1" and (pr["head"]["ref"], pr["base"]["ref"]) == ("factory/1", "trunk")
-        assert contracts.check_pr_body(pr["body"]) == "lab/work#1"
+        assert contracts.check_pr_body(pr["body"]) == "lab/factory-site#1"
         assert (
             "Built it in src and tested it." in pr["body"] and "The output names the line" in pr["body"] and str(w.home) not in pr["body"]
         )
@@ -208,7 +208,7 @@ def test_a_ticket_without_a_job_type_blocks():
     for state in (STATE.TAKEN, STATE.SENT_BACK):  # not back to Ready, where it would be taken again for ever
         with Site() as w:
             item = w.ticket(state)
-            w.server.issues[("lab/work", contracts.key(item)[1])]["type"] = None
+            w.server.issues[("lab/factory-site", contracts.key(item)[1])]["type"] = None
             w.once()
             assert (w.status(item), w.fields(item)[BLOCK_REASON]) == (STATE.BLOCKED, REASON.NEEDS_DECISION)
             assert "cannot build an issue without a type" in w.events()[-1]["why"] and not (w.home / "v1" / "sessions").exists()

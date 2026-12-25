@@ -1,4 +1,4 @@
-"""The real field client: an item's project fields on GitHub, by the item's full name (repo.type.id, e.g. work.ticket.12).
+"""The real field client: an item's project fields on GitHub, by the item's full name (repo.type.id, e.g. factory-site.ticket.12).
 
 `repo` is a repo of the org and `id` an issue number. It reads and writes any project field; which values are legal is the
 caller's business (control/status.py for Status). Values are what GitHub takes: a DATE is YYYY-MM-DD.

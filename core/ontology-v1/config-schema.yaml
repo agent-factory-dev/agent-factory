@@ -1,4 +1,4 @@
-# The schema of the site config (templates/site-config.yaml; the live copy sits in the org's work repo under factory/).
+# The schema of the site config (templates/site-config.yaml; the live copy sits in the org's site repo under factory/).
 # control/config.py checks a config against this file. No values here, only names, types and ranges.
 # Every key is required unless `optional: true` (absent or null). An unknown key, a wrong type or an unknown ontology name is an error.
 # Scalar types: bool, int, number, str, repo (org/name), and name:<kind> = a name from the ontology

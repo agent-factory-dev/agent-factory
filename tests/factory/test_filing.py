@@ -79,9 +79,9 @@ def check_drop_filed(w):
     assert dump["body"].startswith("### Raw text\n\nline numbers would help\n")
     assert first["body"].startswith(f"### What\n\n{IDEA['what']}\n\n### Why\n\n{IDEA['why']}\n")
     assert children(w, 1) == [2, 3]
-    assert github.client().get_fields("work.dump.1") == {}, "the Dump is off the board"
-    assert w.ctx().fields("work.dump.1") == {SOURCE_FIELD: SOURCE.YOU}
-    a, b = w.fields("work.idea.2"), w.fields("work.idea.3")
+    assert github.client().get_fields("factory-site.dump.1") == {}, "the Dump is off the board"
+    assert w.ctx().fields("factory-site.dump.1") == {SOURCE_FIELD: SOURCE.YOU}
+    a, b = w.fields("factory-site.idea.2"), w.fields("factory-site.idea.3")
     assert a["Status"] == b["Status"] == a["Code status"] == STATE.INBOX and a[SOURCE_FIELD] == b[SOURCE_FIELD] == SOURCE.YOU
     assert IMPACT not in a and TARGET_REPO not in a
     assert (b[IMPACT], b[CONFIDENCE], b[SIZE], b[TARGET_REPO]) == (4, "high", "M", TARGET)
@@ -94,7 +94,7 @@ def test_a_drop_file_becomes_a_dump_with_its_ideas():
         check_drop_filed(w)
         assert names(w) == [] and names(w, "done") == ["talk-1.json"] and names(w, "bad") == []
         assert json.loads((w.ctx().home / "drop/done/talk-1.json").read_text())["ideas"][0]["title"] == IDEA["title"]
-        assert [(e["item"], e["from"], e["to"]) for e in w.events()] == [(f"work.idea.{n}", "New", "Inbox") for n in (2, 3)]
+        assert [(e["item"], e["from"], e["to"]) for e in w.events()] == [(f"factory-site.idea.{n}", "New", "Inbox") for n in (2, 3)]
         assert not tick(w).failed and len(opened(w)) == 3
 
 
@@ -112,7 +112,7 @@ def test_follow_ups_go_under_their_ticket_without_the_agents_scores():
         ticket = w.put(STATE.BUILDING)
         contracts.drop(w.ctx().home, "r1", {"kind": "ideas", "source": SOURCE.AGENT_IN_WORK, "parent": ticket, "ideas": [SECOND]})
         assert not tick(w).failed
-        got = w.fields("work.idea.2")
+        got = w.fields("factory-site.idea.2")
         assert children(w, 1) == [2] and got["Status"] == STATE.INBOX and got[SOURCE_FIELD] == SOURCE.AGENT_IN_WORK
         assert IMPACT not in got and got[TARGET_REPO] == TARGET
         assert w.status(ticket) == STATE.BUILDING
@@ -132,7 +132,7 @@ def test_a_parent_takes_a_hundred_ideas_and_no_more():
         assert tick(w).failed and len(children(w, 1)) == 100
         w.gh.set_fields = real
         assert not tick(w).failed and names(w, "done") == ["b-one.json"], "its own Idea does not count against it"
-        assert w.status("work.idea.101") == STATE.INBOX and len(opened(w)) == 101
+        assert w.status("factory-site.idea.101") == STATE.INBOX and len(opened(w)) == 101
         code, _, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", "Y", "--parent", ticket)
         assert code == 1 and "limit of 100" in err and len(opened(w)) == 101
 
@@ -161,7 +161,7 @@ def test_a_malformed_file_is_kept_in_bad_with_an_event():
         "half.json": '{"kind": "ideas", ',
         "shape.json": {**DROP, "source": "stranger"},
         "list.json": [1],
-        "parent.json": {"kind": "ideas", "source": "agent-in-work", "parent": "work.ticket.99", "ideas": [IDEA]},
+        "parent.json": {"kind": "ideas", "source": "agent-in-work", "parent": "factory-site.ticket.99", "ideas": [IDEA]},
         "elsewhere.json": {"kind": "ideas", "source": "agent-in-work", "parent": "linkcheck.ticket.1", "ideas": [IDEA]},
         "title.json": {**DROP, "ideas": [IDEA, {**IDEA, "title": "x" * 257}]},
         "text.json": {**DROP, "dump": {"title": "t", "text": "x" * 65536}},
@@ -275,7 +275,7 @@ def test_an_earlier_try_is_found_past_the_first_page():
         w.server.issues.update(rows)
         w.lists.clear()
         assert not tick(w).failed
-        assert len(w.server.issues) == 133 and w.status("work.idea.3") == STATE.INBOX and len(w.lists) == 2
+        assert len(w.server.issues) == 133 and w.status("factory-site.idea.3") == STATE.INBOX and len(w.lists) == 2
 
 
 def test_only_issues_changed_since_the_file_was_written_are_read():
@@ -309,7 +309,7 @@ def test_a_mark_in_somebody_elses_issue_does_not_stop_a_file():
             assert not tick(w).failed and names(w, "done") == ["talk-1.json"], identity
             ours = opened(w)[3:]
             assert [i["title"] for i in ours] == ["Braindump", IDEA["title"], SECOND["title"]], identity
-            assert children(w, 4) == [5, 6] and w.status("work.idea.5") == w.status("work.idea.6") == STATE.INBOX
+            assert children(w, 4) == [5, 6] and w.status("factory-site.idea.5") == w.status("factory-site.idea.6") == STATE.INBOX
             assert children(w, 1) == []
 
 
@@ -367,26 +367,26 @@ def run(cmd, w, *args, **kw):
 def test_the_commands_file_a_dump_and_an_idea_under_it():
     with world() as w:
         built(w)
-        assert run(dump_cmd, w, "--title", "Braindump", stdin=io.StringIO("line numbers would help")) == (0, "work.dump.1", "")
-        args = ["--title", SECOND["title"], "--what", SECOND["what"], "--why", SECOND["why"], "--parent", "work.dump.1"]
+        assert run(dump_cmd, w, "--title", "Braindump", stdin=io.StringIO("line numbers would help")) == (0, "factory-site.dump.1", "")
+        args = ["--title", SECOND["title"], "--what", SECOND["what"], "--why", SECOND["why"], "--parent", "factory-site.dump.1"]
         args += ["--target-repo", TARGET, "--impact", "4", "--confidence", "high", "--size", "M"]
-        assert run(idea_cmd, w, *args) == (0, "work.idea.2", "")
+        assert run(idea_cmd, w, *args) == (0, "factory-site.idea.2", "")
         assert [i["type"]["name"] for i in opened(w)] == ["Dump", "Idea"] and children(w, 1) == [2]
         ctx = w.ctx()
-        assert ctx.fields("work.dump.1") == {SOURCE_FIELD: SOURCE.YOU} and github.client().get_fields("work.dump.1") == {}
-        got = ctx.fields("work.idea.2")
+        assert ctx.fields("factory-site.dump.1") == {SOURCE_FIELD: SOURCE.YOU} and github.client().get_fields("factory-site.dump.1") == {}
+        got = ctx.fields("factory-site.idea.2")
         assert got["Status"] == got["Code status"] == STATE.INBOX and got[TARGET_REPO] == TARGET and got[SOURCE_FIELD] == SOURCE.YOU
         assert (got[IMPACT], got[CONFIDENCE], got[SIZE]) == (4, "high", "M")
         path = w.ctx().home / "talk.txt"
         path.write_text("more")
-        assert run(dump_cmd, w, str(path), "--title", "Second")[:2] == (0, "work.dump.3")
+        assert run(dump_cmd, w, str(path), "--title", "Second")[:2] == (0, "factory-site.dump.3")
 
 
 def test_the_commands_refuse_before_they_open_anything():
     text = ["--title", "T", "--what", "W", "--why", "Y"]
     with world() as w:
         built(w)
-        for args in ([*text[:-1], " "], [*text, "--parent", "work.dump.9"], [*text, "--parent", "9"], [*text, "--impact", "6"]):
+        for args in ([*text[:-1], " "], [*text, "--parent", "factory-site.dump.9"], [*text, "--parent", "9"], [*text, "--impact", "6"]):
             code, out, err = run(idea_cmd, w, *args)
             assert code == 1 and out == "" and err.startswith("factory idea: "), args
         assert run(dump_cmd, w, "--title", "T", stdin=io.StringIO(" "))[0] == 1
@@ -416,7 +416,7 @@ def test_a_command_opens_nothing_when_the_board_cannot_take_it():
         lists.clear()
         short = (1, 2)
         code, out, err = run(idea_cmd, w, "--title", "T", "--what", "W", "--why", "Y")
-        assert code == 0 and len(lists) == 3 and out.strip() == "work.idea.1", out + err
+        assert code == 0 and len(lists) == 3 and out.strip() == "factory-site.idea.1", out + err
 
 
 def test_a_command_that_fails_half_way_names_the_issue():

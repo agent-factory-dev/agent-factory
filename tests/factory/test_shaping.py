@@ -70,7 +70,7 @@ class Shop(World):
         return [(e["what"], e["from"], e["to"]) for e in self.events() if contracts.key(e["item"]) == contracts.key(item) and e["to"]]
 
     def child(self, number):
-        return f"work.ticket.{number}"
+        return f"factory-site.ticket.{number}"
 
 
 def kept(w, item):
@@ -583,9 +583,9 @@ def test_a_deleted_child_stops_nothing_else():
         gone = contracts.key(parent)[1] + 1
         del w.server.issues[(WORK, gone)], w.gh.items[w.child(gone)]
         w.server.issues[(WORK, 50)] = {**w.issue(parent), "number": 50, "id": 5050, "title": "Next", "body": "x"}
-        w.gh.items["work.idea.50"] = {"Status": STATE.SHAPING, "Code status": STATE.SHAPING}
+        w.gh.items["factory-site.idea.50"] = {"Status": STATE.SHAPING, "Code status": STATE.SHAPING}
         w.go(2, SPLIT)
-        assert w.status("work.idea.50") == STATE.READY and w.status(parent) == STATE.READY
+        assert w.status("factory-site.idea.50") == STATE.READY and w.status(parent) == STATE.READY
 
 
 # ---- the gate ----
