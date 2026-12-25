@@ -4,7 +4,7 @@ The steps of the picture in the [README](../README.md#diagram), on one real tick
 
 ## One ticket, from idea to merged code
 
-This ticket went through the trial on 22 and 23 December 2026 (times in UTC). The pull request is public and contains the full ticket. What is marked *(private record)* comes from the factory's private `work` repository, its event log or the project's private notes, and cannot be opened. That includes every time of day below.
+This ticket went through the trial on 22 and 23 December 2026 (times in UTC). The pull request is public and contains the full ticket. What is marked *(private record)* comes from the factory's private `factory-site` repository, its event log or the project's private notes, and cannot be opened. That includes every time of day below.
 
 1. **Idea, 23:16.** One of the 20 ideas of the trial, drafted and approved by Claude sessions. It begins *(private record)*:
 

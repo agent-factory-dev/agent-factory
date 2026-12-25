@@ -1,8 +1,8 @@
 # Changelog
 
-## Version 1 (unreleased)
+## v0.2.0 (25 December 2026)
 
-A new program with new commands. It replaces the prototype below: work now lives on a GitHub project board instead of in local files. macOS only.
+A new program with new commands, and an early version: commands, settings and names may still change. It replaces the prototype below: work now lives on a GitHub project board instead of in local files. macOS only.
 
 ### From ticket to merged code
 
@@ -25,7 +25,7 @@ A new program with new commands. It replaces the prototype below: work now lives
 ### Control
 
 - `factory pause`, `factory start` and `factory status`; a background service keeps the factory running.
-- Limits, models and rules are in one settings file in the organization's `work` repository. A change takes effect at the next pass, without a restart.
+- Limits, models and rules are in one settings file in the organization's private `factory-site` repository. A change takes effect at the next pass, without a restart.
 - Each step in which the factory works has a time limit. A ticket that is stuck moves to Blocked with the reason and what is needed, or is tried again.
 - After a crash or a restart the factory continues from what is on GitHub. A build that was running may start again. Time in which the Mac slept does not count towards a step's time limit.
 - When Claude is down or its usage limit is reached, no new work starts until it is available again.
@@ -39,7 +39,8 @@ A new program with new commands. It replaces the prototype below: work now lives
 
 ### Setup
 
-- `factory install` sets up an organization: the `work` repository, the settings, the project board and the background service. It lists the steps that only a person can do, and can be run again safely.
+- `factory install` sets up an organization: the `factory-site` repository, the settings, the project board and the background service. It lists the steps that only a person can do, and can be run again safely.
+- The installer waits and goes on when GitHub fails on its side, and stops at a project board of the same name that somebody else uses.
 - [docs/uninstall.md](docs/uninstall.md) says how to take the factory out of an organization again.
 
 ### Known limits
@@ -49,11 +50,12 @@ A new program with new commands. It replaces the prototype below: work now lives
 - The Mac must stay on power with its lid open.
 - The builder has no network access, so it cannot add a new package to a project.
 - A private repository on GitHub's free plan cannot require tests, so a person merges its pull requests.
-- The installer has been run on one new, empty organization. The corrected install guide has not been followed again from the start.
+- The installer has been run on one new organization, and again after that organization was cleared, but not on one that is already in use.
+- A build continues a `factory/<number>` branch that is left from an earlier installation. [docs/uninstall.md](docs/uninstall.md) says to delete those branches.
 
-## v1.0.0 (prototype)
+## Prototype
 
-An earlier program with different commands. Version 1 above replaces it.
+An earlier program with different commands, replaced by v0.2.0. It was tagged `v1.0.0` from 20 to 25 December 2026; its tag is now `archive/prototype`, on the same commit (`33bdbea`).
 
 The factory now runs real work end to end, runs its own v1 project from files and starts its own sessions. Still macOS only.
 

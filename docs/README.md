@@ -9,7 +9,7 @@ The code is in six folders at the top of the repository. The three on the left o
   <img src="images/parts-light.svg" width="640" alt="Six parts. The factory itself: delivery, the Ready gate and then claim, build, check and merge; control, with the loop, time limits, pause and blocked tickets; github, everything that talks to GitHub. Around it: ideas, from raw idea to a ticket for the Ready gate; reports, with Discord messages and daily and weekly results; setup, with the installer and the project board.">
 </picture>
 
-"The loop" is the background service, which looks at the board every few minutes and does the next step for each ticket that has one. Discord is optional: without it, messages are only in the factory's log. The weekly results are a page that the factory adds by pull request to a repository of the owner's choice; it is off until one is chosen. The limits and rules are settings in `factory/config.yaml` in the `work` repository, and a change to them takes effect without a restart.
+"The loop" is the background service, which looks at the board every few minutes and does the next step for each ticket that has one. Discord is optional: without it, messages are only in the factory's log. The weekly results are a page that the factory adds by pull request to a repository of the owner's choice; it is off until one is chosen. The limits and rules are settings in `factory/config.yaml` in the `factory-site` repository, and a change to them takes effect without a restart.
 
 ## Folder map
 
@@ -35,7 +35,7 @@ The code is in six folders at the top of the repository. The three on the left o
 | `.claude-plugin/` | What makes the repository a Claude Code plugin |
 | `archive/` | The earlier prototype. Nothing in it is used |
 
-`v1` in a name, as in `core/ontology-v1/`, means the current version.
+`v1` in a name, as in `core/ontology-v1/`, means the present program. It is not a release number.
 
 ## How the parts fit
 

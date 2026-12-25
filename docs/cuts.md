@@ -15,7 +15,7 @@ A `factory.md` that still sets one of these keys is refused (`unknown setting`).
 
 ## The prototype, moved to `archive/`
 
-Version 1 does not use these. Each keeps its path under `archive/`, so `lib/board.py` is now `archive/lib/board.py`, and `git log --follow` shows its history. The prototype as it was released is commit `33bdbea`.
+The present program does not use these. Each keeps its path under `archive/`, so `lib/board.py` is now `archive/lib/board.py`, and `git log --follow` shows its history. The prototype as it was released is commit `33bdbea`, tag `archive/prototype`.
 
 | Part | New place |
 | --- | --- |
@@ -50,7 +50,7 @@ Files that stay lost the parts that needed the ones above. The last full version
 | `lib/notify.py` | The refresh of the board message |
 | `lib/wall.py` | Reading an area's `source` file; an area that has one is refused |
 
-`lib/area.py`, `items.py`, `notify.py`, `plugincopy.py`, `prepare.py` and `wall.py` still hold functions that only the prototype called: version 1 uses other parts of the same files.
+`lib/area.py`, `items.py`, `notify.py`, `plugincopy.py`, `prepare.py` and `wall.py` still hold functions that only the prototype called: the present program uses other parts of the same files.
 
 ## Moved
 

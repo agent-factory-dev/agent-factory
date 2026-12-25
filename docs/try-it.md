@@ -29,7 +29,7 @@ All commands run in the folder cloned in the README's first try. Needed:
 
 2. Make a GitHub App, as [the install guide](install.md#github-identity-an-app-first-choice) describes, and store its private key in the keychain under the name `agent-factory-app-key-<org>`. The App is a robot identity that the factory uses on GitHub instead of a person's GitHub account. It has two numbers that the installer needs.
 
-3. Give the `gh` sign-in the permissions the installer needs, and run the installer. It creates a private repository called `work` for ideas and tickets, a project board, and a background service on the Mac. An organization that is already in use may have issue types, fields or a project that the installer changes and cannot put back: save them first, as [What cannot be put back](install.md#what-cannot-be-put-back) says.
+3. Give the `gh` sign-in the permissions the installer needs, and run the installer. It creates a private repository called `factory-site` for ideas and tickets, a project board, and a background service on the Mac. An organization that is already in use may have issue types, fields or a project that the installer changes and cannot put back: save them first, as [What cannot be put back](install.md#what-cannot-be-put-back) says.
 
    ```sh
    export PATH="$PWD/bin:$PATH"
@@ -37,7 +37,7 @@ All commands run in the folder cloned in the README's first try. Needed:
    factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
    ```
 
-   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error, unless the output names one. After those steps, run it again until only the optional steps are left; the exit code is then 0. Two steps are optional, and each stays listed until it is done: an alarm at [healthchecks.io](https://healthchecks.io) for when the factory stops, and a Discord bot for messages. The factory can start without either. To stop the alarm step being listed, set `dead_man_keychain_item: null` in `factory/config.yaml` of the `work` repository.
+   The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error, unless the output names one. After those steps, run it again until only the optional steps are left; the exit code is then 0. Two steps are optional, and each stays listed until it is done: an alarm at [healthchecks.io](https://healthchecks.io) for when the factory stops, and a Discord bot for messages. The factory can start without either. To stop the alarm step being listed, set `dead_man_keychain_item: null` in `factory/config.yaml` of the `factory-site` repository.
 
 4. Write a ticket in a file. This example, `ticket.md`, is for a command-line tool called `mytool`:
 

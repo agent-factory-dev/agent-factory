@@ -2,7 +2,7 @@
 
 What the factory has done so far, what it does not do, and how to check the main claims.
 
-Facts marked *(private record)* come from the factory's private `work` repository, its event log or the project's private notes. They are stated here and cannot be opened.
+Facts marked *(private record)* come from the factory's private `factory-site` repository, its event log or the project's private notes. They are stated here and cannot be opened.
 
 ## The trial
 
@@ -27,7 +27,15 @@ Two weaknesses of the checker are known from the trial. In both it noted the lim
 
 ## The first install on a new organization
 
-On 23 and 24 December 2026 the factory was installed on a new, empty organization on GitHub's free plan, with one private repository. One ticket went from idea to Done *(private record)*. A fault in the program stopped it on the way and was [fixed](https://github.com/agent-factory-dev/agent-factory/pull/130), another [delayed it](https://github.com/agent-factory-dev/agent-factory/pull/135), and a person made the merge. The install guide was corrected afterwards and has not been followed again from the start.
+On 23 and 24 December 2026 the factory was installed on a new, empty organization on GitHub's free plan, with one private repository. One ticket went from idea to Done *(private record)*. A fault in the program stopped it on the way and was [fixed](https://github.com/agent-factory-dev/agent-factory/pull/130), another [delayed it](https://github.com/agent-factory-dev/agent-factory/pull/135), and a person made the merge. The install guide was corrected afterwards.
+
+On 25 December 2026 the factory was taken out of the organization and installed again five times, each time followed by one small idea for the same test project. All five became merged code *(private record)*. The merges were made by hand, because the repository is private and on the free plan. What went wrong on the way:
+
+- in the first run GitHub answered with errors and the installer stopped; it now [waits and goes on](https://github.com/agent-factory-dev/agent-factory/pull/144). GitHub's errors did not come back in the later runs, so only tests with a stand-in for GitHub show this;
+- in the third run the ticket asked for a check that the builder is not allowed to run, and was corrected by hand; such a ticket is now [written again before it is built](https://github.com/agent-factory-dev/agent-factory/pull/145);
+- in the fourth run the build continued a branch left from an earlier installation, met a merge conflict and resolved it by itself.
+
+Before the fifth run a project board of the same name, holding a card, was placed in the organization. The installer [stopped without changing it](https://github.com/agent-factory-dev/agent-factory/pull/146), and went on after that board was renamed.
 
 ## What it does not do
 
@@ -37,7 +45,7 @@ On 23 and 24 December 2026 the factory was installed on a new, empty organizatio
 - Its checker can miss faults, as the results above show. The program merges only what the checker passed. The same change moved onto a newer main branch is not checked again when git reproduces every file exactly; the repository's tests alone cover that combination. Those tests matter as much as the checker.
 - The commands that the factory's Claude sessions run are held in the sandbox built into macOS, which limits the files and network they can reach. It is not a separate computer or user, and is meant to contain mistakes, not a determined attacker.
 
-Not shown yet: the corrected install guide followed from the start on a new organization, the factory merging its own weekly page of results, and a button pressed in Discord while the factory is stopped.
+Not shown yet: an installation in an organization that is already in use, work in a large or older codebase, the factory merging its own weekly page of results, and a button pressed in Discord while the factory is stopped.
 
 ## Claims and how to check them
 

@@ -70,9 +70,16 @@ For real work, [set it up on a GitHub organization and file a first ticket](docs
 
 In the trial, on 22 and 23 December 2026, 20 test ideas were filed and 17 became merged code: linkcheck pull requests [15](https://github.com/agent-factory-dev/linkcheck/pull/15) to [31](https://github.com/agent-factory-dev/linkcheck/pull/31). The other 3 ideas scored too low to be taken up. The checker sent 5 of the 17 back once, and one of the 17 needed a decision from a person. [Numbers, limits and how to check the main claims](docs/evidence.md)
 
-## Not proven yet
+## Early version
 
-Version 1 is not released; the tag `v1.0.0` belongs to an [earlier prototype](archive/README.md), which is unused here. `v1` in a name means this new version. The trial used one test project and Claude-drafted ideas. Installed once on a new, empty organization, it took one ticket from idea to Done after a program fault was fixed; a person merged it (private repository, free plan). The corrected guide has not been followed again. It has run only one ticket at a time.
+This is v0.2.0. It fits small changes in small projects, on a Mac, with a person who supplies or picks the ideas. Commands, settings and names may still change between versions. It becomes version 1 after it has done real work in projects that were not made to test it.
+
+Not shown yet:
+
+- work in a large or older codebase: the trial used one small test project and ideas drafted by Claude;
+- an installation in an organization that already uses GitHub's project boards and issue fields for other work;
+- more than one ticket at a time;
+- the installer going on after a real fault of GitHub, which only tests with a stand-in for GitHub cover.
 
 ## Read more
 
