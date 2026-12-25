@@ -1,7 +1,6 @@
 """v1 ontology tests. Run: `uv run --with pytest pytest tests/factory/test_ontology.py`, or `tests/run-all.sh --noclaude v1_ontology`
 (tests/test_v1_ontology.sh runs this file as a script and prints one `ok` line per test)."""
 
-import hashlib
 import sys
 import tempfile
 from pathlib import Path
@@ -70,7 +69,6 @@ def test_unknown_names_raise_with_the_known_list():
     o = ont.load()
     for fn, bad, known in [
         (o.state, "Nowhere", "Inbox"),
-        (o.jobtype, "Chore", "Feature"),
         (o.block_reason, "idea-invalid", "needs-access"),
         (o.source, "stranger", "agent-in-work"),
         (o.object_type, "widget", "ticket"),
@@ -121,13 +119,6 @@ def test_yaml_subset_reader():
     assert got == {"a": [{"x": 1, "y": ["p", "q"]}, "z: w"], "b": "c # d", "c": {"k": True}}, got
     for bad in ("a: 1\na: 2\n", "a: {b: 1}\n", "a:\n\t- b\n"):
         raises(ont.OntologyError, ont.parse, bad)
-
-
-def test_prototype_ontology_untouched():
-    # sha256 of core/ontology.yaml at commit 33bdbea, the prototype's release. Pinned, not read from git: CI clones have no tags or main.
-    want = "2cce9ca7b8b0521737fd6ff351446acc11fa830c98b73d2a1a171f1f85eba70b"
-    got = hashlib.sha256((ROOT / "core" / "ontology.yaml").read_bytes()).hexdigest()
-    assert got == want, f"core/ontology.yaml is not the prototype's (commit 33bdbea): sha256 {got}, want {want}"
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Metrics from the event log (control/events.py) and nothing else, so the dashboard, `factory summary` and the weekly page
+"""Metrics from the event log (control/events.py) and nothing else, so `factory summary` and the weekly page
 count the same way and need no GitHub.
 
 Three things a Status change does not say are events of their own, written by reports/stages/weekly.py:
@@ -164,28 +164,6 @@ def results(log, start, end):
             if s in stays
         ],
     }
-
-
-def working(log, now):
-    """The items in a working state now, longest there first."""
-    rows = [
-        {
-            "item": it.name,
-            "job_type": it.kind,
-            "state": it.state,
-            "seconds": max(0, int((now - it.since).total_seconds())),
-            "stuck": it.stuck is not None,
-        }
-        for it in replay(log).values()
-        if it.state in WORKING
-    ]
-    return sorted(rows, key=lambda r: -r["seconds"])
-
-
-def last_week(now):
-    """What the dashboard shows: the results of the last 7 days and the items being worked. None when there is no event yet."""
-    log = read()
-    return {"results": results(log, now - WEEK, now), "working": working(log, now)} if log else None
 
 
 # ---- the words ----

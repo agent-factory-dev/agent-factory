@@ -174,7 +174,7 @@ def usage(ctx, day):
 
 
 def metrics(week):
-    """The week's metrics in short; the full tables are on the dashboard and the weekly page."""
+    """The week's metrics in short; the full tables are on the weekly page and in `factory summary --week`."""
     merged = f", so {week['merge_rate']:.0%} were merged" if week["merge_rate"] is not None else ""
     lines = [f"**Last 7 days:** {len(week['done'])} done, {week['dropped']} given up{merged}."]
     if week["done"]:

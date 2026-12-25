@@ -85,12 +85,6 @@ def test_the_six_folders_are_packages_with_a_readme():
         assert lines[0].startswith("# ") and len([line for line in lines[1:] if line]) == 2, name
 
 
-def test_the_installer_copies_the_six_folders():
-    tree = ast.parse((ROOT / "bin" / "factory-install").read_text(encoding="utf-8"))
-    extra = next(n.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "EXTRA")
-    assert set(FOLDERS) <= set(ast.literal_eval(extra))
-
-
 def test_no_two_folders_have_a_command_or_a_stage_of_the_same_name():
     for kind in ("cmd", "stages"):
         names = Counter(p.name for d in FOLDERS for p in (ROOT / d / kind).glob("*.py"))

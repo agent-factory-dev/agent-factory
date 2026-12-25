@@ -31,7 +31,6 @@ MAC_FILES = {
     "lib/egress.py",
     "lib/prepare.py",
     "lib/sandbox.py",
-    "lib/starter.py",
     "lib/wall.py",
     "tests/run-all.sh",
     "tools/ci_scope.py",

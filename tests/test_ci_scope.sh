@@ -38,15 +38,15 @@ def diff_of(*paths):
     return run("main", commit())
 
 LINUX = ["control/a.py", "delivery/a.py", "github/a.py", "ideas/a.py", "reports/a.py", "setup/a.py", "lib/a.py", "tests/factory/fakegh/x.py", "tests/test_v1_x.sh", "core/ontology-v1/x.yaml", "templates/x.yaml", "docs/x.md",
-         "agents/roles/checker.md", "lib/projects.py", "bin/factory", "bot/bot.py", "tests/test_old.sh", "tests/tmpdir.sh", "tests/classes.txt",
+         "agents/roles/checker.md", "lib/lock.py", "bin/factory", "bot/bot.py", "tests/test_old.sh", "tests/tmpdir.sh", "tests/classes.txt",
          "tools/lint_hardcoded.py", "CLAUDE.md", "README.md", "docs/ci.md"]
 for p in LINUX: ok(f"linux: {p}", diff_of(p) == (0, "linux"))
 ok("linux: all of them at once", diff_of(*[p for p in LINUX if p != "tests/classes.txt"]) == (0, "linux"))
 # the Mac list the deliverable names: a change to one of these waits for a Mac
-MAC = {"lib/sandbox.py", "lib/wall.py", "lib/egress.py", "lib/prepare.py", "lib/starter.py",
+MAC = {"lib/sandbox.py", "lib/wall.py", "lib/egress.py", "lib/prepare.py",
        "delivery/session.py", "tests/factory/test_build.py", "delivery/runner.py", "control/contracts.py", "delivery/models.py",
        "control/service.py",
-       "delivery/stages/build.py", "agents/roles/builder.md", "templates/launchd/starter.plist", ".github/workflows/tests.yml",
+       "delivery/stages/build.py", "agents/roles/builder.md", "templates/launchd/com.agent-factory.loop.plist", ".github/workflows/tests.yml",
        ".github/workflows/nightly.yml", "tools/ci_scope.py", "tests/run-all.sh"}
 for p in sorted(MAC): ok(f"full: on the Mac list: {p}", diff_of("control/a.py", p) == (0, "full"))
 ok("full: a Mac-only test", diff_of("control/a.py", "tests/test_wall.sh") == (0, "full"))

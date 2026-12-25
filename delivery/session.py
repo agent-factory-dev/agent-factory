@@ -14,12 +14,12 @@ Where things are, under the factory home ($AGENT_FACTORY_HOME):
   v1/sessions/<session>/       job.json, handle.json, claude.json and claude.err (what claude printed), keeper.log, prepare.log,
                                origin.git, result.bundle, result.json. No session can read it. `lock` is held while the keeper lives;
                                `mark` is held open by everything it started, so what a kill left running is found and stopped.
-  v1/areas/<owner>__<repo>/    the repo's area, as in the prototype (lib/area.py): .factory/config is its own Claude config
+  v1/areas/<owner>__<repo>/    the repo's area (lib/area.py): .factory/config is its own Claude config
                                folder, .factory/plugin its pinned plugin copy (agents/roles of the code that runs, checked against
                                its lock before each session), .factory/work the clones. NO_REPO is for sessions without a repo or an area.
 
 What a session holds: an env built from an allowlist (lib/wall.py), and for the login the long-lived Claude token from the
-keychain when there is one (docs/projects.md), else the area's own login (`factory-login <area>`). Claude Code keeps that
+keychain when there is one (docs/install.md), else the area's own login (`factory-login <area>`). Claude Code keeps that
 token from the commands the session runs (SCRUB). The GitHub token never comes near it: the keeper gets it on stdin, uses it for
 the fetch and writes it nowhere.
 """
@@ -48,7 +48,7 @@ if __name__ == "__main__":
 from control.contracts import CLAUDE_DOWN, LOG_IN, USAGE_LIMIT, ContractError, iso, validate
 from delivery import models
 from delivery.runner import RESULT_SHAPE, SessionResult
-from lib import area, claude_result, items, plugincopy, prepare, sandbox, starter, wall
+from lib import area, claude_result, items, plugincopy, prepare, sandbox, wall
 
 GITHUB = "https://github.com"  # the github config may name another place (`git_url`)
 NO_REPO = "_none"  # GitHub names have no leading underscore
@@ -56,7 +56,7 @@ RESULT_REF = "refs/factory/result"
 PREPARE = ("uv", "sync", "--frozen")
 KEEPER_ENV = ("PATH", "LANG", "TERM", "HOME", "USER", "LOGNAME", "TMPDIR", "FACTORY_CLAUDE", "UV_PYTHON_INSTALL_DIR")
 LOGIN, SCRUB = "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
-CLAUDE_ITEM = starter.KEYCHAIN_ITEM  # the keychain item with the long-lived Claude token; tests name one that does not exist
+CLAUDE_ITEM = "agent-factory-claude-token"  # the keychain item with the long-lived Claude token; tests name one that does not exist
 START_WAIT = 20  # seconds `start` waits for the keeper's handle  # lint: ok
 GIT_SECONDS = 600  # the longest one git command may take  # lint: ok
 NO_ACCESS = re.compile(r"not found|authentication failed|could not read username|error: 40[13]", re.IGNORECASE)  # git: GitHub said no

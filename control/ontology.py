@@ -166,9 +166,6 @@ class Ontology:
     def state(self, name):
         return self._check("state", name, self.states)
 
-    def jobtype(self, name):
-        return self._check("job type", name, self.jobtypes)
-
     def block_reason(self, name):
         return self._check("block reason", name, self.block_reasons)
 

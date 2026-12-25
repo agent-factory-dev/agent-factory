@@ -121,12 +121,12 @@ Use the item names noted from the config. The commands below have the names the 
 | `agent-factory-app-key-<org>` | `security delete-generic-password -s agent-factory-app-key-<org> -a <org>` | The App's private key stays on the Mac |
 | `agent-factory-machine-user-<org>` | `security delete-generic-password -s agent-factory-machine-user-<org> -a <org>` | The token stays on the Mac |
 | `agent-factory-healthchecks-<org>` | `security delete-generic-password -s agent-factory-healthchecks-<org> -a <org>` | The ping address stays on the Mac |
-| `agent-factory-claude-token`, the Claude token | `security delete-generic-password -s agent-factory-claude-token -a claude`, only when no other site and no [project tool](projects.md) uses it | A long-lived Claude token stays usable on this Mac |
+| `agent-factory-claude-token`, the Claude token | `security delete-generic-password -s agent-factory-claude-token -a claude`, only when no other site uses it | A long-lived Claude token stays usable on this Mac |
 
 ## 7. The Mac
 
 First, for each area that `factory-login` signed in: `CLAUDE_CONFIG_DIR=<area>/.factory/config claude auth logout`. It does not work
-once the folder has moved. Then, when no other site and no [project tool](projects.md) uses `<home>`, move the whole folder elsewhere.
+once the folder has moved. Then, when no other site uses `<home>`, move the whole folder elsewhere.
 
 On a Mac that keeps another site, move only `v1/config/<org>.yaml`, `v1/discord/<org>.json`, `v1/locks/loop-<org>.lock`, the folders
 `v1/areas/<org>__*` and the session folders that `grep -l '<org>/' <home>/v1/sessions/*/job.json` lists, each with the file
@@ -150,8 +150,6 @@ it read. `events`, `logs`, `drop` and `v1/service` are shared by the sites and s
 | `logs` | Move it | Nothing |
 | `drop`, Ideas that sessions handed over | Move it | Ideas not yet filed stay unfiled |
 | `bot`, the folder with `bot.json` | Move it. A link: remove the link. Move the folder it leads to only if nothing else uses that bot | The bot's token stays on the Mac |
-| `plugin` in `<home>`, only after `factory-install` | Move it | Disk space |
-| `factory-login`, `factory-bot`, `factory-dashboard`, links in `~/.local/bin`, only after `factory-install` | `rm` the three links | Commands that lead nowhere once `plugin` is gone |
 | `factory-prepare-*` folders in the per-user temp folder | Removed after each use. macOS clears one that a crash left | Disk space |
 | `af-*` folders in `/private/tmp`, the temp folder of a checker session | Removed after each session. macOS clears one that a crash left | Disk space |
 | `admin:org`, `project`, `workflow`, scopes of the `gh` login | Last of all: `gh auth refresh --remove-scopes admin:org,project,workflow`, naming only those added for the factory | The login keeps these rights |

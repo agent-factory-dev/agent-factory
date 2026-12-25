@@ -67,9 +67,6 @@ UNDER_HOME = re.compile(
 
 # Paths the scan finds that neither `factory install` nor the loop makes. Any other path needs a removal step.
 NOT_OF_A_SITE = {
-    "starter": "the project tool (docs/projects.md)",
-    "projects.json": "the project tool",
-    "notify.log": "lib/notify.py's log notifier, which no code of a site calls",
     ".local/bin/uv": "the user's own uv, only looked for",
     ".cargo/bin/uv": "the same",
 }

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Scans of the whole source tree (moved here from tests 10, 18, 20 and 27a): plain grep and Python, so CI also runs them on
-# Linux for every PR (.github/workflows/tests.yml, job linux).
+# Scans of the whole source tree with plain grep, so CI also runs them on Linux for every PR (.github/workflows/tests.yml, job linux).
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -P)"
@@ -11,28 +10,7 @@ ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 # the factory's code, beside the helpers in lib/ (control.FOLDERS)
 SIX="control delivery github ideas reports setup"
 
-# ---- lists that belong to core/ontology.yaml
-python3 -I - "$ROOT" <<'PY'
-import re, sys, pathlib, importlib.util
-root = pathlib.Path(sys.argv[1])
-spec = importlib.util.spec_from_file_location("o", root / "core" / "ontology.py")
-o = importlib.util.module_from_spec(spec); spec.loader.exec_module(o)
-bad = []
-for f in sorted((root / "bin").iterdir()) + [root / "lib" / "wall.py"]:
-    if not f.is_file() or f.suffix == ".pyc":
-        continue
-    # a stage list = three or more stage names inside quotes within one bracket/brace pair or line
-    for n, line in enumerate(f.read_text(errors="replace").splitlines(), 1):
-        if len({s for s in o.load()["stages"] if re.search(r"""["']%s["']""" % s, line)}) >= 3:
-            bad.append(f"{f.name}:{n}: {line.strip()}")
-for b in bad: print(b)
-sys.exit(1 if bad else 0)
-PY
-ok "no hard-coded stage list in bin/ or lib/" $?
-! grep -rnE --exclude-dir=__pycache__ "(sent-back-limit|needs-approval|over-budget).*(sent-back-limit|needs-approval|over-budget)" bin/ lib/ $SIX; ok "no held-reason list in bin/ or the code" $?
-
-# ---- every python subprocess the factory starts uses -I; no test bypass in bin/ or the code
-! grep -rn "FACTORY_TEST_FAKE_CLAUDE" bin lib $SIX; ok "no FACTORY_TEST_FAKE_CLAUDE in bin/ or the code" $?
+# ---- every python subprocess the factory starts uses -I
 ! grep -rn "sys.executable" bin lib $SIX | grep -v '"-I"'; ok "every sys.executable subprocess passes -I" $?
 # any path to a factory script (BIN / "x", ROOT / "bin" / "x") in a command must follow "-I" (a shebang would start it without -I)
 ! grep -rnE '(BIN|"bin") / "' bin lib $SIX | grep -v SourceFileLoader | grep -v '"-I"'; ok "every subprocess of a factory python script passes -I" $?
@@ -44,11 +22,4 @@ printf 'https://github.com/agent-factory-dev/x\n' > "$SCAN/org"; printf 'agent-f
 ! named "$SCAN/org" >/dev/null && named "$SCAN/person" >/dev/null; ok "...a link to the org passes, a person's name beside it does not" $?
 printf 'rest("GET", f"/users/{slug}")\n' > "$SCAN/route"; printf '/%s/x/{y}\n' Users > "$SCAN/home"
 ! named "$SCAN/route" >/dev/null && named "$SCAN/home" >/dev/null; ok "...GitHub's route for a user passes, a home path does not" $?
-
-# ---- one parser for notify.json
-grep -rIn "notify.json" bin lib $SIX | grep -v "^lib/notify.py\|^lib/area.py" | grep -v "#" | grep -q . && n=1 || n=0
-[ $n = 0 ]; ok "notify.json is named only in lib/notify.py (one parser) and its tools" $?
-
-# ---- no code reads sites/ under a factory home
-! grep -rnIE '/ "sites"|"sites" /|sites_dir|/sites/' "$ROOT/bin" "$ROOT/lib" $(printf "$ROOT/%s " $SIX) | grep -v __pycache__; ok "grep: no code reads sites/ under a factory home" $?
 exit $fail

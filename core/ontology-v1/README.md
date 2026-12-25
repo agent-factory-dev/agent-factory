@@ -2,7 +2,6 @@
 
 One YAML file per topic. Together they are the single source of every v1 name and meaning (SPEC.md, "Stance").
 Load and validate them with `control/ontology.py`. An unknown name is an error that lists the known names, never a guess.
-The prototype's `core/ontology.yaml` is a separate thing: [core/README.md](../README.md) says who still reads it.
 Values (limits, bars, counts) are config, not ontology (D08): these files hold names and meanings; `limit:` keys name a config value.
 
 | File | Holds |
