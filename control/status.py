@@ -136,7 +136,7 @@ def finish(item):
 
 
 def _records():
-    """The folder of the records of this org: a Mac may run a loop for each of two, and both have a work repo."""
+    """The folder of the records of this org: a Mac may run a loop for each of two, and both have a site repo."""
     return events.path().with_name(f"{events.path().stem}.moving") / github.client().org
 
 

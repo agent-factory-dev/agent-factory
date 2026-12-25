@@ -26,7 +26,7 @@ _ont = ontology.default()
 _views = ontology.parse(views.FILE.read_text(encoding="utf-8"), str(views.FILE))["views"]
 WORKING = tuple(_views["Stuck"]["status"])  # the states the board's Stuck view watches
 SESSIONS = (STATE.BUILDING, STATE.CHECKING)  # a Claude session works all through these; Shaping is also a queue
-_KINDS = {name.lower(): name for name in _ont.jobtypes}  # work.idea.7 is an Idea; work.ticket.7 does not say
+_KINDS = {name.lower(): name for name in _ont.jobtypes}  # factory-site.idea.7 is an Idea; factory-site.ticket.7 does not say
 # contracts.send_back's words when the last round is used up, now and in older event logs
 _OVER = re.compile(r"\bit needed \d+ fix(?:es)?, and the most allowed is \d+|\bround \d+ of at most \d+")
 

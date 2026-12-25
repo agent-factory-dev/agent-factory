@@ -1,13 +1,13 @@
 # Install a site
 
-A site is one GitHub org: a private `work` repo that holds every idea and ticket, one project board, and a loop service on a Mac.
+A site is one GitHub org: a private `factory-site` repo that holds every idea and ticket, one project board, and a loop service on a Mac.
 `factory install` sets all of it up and lists what only a person can do. It is safe to repeat: it looks first and changes only what is missing.
 
 ```sh
 bin/factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
 ```
 
-Run it, do the steps it lists and run it again with the same options, until only the optional steps (the alarm, the Discord bot) are left.
+Run it, do the steps it lists and run it again with the same options, until only the optional steps (the alarm, the Discord bot) are left. When GitHub fails on its side, the install waits and goes on by itself.
 Then start the work: `bin/factory start <org>`, and file [a first ticket](#the-first-ticket).
 
 ## Before the first run
@@ -24,7 +24,7 @@ Then start the work: `bin/factory start <org>`, and file [a first ticket](#the-f
 - The `gh` command signed in as an owner of the org, and a login that may do this: `gh auth refresh -s admin:org,project,workflow`.
 - A git checkout of this repo. The service runs from its own copy of the commit checked out there, in `$AGENT_FACTORY_HOME/v1/service/`, so the checkout may change or go afterwards.
 - A Mac that stays on power with its lid open: the service holds off idle sleep, not the sleep of a closed lid.
-- A `work` repo that exists already must be private and have at least one commit. A config that is there already is used on a Mac without a
+- A `factory-site` repo that exists already must be private and have at least one commit. A config that is there already is used on a Mac without a
   site for the org only when the `gh` login is an owner of the org and its `github.api_url` is the template's.
 
 ## A repo the factory can work in
@@ -47,9 +47,12 @@ The factory changes some things an org may already have, and keeps no record of 
 
 - the descriptions of the issue types it uses under an existing name, such as GitHub's `Bug` and `Feature` (a disabled one is also enabled);
 - the description of an issue field it finds under one of its names, such as GitHub's `Priority`, and the names and order of that field's options;
-- in a project already called `Work`: its Status options, and the layout, filter, fields, sort, grouping and columns of views that have the
+- in an empty project already called `Factory Site`: its Status options, and the layout, filter, fields, sort, grouping and columns of views that have the
   factory's view names (the last three are changed by hand, as the installer asks);
 - where Discord channels listed under `discord.archive` were before they were moved.
+
+A project called `Factory Site` that holds items and that the factory did not make stops the install, because the loop clears the Status of
+cards it did not file. Rename that project first. The factory's own board needs no such care on a rerun.
 
 Save them before the first run, and keep the files. [Removing a site](uninstall.md) puts them back by hand.
 
@@ -60,7 +63,7 @@ gh project list --owner <org>
 gh project field-list <number> --owner <org> --format json > project-fields-before.json
 ```
 
-The last command is only for an existing `Work` project. Note its views by hand. Note also which repos, project, issue types, fields and
+The last command is only for an existing `Factory Site` project. Note its views by hand. Note also which repos, project, issue types, fields and
 Discord channels with the factory's names exist already, and the category of each channel before it is listed under `discord.archive`.
 
 ## What it does, in order
@@ -68,10 +71,10 @@ Discord channels with the factory's names exist already, and the category of eac
 | Part | What it does | Again, on a rerun |
 |---|---|---|
 | 1. Owner steps | Checks that the org exists, that the repos named for a new config are in it, and the GitHub identity (below). Without a working identity it stops here and has changed nothing | the same, without the named repos |
-| 2. Work repo | Creates `<org>/work`, private. A public one stops the install | leaves it |
+| 2. Site repo | Creates `<org>/factory-site`, private. A public one stops the install | leaves it |
 | 3. Site config | Writes `factory/config.yaml` there from `templates/site-config.yaml`, with the options below, `paused: true` and keychain item names that end in the org | never edits it, and names the options that differ from it |
 | 4. Board | `factory board build`, then `factory board check`: the project, its fields and views, the issue types and the issue forms | repairs what differs from the ontology |
-| 5. Access and readiness | With the factory's own identity: checks that it reaches the work repo, the board, each enabled repo and the results repo, and prints the readiness level of each enabled repo | the same |
+| 5. Access and readiness | With the factory's own identity: checks that it reaches the site repo, the board, each enabled repo and the results repo, and prints the readiness level of each enabled repo | the same |
 | 6. Loop service | `factory service install`, once the identity can read the config and the board | leaves a loaded one, also when it runs another commit. One that is not loaded, whose program is gone, or that runs from a checkout is installed again |
 | 7. Alerts | Checks the dead-man check and the Discord bot (below). Also when part 1 stopped the run | the same |
 
@@ -91,7 +94,7 @@ The options fill in a new config. Afterwards the config is the place to change t
 The installer prints only the ones that are missing, with the names filled in. Secrets go into the macOS keychain; only factory code reads them.
 `<item>` is the keychain item named in the site config. A new config names them after the org: `agent-factory-app-key-<org>`,
 `agent-factory-machine-user-<org>` and `agent-factory-healthchecks-<org>`. The config is at
-`https://github.com/<org>/work/blob/HEAD/factory/config.yaml`.
+`https://github.com/<org>/factory-site/blob/HEAD/factory/config.yaml`.
 
 A ticket's records (who holds it, the check's verdict, its split, its scores) count only when the identity named in the config wrote them.
 After a change to another App, to another machine user or to the other kind of identity, the factory does not read what the one
@@ -122,7 +125,7 @@ merged before the change is not followed to where it went, and a ticket made bef
 2. Signed in as it, make a fine-grained token at https://github.com/settings/personal-access-tokens/new with the org as resource owner, all repositories,
    repository permissions Contents, Issues and Pull requests: read and write, and organization permission Projects: read and write.
 3. Store it; the command asks for it: `security add-generic-password -U -s <item> -a <org> -w`
-4. Give it the Write role in the work repo, in each enabled repo and in the results repo, if one is named: `https://github.com/<repo>/settings/access`.
+4. Give it the Write role in the site repo, in each enabled repo and in the results repo, if one is named: `https://github.com/<repo>/settings/access`.
 5. Give it the Write role on the board: the project's Settings, Manage access (`<url>/settings/access`).
 
 The installer checks this account's role in the repos and on the board. It cannot check the token's own permissions.

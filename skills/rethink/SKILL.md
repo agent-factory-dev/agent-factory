@@ -1,7 +1,7 @@
 ---
 name: rethink
 description: Question the owner about one item that is stuck in Rethink until it is clear, then hand the factory the verdict - shape it from a rewritten text, or drop it.
-argument-hint: "work#<number>"
+argument-hint: "factory-site#<number>"
 disable-model-invocation: true
 allowed-tools: Bash(factory idea show *), Bash(mktemp -d)
 ---
@@ -9,7 +9,7 @@ allowed-tools: Bash(factory idea show *), Bash(mktemp -d)
 
 An item is in Rethink when the factory could not turn it into work, or found the idea behind it wrong. The owner decides what becomes of it. You question them until that is clear. The factory's own code changes the issue; you never do, and you need no login or token for it.
 
-The item: `$ARGUMENTS` (`work#7` is issue 7 of the org's work repo). If it is empty, ask which one.
+The item: `$ARGUMENTS` (`factory-site#7` is issue 7 of the org's site repo). If it is empty, ask which one.
 
 1. **Read it.** The org is the GitHub org whose board the item is on. If the owner has not named it, look in `~/.agent-factory/v1/config/`: one `<org>.yaml` there is the answer, otherwise ask.
 
@@ -28,7 +28,7 @@ The item: `$ARGUMENTS` (`work#7` is issue 7 of the org's work repo). If it is em
    ```json
    {
      "kind": "rethink",
-     "item": "work.idea.7",
+     "item": "factory-site.idea.7",
      "verdict": "shape",
      "why": "The idea was right but named no format; it is plain text, one line per link.",
      "body": "### What\n\nPrint file and line of each broken link, as `file:line: url`.\n\n### Why\n\nLong files are hard to search by hand.\n\n### Decided\n\n- Plain text only; JSON output is out of scope.\n- Done when a test shows the line number of a broken link in a file with two of them."
@@ -38,12 +38,12 @@ The item: `$ARGUMENTS` (`work#7` is issue 7 of the org's work repo). If it is em
    For `drop`, leave out `body`:
 
    ```json
-   {"kind": "rethink", "item": "work.idea.7", "verdict": "drop", "why": "The editor plugin shows this already."}
+   {"kind": "rethink", "item": "factory-site.idea.7", "verdict": "drop", "why": "The editor plugin shows this already."}
    ```
 6. **Hand it over.**
 
    ```bash
-   factory drop /tmp/example/drop.json
+   factory drop /tmp/example/drop.json --org example-org
    ```
 
    If it is refused, fix what it names and run it again. Then tell the owner that the factory applies it at its next round. If they change their mind before that, hand in a new verdict: the newest one that waits counts.

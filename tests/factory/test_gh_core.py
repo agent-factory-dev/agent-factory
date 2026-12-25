@@ -13,7 +13,7 @@ from github import core as ghcore
 from github import fields, issues, pulls
 from tests.factory.fakegh import core as fake
 
-REPO = "lab/work"
+REPO = "lab/factory-site"
 
 
 def raises(exc, fn, *a, **k):
@@ -173,6 +173,24 @@ def test_graphql_queries_and_errors():
     t = clock.now
     c.graphql(m, {"id": "y"})
     assert clock.now - t >= fake.CFG["min_mutation_spacing_s"]
+
+
+def test_graphql_asks_again_when_github_answers_with_its_own_fault():
+    c, _server, clock, _ = fake.make_core(min_mutation_spacing_s=0)
+    fault = {"errors": [{"message": "Something went wrong while executing your query on 2026-01-01T00:00:00Z."}]}
+    left, real = [2], c._send
+
+    def send(*args, **kw):
+        if left[0]:
+            left[0] -= 1
+            return fault
+        return {"data": {"ok": 1}} if args[1] == "/graphql" else real(*args, **kw)
+
+    c._send = send
+    assert c.graphql("query X { x }") == {"ok": 1} and clock.sleeps == [2, 4]
+    left[0] = 1
+    raises(ghcore.GHError, c.graphql, "mutation X { x }")  # it may have been done
+    assert clock.sleeps == [2, 4]
 
 
 def test_config_is_checked_and_urls_are_closed():

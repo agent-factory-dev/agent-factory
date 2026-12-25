@@ -130,7 +130,7 @@ def named(w, what, body):
     issue_fields = server.issue_fields.get(ORG, [])
     projects = server.projects.values()
     if what == f"POST /orgs/{ORG}/repos":
-        return [("work repo", body["name"])]
+        return [("site repo", body["name"])]
     if what == "CommitFiles":
         return [("", a["path"]) for a in body["fileChanges"]["additions"]]
     if re.fullmatch(rf"POST /orgs/{ORG}/issue-types|PUT /orgs/{ORG}/issue-types/\w+", what):
@@ -165,7 +165,7 @@ def test_all_that_the_installer_writes_to_github_has_a_removal_step():
             made = {n for what, body in seen for n in named(w, what, body)}
             want = board_fields.spec()
             names = {n for _, n in made}
-            assert {"work", PATH, want["title"], "Status", *want["types"], *want["issue-fields"], *want["project-fields"]} <= names
+            assert {"factory-site", PATH, want["title"], "Status", *want["types"], *want["issue-fields"], *want["project-fields"]} <= names
             covered_by_kind(made)
 
 

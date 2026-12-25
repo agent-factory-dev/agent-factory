@@ -16,7 +16,7 @@ from setup.boardbuild import fields as board
 from setup.cmd import board as cmd
 from tests.factory.fakegh import core as fake
 
-REPO = "lab/work"
+REPO = "lab/factory-site"
 
 
 def setup():
@@ -42,7 +42,7 @@ def live(c):
 def test_bare_org_gets_the_full_setup_then_no_changes():
     c, server = setup()
     code, out, _ = factory(c)
-    assert code == 0 and "done: create project Work" in out
+    assert code == 0 and "done: create project Factory Site" in out
     _, pf, ifs, types = live(c)
     assert [o["name"] for o in pf["Status"]["options"]] == list(ontology.default().states)
     kinds = {n: pf[n]["dataType"] for n in ("Since", "Rounds", "Code status", "Worker", "Target repo")}
@@ -129,7 +129,7 @@ def test_a_build_that_stops_shows_what_it_did_and_a_rerun_finishes():
     real = server.graphql_handlers[:]
     server.graphql_handlers[:] = [h for h in real if h[0] != "CreateField"]
     code, out, err = factory(c)
-    assert code == 1 and "done: create project Work" in out and "Since" not in out and err
+    assert code == 1 and "done: create project Factory Site" in out and "Since" not in out and err
     server.graphql_handlers[:] = real
     code, out, _ = factory(c)
     assert code == 0 and out.startswith("done: create project field Since") and factory(c)[1] == "no changes\n"
@@ -148,6 +148,22 @@ def test_a_project_field_hiding_an_issue_field_fails_loudly():
     fields.create_project_field(c, p["id"], "Impact", "NUMBER")
     code, _, err = factory(c)
     assert code == 1 and "its own field 'Impact'" in err
+
+
+def test_a_project_of_somebody_else_is_refused_before_any_change():
+    c, server = setup()
+    pid = projects.create(c, "lab", board_fields.spec()["title"])["id"]
+    projects.add_item(c, pid, issues.create(c, REPO, "t", "b")["node_id"])
+    before = json.dumps([server.projects, server.issue_fields, server.issue_types])
+    for args in ((), ("--dry-run",)):
+        code, out, err = factory(c, *args)
+        assert code == 1 and not out and "was not made by the factory" in err and "rename" in err
+    assert json.dumps([server.projects, server.issue_fields, server.issue_types]) == before
+    server.projects[pid]["title"] = "Theirs"
+    assert factory(c)[0] == 0 and len(server.projects) == 2  # renamed: the factory makes its own
+    own = live(c)[0]
+    projects.add_item(c, own, issues.create(c, REPO, "t2", "b")["node_id"])
+    assert factory(c)[:2] == (0, "no changes\n")  # its own board may hold items
 
 
 def test_a_closed_project_is_skipped_for_an_open_one_and_refused_alone():
@@ -181,6 +197,28 @@ def test_owner_core_goes_through_gh_and_reports_errors():
         assert e.status == 404
     else:
         raise AssertionError("a failed gh call did not raise")
+
+
+def test_owner_core_reads_again_after_a_fault_of_github_but_never_writes_again():
+    wrong = "gh: Something went wrong while executing your query on 2026-01-01T00:00:00Z. Please include `x` when reporting this issue."
+    for err in (wrong, "gh: HTTP 502", "gh: Bad Gateway (HTTP 502)"):
+        for do, tries in (
+            (lambda c: c.graphql("query X"), 2),
+            (lambda c: c.rest("GET", "/x"), 2),
+            (lambda c: c.graphql("mutation X"), 1),
+            (lambda c: c.rest("POST", "/x", {}), 1),
+        ):
+            calls, slept = [], []
+
+            def gh(args, stdin, calls=calls, err=err):
+                calls.append(args)
+                return (1, "", err) if len(calls) == 1 else (0, '{"data": {}}', "")
+
+            try:
+                do(OwnerCore(run=gh, sleep=slept.append))
+            except GHError:
+                assert tries == 1
+            assert (len(calls), len(slept)) == (tries, tries - 1), (err, tries, calls)
 
 
 if __name__ == "__main__":

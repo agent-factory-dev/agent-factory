@@ -2,6 +2,7 @@
 
 import argparse
 import io
+import json
 import os
 import re
 import subprocess
@@ -9,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -69,13 +71,28 @@ def status(org, site_=None):
             paused = f"cannot be read: {e}"
         else:
             board = str(e)
+    others = _left_for_others(org)
     return [
         f"site     {org}",
         f"config   {paused}",
         f"loop     {ran}",
         f"service  {service_state()[1]}",
         f"board    {board}",
+        *([f"drop     waiting for the loop of another org: {others}"] if others else []),
     ]
+
+
+def _left_for_others(org):
+    """ "other-org 2": the files in the drop folder that this org's loop leaves alone, by the org they name."""
+    found = Counter()
+    for path in (site.home().parent / "drop").glob("*.json"):
+        try:
+            theirs = json.loads(path.read_text(encoding="utf-8")).get("org")
+        except (OSError, ValueError, AttributeError):  # the loop deals with a file it cannot read
+            continue
+        if isinstance(theirs, str) and theirs.lower() != org.lower():
+            found[theirs] += 1
+    return ", ".join(f"{name} {n}" for name, n in sorted(found.items()))
 
 
 # ---- the launchd job ----

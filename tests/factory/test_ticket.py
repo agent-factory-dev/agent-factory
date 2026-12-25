@@ -14,6 +14,7 @@ from control import board_fields, pipeline, site
 from control.contracts import PRIORITY, SIZE, SOURCE, SOURCE_FIELD, STATE, TARGET_REPO
 from delivery.cmd import ticket as cmd
 from github import projects
+from github.core import GHError
 from tests.factory.stubs import ORG, STAGES, TARGET, TEMPLATE, WORK, World
 from tests.factory.test_filing import built
 
@@ -52,22 +53,22 @@ def test_a_hand_written_ticket_goes_through_the_gate_to_ready_and_on_to_done():
     with World(refinement="off") as w:
         built(w)
         site_with(w, TARGET)
-        assert run(w, *ARGS) == (0, "work.ticket.1", "")
-        issue, got = w.server.issues[(WORK, 1)], w.fields("work.ticket.1")
+        assert run(w, *ARGS) == (0, "factory-site.ticket.1", "")
+        issue, got = w.server.issues[(WORK, 1)], w.fields("factory-site.ticket.1")
         assert (issue["title"], issue["body"], issue["type"]["name"]) == ("Report the line", BODY, "Bug")
         assert (got["Status"], got["Code status"], got[SOURCE_FIELD]) == (STATE.READY, STATE.READY, SOURCE.YOU)
         assert (got[PRIORITY], got[SIZE], got[TARGET_REPO]) == ("p1", "S", TARGET)
         assert [(e["what"], e["from"], e["to"]) for e in w.events()] == [("16", "New", STATE.READY)]
         # and the line takes it from there, with the real triage and shaping switched off
         project = next(p for p in projects.list_projects(w.core, ORG) if p["title"] == board_fields.spec()["title"])
-        w.gh.items["work.ticket.1"] = next(c["values"] for c in projects.items(w.core, project["id"]) if c["issue"]["number"] == 1)
+        w.gh.items["factory-site.ticket.1"] = next(c["values"] for c in projects.items(w.core, project["id"]) if c["issue"]["number"] == 1)
         github.use(w.gh)
         found = {**STAGES, **{k: v for k, v in pipeline.discover().items() if k in ("triage", "shaping")}}
         for _ in range(12):
             assert w.tick(found).failed == []
-            if w.status("work.ticket.1") == STATE.CI:
-                w.checks("work.ticket.1", "success")
-        assert w.status("work.ticket.1") == STATE.DONE and issue["state_reason"] == "completed"
+            if w.status("factory-site.ticket.1") == STATE.CI:
+                w.checks("factory-site.ticket.1", "success")
+        assert w.status("factory-site.ticket.1") == STATE.DONE and issue["state_reason"] == "completed"
 
 
 def test_what_the_gate_refuses_is_not_filed():
@@ -92,14 +93,27 @@ def test_the_target_repo_must_be_named_when_there_are_two():
         site_with(w, TARGET, "lab/two")
         code, _, err = run(w, *ARGS)
         assert code == 1 and "Target repo is not set" in err and w.server.issues == {}
-        assert run(w, *ARGS, "--target-repo", "lab/two")[0] == 0 and w.fields("work.ticket.1")[TARGET_REPO] == "lab/two"
+        assert run(w, *ARGS, "--target-repo", "lab/two")[0] == 0 and w.fields("factory-site.ticket.1")[TARGET_REPO] == "lab/two"
 
 
 def test_a_failure_half_way_names_the_issue_and_leaves_no_status():
-    with World() as w:  # no board
+    with World() as w:  # no board: nothing is opened
         site_with(w, TARGET)
         code, _, err = run(w, *ARGS)
-        assert code == 1 and "no open project" in err and f"https://github.com/{WORK}/issues/1" in err and w.events() == []
+        assert code == 1 and "no open project" in err and "opened" not in err and w.events() == []
+    with World() as w:
+        built(w)
+        site_with(w, TARGET)
+        real = w.core.graphql
+
+        def graphql(query, variables=None):
+            if query.startswith("mutation"):
+                raise GHError(502, "down")
+            return real(query, variables)
+
+        w.core.graphql = graphql
+        code, _, err = run(w, *ARGS)
+        assert code == 1 and "down" in err and f"https://github.com/{WORK}/issues/1" in err and w.events() == []
 
 
 def test_it_signs_in_as_the_factory():

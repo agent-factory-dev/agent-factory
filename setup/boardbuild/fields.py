@@ -5,6 +5,7 @@ issue-field options it does not know stay. Status options must match exactly, so
 """
 
 from control import board_fields
+from control.status import CODE_STATUS
 from github import fields, hierarchy, projects
 
 SELECT = "single_select"
@@ -14,26 +15,66 @@ class BoardError(ValueError):
     pass
 
 
+class Unsettled(BoardError):
+    """GitHub does not show yet what was just written, or may not: look again later."""
+
+
+class Creates:
+    """Keeps a setup that starts over from creating a thing twice. GitHub's lists can lag behind, and a create that it answers
+    with an error may have been done. So a thing of `done` (the lines of the changes made) is never created again, and one whose
+    create failed is looked for LOOKS more times, with a wait before each, before the next try."""
+
+    LOOKS = 2
+
+    def __init__(self, done):
+        self.done, self.looks = done, {}  # looks: {line: how often it is still to be looked for}
+
+    def before(self, line):
+        if line in self.done:
+            raise Unsettled(f"GitHub does not show it yet: {line}")
+        if self.looks.get(line):
+            self.looks[line] -= 1
+            raise Unsettled(f"it may have been done although GitHub answered with an error: {line}")
+        self.looks[line] = self.LOOKS  # counts only if the create fails: else the line is in `done`
+
+
 def _same_type(name, have, want):
     if have.lower() != want.lower():
         raise BoardError(f"field {name!r} is {have.lower()} on GitHub but {want} in the ontology; GitHub cannot change a field's type")
 
 
-def build(core, org, apply, want=None, say=lambda line: None):
+def build(core, org, apply, want=None, say=lambda line: None, creates=None):
     want = want or board_fields.spec()
     lines = []
 
     def do(line, fn, *args):
         """Note one change; make it only when applying. Returns what the call returned, else None."""
+        if apply and creates and line.startswith(("create", "show")):
+            creates.before(line)
         made = fn(core, *args) if apply else None
         lines.append(line)
         say(line)
         return made
 
+    _refuse_foreign(core, org, want["title"])  # first: nothing is changed for a board that is not the factory's
     _types(core, org, want, do)
     ids = _issue_fields(core, org, want, do)
     _project(core, org, want, do, ids)
     return lines
+
+
+def _refuse_foreign(core, org, title):
+    """Stop at a project of this title that somebody else uses: it holds items and has no `Code status` field, which every board of the
+    factory has before its first item. The loop would clear the Status of cards it did not file. An empty one is used: a build that
+    was cut short leaves one too."""
+    project = next((p for p in projects.list_projects(core, org) if p["title"] == title and not p["closed"]), None)
+    if not project or any(f["name"] == CODE_STATUS for f in fields.list_project_fields(core, project["id"])):
+        return
+    if projects.items(core, project["id"]):
+        raise BoardError(
+            f"the project {title!r} ({project['url']}) holds items and was not made by the factory, which would change their Status; "
+            "rename that project on GitHub, then run this again"
+        )
 
 
 def _types(core, org, want, do):

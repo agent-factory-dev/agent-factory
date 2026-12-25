@@ -97,7 +97,7 @@ def test_check_passes_on_a_built_board_and_writes_nothing():
     assert json.dumps([server.projects, server.repos, server.issue_fields, server.issue_types]) == before
     c, server = setup()
     code, out, _ = factory(c, "check")
-    assert code == 1 and "create project Work" in out and "create view Queue" in out and f"write {CHECK}" in out
+    assert code == 1 and "create project Factory Site" in out and "create view Queue" in out and f"write {CHECK}" in out
     assert not server.projects and not server.commits
 
 
@@ -107,12 +107,12 @@ def test_check_lists_each_difference_and_build_repairs_them():
     next(v for v in p["views"] if v["name"] == "Stuck")["filter"] = "status:Done"
     p["views"].append({**p["views"][0], "id": "PVTV_mine", "number": 90, "name": "The owner's own"})
     path = ".github/ISSUE_TEMPLATE/idea.yml"
-    server.repos["lab/work"][path] += "# edited\n"
+    server.repos["lab/factory-site"][path] += "# edited\n"
     code, out, _ = factory(c, "check")
     assert code == 1 and out.splitlines() == [
         "differs, build would update view Stuck: filter",
         "differs, build would create view Queue",
-        f"differs, build would update {path} in lab/work",
+        f"differs, build would update {path} in lab/factory-site",
     ]
     assert factory(c, "build")[0] == 0 and factory(c, "check")[0] == 0
     assert "The owner's own" in [v["name"] for v in p["views"]]
@@ -156,7 +156,7 @@ def test_what_the_api_cannot_do_is_a_numbered_list():
 
 def test_forms_come_from_the_job_types_and_land_in_one_commit():
     _, server, _ = built()
-    repo = server.repos["lab/work"]
+    repo = server.repos["lab/factory-site"]
     assert len(server.commits) == 1 and sorted(server.commits[0][2]) == sorted(repo)
     for name, jt in ontology.default().jobtypes.items():
         form = ontology.parse(repo[f".github/ISSUE_TEMPLATE/{name.lower()}.yml"])
@@ -169,9 +169,9 @@ def test_forms_come_from_the_job_types_and_land_in_one_commit():
 
 def test_a_missing_work_repo_stops_with_githubs_message():
     c, server = setup()
-    del server.repos["lab/work"]
+    del server.repos["lab/factory-site"]
     code, _, err = factory(c, "build")
-    assert code == 1 and "lab/work" in err
+    assert code == 1 and "lab/factory-site" in err
 
 
 # ---- the workflow's own script, run as Actions runs it, with a stand-in for gh ----
@@ -191,7 +191,7 @@ def form_check(type_name, body, comments=()):
     text = forms.render()[CHECK]
     env_line = next(line for line in text.splitlines() if line.strip().startswith("FORMS:"))
     script = textwrap.dedent(text.partition("        run: |\n")[2])
-    event = {"issue": {"number": 7, "body": body, "type": {"name": type_name}}, "repository": {"full_name": "lab/work"}}
+    event = {"issue": {"number": 7, "body": body, "type": {"name": type_name}}, "repository": {"full_name": "lab/factory-site"}}
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         (d / "gh").write_text(GH)
@@ -213,11 +213,11 @@ def form_check(type_name, body, comments=()):
 def test_the_form_check_names_what_is_missing_once():
     out, calls = form_check("Bug", "### Problem\r\n\r\nIt breaks\r\n\r\n### How to reproduce\r\n\r\n_No response_\r\n")
     assert out == "missing: How to reproduce, Done when\n"
-    assert len(calls) == 1 and calls[0][0] == "repos/lab/work/issues/7/comments" and "How to reproduce, Done when" in calls[0][2]
+    assert len(calls) == 1 and calls[0][0] == "repos/lab/factory-site/issues/7/comments" and "How to reproduce, Done when" in calls[0][2]
     mine = {"id": 55, "login": "github-actions[bot]", "body": "<!-- issue-form-check -->\nold"}
     copied = {**mine, "id": 54, "login": "someone"}  # another person's comment is never edited
     _, calls = form_check("Bug", None, [copied, mine])
-    assert calls[0][:3] == ["-X", "PATCH", "repos/lab/work/issues/comments/55"]
+    assert calls[0][:3] == ["-X", "PATCH", "repos/lab/factory-site/issues/comments/55"]
     whole = "## Problem\nx\n## How to reproduce\n### Step 1\nrun it\n## Done when\n- [ ] y"
     assert form_check("Bug", whole) == ("every section is filled in\n", [])
     _, calls = form_check("Bug", whole, [mine])

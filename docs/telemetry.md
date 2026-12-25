@@ -27,7 +27,7 @@ After `digest_weekday` at `digest_time` the stage reports the 7 days before that
 - **Closing the PR** without merging it skips that week.
 - **No PR is opened** for a week in which no item moved, or while an earlier results PR is open. A week that waits longer than 7 days for that is left out.
 - **Missing facts.** When GitHub does not give a ticket's PR, the page waits up to a day for it, then goes out without it.
-- **The page may be public.** It holds totals, and the titles and links of PRs in `results_repo`. It names no item of the work repo and no PR of another repo.
+- **The page may be public.** It holds totals, and the titles and links of PRs in `results_repo`. It names no item of the site repo and no PR of another repo.
 
 `stuck_seconds` and `results_repo` may be null: then nothing is reported as stuck, or no page is written.
 

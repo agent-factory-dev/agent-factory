@@ -50,7 +50,7 @@ ok(f"every link to a file leads to one ({n} links)", bad)
 bad, n = [], 0
 for name, t in text.items():
     for c in code(t):
-        found = re.findall(r"(?<![\w./-])(?:[\w.~$/-]*/)?bin/([a-z][\w-]*)", c) + re.findall(r"(?:^|[\s;&|(])((?:site|factory)-[a-z]+(?:-[a-z]+)*|recipe-check|item-check)(?=\s|$)", c, re.M)
+        found = re.findall(r"(?<![\w./-])(?:[\w.~$/-]*/)?bin/([a-z][\w-]*)", c) + re.findall(r"(?:^|[\s;&|(])((?!factory-site\b)(?:site|factory)-[a-z]+(?:-[a-z]+)*|recipe-check|item-check)(?=\s|$)", c, re.M)
         n += len(found)
         bad += [f"{name}: {x}" for x in found if x not in bins]
 ok(f"every command of bin/ that a page shows is there ({n} times)", bad)

@@ -70,7 +70,7 @@ class Shop(World):
         return [(e["what"], e["from"], e["to"]) for e in self.events() if contracts.key(e["item"]) == contracts.key(item) and e["to"]]
 
     def child(self, number):
-        return f"work.ticket.{number}"
+        return f"factory-site.ticket.{number}"
 
 
 def kept(w, item):
@@ -222,6 +222,25 @@ def test_a_check_that_needs_the_origin_remote_is_shaped_again():
         last = w.inputs()["files"]["last-try.md"]
         assert "origin/main...HEAD" in last and "has no `origin` remote" in last
         assert w.status(item) == STATE.READY and "`git diff --stat main...HEAD" in w.issue(item)["body"]
+
+
+def test_a_check_that_sets_an_environment_variable_is_shaped_again():
+    """The builder's session is refused such a command, which stopped a ticket whose work was done."""
+    asks = [
+        {"line": "Input is read as UTF-8", "verify": how}
+        for how in (
+            "command: `printf 'x' | PYTHONIOENCODING=latin-1 uv run count -` prints 1",
+            "test: tests/test_a.py fails before and passes after",
+        )
+    ]
+    with Shop() as w:
+        item = w.put(STATE.SHAPING)
+        w.runner.script("shaper", *(answer("shaper", ticket=ticket(done_when=[ask])) for ask in asks))
+        w.go(2)
+        assert w.status(item) == STATE.SHAPING and "environment variable" in w.inputs()["files"]["shapes.md"]
+        w.go(2)
+        last = w.inputs()["files"]["last-try.md"]
+        assert "PYTHONIOENCODING" in last and "environment variable" in last and w.status(item) == STATE.READY
 
 
 def test_refused_twice_goes_to_rethink():
@@ -564,9 +583,9 @@ def test_a_deleted_child_stops_nothing_else():
         gone = contracts.key(parent)[1] + 1
         del w.server.issues[(WORK, gone)], w.gh.items[w.child(gone)]
         w.server.issues[(WORK, 50)] = {**w.issue(parent), "number": 50, "id": 5050, "title": "Next", "body": "x"}
-        w.gh.items["work.idea.50"] = {"Status": STATE.SHAPING, "Code status": STATE.SHAPING}
+        w.gh.items["factory-site.idea.50"] = {"Status": STATE.SHAPING, "Code status": STATE.SHAPING}
         w.go(2, SPLIT)
-        assert w.status("work.idea.50") == STATE.READY and w.status(parent) == STATE.READY
+        assert w.status("factory-site.idea.50") == STATE.READY and w.status(parent) == STATE.READY
 
 
 # ---- the gate ----
@@ -613,6 +632,23 @@ def test_what_the_gate_refuses():
         "git grep 'origin/main' docs",
         "curl -H 'origin: a' example.com/origin/main?ref=origin/main",
     )
+    sets_a_variable = (
+        "FOO=1 pytest -q",
+        "`FOO=1 pytest -q` passes",
+        "`printf 'x' | PYTHONIOENCODING=latin-1 uv run count -` prints 1",
+        "`A= B='two words' make test`",
+        "`env FOO=1 pytest`",
+        "`export FOO=1; pytest`",
+        "`make && FOO=1 make test`",
+    )
+    sets_none = (
+        "`pytest -k 'a=1 and b'`",
+        "`uv run count --size=3 a.txt` prints 3",
+        "`make FOO=1 test`",
+        "the output holds `FOO=1`",
+        "`grep -c 'FOO=1 bar' a.txt` prints 1",
+        "`python3 -c 'print(max([1], key=abs) == 1)'` prints True",
+    )
     with Shop() as w:
         item = w.put(STATE.READY)
         number = contracts.key(item)[1]
@@ -632,6 +668,9 @@ def test_what_the_gate_refuses():
         for how in needs_origin + runs_without:
             got = found(good.replace("make test", how))
             assert len(got) == (how in needs_origin) and all("has no `origin` remote" in g for g in got), (how, got)
+        for how in sets_a_variable + sets_none:
+            got = found(good.replace("make test", how))
+            assert len(got) == (how in sets_a_variable) and all("environment variable" in g for g in got), (how, got)
         assert found(good.replace("It works", "The README names origin/main")) == []  # only the check is run
         assert found(good.replace("\n", "\r\n") + "\r\n") == []  # saved in GitHub's web editor
         assert "its field Priority is not set" in found(**{PRIORITY: None}) and "its field Size is not set" in found(**{SIZE: None})

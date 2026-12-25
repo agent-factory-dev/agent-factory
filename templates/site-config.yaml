@@ -1,4 +1,4 @@
-# The v1 site config: every value the factory runs on. Copy it to the org's work repo under factory/ (D11).
+# The v1 site config: every value the factory runs on. Copy it to the org's site repo under factory/ (D11).
 # Checked against core/ontology-v1/config-schema.yaml; control/config.py re-reads it whenever its content changes.
 # Times are seconds. Starting numbers are SPEC.md's; tune them here, never in code.
 paused: false

@@ -14,7 +14,7 @@ import github
 from control import FOLDERS, cli, contracts, events, ontology, pipeline, status
 from tests.factory.fakegh import FakeGH
 
-ITEM = "work.ticket.7"
+ITEM = "factory-site.ticket.7"
 
 
 def raises(exc, fn, *a, **k):
@@ -64,8 +64,8 @@ def test_set_status_writes_fields_and_one_event():
             assert set(ontology.EVENT_FIELDS) <= set(e)
             # an item with no Status is New
             f2 = fake({})
-            status.set_status("work.idea.1", "Inbox", "filed")
-            assert f2.items["work.idea.1"]["Status"] == "Inbox"
+            status.set_status("factory-site.idea.1", "Inbox", "filed")
+            assert f2.items["factory-site.idea.1"]["Status"] == "Inbox"
         finally:
             events.path = orig
 
@@ -101,8 +101,8 @@ def test_failed_write_undoes_the_status_change():
             raises(OSError, status.set_status, ITEM, "Shaping", "why")
             assert f.writes[0][1]["Status"] == "Shaping" and f.get_fields(ITEM) == old
             f = fake({})  # a new item goes back to having no Status
-            raises(OSError, status.set_status, "work.idea.1", "Inbox", "filed")
-            assert len(f.writes) == 2 and not any(f.get_fields("work.idea.1").values())
+            raises(OSError, status.set_status, "factory-site.idea.1", "Inbox", "filed")
+            assert len(f.writes) == 2 and not any(f.get_fields("factory-site.idea.1").values())
             # the undo fails too: the event's failure is raised, with a note saying so
             f = fake({ITEM: old})
             write = f.set_fields

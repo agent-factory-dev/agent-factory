@@ -1,8 +1,8 @@
 # Object types (Foundry style): name, meaning, properties, links. Short names; full names are repo.type.id in logs and events.
 objects:
   dump:
-    meaning: Raw braindump text saved as one issue in the work repo. Off the board.
-    where: work repo issue
+    meaning: Raw braindump text saved as one issue in the site repo. Off the board.
+    where: site repo issue
     properties:
       text: the raw text
       source: where it came from (sources.yaml)
@@ -10,7 +10,7 @@ objects:
       ideas: has many idea (each Idea is a sub-issue of its Dump)
   idea:
     meaning: One atomic idea split from a Dump, or filed by an agent or research job. Triaged on entry.
-    where: work repo issue, issue type Idea, on the board
+    where: site repo issue, issue type Idea, on the board
     properties:
       title: short name
       status: one Status option (states.yaml); project field
@@ -25,7 +25,7 @@ objects:
       dump: parent dump (sub-issue of)
   ticket:
     meaning: A shaped, checkable unit of work. Only shaping makes a Ready ticket, from a triaged Idea.
-    where: work repo issue, issue type = a job type, on the board
+    where: site repo issue, issue type = a job type, on the board
     properties:
       status: one Status option (states.yaml); project field
       since: when Status last changed; project field
@@ -74,7 +74,7 @@ objects:
       ticket: ticket
       pr: pr
   pr:
-    meaning: A pull request in the target repo, opened by code, closing the ticket with Closes org/work#N.
+    meaning: A pull request in the target repo, opened by code, closing the ticket with Closes org/factory-site#N.
     where: target repo
     properties:
       repo: target repo

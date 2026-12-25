@@ -10,7 +10,7 @@ It lists what [`factory install`](install.md), the owner's steps of that page an
 - The install reuses a repo, project, issue type, issue field or channel that already has one of its names. Delete only what the factory
   made. Keep what existed before, and put it back from the files saved before the install ([install guide](install.md)).
 
-Before anything is removed, note the keychain item names in `factory/config.yaml` of the work repo (also in `<home>/v1/config/<org>.yaml`),
+Before anything is removed, note the keychain item names in `factory/config.yaml` of the site repo (also in `<home>/v1/config/<org>.yaml`),
 and `enabled_repos` and `results_repo` there.
 
 ## 1. Stop the factory
@@ -50,22 +50,38 @@ The running loop adds these to the enabled repos and the results repo.
 
 | What | Take it out | If it is left |
 |---|---|---|
-| `work`, the work repo | `gh repo archive <org>/work` keeps every ticket, read-only, and stops its workflow. To delete: the repo's Settings, Danger Zone. A work repo that existed before the install is not deleted: keep it and use the next three rows | Tickets stay. The form check still runs on each new or edited issue and uses Actions minutes |
-| `factory/config.yaml` in the work repo | Goes with the repo. In a repo that stays in use, delete the file | Nothing reads it once the loop is stopped. It holds no secret |
+| `factory-site`, the site repo | `gh repo archive <org>/factory-site` keeps every ticket, read-only, and stops its workflow. To delete: the repo's Settings, Danger Zone. A site repo that existed before the install is not deleted: keep it and use the next three rows | Tickets stay. The form check still runs on each new or edited issue and uses Actions minutes |
+| `factory/config.yaml` in the site repo | Goes with the repo. In a repo that stays in use, delete the file | Nothing reads it once the loop is stopped. It holds no secret |
 | `.github/ISSUE_TEMPLATE/dump.yml`, `.github/ISSUE_TEMPLATE/idea.yml`, `.github/ISSUE_TEMPLATE/research.yml`, `.github/ISSUE_TEMPLATE/fix.yml`, `.github/ISSUE_TEMPLATE/feature.yml` | Go with the repo. In a repo that stays in use, delete the files the factory added, and restore from git history a file it overwrote | New issues are still offered these forms |
 | `.github/workflows/issue-form-check.yml` | The same | It comments on issues that leave a section of their form empty |
-| `Work`, the project | `gh project list --owner <org>`, then `gh project close <number> --owner <org>` (it can be opened again) or `gh project delete <number> --owner <org>`. A project that existed before the install: keep it and use the rows below for a project that is kept | A board that nothing moves. A later install stops at a closed project of this name until it is reopened or renamed |
+| `Factory Site`, the project | `gh project list --owner <org>`, then `gh project close <number> --owner <org>` (it can be opened again) or `gh project delete <number> --owner <org>`. A project that existed before the install: keep it and use the rows below for a project that is kept | A board that nothing moves. A later install stops at a closed project of this name until it is reopened or renamed |
 | `Status` options, on a project that is kept | In the project's settings, set the options saved before the install. Move items off an option before removing it | The factory's columns stay |
 | `Since`, `Rounds`, `Code status`, `Worker`, `Target repo`, project fields | Go with the project. On a project that is kept: project settings, the field, Delete field, only for a field the factory added | Unused fields with their last values |
 | `Funnel`, `Refine`, `Factory`, `Waiting on you`, `Stuck`, `Done this week`, `Queue`, views | Go with the project. On a project that is kept: the view's tab menu, Delete view. A view of one of these names that existed before: keep it and set its layout, filter, fields, sort, grouping and columns back | Views with the factory's filters |
 | `Built-in workflows` of the project, turned off by hand during the install | Only on a project that is kept: its Workflows page, turn them on again | GitHub no longer closes or moves items on that board by itself |
-| `Items` and shown issue fields on a project that is kept | Archive or remove the work repo's items from the project. In the project's settings, remove issue fields the factory added to it | The factory's tickets and columns stay on the board |
+| `Items` and shown issue fields on a project that is kept | Archive or remove the site repo's items from the project. In the project's settings, remove issue fields the factory added to it | The factory's tickets and columns stay on the board |
 | `Dump`, `Idea`, `Research`, issue types | Org Settings, Planning, Issue types: Disable hides a type and can be undone; Delete is permanent. A type that existed before the install: keep it and set the saved description back | Every repo of the org offers them on new issues |
 | `Bug`, `Feature`, GitHub's own issue types | Do not delete. Edit each and set the saved description back; disable one that was disabled before the install | The factory's descriptions stay |
 | `Size`, `Block reason`, `Source`, `Impact`, `Confidence`, `Value`, issue fields | Org Settings, Planning, Issue fields, Delete. This removes their values from every issue for good. A field that existed before the install: keep it, remove the added options, and set the saved option order and description back | Every issue of the org offers them |
 | `Priority`, an issue field GitHub makes by itself | Do not delete one that existed before. Edit it: rename `p0`, `p1`, `p2`, `p3` back to Urgent, High, Medium, Low (values on issues are kept) and set the saved option order and description back. One the factory created: delete it as above | Priorities are shown as p0 to p3, with the factory's description |
 
-Comments, assignees, sub-issue links, blocked-by links and field values that the factory wrote are on the work repo's issues and go or stay with that repo.
+Issue types and fields can also be deleted from the command line, and an issue type or `Priority` set back. Run these where the files saved
+before the install are, and check each id against its name first:
+
+```sh
+gh api orgs/<org>/issue-types --jq '.[] | [.id, .name] | @tsv'
+gh api orgs/<org>/issue-fields --jq '.[] | [.id, .name] | @tsv'
+gh api -X DELETE orgs/<org>/issue-types/<id>
+gh api -X DELETE orgs/<org>/issue-fields/<id>
+# Set back an issue type that existed before, such as Bug
+jq '.[] | select(.name == "<name>") | {name, description, color, is_enabled}' issue-types-before.json |
+  gh api -X PUT orgs/<org>/issue-types/<id> --input -
+# Set back Priority: its description, and the names, colours and order of its options
+jq '.[] | select(.name == "Priority") | {description, options: [.options[] | {id, name, color, priority} + (if .description then {description} else {} end)] | sort_by(.priority)}' issue-fields-before.json |
+  gh api -X PATCH orgs/<org>/issue-fields/<id> --input -
+```
+
+Comments, assignees, sub-issue links, blocked-by links and field values that the factory wrote are on the site repo's issues and go or stay with that repo.
 
 ## 4. The factory's identity
 
@@ -91,6 +107,9 @@ A site has an App or a machine user, named by `identity` in the config. Remove e
 | `Discord application` and its token | https://discord.com/developers/applications , the application, Delete App | The token keeps working |
 
 A bot and application that other sites or tools use stay. The names of channels and categories are those of `discord` in the site config.
+Sites that share a server have `needs-you`, `daily` and `controls` channels of the same names. Delete only this site's: those in the category
+named by `discord.category` (after the org when that is `null`). One that was dragged out of every category is still used, so delete it
+too if it was this site's. The one channel `<org>` of a config without `discord` is found by its name, wherever it is.
 
 ## 6. Keychain
 
@@ -109,9 +128,11 @@ Use the item names noted from the config. The commands below have the names the 
 First, for each area that `factory-login` signed in: `CLAUDE_CONFIG_DIR=<area>/.factory/config claude auth logout`. It does not work
 once the folder has moved. Then, when no other site and no [project tool](projects.md) uses `<home>`, move the whole folder elsewhere.
 
-On a Mac that keeps another site, move only `v1/config/<org>.yaml`, `v1/discord/<org>.json`, the folders `v1/areas/<org>__*` and the
-session folders that `grep -l '"<org>/' <home>/v1/sessions/*/job.json` lists. A session without a repo, such as the scoring of Ideas,
-is not listed: its folder stays, with the text it read. `events`, `logs`, `drop` and `v1/service` are shared by the sites and stay.
+On a Mac that keeps another site, move only `v1/config/<org>.yaml`, `v1/discord/<org>.json`, `v1/locks/loop-<org>.lock`, the folders
+`v1/areas/<org>__*` and the session folders that `grep -l '<org>/' <home>/v1/sessions/*/job.json` lists, each with the file
+`<folder>.shown.json` beside it, if there is one. If another org's name ends in this one's, check that each folder listed is this site's.
+A session whose text names no repo of the org is not listed, which can happen to the scoring of an Idea: its folder stays, with the text
+it read. `events`, `logs`, `drop` and `v1/service` are shared by the sites and stay. A file in `drop` names its org.
 
 | What | Take it out | If it is left |
 |---|---|---|

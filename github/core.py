@@ -41,6 +41,11 @@ class GHError(Exception):
         self.status, self.message = status, message
 
 
+def passing(e):
+    """Is this GHError a fault on GitHub's side, which may be gone on the next try? GraphQL reports one as an answer, not as a 5xx."""
+    return e.status >= 500 or "something went wrong while executing your query" in e.message.lower()  # lint: ok HTTP
+
+
 class ConfigError(Exception):
     pass
 
@@ -182,12 +187,16 @@ class Core:
         return self._send(method, path, body, accept=accept, mutation=method != "GET")
 
     def graphql(self, query, variables=None):
-        data = self._send(
-            "POST", "/graphql", {"query": query, "variables": variables or {}}, mutation=bool(re.match(r"(\s|#[^\n]*\n)*mutation\b", query))
-        )
-        if data.get("errors"):
-            raise GHError(200, "; ".join(e.get("message", "?") for e in data["errors"]), "graphql")  # lint: ok
-        return data["data"]
+        mutation, attempt = is_mutation(query), 0
+        while True:
+            data = self._send("POST", "/graphql", {"query": query, "variables": variables or {}}, mutation=mutation)
+            if not data.get("errors"):
+                return data["data"]
+            failed = GHError(200, "; ".join(e.get("message", "?") for e in data["errors"]), "graphql")  # lint: ok
+            if mutation or not passing(failed) or attempt >= self._need("retries"):  # a write that failed so may still have been done
+                raise failed
+            self.sleep(self._need("retry_base_s") * 2**attempt)
+            attempt += 1
 
     def _space(self):
         if self._last_mutation is not None:
@@ -229,6 +238,10 @@ class Core:
                 self.sleep(wait)
                 continue
             raise GHError(status, message, f"{method} {path}")
+
+
+def is_mutation(query):
+    return bool(re.match(r"(\s|#[^\n]*\n)*mutation\b", query))
 
 
 def _wait(retry_after, fallback):

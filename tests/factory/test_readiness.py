@@ -52,7 +52,7 @@ def setup(workflow=True, ruleset=("ci",), classic=(), branch="main", config=None
     server.route("GET", f"/repos/{REPO}/contents/.github/workflows", workflows)
     server.route("GET", f"/repos/{REPO}/rules/branches/{ref}", rules)
     server.route("GET", f"/repos/{REPO}/branches/{ref}", protection)
-    server.route("GET", "/repos/lab/work/contents/factory/config.yaml", site_config)
+    server.route("GET", "/repos/lab/factory-site/contents/factory/config.yaml", site_config)
     return core, server, state
 
 

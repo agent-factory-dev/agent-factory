@@ -8,7 +8,7 @@ The first failure since the item came into Shaping gets one more try, the second
 `outcome`, which the next session reads. A Claude limit or outage is not a try: the item waits in Shaping. A write that GitHub refuses
 is a failed try; one that fails for another reason is made again each tick, for at most one Shaping limit.
 
-The title and text an issue had before are kept in a comment, not in the body: the body goes into a public PR, the work repo is private.
+The title and text an issue had before are kept in a comment, not in the body: the body goes into a public PR, the site repo is private.
 
 A split: the same session shapes the children. Code files all of them as sub-issues, then runs the gate on each; one the gate refuses
 stays in Shaping and is shaped again by itself. The parent waits in Ready, blocked by its children (the "split" note), and
@@ -263,7 +263,7 @@ def _shapes(ctx):
     """The job types and the words a ticket may use, from the ontology and the config."""
     out = [
         f"Priorities: {', '.join(SHAPER_PRIORITIES)}. Sizes: {', '.join(SIZES)}.",
-        f"Ways to verify a Done-when line: {', '.join(gate.VERIFY)}. It must work as written: {gate.NO_ORIGIN}.",
+        f"Ways to verify a Done-when line: {', '.join(gate.VERIFY)}. It must work as written: {gate.NO_ORIGIN}. And {gate.NO_VARIABLE}.",
         f"Target repos: {', '.join(ctx.cfg['enabled_repos'])}.",
         f"Children of a split: at most {_most_children(ctx)}.",
     ]

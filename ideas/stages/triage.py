@@ -96,7 +96,7 @@ def _value(ctx, me):
 
 
 def _items(ctx, item):
-    """{number: Item} of the work repo's issues that are on the board, read once per tick. Also a Chores ticket that is not on it:
+    """{number: Item} of the site repo's issues that are on the board, read once per tick. Also a Chores ticket that is not on it:
     `_fold` was killed while it was being filed."""
     if _read.get("ctx") is not ctx:
         known = ctx.issue_field_defs().values()
