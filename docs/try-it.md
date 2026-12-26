@@ -19,7 +19,7 @@ Needed: the programs, the sign-in and the repository under [Before the first run
 
 2. Make a GitHub App, as [the install guide](install.md#github-identity-an-app-first-choice) describes, and store its private key in the keychain under the name `agent-factory-app-key-<org>`. The App is a robot identity that the factory uses on GitHub instead of a person's GitHub account. It has two numbers that the installer needs.
 
-3. Run the installer. It creates a private repository called `factory-site` for ideas and tickets, a project board, and a background service on the Mac. An organization that is already in use may have issue types, fields or a project that the installer changes and cannot put back: save them first, as [What cannot be put back](install.md#what-cannot-be-put-back) says.
+3. Run the installer. It creates a private repository called `factory-site` for ideas and tickets, a project board, and a background service on the Mac, which can serve [one organization at a time](install.md#board-repos-and-service). An organization that is already in use may have issue types, fields or a project that the installer changes and cannot put back: save them first, as [What cannot be put back](install.md#what-cannot-be-put-back) says.
 
    ```sh
    factory install <org> --app-id <App ID> --installation-id <installation ID> --repo <org>/<repo>
@@ -27,7 +27,7 @@ Needed: the programs, the sign-in and the repository under [Before the first run
 
    The first run usually ends with a list of steps that only a person can do, and with exit code 1. That is not an error, unless the output names one. After those steps, run it again until only the optional steps are left; the exit code is then 0. Two steps are optional, and each stays listed until it is done: an alarm at [healthchecks.io](https://healthchecks.io) for when the factory stops, and a Discord bot for messages. The factory can start without either. To stop the alarm step being listed, set `dead_man_keychain_item: null` in `factory/config.yaml` of the `factory-site` repository.
 
-4. Write a ticket in a file. This example, `ticket.md`, is for a command-line tool called `mytool`:
+4. Write a ticket in a file. This example, `ticket.md`, is for a command-line tool called `mytool`. In a project that uses uv, the command in it is `uv run mytool --version`:
 
    ```markdown
    ### Goal
@@ -51,6 +51,12 @@ Needed: the programs, the sign-in and the repository under [Before the first run
    factory start <org>
    factory status <org>   # what it is doing
    ```
+
+   When more than one repository is enabled, `factory ticket file` also needs `--target-repo <org>/<repo>`.
+
+6. Follow the ticket on the project board in GitHub. A small one took about ten minutes in a trial; with the interval of 5 minutes that a new installation has, it takes longer. A comment of the factory on the ticket names the pull request.
+
+   When the ticket reaches **Your merge**, a person merges that pull request on GitHub, by any method the repository allows. The factory notices this at its next look and moves the ticket to Done. In a repository whose tests are required, it merges by itself.
 
    To stop it taking new work later:
 

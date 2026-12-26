@@ -164,7 +164,8 @@ It alerts when the loop stops. The installer does not ping it, so it stays "new"
 1. Make a check at https://healthchecks.io with a period longer than `poll_seconds` (twice that leaves room for one slow tick), and choose where it alerts (for Discord, see below).
 2. Store its ping URL; the command asks for it: `security add-generic-password -U -s <item> -a <org> -w`
 
-To go without: `dead_man_keychain_item: null` in the config.
+To go without: `dead_man_keychain_item: null` in the config. Until one of the two is done, the service's log has the line `dead-man ping failed: ConfigError` at each
+pass. It has no other effect.
 
 For a second site, make its check in a healthchecks.io project of its own: a project's Discord connection covers all its checks, so the
 alarm would otherwise arrive in the first site's channel.
