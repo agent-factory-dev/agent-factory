@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 import github
-from control import cli, loop, ontology, service, site
+from control import cli, loop, ontology, service, site, update
 from control.board_fields import spec
 from delivery import session
 from github import fields, issues, projects
@@ -680,8 +680,24 @@ def test_the_identity_without_git_comes_from_the_files_of_the_program_only():
         assert program.identity(outside) != name
         file.write_text(old)
         assert program.identity(outside) == name
+        file.chmod(0o755)
+        assert program.identity(outside) != name  # a program that cannot be started is not the same program
+        file.chmod(0o644)
+        assert program.identity(outside) == name
         file.rename(file.with_name("loops.py"))
         assert program.identity(outside) != name
+
+
+def test_a_copy_without_git_can_be_written_by_its_owner_only():
+    with factory_home() as h:
+        root = without_git(h / "plugin")
+        for path in root.rglob("*"):
+            if path.is_file():
+                path.chmod(path.stat().st_mode | 0o066)
+        with asked(root):
+            code = service.code_of()
+        modes = {rel: (code / rel).stat().st_mode & 0o7777 for rel in program.files(code)}
+        assert set(modes.values()) == {0o755, 0o644} and modes["bin/factory"] == 0o755 and modes["lib/lock.py"] == 0o644, modes
 
 
 def test_every_file_of_a_checkout_is_a_file_of_the_program():
@@ -784,6 +800,87 @@ def test_status_says_which_program_runs_and_when_it_is_not_the_one_asked():
             finally:
                 loop.running = real
             assert newer in line() and "differs" not in line(), line()
+
+
+def test_status_answers_in_one_line_when_the_launchd_file_starts_no_loop():
+    with factory_home() as h, mac():
+        w = Work(h)
+        service.agents_dir().mkdir()
+        for found in ({"ProgramArguments": "factory"}, {"ProgramArguments": ["python3", "-I"]}, {"ProgramArguments": [1] * 5}, {}, []):
+            service.plist_path().write_bytes(plistlib.dumps(found))
+            (line,) = [x for x in service.status(ORG, w.new_site()) if x.startswith("program ")]
+            assert "cannot be read" in line and "factory service install" in line and "\n" not in line, line
+            assert service.job() is None
+
+
+def test_status_says_how_an_update_stands():
+    with factory_home() as h, mac():
+        w = Work(h)
+        line = lambda: [x for x in service.status(ORG, w.new_site()) if x.startswith("update ")]
+        assert line() == []
+        update.folder().mkdir(parents=True)
+        rec = {"at": "then", "why": "it ended", "previous": {"args": [], "about": "one"}, "new": {"args": ["x"], "about": "two"}}
+        for state, more, said in (
+            (update.ACCEPTED, {}, "two was accepted in the place of one"),
+            (update.ACCEPTED, {"paused": True}, "it had worked on no ticket"),
+            (update.RETURNED, {}, "two was not healthy: it ended. one was put back"),
+            (update.GIVEN_UP, {}, "given up: it ended"),
+            (update.WATCHING, {}, "was cut short"),  # nothing is loaded here: a login came in between
+        ):
+            update._save(rec, state=state, **more)
+            assert len(line()) == 1 and said in line()[0], line()
+
+
+def test_each_pass_leaves_its_facts():
+    with factory_home() as h:
+        w = Work(h)
+        w.make_board(("Fix", "Ready"), ("Fix", "Ready"))
+
+        def facts(found=None):
+            seen = []
+            real, loop._note = loop._note, lambda held, what, facts=None: seen.append(facts)
+            try:
+                quiet(loop.run, ORG, once=True, site_=w.site, found=found or {}, ping=lambda cfg: None)
+            finally:
+                loop._note = real
+            assert seen[0] is None  # "starting"
+            return seen[1]
+
+        def broken(e):
+            def run(item):
+                raise e
+
+            return stage("Ready", run=run)
+
+        good = {"settings": True, "board": True, "paused": False, "calls": 2, "failed": 0, "fault": None, "why": ""}
+        assert facts(stage("Ready", run=lambda item: None)) == good
+        got = facts(broken(ValueError("x")))
+        assert (got["calls"], got["failed"], got["fault"]) == (2, 2, loop.OWN) and got["why"].endswith("ValueError: x"), got
+        got = facts(broken(GHError(502, "Bad gateway")))
+        assert (got["failed"], got["fault"]) == (2, loop.OUTSIDE), got
+        found = {"bad": types.SimpleNamespace(on_tick=lambda ctx: 1 / 0), **broken(GHError(502, "Bad gateway"))}
+        got = facts(found)
+        assert got["fault"] == loop.OWN and "ZeroDivisionError" in got["why"], got  # one fault of its own is enough
+        w.server.fail_next(1, 404, message="gone")
+        got = facts()
+        assert (got["settings"], got["board"], got["fault"]) == (False, False, loop.OWN), got
+        w.text = edited("workers: 1", "workers: many")
+        assert facts()["fault"] == loop.OWN
+        w.text = edited("paused: false", "paused: true")
+        got = facts()
+        assert (got["paused"], got["board"], got["fault"]) == (True, None, None), got
+
+
+def test_what_is_a_fault_of_github_or_the_network():
+    from urllib.error import URLError
+
+    from github.core import outside
+
+    for e in (GHError(0, "network error"), GHError(502, ""), GHError(429, ""), GHError(403, "API rate limit exceeded"), URLError("x"),
+              ConnectionResetError(), TimeoutError(), GHError(200, "Something went wrong while executing your query")):  # fmt: skip
+        assert outside(e), e
+    for e in (GHError(404, "Not Found"), GHError(401, "Bad credentials"), GHError(422, ""), ValueError(), OSError("x"), KeyError()):
+        assert not outside(e), e
 
 
 def test_the_loop_says_which_code_it_runs():

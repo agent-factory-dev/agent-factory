@@ -16,6 +16,7 @@ and never logged or put in an error. Tests pass `transport`, `keychain`, `sleep`
 """
 
 import base64
+import http.client
 import json
 import logging
 import re
@@ -44,6 +45,13 @@ class GHError(Exception):
 def passing(e):
     """Is this GHError a fault on GitHub's side, which may be gone on the next try? GraphQL reports one as an answer, not as a 5xx."""
     return e.status >= 500 or "something went wrong while executing your query" in e.message.lower()  # lint: ok HTTP
+
+
+def outside(e):
+    """Is this exception, of any kind, a fault of GitHub or of the network, and not of the program that asked?"""
+    if isinstance(e, GHError):  # 0: no answer at all
+        return e.status in (0, 429) or passing(e) or "rate limit" in e.message.lower()  # lint: ok HTTP
+    return isinstance(e, (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError))
 
 
 class ConfigError(Exception):
