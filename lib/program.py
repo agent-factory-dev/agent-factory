@@ -16,8 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # Only these are the program. What Claude Code, macOS or a tool puts beside them, under any name, is not.
 PARTS = (
-    ".claude-plugin", ".github", ".gitignore", "CHANGELOG.md", "CLAUDE.md", "LICENSE", "README.md", "agents", "bin", "bot", "control", "core",
-    "delivery", "docs", "github", "ideas", "lib", "pyproject.toml", "reports", "setup", "skills", "templates", "tests", "tools", "uv.lock",
+    ".claude-plugin", ".github", ".gitignore", "CHANGELOG.md", "CLAUDE.md", "LICENSE", "README.md", "agents", "bin", "bot", "changes", "control",
+    "core", "delivery", "docs", "github", "ideas", "lib", "pyproject.toml", "reports", "setup", "skills", "templates", "tests", "tools", "uv.lock",
 )  # fmt: skip
 COPY = re.compile(r"agent-factory-([0-9a-f]{12})")  # a folder that code_of in control/service.py made, in a folder `service`
 GIT_PLACE = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")  # they would point git at another repository

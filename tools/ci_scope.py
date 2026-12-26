@@ -55,6 +55,7 @@ FOLDERS = (
     "agents/",
     "bin/",
     "bot/",
+    "changes/",
     "control/",
     "core/",
     "delivery/",
