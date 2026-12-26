@@ -15,6 +15,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from lib import network
+
 BOT_API = "https://discord.com/api/v10"
 TEXT_CHANNEL, CATEGORY = 0, 4  # Discord's channel types
 NO_ACCESS = "code 50001"  # Discord: the bot cannot see that channel
@@ -50,7 +52,7 @@ def discord_call(method, url, payload, timeout=TIMEOUT, token=None):
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
             why += f", code {int(json.loads(e.read(1_000_000))['code'])}"  # Discord's own number for the reason
     except Exception as e:  # noqa: BLE001  the text of a URL error could hold the URL: keep only the class
-        why, kind = type(e).__name__, ConnectionError
+        why, kind = type(e).__name__, ConnectionError if network.down(e) else OSError
     if why:
         raise kind(f"discord push failed: {why}") from None
     return data

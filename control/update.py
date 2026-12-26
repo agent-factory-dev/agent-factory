@@ -40,14 +40,19 @@ LOCK = "update"  # held by the command until the watcher is loaded, then by the 
 LIMITS = {  # seconds this Mac is awake. The one place for them; the record takes a copy, which is what the watcher goes by
     # A pass is over within minutes, and a call to GitHub that hangs ends after one: this leaves room for more than ten of those.
     "silence": 900,  # lint: ok
-    "setup": 900,  # lint: ok one git command may take 600 (GIT_SECONDS in delivery/session.py), and packages are installed too
+    # Setting one session up: two git commands and the packages may each take their full time, and there is some room.
+    "setup": 4 * session.GIT_SECONDS,  # lint: ok
     "back": 90,  # lint: ok the previous copy is up within seconds; launchd waits 30 between two starts of a job
     "steady": 10,  # lint: ok so long the previous copy must stay up: launchd kills a job that it is still unloading after 5
     "retry": 60,  # lint: ok between two tries to go back
-    # How long the command waits for the end. The watcher goes on after it.
-    "wait": 2700,  # lint: ok silence and setup, and one more pass after a fault of GitHub's
+    "wait": 2700,  # lint: ok for the command; the watcher goes on after it. A good copy is through long before that
 }
-RECORDED, WATCHING, RETURNING = "recorded", "watching", "returning"  # what the watcher has to do next: switch, judge, go back
+RECORDED, SWITCHING, WATCHING, RETURNING = (
+    "recorded",
+    "switching",
+    "watching",
+    "returning",
+)  # what the watcher does: switch (or go on with it), judge, go back
 ACCEPTED, RETURNED, GIVEN_UP = "accepted", "returned", "given up"
 DONE = (ACCEPTED, RETURNED, GIVEN_UP)
 
@@ -136,7 +141,7 @@ def line():
     elif not service.loaded(LABEL):
         said = f"the update to {new} was cut short (by a restart, a logout or a stopped command) before it was accepted. "
         said += f"The service is set up with {old}"
-    elif state == RECORDED:
+    elif state in (RECORDED, SWITCHING):
         said = f"{new} is about to take the place of {old}"
     elif state == RETURNING:
         said = f"{new} is not healthy: {rec['why']}. {old} is being put back"
@@ -189,6 +194,7 @@ def _check_here(org, home, limit):
 
 
 def run(org):
+    os.umask(0o022)  # lint: ok nobody but the owner writes to what this makes
     previous = service.job()
     if not previous or previous[-1].lower() != org.lower():
         raise site.SiteError(f"no service is set up for {org}, so there is nothing to update: bin/factory service install {org}")
@@ -217,6 +223,7 @@ def run(org):
             "previous": {"args": previous, "about": service.about(Path(previous[2]).parent.parent)},
             "new": {"args": args, "about": service.about(code)},
             "limits": LIMITS,
+            "known": None,
         }
         print(f"testing {rec['new']['about']} in {code}", flush=True)
         items.remove_tree(folder() / "check")
@@ -228,6 +235,9 @@ def run(org):
         log_path().parent.mkdir(parents=True, exist_ok=True)
         _write(_trial_plist(), plist.encode())
         _write(folder() / f"{LABEL}.plist", _watcher_plist(plist, org, code))
+        note = loop.running(org) or {}
+        if note.get("code") == str(_code(rec["previous"])) and "pass" in note:
+            rec["known"] = note["pass"][loop.OWN]  # what fails already
         rec = _save(rec)
         if why := service.bootstrap(folder() / f"{LABEL}.plist"):
             _end(rec, GIVEN_UP, why=why)
@@ -293,7 +303,7 @@ def watch():
     with held:
         rec, said = read(), None
         while rec and rec["state"] not in DONE:
-            rec = STEPS[rec["state"]](rec)
+            rec = _step(rec)
             if (now := line()) != said:
                 loop.log(f"update: {now}")
                 said = now
@@ -301,52 +311,90 @@ def watch():
     return 0
 
 
-def _load(args, plist):
-    """Make launchd run this command line. "", or why it does not."""
-    seen = service.loaded()
-    if seen and seen.args == args:
-        return ""
+# What may be loaded in each state, when nobody but this update has touched the service. None: nothing, between an unload and a load.
+MAY_RUN = {
+    RECORDED: ("previous",),
+    SWITCHING: ("previous", "new", None),
+    WATCHING: ("new",),  # launchd keeps a job loaded that ends or fails
+    RETURNING: ("previous", "new", None),
+}
+
+
+def _overruled(rec):
+    """Has a person stopped or installed the service since, also with an older program that knows nothing of updates? Then this update has
+    no say any more. How, or ""."""
+    seen, file = service.loaded(), service.job()
+    which = next((copy for copy in ("previous", "new") if seen and seen.args == rec[copy]["args"]), "other" if seen else None)
+    if service.disabled() or (not seen and None not in MAY_RUN[rec["state"]]):
+        return "the service was stopped"
+    if file != rec["previous"]["args"] or which not in MAY_RUN[rec["state"]]:
+        return "something else was installed as the service"
+    return ""
+
+
+def _step(rec):
+    if rec["state"] == WATCHING and service.job() == rec["new"]["args"]:  # stopped between the two writes of _accept
+        return _end(rec, ACCEPTED)
+    if why := _overruled(rec):
+        return _end(rec, GIVEN_UP, why=why)
+    return STEPS[rec["state"]](rec)
+
+
+def _load(rec, plist):
+    """Put the job of this file in the place of the one that is loaded. "", or why it did not work."""
     if not service.unload():
         return "launchd did not unload the copy that runs"
-    return service.bootstrap(plist)
+    return _overruled(rec) or service.bootstrap(plist)
 
 
 def _switch(rec):
-    if why := _load(rec["new"]["args"], _trial_plist()):
+    if rec["state"] == RECORDED:
+        rec = _save(rec, state=SWITCHING)  # from here on it is this update that unloads the service
+    seen = service.loaded()
+    if not (seen and seen.args == rec["new"]["args"]) and (why := _load(rec, _trial_plist())):
         return _save(rec, state=RETURNING, why=why)
     return _save(rec, state=WATCHING, heard=uptime())
 
 
 def _judge(rec):
     """One look at the new copy: accept it, go back, or look again a second later."""
-    new, limits = rec["new"], rec["limits"]
-    if service.job() == new["args"]:  # stopped between the two writes of _accept
-        return _end(rec, ACCEPTED)
-    seen = service.loaded()
-    if service.job() != rec["previous"]["args"] or (seen and seen.args != new["args"]):
-        return _end(rec, GIVEN_UP, why="something else was installed as the service in the meantime")
-    if not seen or seen.ended:
-        return _save(rec, state=RETURNING, why=f"it ended ({seen.ended if seen else 'it is not loaded'})")
+    code, limits, seen = _code(rec["new"]), rec["limits"], service.loaded()
+    if seen and seen.ended:
+        return _save(rec, state=RETURNING, why=f"it ended ({seen.ended})")
     note = loop.running(rec["org"]) or {}
-    facts = note.get("pass") if note.get("code") == str(_code(new)) else None
-    if facts and facts["fault"] == loop.OWN:
-        return _save(rec, state=RETURNING, why=f"its pass failed: {facts['why']}")
-    if facts and not facts["fault"] and rec.get("works"):
+    facts = note.get("pass") if note.get("code") == str(code) else None
+    if facts and (why := _own_fault(rec, facts)):
+        return _save(rec, state=RETURNING, why=f"its pass failed: {why}")
+    waiting = facts and next(iter(facts[loop.OUTSIDE]), "")
+    if facts and not waiting and not (facts["settings"] and facts["board"] is not False):
+        waiting = f"it could not read the settings and the board, and neither could the previous copy: {facts[loop.OWN][0]}"
+    if facts and not waiting and rec.get("works"):
         return _accept(rec, facts["paused"])
     if facts and note["at"] != rec.get("last"):
-        news = {"last": note["at"], "waiting": facts["why"]}
-        if not facts["fault"]:
-            kind, why = check(rec["org"], _code(new), limits["setup"])
-            if kind == loop.OWN:
-                return _save(rec, state=RETURNING, why=f"it cannot set a session up: {why}")
-            news |= {"works": not kind, "waiting": why}
-        return _save(rec, **news, heard=uptime())
+        kind = None
+        if not waiting:
+            kind, waiting = check(rec["org"], code, limits["setup"])
+        if kind == loop.OWN:
+            return _save(rec, state=RETURNING, why=f"it cannot set a session up: {waiting}")
+        return _save(rec, last=note["at"], waiting=waiting, works=not waiting, heard=uptime())
     if uptime() - rec["heard"] > limits["silence"] + (_pause(rec["org"]) if "last" in rec else 0):
         if not (down := _github_down(rec["org"])):
             return _save(rec, state=RETURNING, why=f"no pass ended within {limits['silence']} seconds")
         return _save(rec, waiting=down, heard=uptime())
     time.sleep(1)
     return rec
+
+
+def _own_fault(rec, facts):
+    """The first failure in this pass that counts against the new copy, or "". One that the previous copy had in its last pass does not."""
+    known = rec["known"]
+    why = next((x for x in facts[loop.OWN] if x not in (known or [])), "")
+    if why and known is None:
+        why += (
+            ". The previous copy left no result that says whether it failed there too. If it did, install the new copy without this "
+            f"comparison: bin/factory service install {rec['org']}"
+        )
+    return why
 
 
 def _code(copy):
@@ -374,27 +422,26 @@ def _accept(rec, paused):
 
 
 def _go_back(rec):
-    """The launchd file that a login reads still names the previous copy: load that."""
-    limits, args = rec["limits"], rec["previous"]["args"]
-    if rec.get("tries"):
-        time.sleep(limits["retry"])
-    why = _load(args, service.plist_path())
-    end, up = uptime() + limits["back"], None  # up: since when it has been running
-    while not why:
-        seen = service.loaded()
-        if seen and seen.args == args and seen.running and loop.running(rec["org"]) is not None:
-            up = up or uptime()
-            if uptime() - up >= limits["steady"]:
-                return _end(rec, RETURNED)
-        elif not seen or uptime() > end:
-            why = f"it does not run ({service.service_state()[1]})"
-        else:
-            up = None
-        time.sleep(1)
-    return _save(rec, tries=rec.get("tries", 0) + 1, error=why)
+    """One look at the return. The launchd file that a login reads still names the previous copy, so that file is loaded; the return is over
+    once that copy has stayed up for a while."""
+    limits, now, seen = rec["limits"], uptime(), service.loaded()
+    if seen and seen.args == rec["previous"]["args"]:
+        up = seen.running and loop.running(rec["org"]) is not None
+        rec = {"since": now} | rec | {"up": (rec.get("up") or now) if up else None}
+        if up and now - rec["up"] >= limits["steady"]:
+            return _end(rec, RETURNED)
+        why = "" if up or now - rec["since"] <= limits["back"] else f"it does not run ({service.service_state()[1]})"
+    elif now >= rec.get("next", 0):
+        rec, why = rec | {"since": now, "up": None}, _load(rec, service.plist_path())
+    else:
+        why = ""
+    if why:
+        return _save(rec, tries=rec.get("tries", 0) + 1, error=why, since=now, next=now + limits["retry"])
+    time.sleep(1)
+    return rec
 
 
-STEPS = {RECORDED: _switch, WATCHING: _judge, RETURNING: _go_back}
+STEPS = {RECORDED: _switch, SWITCHING: _switch, WATCHING: _judge, RETURNING: _go_back}
 
 
 if __name__ == "__main__":

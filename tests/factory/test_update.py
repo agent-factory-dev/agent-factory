@@ -13,6 +13,7 @@ import os
 import plistlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -65,6 +66,20 @@ DIE = 'if not (dead := Path(os.environ["AGENT_FACTORY_HOME"]) / "died").exists()
 DOES_NOT_START = ("control/cmd/run.py", "def run(args):", 'def run(args):\n    raise SystemExit("broken")')
 
 
+WAITS = (
+    "control/update.py",
+    "def _switch(rec):\n",
+    "def _switch(rec):\n    while not (site.home() / 'go').exists(): time.sleep(0.1)\n",
+)
+# A program from before `factory update`: its commands know nothing of an update that is under way.
+KNOWS_NO_UPDATE = ("control/service.py", "def _end_update(why):\n", "def _end_update(why):\n    return\n")
+
+
+def looks_after(seconds):
+    """A watcher that is this slow at each look, so that the test can do something in between."""
+    return "control/update.py", "def _judge(rec):\n", f"def _judge(rec):\n    time.sleep({seconds})\n"
+
+
 def launchctl(*args):
     return subprocess.run(["launchctl", *args], check=False, capture_output=True, text=True)
 
@@ -89,7 +104,9 @@ class GitHub:
 
     def __init__(self, config):
         self.core, self.fake, *_ = make_core()
-        self.config, self.down, self.lock = config, False, threading.Lock()
+        self.config, self.down, self.lock = config, False, threading.Lock()  # down: False, or fn(method, path) -> is this call answered 502
+        self.broken = lambda method, path: False  # the calls that are answered 404
+        self.failed = []  # the paths that were answered 502
         path = f"/repos/{ORG}/factory-site/contents/factory/config.yaml"
         self.fake.route("GET", path, lambda *a: (200, {"content": base64.b64encode(self.config.encode()).decode(), "sha": "1"}))
         self.fake.as_app = True
@@ -103,8 +120,11 @@ class GitHub:
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or None
                 with outer.lock:
                     status, _, data = outer.fake(self.command, API + self.path, self.headers, body)
-                if outer.down:
+                if outer.down is True or (outer.down and outer.down(self.command, self.path)):
                     status, data = 502, b'{"message": "Bad gateway"}'
+                    outer.failed.append(self.path)
+                elif outer.broken(self.command, self.path):
+                    status, data = 404, b'{"message": "Not Found"}'
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -126,10 +146,10 @@ class Mac:
 
     made = itertools.count()
 
-    def __init__(self, config=CONFIG, first="items on the board", **limits):
+    def __init__(self, config=CONFIG, first="items on the board", old=(), **limits):
         self.jobs = f"{JOBS}{next(self.made)}"
         self.label, self.watcher = f"{self.jobs}.loop", f"{self.jobs}.update"
-        self.github, self.first, self.limits = GitHub(config), first, LIMITS | {"steady": 2} | limits
+        self.github, self.first, self.broken, self.limits = GitHub(config), first, old, LIMITS | {"steady": 2} | limits
 
     def __enter__(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -140,7 +160,7 @@ class Mac:
         (self.home / "bin").mkdir()
         self.claude()
         self.repo()
-        self.old = self.program("old")
+        self.old = self.program("old", *self.broken)
         r = self.factory(self.old, "service", "install", ORG)
         assert r.returncode == 0, r.stderr
         self.good = self.runs()
@@ -200,9 +220,7 @@ class Mac:
             ("control/service.py", 'LABEL = "com.agent-factory.loop"', f'LABEL = "{self.label}"'),
             ("control/service.py", 'f"{LABEL}.plist"\nPROGRAM', '"com.agent-factory.loop.plist"\nPROGRAM'),
             ("control/service.py", re.search(r"^PATHS = .*$", (ROOT / "control/service.py").read_text(), re.MULTILINE)[0], paths),
-            # launchd never forgets a label that was once enabled or disabled, so these two are left out here
-            ("control/service.py", '    launchctl("enable", ', '    print("enable", '),
-            ("control/service.py", '    launchctl("disable", ', '    print("disable", '),
+            ("control/service.py", "def launchctl(*args):\n", f"def launchctl(*args):\n{self.marks()}"),
             ("control/update.py", 'LABEL = "com.agent-factory.update"', f'LABEL = "{self.watcher}"'),
             ("github/core.py", "    req = urllib.request.Request(url,", f"    req = urllib.request.Request(url.replace({API!r}, {self.github.address!r}),"),
             ("github/core.py", "def keychain_read(service):", f"def keychain_read(service):\n    return {MACHINE_BEARER!r}\n\n\ndef _unused(service):"),
@@ -216,6 +234,19 @@ class Mac:
             assert old in text, f"{file} no longer holds {old!r}"
             (folder / file).write_text(text.replace(old, new, 1))
         return folder
+
+    def marks(self):
+        """launchd never forgets a label that was once enabled or disabled, so here a file has that mark. A disabled job is not loaded."""
+        return f"""    off, done = Path({str(self.home / "disabled")!r}), lambda code, said="": subprocess.CompletedProcess(args, code, said, "")
+    if args[0] == "disable":
+        return off.touch() or done(0)
+    if args[0] == "enable":
+        return off.unlink(missing_ok=True) or done(0)
+    if args[0] == "print-disabled":
+        return done(0, f'\\t\\t"{{LABEL}}" => {{"disabled" if off.exists() else "enabled"}}\\n')
+    if args[0] == "bootstrap" and off.exists() and not args[2].endswith({self.watcher + ".plist"!r}):
+        return done(5)
+"""
 
     def factory(self, folder, *args):
         return self.start(folder, *args, wait=True)
@@ -273,6 +304,16 @@ class Mac:
         (file,) = self.login_file.parent.glob("*")
         assert file == self.login_file
         return Path(plistlib.loads(file.read_bytes())["ProgramArguments"][2]).parent.parent.resolve()
+
+    def building(self):
+        """File a ticket and wait until its session runs. Returns the pid of the stand-in for Claude."""
+        body, called = self.home / "ticket.md", self.home / "called"
+        body.write_text(BODY)
+        r = self.factory(self.old, "ticket", "file", ORG, *ARGS, str(body))
+        assert r.returncode == 0, r.stderr
+        until("the session runs", lambda: called.exists() and called.read_text())
+        until("the ticket is in Building", lambda: self.ticket() == "Building")
+        return int(called.read_text())
 
     def ticket(self):
         """The Status of the one ticket."""
@@ -363,9 +404,7 @@ def test_a_copy_that_ticks_but_cannot_set_a_session_up_is_taken_back():
 def test_a_return_that_fails_is_reported_and_tried_again():
     with Mac(back=3, retry=1) as m:
         away = m.good.with_name("away")
-        gone = (
-            f"    if 'tries' not in rec: Path({str(m.good)!r}).rename({str(away)!r})\n"  # its files are not there when it is to run again
-        )
+        gone = f"    if not Path({str(away)!r}).exists() and 'tries' not in rec: Path({str(m.good)!r}).rename({str(away)!r})\n"
         new = m.program("new", DOES_NOT_START, ("control/update.py", "def _go_back(rec):\n", f"def _go_back(rec):\n{gone}"))
         m.start(new, "update", ORG)
         until("a return has failed", lambda: m.record().get("tries", 0) >= 2)
@@ -409,9 +448,9 @@ def test_the_command_killed_right_after_the_record_leaves_the_old_copy():
 
 KILLED = {  # when: (the line in control/update.py, the line with the kill)
     "before_the_switch": ("def _switch(rec):\n", f"def _switch(rec):\n    {DIE}\n"),
-    "with_no_loop_at_all": ("    return service.bootstrap(plist)\n", f"    {DIE}\n    return service.bootstrap(plist)\n"),
+    "with_no_loop_at_all": ("    return _overruled(rec) or", f"    {DIE}\n    return _overruled(rec) or"),
     "after_the_switch": ("    return _save(rec, state=WATCHING", f"    {DIE}\n    return _save(rec, state=WATCHING"),
-    "during_the_watch": ("        news = {", f"        {DIE}\n        news = {{"),
+    "during_the_watch": ("        kind = None\n", f"        {DIE}\n        kind = None\n"),
     "before_the_end": ("    os.sync()", f"    {DIE}\n    os.sync()"),
     "between_the_two_writes_of_the_end": ("    return _end(rec, ACCEPTED, paused", f"    {DIE}\n    return _end(rec, ACCEPTED, paused"),
 }
@@ -428,7 +467,7 @@ def goes_on(when, old, put):
 
 def goes_back(old):
     with Mac() as m:
-        new = m.program("new", DOES_NOT_START, ("control/update.py", old, f"    {DIE}\n{old}"))
+        new = m.program("new", DOES_NOT_START, ("control/update.py", old, f"        {DIE}\n{old}"))
         m.start(new, "update", ORG)
         until("it was killed", (m.home / "died").exists)
         m.went_back("it ended")
@@ -436,19 +475,15 @@ def goes_back(old):
 
 for _when, _change in KILLED.items():
     globals()[f"test_the_watcher_killed_{_when}_goes_on"] = partial(goes_on, _when, *_change)
-test_the_watcher_killed_before_it_goes_back_goes_on = partial(goes_back, "    why = _load(args, service.plist_path())\n")
-test_the_watcher_killed_after_it_went_back_goes_on = partial(goes_back, "    end, up = uptime()")
+test_the_watcher_killed_before_it_goes_back_goes_on = partial(goes_back, "        rec, why = rec | {")
+test_the_watcher_killed_after_it_went_back_goes_on = partial(goes_back, "        up = seen.running")
 
 
 def test_the_terminal_that_closes_and_a_login_during_the_watch():
     with Mac() as m:
         new = m.program(
             "new",
-            (
-                "control/update.py",
-                "    seen = service.loaded()\n    if service.job() !=",
-                "    time.sleep(3)\n    seen = service.loaded()\n    if service.job() !=",
-            ),
+            looks_after(3),
         )
         command = m.start(new, "update", ORG)
         until("the new copy is watched", lambda: m.record()["state"] == "watching")
@@ -467,14 +502,7 @@ def test_the_terminal_that_closes_and_a_login_during_the_watch():
 
 def test_github_down_during_the_watch_causes_no_return():
     with Mac(wait=6, silence=4) as m:
-        new = m.program(
-            "new",
-            (
-                "control/update.py",
-                "def _switch(rec):\n",
-                "def _switch(rec):\n    while not (site.home() / 'go').exists(): time.sleep(0.1)\n",
-            ),
-        )
+        new = m.program("new", WAITS)
         command = m.start(new, "update", ORG)
         until("the switch is next", lambda: m.record()["state"] == "recorded" and m.loaded(m.watcher))
         m.github.down = True
@@ -491,16 +519,70 @@ def test_github_down_during_the_watch_causes_no_return():
         m.took(new)
 
 
+def test_github_that_fails_on_some_calls_only_causes_no_return():
+    with Mac() as m:
+        m.building()
+        new = m.program("new", WAITS)
+        m.start(new, "update", ORG)
+        until("the switch is next", lambda: m.record()["state"] == "recorded" and m.loaded(m.watcher))
+        m.github.down = lambda method, path: "/issues/" in path  # the settings and the board are answered, the ticket is not
+        (m.home / "v1" / "go").touch()
+        until("a pass of the new copy", lambda: m.record().get("last") or m.record()["state"] == "returned")
+        time.sleep(3)
+        assert m.record()["state"] == "watching" and "502" in m.record()["waiting"] and m.github.failed, m.record()
+        m.github.down = False
+        m.took(new)
+
+
+def test_a_git_connection_that_hangs_causes_no_return():
+    """With more repos than fit into the time of the test, each at its limit."""
+    config = CONFIG.replace(f"  - {TARGET} ", f"  - {TARGET}\n  - lab/b\n  - lab/c ")
+    with Mac(config) as m, socket.create_server(("127.0.0.1", 0)) as silent:
+        port, hang = silent.getsockname()[1], m.home / "hang"
+        new = m.program(
+            "new",
+            ("delivery/session.py", "GIT_SECONDS = 600", "GIT_SECONDS = 3"),
+            ("delivery/session.py", "def remote(core, repo):\n", f"def remote(core, repo):\n    if repo and Path({str(hang)!r}).exists():\n        return f'http://127.0.0.1:{port}/{{repo}}.git'\n"),
+            ("control/update.py", "def _switch(rec):\n", f"def _switch(rec):\n    Path({str(hang)!r}).touch()\n"),
+        )  # fmt: skip
+        m.start(new, "update", ORG)
+        until("a test is over", lambda: m.record().get("last") or m.record()["state"] == "returned")
+        assert m.record()["state"] == "watching" and "did not give the code" in m.record()["waiting"], m.record()
+        hang.unlink()
+        m.took(new)
+
+
+def fails_on_the_ticket(m):
+    """Every pass fails on the one ticket from now on, whatever copy runs."""
+    m.building()
+    m.github.broken = lambda method, path: method == "GET" and re.search(r"/issues/\d+", path)
+    until("a pass that fails", lambda: re.search(r"[1-9] failed", m.log().splitlines()[-1]))
+
+
+def test_what_failed_in_the_old_copy_too_does_not_count_against_the_new_one():
+    with Mac() as m:
+        fails_on_the_ticket(m)
+        new = m.program("new")
+        r = m.factory(new, "update", ORG)
+        assert r.returncode == 0, r.stdout + r.stderr
+        m.took(new)
+        worse = m.program("worse", ("delivery/stages/claim.py", "    claim.tend(ctx)", '    raise ValueError("a broken stage")'))
+        good, m.good = m.good, m.runs()
+        assert good != m.good and m.factory(worse, "update", ORG).returncode == 1
+        m.went_back("its pass failed: claim.on_tick: ValueError: a broken stage")
+
+
+def test_an_old_copy_without_results_leaves_nothing_to_compare_with():
+    with Mac(old=[("control/loop.py", "_note(held, did, facts)", "_note(held, did)")]) as m:
+        fails_on_the_ticket(m)
+        r = m.factory(m.program("new"), "update", ORG)
+        assert r.returncode == 1 and "bin/factory service install" in r.stdout, r.stdout + r.stderr
+        m.went_back("its pass failed")
+
+
 def test_a_session_that_runs_during_the_switch_is_finished_and_its_result_used():
     with Mac() as m:
-        body = m.home / "ticket.md"
-        body.write_text(BODY)
-        r = m.factory(m.old, "ticket", "file", ORG, *ARGS, str(body))
-        assert r.returncode == 0, r.stderr
-        called = m.home / "called"
-        until("the session runs", lambda: called.exists() and called.read_text())
-        until("the ticket is in Building", lambda: m.ticket() == "Building")
-        pid = int(called.read_text())
+        called, pid = m.home / "called", m.building()
         new = m.program("new")
         assert m.factory(new, "update", ORG).returncode == 0
         m.took(new)
@@ -551,13 +633,8 @@ def test_what_the_new_copy_cannot_do_is_found_before_the_switch():
 
 
 def test_a_person_who_stops_or_installs_the_service_ends_the_update():
-    wait = (
-        "control/update.py",
-        "    seen = service.loaded()\n    if service.job() !=",
-        "    time.sleep(1000)\n    seen = service.loaded()\n    if service.job() !=",
-    )
     with Mac() as m:
-        new = m.program("new", wait)
+        new = m.program("new", looks_after(1000))
         m.start(new, "update", ORG)
         until("the new copy is watched", lambda: m.record()["state"] == "watching")
         r = m.factory(new, "service", "stop")
@@ -570,6 +647,50 @@ def test_a_person_who_stops_or_installs_the_service_ends_the_update():
         until("the new copy is watched again", lambda: m.record()["state"] == "watching")
         assert m.factory(m.old, "service", "install", ORG).returncode == 0
         assert m.runs() == m.good and m.record()["state"] == "given up" and not m.loaded(m.watcher)
+
+
+def test_an_older_program_that_stops_or_installs_the_service_ends_the_update():
+    with Mac(old=[KNOWS_NO_UPDATE]) as m:
+        new = m.program("new", looks_after(2))
+        third = m.program("third", KNOWS_NO_UPDATE)
+        for command, why in (((m.old, "service", "stop"), "stopped"), ((third, "service", "install", ORG), "installed")):
+            m.factory(m.old, "service", "install", ORG)
+            m.start(new, "update", ORG)
+            until("the new copy is watched", lambda: m.record()["state"] == "watching")
+            assert m.factory(*command).returncode == 0
+            m.over("given up")
+            assert why in m.record()["why"], m.record()
+            assert bool(m.loaded()) == (why == "installed")
+        assert m.runs() == m.next_login() != m.good
+
+
+def test_an_older_program_that_stops_or_installs_the_service_during_a_return_ends_the_update():
+    for command in ("stop", "install"):
+        with Mac(old=[KNOWS_NO_UPDATE], back=3, retry=1) as m:
+            away = m.good.with_name("away")
+            gone = f"    if 'tries' not in rec and not Path({str(away)!r}).exists(): Path({str(m.good)!r}).rename({str(away)!r})\n"
+            new = m.program("new", DOES_NOT_START, ("control/update.py", "def _go_back(rec):\n", f"def _go_back(rec):\n{gone}"))
+            third = m.program("third", KNOWS_NO_UPDATE)
+            m.start(new, "update", ORG)
+            until("a return has failed", lambda: m.record().get("tries"))
+            r = m.factory(third, "service", command, *([ORG] if command == "install" else []))
+            assert r.returncode == 0, r.stderr
+            m.over("given up")
+            time.sleep(3)
+            if command == "stop":
+                assert not m.loaded()
+            else:
+                assert m.runs() == m.next_login() and m.log().count("loop: started") == 2  # the first copy's and the third's
+
+
+def test_a_service_stopped_just_before_the_switch_stays_stopped():
+    with Mac() as m:
+        new = m.program("new", ("control/update.py", "        rec = _save(rec)\n", "        time.sleep(4)\n        rec = _save(rec)\n"))
+        m.start(new, "update", ORG)
+        until("the record is next", (m.home / "v1" / "update" / f"{m.watcher}.plist").exists)
+        assert m.factory(m.old, "service", "stop").returncode == 0
+        m.over("given up")
+        assert not m.loaded() and "stopped" in m.record()["why"]
 
 
 TESTS = [(name, fn) for name, fn in sorted(globals().items()) if name.startswith("test_")]

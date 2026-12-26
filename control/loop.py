@@ -21,7 +21,7 @@ import github
 from control import board_fields, ontology, pipeline, site
 from control.contracts import BoardItem, Ctx
 from github import projects
-from github.core import keychain_read, outside, urllib_transport
+from github.core import keychain_read, outside, roots, urllib_transport
 from lib import lock, program
 
 CAFFEINATE = "/usr/bin/caffeinate"  # part of macOS; elsewhere nothing is held
@@ -77,21 +77,19 @@ def new_facts():
         "paused": None,
         "calls": 0,  # stage calls made
         "failed": 0,  # of those and of the hooks
-        "fault": None,  # OWN, or OUTSIDE when GitHub or the network was the cause of all that failed
-        "why": "",  # the first failure of that kind
+        OWN: [],  # each failure of the program's own, in words
+        OUTSIDE: [],  # each one of GitHub's or the network's
     }
 
 
 OWN, OUTSIDE = "own", "outside"
 
 
-def _blame(facts, failed):
-    """Write into the facts whose fault it was. `failed` is [(what, exception)]."""
-    kinds = [OUTSIDE if outside(e) else OWN for _, e in failed]
-    if kinds:
-        facts["fault"] = OWN if OWN in kinds else OUTSIDE
-        what, e = failed[kinds.index(facts["fault"])]
-        facts["why"] = f"{what}: {type(e).__name__}: {e}"
+def _blame(facts, what, error):
+    """Add this failure to the facts: each exception of a group by itself, with its notes, which name the card it is about."""
+    for e in roots(error):
+        text = f"{what}: {type(e).__name__}: {e}" + "".join(f" ({note})" for note in getattr(e, "__notes__", []))
+        facts[OUTSIDE if outside(e) else OWN].append(text[:500])
 
 
 def tick(site_, found, ping=ping, todo=(), facts=None):
@@ -111,7 +109,8 @@ def tick(site_, found, ping=ping, todo=(), facts=None):
     facts |= {"calls": len(report.called), "failed": len(failed)}
     if not cfg["paused"]:
         facts["board"] = pipeline.BOARD not in [what for what, _ in failed]
-    _blame(facts, failed)
+    for what, e in failed:
+        _blame(facts, what, e)
     for what, e in failed:
         if what == pipeline.BOARD:
             raise e
@@ -188,8 +187,8 @@ def run(org, once=False, site_=None, found=None, ping=ping, sleep=time.sleep, aw
                 did = tick(site_, found, ping, todo, facts)
             except Exception as e:  # noqa: BLE001 (GitHub down or a bad config: say so, try again next tick)
                 did, rc = f"tick failed: {type(e).__name__}: {e}", 1
-                if not facts["fault"]:
-                    _blame(facts, [("the pass", e)])
+                if not facts["failed"]:
+                    _blame(facts, "the pass", e)
             log(did)
             _note(held, did, facts)
             if once:

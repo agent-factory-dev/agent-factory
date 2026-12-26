@@ -61,6 +61,9 @@ CLAUDE_ITEM = "agent-factory-claude-token"  # the keychain item with the long-li
 START_WAIT = 20  # seconds `start` waits for the keeper's handle  # lint: ok
 GIT_SECONDS = 600  # the longest one git command may take  # lint: ok
 NO_ACCESS = re.compile(r"not found|authentication failed|could not read username|error: 40[13]", re.IGNORECASE)  # git: GitHub said no
+NO_NETWORK = re.compile(
+    r"unable to access|could not resolve|failed to connect|timed out|hung up|early eof|rpc failed|connection", re.IGNORECASE
+)
 MERGE_RULE = "Bash(git merge *)"  # a builder merges the default branch into its own to settle a conflict; it cannot push
 
 
@@ -156,20 +159,28 @@ def stop(ctx, handle):
 def rehearse(ctx, seconds):
     """Set a builder's session up, by the way every session goes, and stop where Claude would be called: no call is made and nothing is
     pushed. It works in ctx.home, so give it one that no loop uses. One enabled repo that works is enough: a repo whose own packages do
-    not install is no fault of this program. Raises the Fault of one that did not, an API_ERROR first."""
-    faults = []
+    not install is no fault of this program. Raises the Fault of the first that did not; an API_ERROR at once, for the next repo would
+    wait for the same network. The session has no time limit, but each of its steps that uses the network has its own (GIT_SECONDS):
+    one that takes longer than `seconds` hangs by itself. After that time no other repo is tried, so this ends within twice `seconds`."""
+    faults, begun = [], time.monotonic()
     for repo in ctx.cfg["enabled_repos"] or [None]:
         workdir = ctx.home / "v1" / "sessions" / f"rehearsal-{os.urandom(4).hex()}"  # lint: ok
-        inputs = validate(
-            "session-inputs", {"files": {"ticket.md": "a rehearsal"}, "repo": repo, "branch": "factory/rehearsal", "seconds": seconds}
-        )
+        inputs = validate("session-inputs", {"files": {"ticket.md": "a rehearsal"}, "repo": repo, "branch": "factory/rehearsal"})
         handle = start(ctx, "builder", "a rehearsal", workdir, inputs, rehearsal=True)
+        end = time.monotonic() + seconds
         while (got := poll(ctx, handle)) is None:
+            if time.monotonic() > end:
+                stop(ctx, handle)
+                raise Fault("timeout", f"the set-up of a session was not over after {seconds} seconds")
             time.sleep(0.2)  # lint: ok
         if got.ok:
             return
         faults.append(Fault(got.error, f"{repo or 'a session without a repo'}: {got.why}"))
-    raise next((f for f in faults if f.error == API_ERROR), faults[0])
+        if got.error == API_ERROR:
+            raise faults[-1]
+        if time.monotonic() - begun > seconds:
+            break
+    raise faults[0]
 
 
 def _workdir(ctx, handle):

@@ -190,6 +190,9 @@ def code_of(commit=None):
                     raise site.SiteError(f"{ROOT} changed while it was copied: run this again")
             if not (new / PROGRAM).is_file():
                 raise site.SiteError(f"{f'commit {sha[:12]}' if checkout else ROOT} has no bin/factory")
+            for path in (new, *new.rglob("*")):
+                if path.is_dir():
+                    path.chmod(0o755)  # lint: ok whatever the umask is, only the owner can add a file
             new.rename(folder)  # whole or not at all
     return folder
 
@@ -244,6 +247,11 @@ def loaded(label=LABEL):
     args = re.search(r"^\targuments = \{\n(.*?)^\t\}", r.stdout, re.MULTILINE | re.DOTALL)
     ends = re.findall(r"^\t(last exit code = \d.*|last terminating signal = .*|runs = (?:[2-9]|\d\d+))$", r.stdout, re.MULTILINE)
     return Loaded([line.strip() for line in args[1].splitlines()] if args else [], "\tstate = running\n" in r.stdout, ", ".join(ends))
+
+
+def disabled():
+    """Was the job switched off, as `stop` does? launchd then keeps it off at every login too."""
+    return re.search(rf'"{re.escape(LABEL)}" => (?:disabled|true)', launchctl("print-disabled", domain()).stdout) is not None
 
 
 def service_state():

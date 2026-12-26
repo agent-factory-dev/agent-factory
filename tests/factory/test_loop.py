@@ -9,6 +9,7 @@ import plistlib
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -21,9 +22,10 @@ sys.path.insert(0, str(ROOT))
 import github
 from control import cli, loop, ontology, service, site, update
 from control.board_fields import spec
-from delivery import session
+from delivery import claim, session
 from github import fields, issues, projects
 from github.core import GHError
+from ideas.stages import _drop
 from lib import plugincopy, program
 from tests.factory.fakegh.core import CFG, make_core
 
@@ -612,7 +614,14 @@ def test_the_service_runs_the_files_of_a_named_commit_and_no_worktree():
             assert service.code_of() == latest and service.code_of(first) == named  # made once
             assert [(p / "bin" / "factory").read_text() for p in (named, latest)] == ["one", "two"]
             assert [p.name for p in (named, latest)] == [f"agent-factory-{sha[:12]}" for sha in (first, second)]
-            assert named.parent == h / "v1" / "service" and len(list(named.parent.iterdir())) == 2
+            old = os.umask(0)
+            try:
+                (repo / "bin" / "factory").write_text("three")
+                git("commit", "-q", "-a", "-m", "three")
+                assert service.code_of().joinpath("bin").stat().st_mode & 0o7777 == 0o755
+            finally:
+                os.umask(old)
+            assert named.parent == h / "v1" / "service" and len(list(named.parent.iterdir())) == 3
             for bad in ("no-such-commit", "--help"):
                 try:
                     service.code_of(bad)
@@ -694,8 +703,15 @@ def test_a_copy_without_git_can_be_written_by_its_owner_only():
         for path in root.rglob("*"):
             if path.is_file():
                 path.chmod(path.stat().st_mode | 0o066)
-        with asked(root):
-            code = service.code_of()
+        for umask in (0, 0o077):
+            old = os.umask(umask)
+            try:
+                with asked(root):
+                    code = service.code_of()
+            finally:
+                os.umask(old)
+            assert {p.stat().st_mode & 0o7777 for p in (code, *code.rglob("*")) if p.is_dir()} == {0o755}
+            (root / "README.md").write_text(str(umask))  # another program, so another copy
         modes = {rel: (code / rel).stat().st_mode & 0o7777 for rel in program.files(code)}
         assert set(modes.values()) == {0o755, 0o644} and modes["bin/factory"] == 0o755 and modes["lib/lock.py"] == 0o644, modes
 
@@ -852,35 +868,80 @@ def test_each_pass_leaves_its_facts():
 
             return stage("Ready", run=run)
 
-        good = {"settings": True, "board": True, "paused": False, "calls": 2, "failed": 0, "fault": None, "why": ""}
+        good = {"settings": True, "board": True, "paused": False, "calls": 2, "failed": 0, "own": [], "outside": []}
         assert facts(stage("Ready", run=lambda item: None)) == good
         got = facts(broken(ValueError("x")))
-        assert (got["calls"], got["failed"], got["fault"]) == (2, 2, loop.OWN) and got["why"].endswith("ValueError: x"), got
+        assert (got["calls"], got["failed"], got["outside"]) == (2, 2, []), got
+        assert got["own"] == [f"s.run factory-site.ticket.{n} (Ready): ValueError: x" for n in (1, 2)], got
         got = facts(broken(GHError(502, "Bad gateway")))
-        assert (got["failed"], got["fault"]) == (2, loop.OUTSIDE), got
-        found = {"bad": types.SimpleNamespace(on_tick=lambda ctx: 1 / 0), **broken(GHError(502, "Bad gateway"))}
-        got = facts(found)
-        assert got["fault"] == loop.OWN and "ZeroDivisionError" in got["why"], got  # one fault of its own is enough
+        assert (got["failed"], got["own"], len(got["outside"])) == (2, [], 2), got
+        both = ValueError("y")
+        both.add_note("a card")
+        got = facts(broken(ExceptionGroup("cards", [GHError(502, "Bad gateway"), both])))  # each of a group counts by itself
+        assert got["own"][0].endswith("ValueError: y (a card)") and len(got["own"]) == len(got["outside"]) == 2, got
         w.server.fail_next(1, 404, message="gone")
         got = facts()
-        assert (got["settings"], got["board"], got["fault"]) == (False, False, loop.OWN), got
+        assert (got["settings"], got["board"], len(got["own"])) == (False, False, 1), got
         w.text = edited("workers: 1", "workers: many")
-        assert facts()["fault"] == loop.OWN
+        assert facts()["own"]
         w.text = edited("paused: false", "paused: true")
         got = facts()
-        assert (got["paused"], got["board"], got["fault"]) == (True, None, None), got
+        assert (got["paused"], got["board"], got["own"], got["outside"]) == (True, None, [], []), got
 
 
 def test_what_is_a_fault_of_github_or_the_network():
+    from http.client import InvalidURL
     from urllib.error import URLError
 
     from github.core import outside
 
-    for e in (GHError(0, "network error"), GHError(502, ""), GHError(429, ""), GHError(403, "API rate limit exceeded"), URLError("x"),
+    for e in (GHError(0, "network error"), GHError(502, ""), GHError(429, ""), GHError(403, "API rate limit exceeded"), URLError(OSError("x")),
               ConnectionResetError(), TimeoutError(), GHError(200, "Something went wrong while executing your query")):  # fmt: skip
         assert outside(e), e
-    for e in (GHError(404, "Not Found"), GHError(401, "Bad credentials"), GHError(422, ""), ValueError(), OSError("x"), KeyError()):
+    for e in (GHError(404, "Not Found"), GHError(401, "Bad credentials"), GHError(422, ""), ValueError(), OSError("x"), KeyError(),
+              URLError("unknown url type: htps"), InvalidURL("x")):  # fmt: skip
         assert not outside(e), e
+    down, bug = GHError(502, "Bad gateway"), ValueError("bug")
+    assert outside(ExceptionGroup("timers", [down, ExceptionGroup("more", [down])])) and not outside(ExceptionGroup("timers", [down, bug]))
+    for report in (
+        lambda errors: claim._report([("one", e) for e in errors]),
+        dropped,
+    ):  # stages that raise an error of their own for these
+        for errors, kind in (([down, down], True), ([down, bug], False), ([bug, down], False)):
+            try:
+                report(errors)
+                raise AssertionError(errors)
+            except RuntimeError as e:
+                assert outside(e) is kind, (errors, e)
+
+
+def dropped(errors):
+    """The drop folder's walk, with a file for each of these errors."""
+    with factory_home() as h:
+        (h / "drop").mkdir()
+        for n, _ in enumerate(errors):
+            (h / "drop" / f"{n}.json").write_text("{}")
+        left, real = iter(errors), _drop._take
+        _drop._take = lambda *a: (_ for _ in ()).throw(next(left))
+        try:
+            _drop.take(types.SimpleNamespace(home=h), "ideas", None)
+        finally:
+            _drop._take = real
+
+
+def test_only_a_connection_that_fails_counts_as_discord_down():
+    from github.core import outside
+    from lib import notify
+
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))  # nobody listens there
+        for url, payload, down in ((f"http://127.0.0.1:{taken.getsockname()[1]}/", None, True), ("htps://discord.com/x", None, False),
+                                   ("https://discord.com/a b", None, False)):  # fmt: skip
+            try:
+                notify.discord_call("GET", url, payload)
+                raise AssertionError(url)
+            except OSError as e:
+                assert str(e).startswith("discord push failed: ") and outside(e) is down, (url, e)
 
 
 def test_the_loop_says_which_code_it_runs():

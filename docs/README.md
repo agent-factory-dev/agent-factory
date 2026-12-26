@@ -76,7 +76,7 @@ The code is in six folders at the top of the repository. The three on the left o
 - **Awake.** While the loop runs and is not paused it holds off the Mac's idle sleep (`caffeinate -i`). A closed lid or an empty battery still puts the Mac to sleep; that time counts towards no time limit ([pipeline.md](pipeline.md)).
 - **A kill anywhere is safe if stages are.** The next loop reads the board again and calls the stage again, so a stage must be safe to call twice on one item.
 - **Which cards.** Only issues of the site repo. The board may hold other repos' issues; the loop leaves them alone.
-- **What a pass leaves.** Beside the text for `factory status`, the loop writes the facts of its last pass (`new_facts` in `control/loop.py`): whether the settings and the board were read, the stage calls and the failures, and whether a failure was the program's own or one of GitHub's or the network's. `factory update` judges a new copy by them.
+- **What a pass leaves.** Beside the text for `factory status`, the loop writes the facts of its last pass (`new_facts` in `control/loop.py`): whether the settings and the board were read, the number of stage calls, and each failure, with those of the program's own apart from those of GitHub or the network. `factory update` judges a new copy by them.
 - **When a tick fails.** A config that does not validate, a new sign-in that does not work, or a board that cannot be read: no item is worked and no ping is sent, so the dead-man check raises the alert. (With an unreadable board the `on_tick` hooks still run.) One failing item is logged and the others go on.
 
 Tests: `tests/run-all.sh --noclaude skeleton` (also `ontology`, `contracts`, `loop`).
