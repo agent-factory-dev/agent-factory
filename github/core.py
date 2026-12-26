@@ -48,11 +48,13 @@ def passing(e):
     return e.status >= 500 or "something went wrong while executing your query" in e.message.lower()  # lint: ok HTTP
 
 
-def roots(e):
-    """What is behind this exception: each one of a group, or the one it was raised from; else itself."""
+def roots(e, notes=()):
+    """[(exception, notes)] of what is behind this one: each one of a group, or the one it was raised from; else itself. The notes are those
+    of all that were passed on the way."""
+    notes = (*notes, *getattr(e, "__notes__", ()))
     if isinstance(e, BaseExceptionGroup):
-        return [root for one in e.exceptions for root in roots(one)]
-    return roots(e.__cause__) if e.__cause__ else [e]
+        return [root for one in e.exceptions for root in roots(one, notes)]
+    return roots(e.__cause__, notes) if e.__cause__ else [(e, notes)]
 
 
 def outside(e):
@@ -61,7 +63,7 @@ def outside(e):
         e.status in (0, 429) or passing(e) or "rate limit" in e.message.lower()  # lint: ok HTTP; 0: no answer at all
         if isinstance(e, GHError)
         else network.down(e)
-        for e in roots(e)
+        for e, _ in roots(e)
     )
 
 

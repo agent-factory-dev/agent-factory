@@ -41,6 +41,7 @@ DOMAIN = f"gui/{os.getuid()}"
 SOON = 240  # seconds any one thing may take, on a slow machine too
 LIMITS = {
     "silence": 900,
+    "whole_pass": 6000,
     "back": 90,
     "steady": 10,
     "retry": 60,
@@ -384,6 +385,16 @@ def test_a_copy_that_hangs_is_taken_back():
         m.went_back("no sign of life for 5 seconds")
 
 
+def test_a_pass_that_never_ends_is_taken_back():
+    """A stage that answers each event with an event, so there are signs of life all the time."""
+    again = "    __import__('time').sleep(0.2)\n    ctx.event('factory-site.ticket.1', 'again', 'x')\n"
+    with Mac(whole_pass=15) as m:
+        stage = f"def on_event(ctx, event):\n{again}\n\ndef on_tick(ctx):\n{again}"
+        new = m.program("new", ("delivery/stages/claim.py", "def on_tick(ctx):\n", stage))
+        assert m.factory(new, "update", ORG).returncode == 1
+        m.went_back("its pass was not over after 15 seconds")
+
+
 def test_a_long_pass_that_goes_on_is_not_taken_for_silence():
     slow = "    __import__('time').sleep(5)\n"
     with Mac(silence=8) as m:
@@ -584,6 +595,14 @@ def test_what_failed_in_the_old_copy_too_does_not_count_against_the_new_one():
         good, m.good = m.good, m.runs()
         assert good != m.good and m.factory(worse, "update", ORG).returncode == 1
         m.went_back("its pass failed: claim.on_tick: ValueError: a broken stage")
+
+
+def test_a_new_fault_is_seen_beside_one_that_the_old_copy_had():
+    with Mac() as m:
+        fails_on_the_ticket(m)
+        new = m.program("new", ("control/loop.py", "    ping(cfg)\n", '    raise RuntimeError("the end of a pass is broken")\n'))
+        assert m.factory(new, "update", ORG).returncode == 1
+        m.went_back("its pass failed: the pass: RuntimeError: the end of a pass is broken")
 
 
 def test_an_old_copy_without_results_leaves_nothing_to_compare_with():

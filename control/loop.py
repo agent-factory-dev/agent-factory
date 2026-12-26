@@ -86,9 +86,9 @@ OWN, OUTSIDE = "own", "outside"
 
 
 def _blame(facts, what, error):
-    """Add this failure to the facts: each exception of a group by itself, with its notes, which name the card it is about."""
-    for e in roots(error):
-        text = f"{what}: {type(e).__name__}: {e}" + "".join(f" ({note})" for note in getattr(e, "__notes__", []))
+    """Add this failure to the facts: each exception of a group by itself, after its notes, which name the card it is about."""
+    for e, notes in roots(error):
+        text = ": ".join([what, *dict.fromkeys(notes), type(e).__name__, str(e)])
         facts[OUTSIDE if outside(e) else OWN].append(text[:500])
 
 
@@ -111,7 +111,8 @@ def tick(site_, found, ping=ping, todo=(), facts=None, beat=lambda: None):
     if not cfg["paused"]:
         facts["board"] = pipeline.BOARD not in [what for what, _ in failed]
     for what, e in failed:
-        _blame(facts, what, e)
+        if what != pipeline.BOARD:  # that one ends the pass, and `run` adds what ends it
+            _blame(facts, what, e)
     for what, e in failed:
         if what == pipeline.BOARD:
             raise e
@@ -149,8 +150,12 @@ def running(org):
 
 
 def beat_at(org):
-    """When the loop last gave a sign of life: each note, and each stage or hook that a pass calls, sets the time of the lock file."""
-    return (site.home() / "locks" / f"{lock_name(org)}.lock").stat().st_mtime_ns
+    """When the loop last gave a sign of life: each note, and each stage or hook that a pass calls, sets the time of the lock file.
+    None: there is no such file."""
+    try:
+        return (site.home() / "locks" / f"{lock_name(org)}.lock").stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
 
 
 class KeepAwake:
@@ -193,8 +198,7 @@ def run(org, once=False, site_=None, found=None, ping=ping, sleep=time.sleep, aw
                 did = tick(site_, found, ping, todo, facts, lambda: os.utime(held.fileno()))
             except Exception as e:  # noqa: BLE001 (GitHub down or a bad config: say so, try again next tick)
                 did, rc = f"tick failed: {type(e).__name__}: {e}", 1
-                if not facts["failed"]:
-                    _blame(facts, "the pass", e)
+                _blame(facts, "the pass", e)
             log(did)
             _note(held, did, facts)
             if once:

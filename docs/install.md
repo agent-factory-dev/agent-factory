@@ -234,7 +234,7 @@ when the new copy is accepted. The watch does not need the command or the termin
 
 | What happens | What the factory does |
 |---|---|
-| The new copy does not start, ends, or gives no sign of life for 25 minutes, longer than any one step of a pass takes | The previous copy runs again. `factory status` and `~/.agent-factory/logs/update.log` say why |
+| The new copy does not start, ends, or gives no sign of life for 25 minutes, longer than any one step of a pass takes, or a pass of it is not over after 100 minutes | The previous copy runs again. `factory status` and `~/.agent-factory/logs/update.log` say why |
 | A pass of the new copy fails, or it cannot set up a session | The same. A failure that the previous copy had too, in its last pass before the switch, does not count |
 | GitHub, Discord, a package server or the network is down | No return: the new copy stays and the watch goes on. After 45 minutes the command ends with "not confirmed" and exit code 1. The new copy is still accepted by itself after its first good pass |
 | The Mac restarts or the user logs out before the new copy is accepted | The next login starts the previous copy, and `factory status` says that the update was cut short. Run the update again |

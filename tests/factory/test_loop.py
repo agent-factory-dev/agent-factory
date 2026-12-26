@@ -852,11 +852,11 @@ def test_each_pass_leaves_its_facts():
         w = Work(h)
         w.make_board(("Fix", "Ready"), ("Fix", "Ready"))
 
-        def facts(found=None):
+        def facts(found=None, ping=lambda cfg: None):
             seen = []
             real, loop._note = loop._note, lambda held, what, facts=None: seen.append(facts)
             try:
-                quiet(loop.run, ORG, once=True, site_=w.site, found=found or {}, ping=lambda cfg: None)
+                quiet(loop.run, ORG, once=True, site_=w.site, found=found or {}, ping=ping)
             finally:
                 loop._note = real
             assert seen[0] is None  # "starting"
@@ -878,7 +878,9 @@ def test_each_pass_leaves_its_facts():
         both = ValueError("y")
         both.add_note("a card")
         got = facts(broken(ExceptionGroup("cards", [GHError(502, "Bad gateway"), both])))  # each of a group counts by itself
-        assert got["own"][0].endswith("ValueError: y (a card)") and len(got["own"]) == len(got["outside"]) == 2, got
+        assert got["own"][0].endswith(": a card: ValueError: y") and len(got["own"]) == len(got["outside"]) == 2, got
+        got = facts(broken(ValueError("x")), ping=lambda cfg: 1 / 0)  # what ends a pass is told too, also after a ticket that failed
+        assert len(got["own"]) == 3 and "ZeroDivisionError" in got["own"][-1], got
         w.server.fail_next(1, 404, message="gone")
         got = facts()
         assert (got["settings"], got["board"], len(got["own"])) == (False, False, 1), got
@@ -887,6 +889,68 @@ def test_each_pass_leaves_its_facts():
         w.text = edited("paused: false", "paused: true")
         got = facts()
         assert (got["paused"], got["board"], got["own"], got["outside"]) == (True, None, [], []), got
+
+
+def test_a_board_that_cannot_be_read_is_told_once():
+    with factory_home() as h:
+        w, seen = Work(h), {}  # there is no board
+        real, loop._note = loop._note, lambda held, what, facts=None: seen.update(facts or {})
+        try:
+            quiet(loop.run, ORG, once=True, site_=w.site, found={}, ping=lambda cfg: None)
+        finally:
+            loop._note = real
+        assert seen["board"] is False and len(seen["own"]) == 1 and "factory board build" in seen["own"][0], seen
+
+
+def test_a_known_failure_excuses_itself_only():
+    def told(*errors):
+        facts = loop.new_facts()
+        for e, card in errors:
+            e.add_note(card)
+            loop._blame(facts, "s.on_tick", e)
+        return facts["own"]
+
+    one, two = told((ValueError("x" * 600), "ticket.1"), (ValueError("x" * 600), "ticket.2"))
+    assert one != two and "ticket.1" in one and len(one) <= 500  # the name is not what is cut off
+    outer = ValueError("wrapped")
+    outer.__cause__ = KeyError("a")
+    assert told((outer, "ticket.7")) == ["s.on_tick: ticket.7: KeyError: 'a'"]
+    fault = lambda known, own: update._own_fault({"known": known, "org": ORG}, {"own": own})
+    assert fault([one], [one]) == "" and fault([one, two], [two, one]) == ""
+    assert fault([one], [one] * 5) == one and fault([one], [one, two]) == two  # five are more than the one that was there
+
+
+def test_a_card_that_fails_in_a_hook_is_named():
+    from delivery.stages import merge
+    from ideas.stages import shaping
+
+    def fails(*args):
+        raise KeyError("claimed_at")
+
+    for stage, status, step in ((merge, "Ready", "split_is_done"), (shaping, "Shaping", "_held")):
+        card = types.SimpleNamespace(name="factory-site.ticket.7", status=status, human_moved=False)
+        ctx = types.SimpleNamespace(board=lambda card=card: [card], cfg={"refinement": "on", "workers": 0})
+        real = getattr(stage, step)
+        setattr(stage, step, fails)
+        try:
+            stage.on_tick(ctx)
+            raise AssertionError(stage)
+        except ExceptionGroup as e:
+            facts = loop.new_facts()
+            loop._blame(facts, "hook", e)
+        finally:
+            setattr(stage, step, real)
+        assert facts["own"] == ["hook: factory-site.ticket.7: KeyError: 'claimed_at'"], facts
+
+
+def test_a_loop_without_a_lock_file_gives_no_sign_of_life():
+    with factory_home() as h, mac():
+        assert loop.beat_at(ORG) is None
+        update.folder().mkdir(parents=True)
+        copy = {"args": ["python", "-I", f"{h}/x/bin/factory", "run", ORG], "about": "x"}
+        rec = {"org": ORG, "at": "then", "state": update.WATCHING, "previous": copy, "new": copy, "known": [], "beat": 5}
+        rec |= {"limits": update.LIMITS, "heard": update.uptime() - update.LIMITS["silence"] - 1, "passed": update.uptime()}
+        assert "no sign of life" in update._judge(rec)["why"]
 
 
 def test_what_is_a_fault_of_github_or_the_network():
