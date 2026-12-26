@@ -10,7 +10,7 @@ For a maintainer of this repository. The version number is worked out from the f
    ```
 
    It writes the version in `.claude-plugin/plugin.json` and `README.md`, pins the listing `.claude-plugin/marketplace.json` to the tag of the release, and moves the texts of `changes/` into a new section of `CHANGELOG.md`. It stops, with nothing written, when there are no changes or when these places disagree. Read the new section. Then check the listing with `claude plugin validate .`.
-3. **Open a pull request** with the result. It needs no file in `changes/`, and must hold exactly what `prepare` made: the required check works the release out again and compares every place. A better wording goes to `main` in a pull request of its own, for the changelog after the release.
+3. **Open a pull request** with the result. It needs no file in `changes/`, and must hold exactly what `prepare` made: the required check works the release out again and compares every place. To correct a text or a kind, edit its file in `changes/` in a pull request of its own, then prepare again from `main`.
 4. **Merge it** when the required check is green. If another change was merged after `prepare`, prepare again on a new branch from `main` instead. The listing on `main` now names a tag that does not exist yet, so do the next step at once.
 5. **Tag and publish** the release's merge commit, not the newest commit of `main`:
 
@@ -41,4 +41,4 @@ On a branch of the copy, name the copy in the listing and ask for a candidate:
 python3 tools/release.py prepare --candidate 1 --repo <owner>/<private-copy>
 ```
 
-This gives `<number>-rc.1` in every place. The check of a pull request expects the repository it runs in, so it passes in the copy. A candidate is never merged into `main`, and the next one (`--candidate 2`) starts again from `main`, not from the first candidate's branch.
+This gives `<number>-rc.1` in every place. The check of a pull request expects the repository it runs in, so it passes in the copy. The public repository refuses a candidate. In the copy too it is not merged into `main`, and the next one (`--candidate 2`) starts again from `main`, not from the first candidate's branch.

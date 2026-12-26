@@ -10,7 +10,7 @@ usage:
                                       or when changes/ still holds a file: the release would leave that change out.
   tools/release.py changes [--repo OWNER/NAME] BASE HEAD
                                       the rule for a pull request, from the merge base of BASE and HEAD. Exit 1 when it changes the
-                                      program and adds no file to changes/, touches the file of another change, or changes the version
+                                      program and adds no file to changes/, removes the file of another change, or changes the version
                                       or the listing and is not exactly what `prepare` makes.
 """
 
@@ -35,11 +35,11 @@ VERSION = r"\d+\.\d+\.\d+(?:-rc\.\d+)?"
 STATED = re.compile(rf"(?<=This is v){VERSION}(?![\w+-]|\.\w)")  # how README.md states the version
 CHANGE = re.compile(r"changes/(?!README\.md)[^/]+\.md")
 # The one rule for which pull requests need a file in changes/: every path counts as the program, pages for users included, except
-# these. They cannot affect a user: tests, CI and its tools, and the pages about working on this repository.
+# these. They cannot affect a user: tests, CI and its tools, reports, and the pages about working on this repository.
 INTERNAL = re.compile(
     r"(tests|tools|changes|\.github)/.*"
-    r"|CLAUDE\.md|CHANGELOG\.md|\.gitignore|pyproject\.toml"
-    r"|docs/(ci|releasing)\.md"
+    r"|CLAUDE\.md|CHANGELOG\.md|RESULTS\.md|\.gitignore|pyproject\.toml"
+    r"|docs/(ci|releasing)\.md|docs/research/.*"
     r"|(?!bot/).+/README\.md"  # what is in a folder; bot/README.md also tells a user how to set the bot up
 )
 
@@ -69,7 +69,9 @@ def parse(paths, get):
     for path in paths:
         try:
             head, _, text = get(path).partition("\n")
-        except (OSError, UnicodeDecodeError):
+            if "\ufffd" in text:  # git() puts it where the bytes are no UTF-8
+                raise ValueError
+        except (OSError, ValueError):
             bad.append(f"{path}: is not a plain file with UTF-8 text")
             continue
         kind = head.removeprefix("kind:").strip()
@@ -210,6 +212,22 @@ def git(*args):
     return r.stdout
 
 
+def at(commit):
+    return lambda path: git("show", f"{commit}:{path}")
+
+
+def held(commit):
+    """The paths of the files in changes/ at this commit."""
+    return [p for p in git("ls-tree", "-z", "--name-only", commit, "changes/").split("\0") if CHANGE.fullmatch(p)]
+
+
+def usable(commit, path):
+    try:
+        return bool(parse([path], at(commit)))
+    except Refused:
+        return False
+
+
 def changed(base, head, repo):
     """Refuses a pull request that breaks the rule of changes/."""
     parse(waiting(), read_change)
@@ -220,10 +238,12 @@ def changed(base, head, repo):
     program = [p for p in paths if not INTERNAL.fullmatch(p)]
     if PLUGIN in paths and plugin_version(git("show", f"{start}:{PLUGIN}")) != plugin_version(git("show", f"{head}:{PLUGIN}")):
         return released(start, head, program, repo)
-    bad = [f"{p}: belongs to another change; only a release removes it" for p, how in paths.items() if CHANGE.fullmatch(p) and how != "A"]
+    gone = [p for p, how in paths.items() if CHANGE.fullmatch(p) and how not in "AM"]
+    bad = [f"{p}: belongs to another change; only a release removes it" for p in gone if usable(start, p)]
     if LISTING in paths:
         bad.append(f"{LISTING}: only `prepare` writes it, for a release")
-    if program and not any(how == "A" and CHANGE.fullmatch(p) for p, how in paths.items()):
+    merged = held(base)  # a file of the pull request that this one was built on does not count
+    if program and not any(how == "A" and CHANGE.fullmatch(p) and p not in merged for p, how in paths.items()):
         bad += ["this changes the program and adds no file to changes/ (changes/README.md says how):", *program]
     if bad:
         raise Refused("\n".join(bad))
@@ -231,12 +251,6 @@ def changed(base, head, repo):
 
 def released(start, head, program, repo):
     """Refuses a change of the version unless it is what `prepare` makes at `start`: worked out again and compared, file by file."""
-
-    def at(commit):
-        return lambda path: git("show", f"{commit}:{path}")
-
-    def held(commit):
-        return [p for p in git("ls-tree", "-z", "--name-only", commit, "changes/").split("\0") if CHANGE.fullmatch(p)]
 
     def now(path):
         try:
@@ -252,7 +266,8 @@ def released(start, head, program, repo):
     except (ValueError, TypeError):
         day = date.today()
     new, texts = written(at(start), parse(held(start), at(start)), candidate and candidate[1], first_stable, repo, day)
-    bad = [f"{path}: is not what `prepare` writes for v{new}" for path, text in texts.items() if now(path) != text]
+    bad = [f"v{new} is a candidate: it is for a rehearsal in another repository"] if candidate and repo == REPO else []
+    bad += [f"{path}: is not what `prepare` writes for v{new}" for path, text in texts.items() if now(path) != text]
     # changes/ as it is here counts too: GitHub checks a pull request merged with main, where a new change may wait
     bad += [f"{path}: this change is not in the release: prepare again" for path in sorted({*held(head), *waiting()})]
     bad += [f"{path}: a release changes nothing else of the program" for path in program if path not in WRITTEN]

@@ -146,7 +146,7 @@ for p in ["control/a.py", "bin/factory", "skills/x/SKILL.md", "agents/roles/buil
     ok(f"...and passes with one: {p}", pull({p: "x\n", **GOOD})[0] == 0)
 edited = {PLUGIN: (d / PLUGIN).read_text().replace("./b", "./c")}
 ok("needs a file: plugin.json beyond its version", pull(edited)[0] == 1 and pull({**edited, **GOOD})[0] == 0)
-for p in ["tests/test_x.sh", "tests/factory/test_x.py", ".github/workflows/tests.yml", "tools/x.py", "docs/ci.md", "docs/releasing.md", "docs/README.md", "lib/README.md", "CLAUDE.md"]:
+for p in ["tests/test_x.sh", "tests/factory/test_x.py", ".github/workflows/tests.yml", "tools/x.py", "docs/ci.md", "docs/releasing.md", "docs/README.md", "lib/README.md", "CLAUDE.md", "RESULTS.md", "docs/research/x.md"]:
     ok(f"needs none: {p}", pull({p: "x\n"})[0] == 0)
 ok("a program file beside tests still needs one", pull({"tests/test_x.sh": "x\n", "control/a.py": "x\n"})[0] == 1)
 def touched(name, act):
@@ -156,12 +156,33 @@ def touched(name, act):
         ok(f"refused: another change's file is {name}, beside {', '.join(extra) or 'nothing'}", rc == 1 and "changes/old.md" in out)
 touched("deleted", lambda: git("rm", "-q", "changes/old.md"))
 touched("renamed", lambda: git("mv", "changes/old.md", "changes/new.md"))
-touched("edited", lambda: write(d, "changes/old.md", "kind: new\n\nOther.\n"))
 touched("moved to tests/", lambda: git("mv", "-k", "changes/old.md", "tools/old.md"))
+EDIT = {"changes/old.md": "kind: new\n\nOther.\n"}
+ok("a pending file may be corrected", pull(EDIT)[0] == 0)
+ok("...but the edit is not the file that a program change needs", pull({**EDIT, "control/a.py": "x\n"})[0] == 1 and pull({**EDIT, "control/a.py": "x\n", **GOOD})[0] == 0)
 ok("neither does the folder's README", pull({"control/a.py": "x\n", "changes/README.md": "x\n"})[0] == 1)
 ok("a program file moved into tests/ needs one", pull({}, move=("control/a.py", "tests/a.py"))[0] == 1)
 rc, out = pull({"control/a.py": "x\n", "changes/mine.md": "kind: other\n\nText.\n"})
 ok("a file that prepare could not use is refused", rc == 1 and "changes/mine.md" in out)
+
+def broken(how):
+    """The rule for removing and for editing a file of changes/ that cannot be used and is on main."""
+    results = []
+    for act in (lambda: git("rm", "-q", "changes/bad.md"), lambda: ((d / "changes/bad.md").unlink(), write(d, "changes/bad.md", GOOD["changes/mine.md"]))):
+        git("checkout", "-qfB", "bad", base); git("clean", "-qfd"); f = d / "changes/bad.md"
+        f.symlink_to("gone.md") if how == "link" else f.write_bytes(how)
+        start = commit(); act(); results.append(run(d, "changes", start, commit())[0])
+    return results
+for name, how in [("an unknown kind", b"kind: feature\n\nText.\n"), ("bytes that are no text", b"kind: new\n\n\xff\xfe\n"), ("a link", "link")]:
+    ok(f"a file on main with {name} may be removed or edited", broken(how) == [0, 0])
+
+# a pull request built on another one, which was then merged as one new commit
+git("checkout", "-qfB", "first", base); git("clean", "-qfd"); write(d, "control/a.py", "first\n"); write(d, "changes/first.md", GOOD["changes/mine.md"]); commit()
+write(d, "control/b.py", "second\n"); second = commit()
+git("checkout", "-qfB", "squashed", base); write(d, "control/a.py", "first\n"); write(d, "changes/first.md", GOOD["changes/mine.md"]); git("add", "-A"); git("commit", "-qm", "squashed")
+ok("a file that is on the base branch already does not count", run(d, "changes", "squashed", second)[0] == 1)
+git("checkout", "-qf", second); write(d, "changes/second.md", GOOD["changes/mine.md"])
+ok("...and one of its own does", run(d, "changes", "squashed", commit())[0] == 0)
 
 # ---- a release's own pull request: only what prepare makes of the files it removes
 def release(*args, act=None, then={}):
@@ -176,7 +197,6 @@ COPY = ("--repo", "someone/private-copy")
 good = release()
 ok("a release needs no file", rule(good) == (0, ""))
 ok("...nor on a later day", rule(release(act=lambda: write(d, LOG, re.sub(r"\(\d+ \w+ 20\d\d\)", "(3 March 2031)", (d / LOG).read_text(), count=1))))[0] == 0)
-ok("...nor a candidate", rule(release("--candidate", "2"))[0] == 0)
 ok("...nor the step to 1.0.0", rule(release("--first-stable"))[0] == 0)
 ok("...nor with a change to tests", rule(release(then={"tests/test_x.sh": "x\n"}))[0] == 0)
 ok("a rehearsal in a private copy", rule(release("--candidate", "1", *COPY), *COPY)[0] == 0)
@@ -184,6 +204,7 @@ def bad(name, head, says, *args):
     rc, out = rule(head, *args); ok(f"release refused: {name}", rc == 1 and says in out and "Traceback" not in out)
 bad("the listing names another repository", release(*COPY), LISTING)
 bad("the listing of a private copy names the public one", good, LISTING, *COPY)
+bad("a candidate for the public repository", release("--candidate", "1"), "candidate")
 def by_hand():
     for p in (PLUGIN, README, LOG, LISTING): swap(p, "0.2.1", "0.9.0")
 bad("a number chosen by hand in every place", release(act=by_hand), PLUGIN)
