@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 if __name__ == "__main__":
@@ -40,6 +41,8 @@ LOCK = "update"  # held by the command until the watcher is loaded, then by the 
 LIMITS = {  # seconds this Mac is awake. The one place for them; the record takes a copy, which is what the watcher goes by
     # Without a sign of life. The longest that one stage works is one push and some calls to GitHub, each over after a minute at most.
     "silence": session.GIT_SECONDS + 900,  # lint: ok
+    # A whole pass, for one that goes on for ever has signs of life too. As long as four stages that all take the longest.
+    "whole_pass": 4 * (session.GIT_SECONDS + 900),  # lint: ok
     # Setting one session up: two git commands and the packages may each take their full time, and there is some room.
     "setup": 4 * session.GIT_SECONDS,  # lint: ok
     "back": 90,  # lint: ok the previous copy is up within seconds; launchd waits 30 between two starts of a job
@@ -353,7 +356,7 @@ def _switch(rec):
     seen = service.loaded()
     if not (seen and seen.args == rec["new"]["args"]) and (why := _load(rec, _trial_plist())):
         return _save(rec, state=RETURNING, why=why)
-    return _save(rec, state=WATCHING, heard=uptime())
+    return _save(rec, state=WATCHING, heard=uptime(), passed=uptime())
 
 
 def _judge(rec):
@@ -376,21 +379,28 @@ def _judge(rec):
             kind, waiting = check(rec["org"], code, limits["setup"])
         if kind == loop.OWN:
             return _save(rec, state=RETURNING, why=f"it cannot set a session up: {waiting}")
-        return _save(rec, last=note["at"], waiting=waiting, works=not waiting, heard=uptime())
-    if (beat := loop.beat_at(rec["org"])) != rec.get("beat"):
+        return _save(rec, last=note["at"], waiting=waiting, works=not waiting, heard=uptime(), passed=uptime())
+    if (beat := loop.beat_at(rec["org"])) not in (None, rec.get("beat")):
         rec = rec | {"beat": beat, "heard": uptime()}
-    if uptime() - rec["heard"] > limits["silence"] + (_pause(rec["org"]) if "last" in rec else 0):
+    now = uptime() - (_pause(rec["org"]) if "last" in rec else 0)
+    why = ""
+    if now - rec["heard"] > limits["silence"]:
+        why = f"it gave no sign of life for {limits['silence']} seconds"
+    elif now - rec["passed"] > limits["whole_pass"]:
+        why = f"its pass was not over after {limits['whole_pass']} seconds"
+    if why:
         if not (down := _github_down(rec["org"])):
-            return _save(rec, state=RETURNING, why=f"it gave no sign of life for {limits['silence']} seconds")
-        return _save(rec, waiting=down, heard=uptime())
+            return _save(rec, state=RETURNING, why=why)
+        return _save(rec, waiting=down, heard=uptime(), passed=uptime())
     time.sleep(1)
     return rec
 
 
 def _own_fault(rec, facts):
-    """The first failure in this pass that counts against the new copy, or "". One that the previous copy had in its last pass does not."""
+    """The first failure in this pass that counts against the new copy, or "". One that the previous copy had in its last pass does not, as
+    often as it was there."""
     known = rec["known"]
-    why = next((x for x in facts[loop.OWN] if x not in (known or [])), "")
+    why = next(iter(Counter(facts[loop.OWN]) - Counter(known or [])), "")
     if why and known is None:
         why += (
             ". The previous copy left no result that says whether it failed there too. If it did, install the new copy without this "

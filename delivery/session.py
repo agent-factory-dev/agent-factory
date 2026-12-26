@@ -474,9 +474,16 @@ class Keeper:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
         if why:
-            log = self.dir / "prepare.log"
-            offline = self.job["rehearsal"] and log.is_file() and NO_SERVER.search(log.read_text(encoding="utf-8", errors="replace"))
-            raise Fault(API_ERROR if offline else "bad-result", f"`{' '.join(PREPARE)}` failed: {why}; log: {self.dir / 'prepare.log'}")
+            log, failed = self.dir / "prepare.log", f"`{' '.join(PREPARE)}` failed: {why}"
+            if not self.job["rehearsal"]:
+                raise Fault("bad-result", f"{failed}; log: {log}")
+            said = (
+                log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+            )  # it goes with the rehearsal, so say what is in it
+            if NO_SERVER.search(said):
+                raise Fault(API_ERROR, f"{failed}: no package server could be reached")
+            useful = [x.strip() for x in said.splitlines() if re.search(r"[a-z]{3}", x) and not x.startswith(("$ ", "(", "proxy: "))]
+            raise Fault("bad-result", ": ".join([failed, *useful[-1:]])[:500])
 
     # the session
 
