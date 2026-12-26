@@ -64,8 +64,9 @@ The code is in six folders at the top of the repository. The three on the left o
 |---|---|
 | `factory run [<org>] [--once]` | The loop. Each tick (`poll_seconds`): read the config from the site repo, run one tick of the pipeline ([pipeline.md](pipeline.md)), ping the dead-man URL. One per org; a second one exits 1. |
 | `factory pause` / `factory start` | Commit `paused: true` / `false` to the config. The next tick obeys. A paused loop still pings, and only hooks marked `when_paused` run. |
-| `factory status` | `paused` as it is on GitHub, the loop's last tick on this Mac, the launchd job, the board's counts. |
-| `factory service install [<org>] [--commit <commit>]`, `status`, `stop` | The launchd job `com.agent-factory.loop` that keeps `factory run` alive. It runs from `$AGENT_FACTORY_HOME/v1/service/agent-factory-<commit>`, a copy of the files of that commit (default: the one checked out) that `install` makes once, so changes in a checkout never reach it. To move to newer code, install again. Older copies are kept. After `stop` it stays off, also at the next login, until `install`. Log: `$AGENT_FACTORY_HOME/logs/loop-service.log`. |
+| `factory --version` | The version, from `.claude-plugin/plugin.json`. |
+| `factory status` | The version and identity of the copy that runs, and whether it differs from the program that is asked; `paused` as it is on GitHub, the loop's last tick on this Mac, the launchd job, the board's counts. |
+| `factory service install [<org>] [--commit <commit>]`, `status`, `stop` | The launchd job `com.agent-factory.loop` that keeps `factory run` alive. It runs from `$AGENT_FACTORY_HOME/v1/service/agent-factory-<commit>`, a copy of the files of that commit (default: the one checked out) that `install` makes once, so changes in a checkout never reach it. In a folder without git, or inside another repository, the copy is of the program's files, and the start of their sha256 takes the place of the commit; `--commit` needs a checkout. To move to newer code, install again. Older copies are kept. After `stop` it stays off, also at the next login, until `install`. Log: `$AGENT_FACTORY_HOME/logs/loop-service.log`. |
 
 `<org>` may be left out once this Mac knows one org.
 

@@ -642,6 +642,26 @@ def test_the_service_of_another_org_or_commit_is_left_alone():
         assert "install the loop service" in w.install()[1] and w.loaded
 
 
+def test_a_program_that_cannot_be_copied_stops_the_install_before_any_change():
+    with world() as w:
+        before, real = w.writes(), service.code_of
+
+        def fails():
+            raise OSError("no copy")
+
+        service.code_of = fails
+        try:
+            code, out, err = w.install(*APP)
+            assert code == 1 and "no copy" in err and "done:" not in out and w.writes() == before and WORK not in w.private, out + err
+            service.code_of = real
+            w.install(*APP)
+            w.workflows_off()
+            service.code_of = fails
+            assert w.install()[0] == 0  # the service that is loaded stays: no copy is needed
+        finally:
+            service.code_of = real
+
+
 def test_a_config_that_is_there_already_is_used_only_from_an_org_the_owner_owns():
     with world() as w:
         w.install(*MACHINE)

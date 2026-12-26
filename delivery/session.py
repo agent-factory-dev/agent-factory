@@ -48,7 +48,7 @@ if __name__ == "__main__":
 from control.contracts import CLAUDE_DOWN, LOG_IN, USAGE_LIMIT, ContractError, iso, validate
 from delivery import models
 from delivery.runner import RESULT_SHAPE, SessionResult
-from lib import area, claude_result, items, plugincopy, prepare, sandbox, wall
+from lib import area, claude_result, items, plugincopy, prepare, program, sandbox, wall
 
 GITHUB = "https://github.com"  # the github config may name another place (`git_url`)
 NO_REPO = "_none"  # GitHub names have no leading underscore
@@ -620,6 +620,7 @@ def set_up_area(state):
 def pin_plugin(state):
     """The area's plugin copy: the agents of the code that runs, with a lock that names their hash. Another release replaces
     it (the old copy is archived); a copy that was changed by hand is replaced too."""
+    commit = program.identity(ROOT)  # first: a failure here must not leave a copy without a lock
     new = state / f".plugin-new-{os.getpid()}"
     items.remove_tree(new)
     shutil.copytree(ROOT / "agents" / "roles", new / "agents")
@@ -636,14 +637,7 @@ def pin_plugin(state):
         if os.path.lexists(old):
             old.rename(state / "archive" / f"{old.name}-{datetime.now(UTC):%Y%m%dT%H%M%S%f}")
     new.rename(copy)
-    plugincopy.write_lock(lock, about["version"], _commit(), tree)
-
-
-def _commit():
-    """The commit of the code that runs: in the name of the service's folder (agent-factory-<commit>, control/service.py), else asked of git."""
-    if m := re.search(r"-([0-9a-f]{7,40}(?:-dirty)?)$", ROOT.name):
-        return m[1]
-    return out(ROOT, "rev-parse", "HEAD")
+    plugincopy.write_lock(lock, about["version"], commit, tree)
 
 
 def main(workdir):

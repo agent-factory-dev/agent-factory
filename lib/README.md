@@ -13,6 +13,7 @@ Small modules used by more than one part of the program: by the six folders of t
 | `notify.py` | Discord messages |
 | `plugincopy.py` | The check of the pinned plugin copy, with the agents' instructions, that a session loads |
 | `prepare.py` | Installs a repository's packages before a session |
+| `program.py` | Which files the program has, its version and its identity, with git or without |
 | `sandbox.py` | Runs a command inside the macOS sandbox |
 | `scan.py` | Checks what would become public before anything is pushed |
 | `wall.py` | What a session may read and write: its settings and environment, and which `claude` runs |

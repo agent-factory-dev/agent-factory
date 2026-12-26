@@ -21,7 +21,7 @@ Then start the work: `bin/factory start <org>`, and file [a first ticket](#the-f
 - A Claude token of the factory's own in the keychain ([how to make it](#the-claude-token)). The installer lists it while it is missing.
 - A repo in the org for the factory to work in: [what it needs](#a-repo-the-factory-can-work-in).
 - The `gh` command signed in as an owner of the org, and a login that may do this: `gh auth refresh -s admin:org,project,workflow`.
-- A git checkout of this repo. The service runs from its own copy of the commit checked out there, in `$AGENT_FACTORY_HOME/v1/service/`, so the checkout may change or go afterwards.
+- The program: a git checkout of this repo, or a folder with its files and no git, such as an installed Claude Code plugin. The service runs from its own copy, in `$AGENT_FACTORY_HOME/v1/service/`, of the commit checked out there or, without git, of the files. The folder may change or go afterwards.
 - A Mac that stays on power with its lid open: the service holds off idle sleep, not the sleep of a closed lid.
 - A `factory-site` repo that exists already must be private and have at least one commit. A config that is there already is used on a Mac without a
   site for the org only when the `gh` login is an owner of the org and its `github.api_url` is the template's.
@@ -209,7 +209,7 @@ The bot makes the site's channels on its server, in one category. The site confi
 - **One service per Mac.** When the service is set up for another org, loaded or not, the installer leaves it. To switch it: `bin/factory service install <org>`. The other site's loop then stops: its tickets wait, and its alarm, if it has one, goes off.
   Sites that have run on one Mac also share its event log, which does not name the org. The week summary, the daily digest and the results page (which may be public) of one site then count the other's work too, two tickets with the same number are counted as one, and a site sends no digest on a day when another one already did.
   `factory status <org>` reports the Mac's one service, also when it runs another org; its `loop` line is about `<org>` alone.
-- **Newer code.** The service keeps its commit until it is installed again: `bin/factory service install <org>`, or with `--commit <commit>` for a commit that is not checked out.
+- **Newer code.** `bin/factory status <org>` says when the service runs another version than the program it is asked of. The service keeps its copy until it is installed again: `bin/factory service install <org>`, or with `--commit <commit>` for a commit that is not checked out (this needs a git checkout).
 
 ## The first ticket
 

@@ -6,13 +6,11 @@ changed. The Discord bot and the dead-man check are optional: the loop runs with
 A new config is `paused: true`, so nothing is worked before `factory start`. An existing config is never edited.
 """
 
-import plistlib
 import re
 import shlex
 import shutil
 import stat
 from pathlib import Path
-from xml.parsers.expat import ExpatError
 
 from bot.core import read_json
 from control import board_fields, config, loop, service, site
@@ -215,6 +213,8 @@ class Install:
             self._alerts()
             print("stopped before any change: the factory has no working GitHub identity yet")
             return self._end()
+        if self._job()[0]:
+            service.code_of()  # a program that cannot be copied stops here, before GitHub is changed
         if not there:
             self.creates.before(f"create private repo {self.work}")
             body = {"name": site.SITE_REPO, "private": True, "auto_init": True, "description": "Tickets and settings for Agent Factory"}
@@ -422,23 +422,25 @@ class Install:
                 self.told.add(line)
                 print(line)
 
-    def _service(self):
-        """A job of another org stays as it is, loaded or not. So does this org's while it is loaded and its files are there, also when
-        they are of another commit than this one. One that runs from a checkout, not from the service's own copy, is replaced."""
-        try:
-            job = plistlib.loads(service.plist_path().read_bytes())["ProgramArguments"]  # service.render_plist writes them
-        except (FileNotFoundError, ValueError, ExpatError):  # none yet, or a file that was cut short
-            job = None
-        if job:
+    def _job(self):
+        """(is the loop service to be installed, the other org that has it). A job of another org stays as it is, loaded or not. So does
+        this org's while it is loaded and its files are there, also when they are of another commit than this one. One that runs from a checkout, not from the service's own copy, is replaced."""
+        if job := service.job():
             python, _, program, _, org = job
             if org.lower() != self.org.lower():
-                self.step("service", other=org)
-                return
+                return False, org
             fixed = Path(program).is_file() and Path(program).resolve().is_relative_to(service.code_home().resolve())
             if fixed and service.service_state()[1].startswith("loaded") and Path(python).exists():
-                return
-        service.install(self.org)
-        self.done("install the loop service")
+                return False, None
+        return True, None
+
+    def _service(self):
+        wanted, other = self._job()
+        if other:
+            self.step("service", other=other)
+        if wanted:
+            service.install(self.org)
+            self.done("install the loop service")
 
     def _alerts(self):
         item, home = self.cfg["dead_man_keychain_item"], site.home().parent / "bot"  # where the service looks, whatever this shell says

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from control import FOLDERS
+from lib import program
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -33,9 +34,12 @@ def discover(cmd_dir=None):
 
 def main(argv, cmd_dir=None, out=None):
     out = out or sys.stdout
+    if argv == ["--version"]:
+        print(program.version(ROOT), file=out)
+        return 0
     cmds = discover(cmd_dir)
     if not argv or argv[0] in ("-h", "--help", "help"):
-        print("usage: factory <command> [args]\n\ncommands:", file=out)
+        print("usage: factory <command> [args] | --version\n\ncommands:", file=out)
         for name, mod in cmds.items():
             print(f"  {name:<16}{mod.help}", file=out)
         if not cmds:
