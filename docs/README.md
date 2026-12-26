@@ -28,9 +28,10 @@ The code is in six folders at the top of the repository. The three on the left o
 | `skills/` | Two skills for the owner's own Claude sessions: hand over ideas, rethink a ticket |
 | `templates/` | Files the installer fills in |
 | `bot/` | The connection to Discord, for messages and buttons |
+| `changes/` | What changed since the last release, one [small file](../changes/README.md) per change |
 | `docs/` | This documentation |
 | `tests/` | The tests, those of the six parts in `tests/factory/`. `tests/run-all.sh` runs them; [ci.md](ci.md) says what runs where |
-| `tools/` | Scripts the automatic tests on GitHub use |
+| `tools/` | Scripts the automatic tests on GitHub use; `release.py` also [prepares a release](releasing.md) |
 | `.github/` | The workflows of those tests |
 | `.claude-plugin/` | What makes the repository a Claude Code plugin |
 

@@ -36,6 +36,7 @@ linux test_models.sh
 linux test_moves.sh
 linux test_ontology.sh
 linux test_readiness.sh
+linux test_release.sh
 linux test_research.sh
 linux test_shaping.sh
 linux test_skeleton.sh
