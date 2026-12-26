@@ -42,6 +42,7 @@ LIMITS = {  # seconds this Mac is awake. The one place for them; the record take
     "silence": 900,  # lint: ok
     "setup": 900,  # lint: ok one git command may take 600 (GIT_SECONDS in delivery/session.py), and packages are installed too
     "back": 90,  # lint: ok the previous copy is up within seconds; launchd waits 30 between two starts of a job
+    "steady": 10,  # lint: ok so long the previous copy must stay up: launchd kills a job that it is still unloading after 5
     "retry": 60,  # lint: ok between two tries to go back
     # How long the command waits for the end. The watcher goes on after it.
     "wait": 2700,  # lint: ok silence and setup, and one more pass after a fault of GitHub's
@@ -378,13 +379,17 @@ def _go_back(rec):
     if rec.get("tries"):
         time.sleep(limits["retry"])
     why = _load(args, service.plist_path())
-    end = uptime() + limits["back"]
+    end, up = uptime() + limits["back"], None  # up: since when it has been running
     while not why:
         seen = service.loaded()
         if seen and seen.args == args and seen.running and loop.running(rec["org"]) is not None:
-            return _end(rec, RETURNED)
-        if uptime() > end:
+            up = up or uptime()
+            if uptime() - up >= limits["steady"]:
+                return _end(rec, RETURNED)
+        elif not seen or uptime() > end:
             why = f"it does not run ({service.service_state()[1]})"
+        else:
+            up = None
         time.sleep(1)
     return _save(rec, tries=rec.get("tries", 0) + 1, error=why)
 

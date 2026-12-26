@@ -38,7 +38,13 @@ ORG, TARGET = "lab", "lab/linkcheck"
 JOBS = os.environ.get("FACTORY_TEST_JOBS", "com.agent-factory.test-by-hand-")
 DOMAIN = f"gui/{os.getuid()}"
 SOON = 240  # seconds any one thing may take, on a slow machine too
-LIMITS = {"silence": 900, "back": 90, "retry": 60, "wait": 2700}  # as in control/update.py; a test shortens those it waits for
+LIMITS = {
+    "silence": 900,
+    "back": 90,
+    "steady": 10,
+    "retry": 60,
+    "wait": 2700,
+}  # as in control/update.py; a test shortens those it waits for
 
 CONFIG = (ROOT / "templates" / "site-config.yaml").read_text()
 for old, new in {
@@ -123,7 +129,7 @@ class Mac:
     def __init__(self, config=CONFIG, first="items on the board", **limits):
         self.jobs = f"{JOBS}{next(self.made)}"
         self.label, self.watcher = f"{self.jobs}.loop", f"{self.jobs}.update"
-        self.github, self.first, self.limits = GitHub(config), first, LIMITS | limits
+        self.github, self.first, self.limits = GitHub(config), first, LIMITS | {"steady": 2} | limits
 
     def __enter__(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -370,6 +376,20 @@ def test_a_return_that_fails_is_reported_and_tried_again():
         m.went_back("it ended")
 
 
+def test_an_old_copy_that_is_unloaded_too_late_is_started_again():
+    with Mac(steady=5, retry=1) as m:
+        late = f"""    if label == LABEL and not (dead := Path({str(m.home)!r}) / "died").exists():
+        dead.touch()
+        subprocess.Popen(["/bin/sh", "-c", f"sleep 2; launchctl bootout {{domain()}}/{{label}}"])
+        return False
+"""
+        new = m.program("new", ("control/service.py", '    launchctl("bootout", f"{domain()}/{label}")\n', late + '    launchctl("bootout", f"{domain()}/{label}")\n'))  # fmt: skip
+        assert m.factory(new, "update", ORG).returncode == 1
+        m.went_back("launchd did not unload the copy that runs")
+        time.sleep(3)
+        assert m.runs() == m.good  # and it stays
+
+
 # ---- a switch that is cut short ----
 
 
@@ -417,7 +437,7 @@ def goes_back(old):
 for _when, _change in KILLED.items():
     globals()[f"test_the_watcher_killed_{_when}_goes_on"] = partial(goes_on, _when, *_change)
 test_the_watcher_killed_before_it_goes_back_goes_on = partial(goes_back, "    why = _load(args, service.plist_path())\n")
-test_the_watcher_killed_after_it_went_back_goes_on = partial(goes_back, "    end = uptime() + limits[")
+test_the_watcher_killed_after_it_went_back_goes_on = partial(goes_back, "    end, up = uptime()")
 
 
 def test_the_terminal_that_closes_and_a_login_during_the_watch():
