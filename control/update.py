@@ -102,7 +102,7 @@ def _write(path, data):
 
 
 def _save(rec, **changes):
-    if changes.get("state", rec["state"]) != rec["state"]:
+    if changes.get("state", rec.get("state")) != rec.get("state"):
         changes = {"at": loop.now()} | changes  # the time that `line` shows is that of the state
     rec = rec | changes
     _write(folder() / "update.json", json.dumps(rec, indent=1).encode())
