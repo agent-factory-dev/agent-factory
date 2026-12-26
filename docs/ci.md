@@ -14,7 +14,8 @@ full Mac run needs all five, so a change waits for a Mac only when it can affect
 The one required check is `tests`. It is green when every Linux job passed, and the Mac shards passed or were not needed.
 
 The lint job also runs `tools/release.py`: the places that state the version must agree, and a pull request that changes the program
-must add a file to `changes/` ([how to write one](../changes/README.md)).
+must add a file to `changes/` ([how to write one](../changes/README.md)). One that changes the version must be exactly what
+`prepare` makes ([releasing](releasing.md)).
 
 ## The Mac list
 

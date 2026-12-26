@@ -49,7 +49,7 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         env:
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: python3 -I tools/release.py changes origin/main "$HEAD"
+        run: python3 -I tools/release.py changes --repo "$GITHUB_REPOSITORY" origin/main "$HEAD"
 
   scope:
     # `full` when a PR changes something only a Mac can test (tools/ci_scope.py has the list), else `linux`. Always `linux` on
