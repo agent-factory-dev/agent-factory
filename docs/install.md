@@ -219,7 +219,7 @@ factory update <org>
 ```
 
 The first command changes nothing for the running service. When it says that the plugin is at the latest version already, there is nothing newer.
-Claude Code sessions that are open use the new version of the two skills after a restart. A factory that was set up from a clone, without the plugin, is
+Claude Code sessions that are open use the new version of the two skills after a restart; the `factory` command needs none. A factory that was set up from a clone, without the plugin, is
 updated in the same way once the [plugin is installed](../README.md#install).
 
 The second command replaces the program that the service runs, and puts the previous one back when the new one is not healthy.
@@ -256,7 +256,7 @@ acceptance, a logout or restart still brings the previous copy back; after it, a
 
 Until the new copy is accepted, a login always starts the previous one. The update itself changes nothing in the settings on GitHub, on the board or in the
 event log; the new copy works on tickets as usual while it is watched. To go back by hand later, run the update from an earlier copy: `~/.agent-factory/v1/service/<copy>/bin/factory update <org>`, where `<copy>` is
-one of the folders there. `<copy>/bin/factory --version` prints its version; v0.2.0 and older do not have this command.
+`agent-factory-` with the id that the line `update` of `factory status <org>` shows in brackets after the previous version. `<copy>/bin/factory --version` prints its version; v0.2.0 and older do not have this command.
 
 ## The first ticket
 

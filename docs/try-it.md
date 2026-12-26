@@ -54,9 +54,9 @@ Needed: the programs, the sign-in and the repository under [Before the first run
 
    When more than one repository is enabled, `factory ticket file` also needs `--target-repo <org>/<repo>`.
 
-6. Follow the ticket on the project board in GitHub. A small one took about ten minutes in a trial; with the interval of 5 minutes that a new installation has, it takes longer. A comment of the factory on the ticket names the pull request.
+6. Follow the ticket on the project board, `Factory Site`, under `https://github.com/orgs/<org>/projects`. A small one took about ten minutes in a trial; with the interval of 5 minutes that a new installation has, it takes longer. A comment of the factory on the ticket names the pull request.
 
-   When the ticket reaches **Your merge**, a person merges that pull request on GitHub, by any method the repository allows. The factory notices this at its next look and moves the ticket to Done. In a repository whose tests are required, it merges by itself.
+   When the ticket reaches **Your merge**, a person merges that pull request on GitHub, by any method the repository allows. The factory notices this at its next look and moves the ticket to Done. When it merges by itself instead is under [Who merges](../README.md#who-merges).
 
    To stop it taking new work later:
 
