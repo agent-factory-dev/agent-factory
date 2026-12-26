@@ -54,7 +54,7 @@ Ideas wait in their own view of the board to become tickets. The program moves t
 
 ## Install
 
-Agent Factory is a plugin of [Claude Code](https://code.claude.com/docs/en/overview), and needs a Mac with Python 3.11.4 or newer as `python3` (the one macOS ships is older).
+Agent Factory is a plugin of [Claude Code](https://code.claude.com/docs/en/overview), and needs a Mac with `git` and with Python 3.11.4 or newer as `python3`. The one macOS ships is older; `brew install python` with [Homebrew](https://brew.sh) adds a newer one.
 
 1. In a terminal, add this repository as a marketplace, which is a list that Claude Code installs plugins from, and install the plugin:
 
@@ -66,14 +66,15 @@ Agent Factory is a plugin of [Claude Code](https://code.claude.com/docs/en/overv
 2. Claude Code keeps each version of a plugin in a folder of its own, which the terminal does not search for commands. This line, run once, adds a `factory` command to `~/.zshrc`, the settings of the Mac's standard shell; it always starts the newest installed version, also after an update:
 
    ```sh
-   echo 'factory() { "$(command ls ~/.claude/plugins/cache/agent-factory-dev/agent-factory/*/bin/factory | sort -V | tail -1)" "$@"; }' >> ~/.zshrc
+   printf '\nfactory() { "$(command ls ~/.claude/plugins/cache/agent-factory-dev/agent-factory/*/bin/factory | sort -V | tail -1)" "$@"; }\n' >> ~/.zshrc
    ```
 
    For bash, end the line with `~/.bash_profile`. When `CLAUDE_CONFIG_DIR` is set, put that folder in place of `~/.claude`.
 
-3. Open a new terminal window. This prints the version:
+3. Open a new terminal window. The first command must print 3.11.4 or newer, the second prints the version of Agent Factory:
 
    ```sh
+   python3 --version
    factory --version
    ```
 

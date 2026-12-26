@@ -7,7 +7,7 @@ This page is the reference. The commands in their order, from the installer to a
 
 ## Before the first run
 
-- macOS with Python 3.11.4 or newer as `python3` (the one macOS ships is older, and `factory` then stops with `ImportError`), `git`,
+- macOS with Python 3.11.4 or newer as `python3` (the one macOS ships is older, and all but `factory --version` then stops with `ImportError`), `git`,
   `gh`, `uv` and [Claude Code](https://claude.com/claude-code). The service looks for them in `~/.local/bin`, `/opt/homebrew/bin`,
   `/usr/local/bin` and `/usr/bin`. `python3` and `git` must come from the system or Homebrew, not from a folder under the home folder.
   Of these tools the installer reports a missing `gh`, a missing Claude Code, a `python3` or `git` under the home folder and, when an
@@ -15,7 +15,8 @@ This page is the reference. The commands in their order, from the installer to a
   `python3`.
 - A Claude token of the factory's own in the keychain ([how to make it](#the-claude-token)). The installer lists it while it is missing.
 - A repo in the org for the factory to work in: [what it needs](#a-repo-the-factory-can-work-in).
-- The `gh` command signed in as an owner of the org, and a login that may do this: `gh auth refresh -s admin:org,project,workflow`.
+- GitHub's command line tool [`gh`](https://cli.github.com), signed in as an owner of the org with `gh auth login`. Then give that login the
+  rights the installer needs: `gh auth refresh -s admin:org,project,workflow`.
 - The plugin and its `factory` command: [Install](../README.md#install). The service runs from its own copy of the program, in `~/.agent-factory/v1/service/`, so the plugin's folder may change or go afterwards.
 - A Mac that stays on power with its lid open: the service holds off idle sleep, not the sleep of a closed lid.
 - A `factory-site` repo that exists already must be private and have at least one commit. A config that is there already is used on a Mac without a
@@ -254,7 +255,7 @@ acceptance, a logout or restart still brings the previous copy back; after it, a
 
 Until the new copy is accepted, a login always starts the previous one. The update itself changes nothing in the settings on GitHub, on the board or in the
 event log; the new copy works on tickets as usual while it is watched. To go back by hand later, run the update from an earlier copy: `~/.agent-factory/v1/service/<copy>/bin/factory update <org>`, where `<copy>` is
-one of the folders there whose version has this command.
+one of the folders there. `<copy>/bin/factory --version` prints its version; v0.2.0 and older do not have this command.
 
 ## The first ticket
 

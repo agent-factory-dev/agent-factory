@@ -155,5 +155,5 @@ it read. `events`, `logs`, `drop`, `v1/service` and `v1/update` are shared by th
 | `factory-prepare-*` folders in the per-user temp folder | Removed after each use. macOS clears one that a crash left | Disk space |
 | `af-*` folders in `/private/tmp`, the temp folder of a checker session | Removed after each session. macOS clears one that a crash left | Disk space |
 | `agent-factory`, the Claude Code plugin, when no other site uses it | After section 1: `claude plugin uninstall agent-factory@agent-factory-dev`, then `claude plugin marketplace remove agent-factory-dev`. Then move the folder `~/.claude/plugins/cache/agent-factory-dev`, which Claude Code may leave | Its two skills stay in Claude Code. Nothing runs by itself |
-| `factory`, the line in `~/.zshrc` | Delete the line that begins with `factory()` | The command stays in new terminals and fails once the plugin's folder is gone |
+| `factory`, the line in `~/.zshrc`, or in `~/.bash_profile` for bash | Delete the line that begins with `factory()` | The command stays in new terminals and fails once the plugin's folder is gone |
 | `admin:org`, `project`, `workflow`, scopes of the `gh` login | Last of all: `gh auth refresh --remove-scopes admin:org,project,workflow`, naming only those added for the factory | The login keeps these rights |
