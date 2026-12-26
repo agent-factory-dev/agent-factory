@@ -50,7 +50,7 @@ from delivery import models
 from delivery.runner import RESULT_SHAPE, SessionResult
 from lib import area, claude_result, items, plugincopy, prepare, program, sandbox, wall
 
-API_ERROR = "api-error"  # GitHub did not give the code
+API_ERROR = "api-error"  # GitHub did not give the code; in a rehearsal also: no package server could be reached
 GITHUB = "https://github.com"  # the github config may name another place (`git_url`)
 NO_REPO = "_none"  # GitHub names have no leading underscore
 RESULT_REF = "refs/factory/result"
@@ -64,6 +64,7 @@ NO_ACCESS = re.compile(r"not found|authentication failed|could not read username
 NO_NETWORK = re.compile(
     r"unable to access|could not resolve|failed to connect|timed out|hung up|early eof|rpc failed|connection", re.IGNORECASE
 )
+NO_SERVER = re.compile(r"^proxy: (?:failed CONNECT|refused CONNECT \S+ cannot resolve)", re.MULTILINE)  # lib/egress.py, in prepare.log
 MERGE_RULE = "Bash(git merge *)"  # a builder merges the default branch into its own to settle a conflict; it cannot push
 
 
@@ -473,7 +474,9 @@ class Keeper:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
         if why:
-            raise Fault("bad-result", f"`{' '.join(PREPARE)}` failed: {why}; log: {self.dir / 'prepare.log'}")
+            log = self.dir / "prepare.log"
+            offline = self.job["rehearsal"] and log.is_file() and NO_SERVER.search(log.read_text(encoding="utf-8", errors="replace"))
+            raise Fault(API_ERROR if offline else "bad-result", f"`{' '.join(PREPARE)}` failed: {why}; log: {self.dir / 'prepare.log'}")
 
     # the session
 

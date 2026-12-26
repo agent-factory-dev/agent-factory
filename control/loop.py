@@ -92,15 +92,16 @@ def _blame(facts, what, error):
         facts[OUTSIDE if outside(e) else OWN].append(text[:500])
 
 
-def tick(site_, found, ping=ping, todo=(), facts=None):
+def tick(site_, found, ping=ping, todo=(), facts=None, beat=lambda: None):
     """One pass. Returns a line saying what it did. Raises when the config or the board cannot be read (then no ping).
-    `todo` is what is left to do once per run: a list holding pipeline.start, taken out as it is called. `facts`: new_facts(), to fill in."""
+    `todo` is what is left to do once per run: a list holding pipeline.start, taken out as it is called. `facts`: new_facts(), to fill in.
+    `beat` is called before each stage and hook."""
     facts = new_facts() if facts is None else facts
     cfg = site_.read()
     facts |= {"settings": True, "paused": cfg["paused"], "board": None if cfg["paused"] else False}
     core = site_.core(cfg)
     github.connect(core, site_.org, board_fields.spec()["title"])  # what set_status writes through
-    ctx = Ctx(org=site_.org, cfg=cfg, core=core, read_board=lambda: board(site_, cfg))
+    ctx = Ctx(org=site_.org, cfg=cfg, core=core, read_board=lambda: board(site_, cfg), beat=beat)
     failed = todo.pop()(ctx, found).failed if todo else []
     report = pipeline.tick(ctx, found)
     failed += report.failed
@@ -147,6 +148,11 @@ def running(org):
             return {}
 
 
+def beat_at(org):
+    """When the loop last gave a sign of life: each note, and each stage or hook that a pass calls, sets the time of the lock file."""
+    return (site.home() / "locks" / f"{lock_name(org)}.lock").stat().st_mtime_ns
+
+
 class KeepAwake:
     """Call it with True to keep the Mac from idle sleep, with False to let it. A process of macOS's own does it, and ends when this
     one does, however that dies. A closed lid or an empty battery still puts the Mac to sleep."""
@@ -184,7 +190,7 @@ def run(org, once=False, site_=None, found=None, ping=ping, sleep=time.sleep, aw
         while True:
             rc, facts = 0, new_facts()
             try:
-                did = tick(site_, found, ping, todo, facts)
+                did = tick(site_, found, ping, todo, facts, lambda: os.utime(held.fileno()))
             except Exception as e:  # noqa: BLE001 (GitHub down or a bad config: say so, try again next tick)
                 did, rc = f"tick failed: {type(e).__name__}: {e}", 1
                 if not facts["failed"]:

@@ -215,7 +215,8 @@ class Mac:
             (folder / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / rel, folder / rel)
         paths = f"PATHS = ({str(self.home / 'bin')!r}, '/usr/bin', '/bin', '/usr/sbin', '/sbin')"
-        limits = [("control/update.py", f'"{k}": {LIMITS[k]},', f'"{k}": {v},') for k, v in self.limits.items() if LIMITS[k] != v]
+        lines = {k: re.search(rf'^    "{k}": .*?,', (ROOT / "control/update.py").read_text(), re.MULTILINE)[0] for k in LIMITS}
+        limits = [("control/update.py", lines[k], f'    "{k}": {v},') for k, v in self.limits.items() if LIMITS[k] != v]
         for file, old, new in (
             ("control/service.py", 'LABEL = "com.agent-factory.loop"', f'LABEL = "{self.label}"'),
             ("control/service.py", 'f"{LABEL}.plist"\nPROGRAM', '"com.agent-factory.loop.plist"\nPROGRAM'),
@@ -380,7 +381,20 @@ def test_a_copy_that_hangs_is_taken_back():
     with Mac(silence=5) as m:
         new = m.program("new", ("delivery/stages/claim.py", "    claim.tend(ctx)", "    __import__('time').sleep(1000)"))
         assert m.factory(new, "update", ORG).returncode == 1
-        m.went_back("no pass ended within 5 seconds")
+        m.went_back("no sign of life for 5 seconds")
+
+
+def test_a_long_pass_that_goes_on_is_not_taken_for_silence():
+    slow = "    __import__('time').sleep(5)\n"
+    with Mac(silence=8) as m:
+        new = m.program(
+            "new",
+            ("delivery/stages/claim.py", "def on_tick(ctx):\n", f"def on_tick(ctx):\n{slow}"),
+            ("control/stages/timeouts.py", "def on_tick(ctx):\n", f"def on_tick(ctx):\n{slow}"),
+        )
+        r = m.factory(new, "update", ORG)
+        assert r.returncode == 0, r.stdout + r.stderr
+        m.took(new)
 
 
 def test_a_copy_that_ticks_but_cannot_set_a_session_up_is_taken_back():

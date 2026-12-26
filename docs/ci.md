@@ -13,6 +13,10 @@ full Mac run needs all five, so a change waits for a Mac only when it can affect
 
 The one required check is `tests`. It is green when every Linux job passed, and the Mac shards passed or were not needed.
 
+The lint job also runs `tools/release.py`: the places that state the version must agree, and a pull request that changes the program
+must add a file to `changes/` ([how to write one](../changes/README.md)). One that changes the version must be exactly what
+`prepare` makes ([releasing](releasing.md)).
+
 ## The Mac list
 
 `tools/ci_scope.py` compares the changed files with its list (`MAC_FOLDERS`, `MAC_FILES`). The Mac shards run when a change touches:
@@ -39,7 +43,7 @@ To add a test, add its line to `tests/classes.txt`. If the Linux job then fails 
 A Mac-only fault in a change that was tested on Linux only can reach `main`. The nightly run (`.github/workflows/nightly.yml`) finds
 it within a day. When it does not pass, it opens the issue "Nightly Mac tests fail on main" with the names of the failing tests, or
 comments on that issue if it is still open. A shard that never finished is named too. Nothing closes the issue by itself: close it
-when a run is green again. A release needs a green nightly run.
+when a run is green again. A release needs a green nightly run ([releasing](releasing.md)).
 
 Start one by hand with `gh workflow run nightly.yml`.
 

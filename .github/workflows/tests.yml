@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the merge base with main
 
       - uses: actions/setup-python@v5
         with:
@@ -39,6 +41,15 @@ jobs:
 
       - name: No hardcoded values in the factory's code (the six folders and bin/factory; values belong in the site config)
         run: python3 tools/lint_hardcoded.py
+
+      - name: The places that state the version agree
+        run: python3 -I tools/release.py check
+
+      - name: A change to the program has a file in changes/
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I tools/release.py changes --repo "$GITHUB_REPOSITORY" origin/main "$HEAD"
 
   scope:
     # `full` when a PR changes something only a Mac can test (tools/ci_scope.py has the list), else `linux`. Always `linux` on

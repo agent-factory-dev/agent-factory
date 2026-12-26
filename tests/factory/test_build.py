@@ -555,6 +555,24 @@ def test_locked_packages_are_installed_before_the_session():
         assert w.saw()["venv"] and "sync --frozen --no-install-workspace" in log, log
 
 
+def test_a_package_server_that_cannot_be_reached_is_no_fault_of_a_rehearsal():
+    """A rehearsal tests this program. A real session keeps its own error, which decides what happens to its ticket."""
+    for script, error in (("/usr/bin/curl -s https://packages.invalid/a.whl\nexit 1\n", session.API_ERROR), ("exit 1\n", "bad-result")):
+        with Site() as w:
+            tools = w.home / "tools"
+            tools.mkdir()
+            (tools / "uv").write_text(f"#!/bin/sh\n{script}")
+            (tools / "uv").chmod(0o755)
+            os.environ["PATH"] = f"{tools}:{os.environ['PATH']}"
+            w.commit("uv.lock", 'version = 1\n[[package]]\nname = "a"\nurl = "https://packages.invalid/a.whl"\n')
+            try:
+                session.rehearse(w.ctx(), 60)
+                raise AssertionError("it was set up")
+            except session.Fault as e:
+                logs = [p.read_text() for p in (w.home / "v1" / "sessions").glob("*/prepare.log")]
+                assert e.error == error and "uv sync" in str(e), (e.error, e, logs)
+
+
 if __name__ == "__main__":
     bad = 0
     for name, fn in sorted(globals().items()):

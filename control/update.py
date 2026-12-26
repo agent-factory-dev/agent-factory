@@ -38,8 +38,8 @@ from lib import items, lock
 LABEL = "com.agent-factory.update"
 LOCK = "update"  # held by the command until the watcher is loaded, then by the watcher
 LIMITS = {  # seconds this Mac is awake. The one place for them; the record takes a copy, which is what the watcher goes by
-    # A pass is over within minutes, and a call to GitHub that hangs ends after one: this leaves room for more than ten of those.
-    "silence": 900,  # lint: ok
+    # Without a sign of life. The longest that one stage works is one push and some calls to GitHub, each over after a minute at most.
+    "silence": session.GIT_SECONDS + 900,  # lint: ok
     # Setting one session up: two git commands and the packages may each take their full time, and there is some room.
     "setup": 4 * session.GIT_SECONDS,  # lint: ok
     "back": 90,  # lint: ok the previous copy is up within seconds; launchd waits 30 between two starts of a job
@@ -377,9 +377,11 @@ def _judge(rec):
         if kind == loop.OWN:
             return _save(rec, state=RETURNING, why=f"it cannot set a session up: {waiting}")
         return _save(rec, last=note["at"], waiting=waiting, works=not waiting, heard=uptime())
+    if (beat := loop.beat_at(rec["org"])) != rec.get("beat"):
+        rec = rec | {"beat": beat, "heard": uptime()}
     if uptime() - rec["heard"] > limits["silence"] + (_pause(rec["org"]) if "last" in rec else 0):
         if not (down := _github_down(rec["org"])):
-            return _save(rec, state=RETURNING, why=f"no pass ended within {limits['silence']} seconds")
+            return _save(rec, state=RETURNING, why=f"it gave no sign of life for {limits['silence']} seconds")
         return _save(rec, waiting=down, heard=uptime())
     time.sleep(1)
     return rec
