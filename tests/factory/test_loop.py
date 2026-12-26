@@ -6,6 +6,8 @@ import io
 import json
 import os
 import plistlib
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -17,10 +19,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 import github
-from control import loop, ontology, service, site
+from control import cli, loop, ontology, service, site
 from control.board_fields import spec
+from delivery import session
 from github import fields, issues, projects
 from github.core import GHError
+from lib import plugincopy, program
 from tests.factory.fakegh.core import CFG, make_core
 
 ORG = "lab"
@@ -34,15 +38,16 @@ def edited(old, new, text=TEMPLATE):
 
 @contextlib.contextmanager
 def factory_home():
-    old = os.environ.get("AGENT_FACTORY_HOME")
+    olds = {k: os.environ.get(k) for k in ("AGENT_FACTORY_HOME", "FACTORY_LAUNCHAGENTS_DIR")}
     with tempfile.TemporaryDirectory() as d:
-        os.environ["AGENT_FACTORY_HOME"] = d
+        os.environ.update(AGENT_FACTORY_HOME=d, FACTORY_LAUNCHAGENTS_DIR=f"{d}/agents")
         try:
             yield Path(d)
         finally:
-            os.environ.pop("AGENT_FACTORY_HOME")
-            if old is not None:
-                os.environ["AGENT_FACTORY_HOME"] = old
+            for k, old in olds.items():
+                os.environ.pop(k, None)
+                if old is not None:
+                    os.environ[k] = old
 
 
 class Work:
@@ -118,6 +123,48 @@ def quiet(fn, *a, **k):
     with contextlib.redirect_stdout(out):
         got = fn(*a, **k)
     return got, out.getvalue()
+
+
+def git(folder, *args):
+    who = ["-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false"]
+    return subprocess.run(["git", "-C", str(folder), *who, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def head():
+    """The identity of the program under test: its commit, or its content where these tests run in a folder without git."""
+    return git(ROOT, "rev-parse", "HEAD") if (ROOT / ".git").exists() else program.content(ROOT)
+
+
+def without_git(to):
+    """The program as an installed plugin has it: its files, no .git."""
+    shutil.copytree(ROOT, to, ignore=shutil.ignore_patterns(".git", ".claude", ".venv", ".ruff_cache", ".test-areas"))
+    return to.resolve()
+
+
+@contextlib.contextmanager
+def asked(root):
+    """Commands of the program in `root`."""
+    olds = [(m, m.ROOT) for m in (service, session, cli, program)]
+    for m, _ in olds:
+        m.ROOT = root
+    try:
+        yield
+    finally:
+        for m, old in olds:
+            m.ROOT = old
+
+
+@contextlib.contextmanager
+def mac():
+    """No launchd job is loaded, and the site is reachable."""
+    olds = service.launchctl, site.Site.fetch
+    service.launchctl = lambda *a: types.SimpleNamespace(returncode=1, stdout="", stderr="")
+    site.Site.fetch = lambda self: (TEMPLATE, "sha")
+    site.Site(ORG).keep(TEMPLATE)
+    try:
+        yield
+    finally:
+        service.launchctl, site.Site.fetch = olds
 
 
 def test_tick_calls_the_stage_of_each_items_status_and_pings():
@@ -490,8 +537,7 @@ def test_service_install_writes_a_plist_that_keeps_the_loop_alive():
             quiet(service.install, ORG)
             pl = plistlib.loads((h / "agents & co" / "com.agent-factory.loop.plist").read_bytes())
             assert pl["RunAtLoad"] is True and pl["KeepAlive"] is True
-            head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-            code = h / "v1" / "service" / f"agent-factory-{head[:12]}"
+            code = h / "v1" / "service" / f"agent-factory-{head()[:12]}"
             assert pl["ProgramArguments"][1:] == ["-I", str(code / "bin" / "factory"), "run", ORG]
             ran = subprocess.run([*pl["ProgramArguments"][:3], "--help"], check=False, capture_output=True, text=True, cwd=h)
             assert ran.returncode == 0 and "service" in ran.stdout, ran  # it needs nothing of this checkout
@@ -579,6 +625,181 @@ def test_the_service_runs_the_files_of_a_named_commit_and_no_worktree():
             service.ROOT = root
 
 
+def test_the_service_is_installed_from_a_folder_without_git():
+    with factory_home() as h, mac(), asked(without_git(h / "plugin")):
+        rc, out = quiet(cli.main, ["service", "install", ORG, "--no-load"])
+        (code,) = service.code_home().iterdir()  # nothing half made is left beside it
+        assert rc == 0 and str(code) in out and code.name == f"agent-factory-{program.content(service.ROOT)[:12]}", out
+        assert program.content(code) == program.content(service.ROOT) and not list(code.rglob("__pycache__"))
+        args = plistlib.loads(service.plist_path().read_bytes())["ProgramArguments"]
+        assert args[2] == str(code / "bin" / "factory")
+        ran = subprocess.run([*args[:3], "--version"], check=False, capture_output=True, text=True, cwd=h)
+        assert ran.returncode == 0 and ran.stdout.strip() == program.version(ROOT), ran
+        assert quiet(service.code_of)[0] == code
+        for commit in ("HEAD", ""):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                assert cli.main(["service", "install", ORG, "--no-load", "--commit", commit]) == 1
+            assert "--commit needs a git checkout" in err.getvalue() and err.getvalue().count("\n") == 1, err.getvalue()
+
+
+def test_the_identity_without_git_comes_from_the_files_of_the_program_only():
+    with factory_home() as h:
+        outside = without_git(h / "plugin")
+        name = program.identity(outside)
+        assert re.fullmatch("[0-9a-f]{64}", name)
+        other = h / "other"
+        inside = without_git(other / "tools" / "agent-factory")
+        git(other, "init", "-q")
+        git(other, "add", "-A")
+        git(other, "commit", "-q", "-m", "x")
+        assert program.identity(inside) == name
+        (inside / ".git").mkdir()  # not a repository: git finds the one above
+        assert program.identity(inside) == name
+        os.environ["GIT_DIR"] = str(other / ".git")
+        try:
+            assert program.identity(inside) == name
+        finally:
+            os.environ.pop("GIT_DIR")
+        copies = h / "v1" / "service"
+        copies.mkdir(parents=True)
+        for folder in ("1.1.1-03ee161f621d", "agent-factory-03ee161f621d"):  # a plugin's own folder may look like a commit
+            assert program.identity(outside.rename(h / folder)) == name
+            (h / folder).rename(outside)
+
+        for marker in (".in_use/123", ".orphaned_at", "node_modules/x.js", "control/__pycache__/x.pyc", "control/.DS_Store", "lib/x.pyc"):
+            (outside / marker).parent.mkdir(parents=True, exist_ok=True)
+            (outside / marker).write_text("x")
+        assert program.identity(outside) == name
+        with asked(outside):
+            code = service.code_of()
+        assert {p.relative_to(code).as_posix() for p in code.rglob("*") if p.is_file()} == set(program.files(ROOT))
+
+        file = outside / "control" / "loop.py"
+        old = file.read_text()
+        file.write_text(old + "#")
+        assert program.identity(outside) != name
+        file.write_text(old)
+        assert program.identity(outside) == name
+        file.rename(file.with_name("loops.py"))
+        assert program.identity(outside) != name
+
+
+def test_every_file_of_a_checkout_is_a_file_of_the_program():
+    if (ROOT / ".git").exists():
+        assert set(git(ROOT, "ls-files").splitlines()) <= set(program.files(ROOT))
+
+
+def test_a_copy_without_git_is_made_whole_or_not_at_all():
+    with factory_home() as h:
+        root = without_git(h / "plugin")
+        with asked(root):
+            real = program.copy
+
+            def changed(src, to):
+                real(src, to)
+                (to / "bin" / "factory").write_text("cut short")
+
+            program.copy = changed
+            try:
+                service.code_of()
+                raise AssertionError
+            except site.SiteError as e:
+                assert "changed while" in str(e)
+            finally:
+                program.copy = real
+            assert not list(service.code_home().iterdir())
+            (root / "lib" / "link.py").symlink_to("lock.py")
+            try:
+                service.code_of()
+                raise AssertionError
+            except OSError as e:
+                assert "is a link" in str(e)
+            (root / "lib" / "link.py").unlink()
+            (root / "bin" / "factory").unlink()
+            try:
+                service.code_of()
+                raise AssertionError
+            except site.SiteError as e:
+                assert "has no bin/factory" in str(e)
+            assert not list(service.code_home().iterdir())
+
+
+def test_a_session_gets_its_plugin_copy_from_a_program_without_git():
+    with factory_home() as h:
+        state = h / "area" / ".factory"
+        (state / "archive").mkdir(parents=True)
+        root = without_git(h / "plugin")
+        with asked(root):
+            real = program.identity
+
+            def fails(root):
+                raise program.ProgramError("no identity")
+
+            program.identity = fails
+            try:
+                session.pin_plugin(state)
+                raise AssertionError
+            except program.ProgramError:
+                pass
+            finally:
+                program.identity = real
+            assert [p.name for p in state.iterdir()] == ["archive"]
+            session.pin_plugin(state)
+            assert plugincopy.verify(state)[1]["commit"] == program.content(root)
+            code = service.code_of()
+        role = next((code / "agents" / "roles").glob("*.md"))
+        role.write_text(role.read_text() + "x")
+        with asked(code):
+            session.pin_plugin(state)  # the copy the service runs from: its name holds the identity
+            assert plugincopy.verify(state)[1]["commit"] == code.name.removeprefix("agent-factory-")
+
+
+def test_status_says_which_program_runs_and_when_it_is_not_the_one_asked():
+    with factory_home() as h, mac():
+        w = Work(h)
+        root = without_git(h / "plugin")
+
+        def line():
+            return next(x for x in service.status(ORG, w.new_site()) if x.startswith("program "))
+
+        with asked(root):
+            version, first = program.version(root), program.content(root)[:12]
+            assert "no copy is installed" in line() and f"{version} ({first})" in line()
+            quiet(service.install, ORG, False)
+            code = service.code_of()
+            assert f"{version} ({first})" in line() and "differs" not in line(), line()
+        if (ROOT / ".git").exists() and not git(ROOT, "status", "--porcelain"):
+            assert "differs" not in line(), line()  # the same files, named by a commit here
+        manifest = root / ".claude-plugin" / "plugin.json"
+        manifest.write_text(manifest.read_text().replace(version, "9.9.9"))
+        with asked(root):
+            newer = f"9.9.9 ({program.content(root)[:12]})"
+            assert f"{version} ({first})" in line() and f"differs from the program asked, {newer}" in line(), line()
+            real, loop.running = loop.running, lambda org: {"at": "now", "did": "x", "code": str(code)}
+            try:
+                quiet(service.install, ORG, False)  # the job is changed, and the loop that runs is still the old one
+                assert f"runs {version} ({first})" in line() and newer in line(), line()
+                loop.running = lambda org: {"at": "now", "did": "x", "code": str(h / "gone")}
+                assert "cannot be read" in line(), line()
+            finally:
+                loop.running = real
+            assert newer in line() and "differs" not in line(), line()
+
+
+def test_the_loop_says_which_code_it_runs():
+    with factory_home() as h:
+        w = Work(h)
+        w.make_board()
+        seen = []
+        quiet(loop.run, ORG, once=True, site_=w.site, found={}, ping=lambda cfg: seen.append(loop.running(ORG)))
+        assert seen[0]["code"] == str(ROOT), seen
+
+
+def test_version_is_the_one_of_the_plugin():
+    want = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+    assert quiet(cli.main, ["--version"]) == (0, f"{want}\n")
+
+
 def test_the_mac_is_kept_awake_while_the_loop_runs_and_is_not_paused():
     with factory_home() as h:
         w = Work(h)
@@ -621,8 +842,6 @@ def test_the_mac_is_kept_awake_while_the_loop_runs_and_is_not_paused():
 
 
 def test_help_and_unknown_flags_run_nothing():
-    from control import cli
-
     ran = []
     origs = service.set_paused, service.stop, service.install, loop.run
     service.set_paused = service.stop = service.install = loop.run = lambda *a, **k: ran.append(a) or 0

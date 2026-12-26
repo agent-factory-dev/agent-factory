@@ -22,7 +22,7 @@ from control import board_fields, ontology, pipeline, site
 from control.contracts import BoardItem, Ctx
 from github import projects
 from github.core import keychain_read, urllib_transport
-from lib import lock
+from lib import lock, program
 
 CAFFEINATE = "/usr/bin/caffeinate"  # part of macOS; elsewhere nothing is held
 
@@ -91,10 +91,10 @@ def tick(site_, found, ping=ping, todo=()):
 
 
 def _note(held, what):
-    """Say in the lock file what the loop did last. For `factory status` only; nothing decides on it."""
+    """Say in the lock file what the loop did last and which code it runs. For `factory status` only; nothing decides on it."""
     held.seek(0)
     held.truncate()
-    held.write(json.dumps({"at": now(), "did": what}))
+    held.write(json.dumps({"at": now(), "did": what, "code": str(program.ROOT)}))
     held.flush()
 
 

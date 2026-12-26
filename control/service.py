@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import os
+import plistlib
 import re
 import subprocess
 import sys
@@ -12,11 +13,13 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 from xml.sax.saxutils import escape
 
 from control import config, loop, site
 from control.contracts import soon
 from github import core
+from lib import program
 
 ROOT = Path(__file__).resolve().parent.parent
 LABEL = "com.agent-factory.loop"
@@ -74,12 +77,34 @@ def status(org, site_=None):
     others = _left_for_others(org)
     return [
         f"site     {org}",
+        f"program  {_program(note)}",
         f"config   {paused}",
         f"loop     {ran}",
         f"service  {service_state()[1]}",
         f"board    {board}",
         *([f"drop     waiting for the loop of another org: {others}"] if others else []),
     ]
+
+
+def _about(root):
+    return f"{program.version(root)} ({program.identity(root)[:12]})"
+
+
+def _program(note):
+    """The version and identity of the copy that the loop runs or, when it does not run, that the service is set up with; and those
+    of this program when they are not the same. `note` is the loop's (loop.running)."""
+    try:
+        if note and "code" in note:
+            code, how = Path(note["code"]), "the loop runs"
+        elif args := job():
+            code, how = Path(args[2]).parent.parent, "the service is set up with"
+        else:
+            return f"no copy is installed as the service; this program is {_about(ROOT)}"
+        line = f"{how} {_about(code)}"
+        same = program.identity(code)[:12] == program.identity(ROOT)[:12] or program.content(code) == program.content(ROOT)
+        return line if same else f"{line}, which differs from the program asked, {_about(ROOT)}"
+    except OSError as e:
+        return f"cannot be read: {e}"
 
 
 def _left_for_others(org):
@@ -114,28 +139,48 @@ def code_home():
     return site.home() / "service"
 
 
+def job():
+    """The command line in the launchd file (render_plist writes it); None when there is no file, or one that was cut short."""
+    try:
+        return plistlib.loads(plist_path().read_bytes())["ProgramArguments"]
+    except (FileNotFoundError, KeyError, ValueError, ExpatError):
+        return None
+
+
 def _git(*args):
-    r = subprocess.run(["git", "-C", str(ROOT), *args], check=False, capture_output=True)
-    if r.returncode != 0:
-        raise site.SiteError(f"git {args[0]} in {ROOT}: {r.stderr.decode('utf-8', 'replace').strip()}")
-    return r.stdout
+    try:
+        return program.git(ROOT, *args)
+    except program.ProgramError as e:
+        raise site.SiteError(str(e)) from e
 
 
 def code_of(commit=None):
-    """The folder the service runs from: the files of one commit (default: the one checked out here), under the factory's home. It is
-    made once and never changed, so nothing done in a checkout or a worktree reaches the running loop. Older ones are kept."""
+    """The folder the service runs from: the files of one commit (default: the one checked out here), under the factory's home, or this
+    program's own files where it has no git (an installed plugin). It is made once and never changed, so nothing done in a checkout or
+    a worktree reaches the running loop. Older ones are kept."""
     if commit is None and ROOT.parent == code_home().resolve():
         return ROOT  # this is such a folder
-    sha = _git("rev-parse", "--verify", "--end-of-options", f"{commit or 'HEAD'}^{{commit}}").decode().split()[-1]
-    folder = code_home() / f"agent-factory-{sha[:12]}"  # delivery/session.py reads the commit from the name
+    checkout = program.is_checkout(ROOT)
+    if commit is not None and not checkout:
+        raise site.SiteError(f"--commit needs a git checkout of the program, and {ROOT} is not one")
+    if checkout:
+        sha = _git("rev-parse", "--verify", "--end-of-options", f"{commit or 'HEAD'}^{{commit}}").decode().split()[-1]
+    else:
+        sha = program.content(ROOT)
+    folder = code_home() / f"agent-factory-{sha[:12]}"  # lib/program.py reads the identity from the name
     if not folder.exists():
         code_home().mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".new-", dir=code_home()) as tmp:
             new = Path(tmp) / folder.name
-            with tarfile.open(fileobj=io.BytesIO(_git("archive", "--format=tar", sha))) as tar:
-                tar.extractall(new, filter="data")
+            if checkout:
+                with tarfile.open(fileobj=io.BytesIO(_git("archive", "--format=tar", sha))) as tar:
+                    tar.extractall(new, filter="data")
+            else:
+                program.copy(ROOT, new)
+                if program.content(new) != sha:
+                    raise site.SiteError(f"{ROOT} changed while it was copied: run this again")
             if not (new / PROGRAM).is_file():
-                raise site.SiteError(f"commit {sha[:12]} has no bin/factory")
+                raise site.SiteError(f"{f'commit {sha[:12]}' if checkout else ROOT} has no bin/factory")
             new.rename(folder)  # whole or not at all
     return folder
 
