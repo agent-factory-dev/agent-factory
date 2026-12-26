@@ -569,6 +569,8 @@ def test_a_git_connection_that_hangs_causes_no_return():
             ("delivery/session.py", "GIT_SECONDS = 600", "GIT_SECONDS = 3"),
             ("delivery/session.py", "def remote(core, repo):\n", f"def remote(core, repo):\n    if repo and Path({str(hang)!r}).exists():\n        return f'http://127.0.0.1:{port}/{{repo}}.git'\n"),
             ("control/update.py", "def _switch(rec):\n", f"def _switch(rec):\n    Path({str(hang)!r}).touch()\n"),
+            # Room for a busy Mac: the test's own limit, of 12 seconds, must end it, not the end of the process.
+            ("control/update.py", "timeout=2 * limit)", "timeout=2 * limit + 90)"),
         )  # fmt: skip
         m.start(new, "update", ORG)
         until("a test is over", lambda: m.record().get("last") or m.record()["state"] == "returned")
@@ -581,7 +583,8 @@ def fails_on_the_ticket(m):
     """Every pass fails on the one ticket from now on, whatever copy runs."""
     m.building()
     m.github.broken = lambda method, path: method == "GET" and re.search(r"/issues/\d+", path)
-    until("a pass that fails", lambda: re.search(r"[1-9] failed", m.log().splitlines()[-1]))
+    # The fault may begin in the middle of a pass, which then has only some of the failures; the pass after it has them all.
+    until("a whole pass that fails", lambda: len(re.findall(r"[1-9]\d* failed$", m.log(), re.MULTILINE)) > 1)
 
 
 def test_what_failed_in_the_old_copy_too_does_not_count_against_the_new_one():
@@ -709,6 +712,8 @@ def test_an_older_program_that_stops_or_installs_the_service_during_a_return_end
             r = m.factory(third, "service", command, *([ORG] if command == "install" else []))
             assert r.returncode == 0, r.stderr
             m.over("given up")
+            if command == "install":
+                until("the third copy runs", lambda: m.log().count("loop: started") > 1)
             time.sleep(3)
             if command == "stop":
                 assert not m.loaded()
