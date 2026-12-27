@@ -1,0 +1,18 @@
+{
+  "name": "agent-factory-dev",
+  "description": "A fixed process that moves clear tickets to merged code and uses Claude to build and check them. The plugin holds the owner's two skills and the instructions of the factory's own sessions.",
+  "owner": {
+    "name": "agent-factory-dev"
+  },
+  "plugins": [
+    {
+      "name": "agent-factory",
+      "description": "A fixed process that moves clear tickets to merged code and uses Claude to build and check them. The plugin holds the owner's two skills and the instructions of the factory's own sessions.",
+      "source": {
+        "source": "github",
+        "repo": "agent-factory-dev/agent-factory",
+        "ref": "v0.3.0"
+      }
+    }
+  ]
+}
