@@ -98,7 +98,7 @@ In the trial, on 22 and 23 December 2026, 20 test ideas were filed and 17 became
 
 ## Early version
 
-This is v0.2.0. It fits small changes in small projects, on a Mac, with a person who supplies or picks the ideas. Commands, settings and names may still change between versions. It becomes version 1 after it has done real work in projects that were not made to test it.
+This is v0.3.0. It fits small changes in small projects, on a Mac, with a person who supplies or picks the ideas. Commands, settings and names may still change between versions. It becomes version 1 after it has done real work in projects that were not made to test it.
 
 Not shown yet:
 

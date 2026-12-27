@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.3.0 (27 December 2026)
+
+### New
+
+- The factory is installed and updated as a Claude Code plugin, without a clone: the README has the commands, with one line that makes `factory` a command in the terminal and keeps working after an update.
+- Messages name `factory` in place of `bin/factory`, and the installer prints the full path of `factory-bot`.
+- The factory starts from a folder without git, such as an installed Claude Code plugin; before, it needed a git checkout.
+- `factory status` shows the version and identity of the copy that runs, and says when the program it is asked of is another one.
+- `factory --version` prints the version.
+- `factory update <org>` runs newer code as the service: it tests the new copy first, watches it do real work, and puts the previous copy back by itself when the new one is not healthy.
+- `factory status` says how the last update stands, and answers in one line when the service's launchd file is damaged.
+
+### Fixed
+
+- `factory update` and `factory status` show when an update was accepted or put back, and no longer the time it began.
+
 ## v0.2.0 (25 December 2026)
 
 A new program with new commands, and an early version: commands, settings and names may still change. It replaces the prototype below: work now lives on a GitHub project board instead of in local files. macOS only.
